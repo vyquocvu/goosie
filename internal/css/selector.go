@@ -610,6 +610,9 @@ func quotedRunEnd(s string, i int) int {
 	for i < len(s) && s[i] != quote {
 		if s[i] == '\\' {
 			i++
+			if i >= len(s) {
+				break
+			}
 		}
 		i++
 	}
