@@ -535,7 +535,7 @@ def cmd_plan(layout, args):
     problems = validate_ladder(layout)
     problems += prereq_problems(layout, tier, args.strict_commits)
     records, values = policy_records(layout)
-    ratchet_problems, warnings = check_ratchet(layout, records, True)
+    ratchet_problems, warnings = check_ratchet(layout, records, False)
     problems += ratchet_problems
     for warning in warnings:
         err(f"warning: {warning}")
