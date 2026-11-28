@@ -35,6 +35,7 @@ type Scheduler struct {
 	pref    []frame.TileCoord
 	blits   []surface.TileBlit
 	damage  []frame.Rect
+	present []frame.Rect
 	prevVis []frame.TileCoord
 	prevPix []*frame.Bitmap
 	doneLay []*frame.Layer
@@ -367,7 +368,7 @@ func (s *Scheduler) ComposeInto(backing *frame.Bitmap, c *surface.Composer, plan
 	c.ReserveDamage(cap(s.damage))
 	if s.grid == nil {
 		s.damage = append(s.damage, backing.Bounds())
-		return s.finish(backing, c, plan, frame.Point{})
+		return s.finish(backing, c, plan, frame.Point{}, true)
 	}
 
 	off := plan.Viewport.Offset
@@ -382,15 +383,18 @@ func (s *Scheduler) ComposeInto(backing *frame.Bitmap, c *surface.Composer, plan
 			full, dy = true, 0
 		}
 	}
+	presentFull := full
 	switch {
 	case full:
 		s.damage = append(s.damage, backing.Bounds())
 	case dy > 0:
 		c.ShiftY(dy, nil)
 		s.damage = append(s.damage, frame.Rect4(0, sz.H-dy, sz.W, sz.H))
+		presentFull = true
 	case dy < 0:
 		c.ShiftY(dy, nil)
 		s.damage = append(s.damage, frame.Rect4(0, 0, sz.W, -dy))
+		presentFull = true
 	default:
 	}
 
@@ -407,7 +411,7 @@ func (s *Scheduler) ComposeInto(backing *frame.Bitmap, c *surface.Composer, plan
 			Dst:    cv.Rect(ts).Translate(-off.X, -off.Y),
 		})
 	}
-	return s.finish(backing, c, plan, off)
+	return s.finish(backing, c, plan, off, presentFull)
 }
 
 func (s *Scheduler) damageTiles(off frame.Point, ts int32) []frame.Rect {
@@ -427,8 +431,13 @@ func (s *Scheduler) damageTiles(off frame.Point, ts int32) []frame.Rect {
 	return s.damage
 }
 
-func (s *Scheduler) finish(backing *frame.Bitmap, c *surface.Composer, plan *frame.FramePlan, off frame.Point) []frame.Rect {
+func (s *Scheduler) finish(backing *frame.Bitmap, c *surface.Composer, plan *frame.FramePlan, off frame.Point, presentFull bool) []frame.Rect {
 	out := c.Compose(plan.Background, s.blits, s.damage, &s.writes)
+	present := out
+	if presentFull {
+		s.present = append(s.present[:0], backing.Bounds())
+		present = s.present
+	}
 	s.haveDone = true
 	s.doneSize = backing.Size()
 	s.doneOffset = off
@@ -442,7 +451,7 @@ func (s *Scheduler) finish(backing *frame.Bitmap, c *surface.Composer, plan *fra
 			s.prevPix = append(s.prevPix, s.grid.Pixels(cv))
 		}
 	}
-	return out
+	return present
 }
 
 func (s *Scheduler) HandleDone(d Done) error {
@@ -600,6 +609,7 @@ func (s *Scheduler) reserveScratch(count bool) {
 	reserve(&s.pref, n, count, &s.scratch)
 	reserve(&s.blits, n, count, &s.scratch)
 	reserve(&s.damage, n+1, count, &s.scratch)
+	reserve(&s.present, 1, count, &s.scratch)
 	reserve(&s.prevVis, n, count, &s.scratch)
 	reserve(&s.prevPix, n, count, &s.scratch)
 	reserve(&s.doneLay, maxInt(len(s.doneLay), 4), count, &s.scratch)

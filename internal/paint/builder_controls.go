@@ -686,6 +686,9 @@ func (b *Builder) paintCaret(obj *layout.Object, clip *frame.Rect) {
 }
 
 func (b *Builder) paintFocusRing(obj *layout.Object) {
+	if obj.Style != nil && obj.Style.OutlineStyle == "none" {
+		return
+	}
 	x0, y0, x1, y1 := obj.BorderRect()
 	if x1 <= x0 || y1 <= y0 {
 		return

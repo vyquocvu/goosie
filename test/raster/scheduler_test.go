@@ -516,12 +516,12 @@ func TestScrollDamagesOnlyTheExposedBand(t *testing.T) {
 	h.s.Submit(needed)
 	damage := h.s.ComposeInto(h.c.Backing, h.c, plan, needed)
 
-	want := frame.Rect4(0, vp-dy, vp, vp)
-	if len(damage) != 1 || damage[0] != want {
-		t.Fatalf("damage = %v, want the exposed band %v", damage, want)
+	wantBand := frame.Rect4(0, vp-dy, vp, vp)
+	if got := h.s.Damage(); len(got) != 1 || got[0] != wantBand {
+		t.Fatalf("Damage() = %v, want the exposed band the frame composed", got)
 	}
-	if got := h.s.Damage(); len(got) != 1 || got[0] != want {
-		t.Fatalf("Damage() = %v, want the band the frame composed", got)
+	if wantFull := frame.Rect4(0, 0, vp, vp); len(damage) != 1 || damage[0] != wantFull {
+		t.Fatalf("present damage = %v, want the whole surface %v: every unshifted surface is stale", damage, wantFull)
 	}
 	off := plan.Viewport.Offset.Y
 	owner := frame.CoordFor(frame.Point{X: 4, Y: off + 4}, frame.TileSize)
@@ -905,4 +905,67 @@ func TestSameLayerContentUpdateReusesTiles(t *testing.T) {
 	if after.Rasterized-before.Rasterized > 2 {
 		t.Fatalf("rasterized %d tiles for a one-tile change", after.Rasterized-before.Rasterized)
 	}
+}
+
+func applyPresentDamage(shown, backing *frame.Bitmap, damage []frame.Rect) {
+	src := backing.Bounds()
+	for _, r := range damage {
+		r = r.Intersection(src)
+		if r.Empty() {
+			continue
+		}
+		for y := r.Y0; y < r.Y1; y++ {
+			dstOff := int(y)*shown.Stride + int(r.X0)*4
+			srcOff := int(y)*backing.Stride + int(r.X0)*4
+			copy(shown.RGBA[dstOff:dstOff+int(r.W())*4], backing.RGBA[srcOff:srcOff+int(r.W())*4])
+		}
+	}
+}
+
+func TestScrollPresentDamageKeepsEverySurfaceCurrent(t *testing.T) {
+	const (
+		cols, rows = 4, 12
+		vp         = 4 * frame.TileSize
+		dy         = 100
+	)
+	h := newSched(t, cols, rows, int64(cols*rows), frame.Size{W: vp, H: vp}, raster.Pref{PrefetchRows: raster.PrefetchOff})
+	h.warm(t)
+
+	shown := frame.NewBitmap(int(vp), int(vp))
+	copy(shown.RGBA, h.c.Backing.RGBA)
+
+	step := func(ev surface.Event) {
+		plan, needed := h.s.BeginFrame(ev)
+		if plan == nil {
+			t.Fatal("no plan")
+		}
+		h.c.Resize(plan.Viewport.Size)
+		h.s.Submit(needed)
+		damage := h.s.ComposeInto(h.c.Backing, h.c, plan, needed)
+		applyPresentDamage(shown, h.c.Backing, damage)
+	}
+	step(vsync(dy))
+	for i := 0; i < 40; i++ {
+		step(vsync(0))
+		if h.l.Grid.Stats().PaintingBytes == 0 && h.s.Stats().Deferred == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+		h.drain(t)
+	}
+	if !bytesEqual(shown, h.c.Backing) {
+		t.Fatal("the damage-only surface diverged from the composed backing after a scroll")
+	}
+}
+
+func bytesEqual(a, b *frame.Bitmap) bool {
+	if a == nil || b == nil || a.W != b.W || a.H != b.H || a.Stride != b.Stride {
+		return false
+	}
+	for i := range a.RGBA {
+		if a.RGBA[i] != b.RGBA[i] {
+			return false
+		}
+	}
+	return true
 }
