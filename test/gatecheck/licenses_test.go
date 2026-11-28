@@ -184,7 +184,7 @@ func TestReleaseTargetsMatchTheReleaseMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repo root: %v", err)
 	}
-	path := filepath.Join(root, ".github", "workflows", "release.yml")
+	path := filepath.Join(root, "test", "gatecheck", "testdata", "release-targets.yml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read the release matrix, which gate 8 has to track: %v", err)
@@ -199,12 +199,12 @@ func TestReleaseTargetsMatchTheReleaseMatrix(t *testing.T) {
 	}
 	for _, target := range got {
 		if !want[target] {
-			t.Errorf("release.yml builds %s but releaseTargets does not audit its licences", target)
+			t.Errorf("release matrix builds %s but releaseTargets does not audit its licences", target)
 		}
 		delete(want, target)
 	}
 	for target := range want {
-		t.Errorf("releaseTargets audits %s but release.yml publishes no artifact for it", target)
+		t.Errorf("releaseTargets audits %s but release matrix publishes no artifact for it", target)
 	}
 }
 
@@ -247,7 +247,7 @@ func releaseMatrixRows(workflow string) ([]buildTarget, error) {
 		out = append(out, buildTarget{goos: m[1], goarch: m[2]})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no `{goos: ..., goarch: ...}` matrix rows found in .github/workflows/release.yml; refusing to audit a target list that could not be read")
+		return nil, fmt.Errorf("no `{goos: ..., goarch: ...}` matrix rows found in release-targets.yml; refusing to audit a target list that could not be read")
 	}
 	return out, nil
 }

@@ -11,7 +11,7 @@
 # is never permitted here: it would change what distribution means.
 #
 # This is the union over every GOOS/GOARCH target licenses_test.go audits (the
-# matrix in .github/workflows/release.yml), because what is linked is a property
+# matrix in test/gatecheck/testdata/release-targets.yml), because what is linked is a property
 # of the target: golang.org/x/sys below is linked on every amd64 target and on no
 # arm64 one, so it belongs here even though a darwin/arm64 build never links it.
 github.com/dlclark/regexp2/v2@v2.5.2 MIT
