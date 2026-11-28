@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "updated": "2026-11-28T10:42:15Z",
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "3d95d27efd48879d7593b5879db768652b7df386de5a60e93d4666739cc9b8a8",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    },
+    "testdata/parity.py": {
+      "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+      "values": {
+        "parity_channel_tolerance": 30.0,
+        "parity_pass_at": 90.0,
+        "parity_corpus_floor": 127.0
+      }
+    },
+    "docs/qa-ratchet.json": {
+      "sha256": "54945eac52305142fe7500b8b6b18379cf66f46b9cdbd877f11517f647a16c06",
+      "values": {
+        "qa_p0_tagged": 20,
+        "qa_p0p1_tagged": 225
+      }
+    }
+  },
+  "tiers": {
+    "T0": {
+      "state": "provisional",
+      "commit": "b1bc166299fd5c354ba74ba7e259c8f5cc1b73ff",
+      "head": "b1bc166299fd5c354ba74ba7e259c8f5cc1b73ff",
+      "dirty": true,
+      "metadata_dirty": true,
+      "updated": "2026-11-28T10:42:15Z",
+      "report": "docs/standards/reports/T0/20261128T103743Z.json",
+      "report_sha256": "aa1e72485020f39018dbd83acba8b98c3717c8be9dcc4b3dc45abaa2eadaff6d",
+      "gates": [
+        {
+          "id": "T0-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T0-G2",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T0-G3",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T0-G4",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T0-G5",
+          "state": "passed",
+          "exit": 0
+        }
+      ]
+    },
+    "T1": {
+      "state": "unmeasured"
+    },
+    "T2": {
+      "state": "unmeasured"
+    },
+    "T3": {
+      "state": "unmeasured"
+    },
+    "T4": {
+      "state": "unmeasured"
+    },
+    "T5": {
+      "state": "unmeasured"
+    },
+    "T6": {
+      "state": "unmeasured"
+    },
+    "T7": {
+      "state": "unmeasured"
+    },
+    "T8": {
+      "state": "unmeasured"
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "tier": "T0",
+  "state": "provisional",
+  "commit": "b1bc166299fd5c354ba74ba7e259c8f5cc1b73ff",
+  "dirty": true,
+  "started": "2026-11-28T07:46:05Z",
+  "finished": "2026-11-28T07:51:13Z",
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "3d95d27efd48879d7593b5879db768652b7df386de5a60e93d4666739cc9b8a8",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    },
+    "testdata/parity.py": {
+      "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+      "values": {
+        "parity_channel_tolerance": 30.0,
+        "parity_pass_at": 90.0,
+        "parity_corpus_floor": 127.0
+      }
+    },
+    "docs/qa-ratchet.json": {
+      "sha256": "54945eac52305142fe7500b8b6b18379cf66f46b9cdbd877f11517f647a16c06",
+      "values": {
+        "qa_p0_tagged": 20,
+        "qa_p0p1_tagged": 225
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T0-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 89.774,
+      "log": "artifacts/standards/T0/20261128T074605Z/T0-G1.log",
+      "log_sha256": "32ab962b0b697d8bb773ae7ed0db157f68ae6f7c6efe69e4296c377f9ba119ca"
+    },
+    {
+      "id": "T0-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 7.012,
+      "log": "artifacts/standards/T0/20261128T074605Z/T0-G2.log",
+      "log_sha256": "ae342aa18df9eacac59e349776dd290435d627f593bb37fc6fba486d6dae27aa"
+    },
+    {
+      "id": "T0-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.335,
+      "log": "artifacts/standards/T0/20261128T074605Z/T0-G3.log",
+      "log_sha256": "079574c25cb91e300095399f355652c9b1df6a9f092cdc8cf7936f77d5391677"
+    },
+    {
+      "id": "T0-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 92.947,
+      "log": "artifacts/standards/T0/20261128T074605Z/T0-G4.log",
+      "log_sha256": "4893025e0b9f1325e25837134b8364b5e8ce0bca697743d8e6bfb57994417df1"
+    },
+    {
+      "id": "T0-G5",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 116.483,
+      "log": "artifacts/standards/T0/20261128T074605Z/T0-G5.log",
+      "log_sha256": "df53b657251f1dcb54de0913ba374c72f160d0a63e335bf3b64fdfcd23db4242"
+    }
+  ]
+}
