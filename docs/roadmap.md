@@ -11,7 +11,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 
 | Tầng | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| T0 Nền tảng kỹ thuật | `provisional` | 5/5 gate pass lần chạy sạch 2026-11-28 (272s). Cây còn code chưa commit nên chưa đóng. |
+| T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `582305ab`, 2026-11-28 16:23 (281s). |
 | T1 Tiếp nhận tài liệu | `unmeasured` | Thiếu 3 WPT directory trong `testdata/wpt-config.json`. |
 | T2 Cascade / layout | `unmeasured` | Cần WPT CSS + `make parity`. |
 | T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
@@ -21,7 +21,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
 | T8 Phát hành | `unmeasured` | Chưa có ký CUA native; không thể đóng khi T0–T7 chưa đóng. |
 
-Không tầng nào được tuyên bố đạt. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
+T0 đã đóng; T1–T8 chưa được tuyên bố đạt. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
 Số liệu đếm trực tiếp từ repo ngày 2026-11-28:
 
@@ -36,20 +36,18 @@ Số liệu đếm trực tiếp từ repo ngày 2026-11-28:
 | `GOOSIE-LIVE-001` | T5, T8 | Trên 9 trang thật, Goosie layout gần như rỗng nhưng vẫn exit 0 với stderr trống. |
 | `GOOSIE-CIPARITY-001` | T2, T5 | Parity chạy trên CI Ubuntu fail 14/80 fixture; máy macOS 81/81. Kết quả chưa kiểm soát host/font. |
 | `GOOSIE-SCROLLRANGE-001` | T2 | Dưới fold, layout dài và đông hơn Chromium nhiều lần. |
-| `GOOSIE-LICENSE-001` | T0 | Đã sửa trong code theo ghi chú defect nhưng vẫn để `open`; cần đóng hoặc xác nhận lại trước T0. |
+| `GOOSIE-LICENSE-001` | T8 | Xác nhận 2026-11-28: licence provenance đã phủ đủ 5 target và fail-closed. Phần còn mở — chưa chạy binary non-darwin, không có CI — thuộc phát hành, không thuộc cổng T0. |
 
 ## 3. Thứ tự làm việc
 
 Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bước sau khi bước trước chưa xong.
 
-### Bước 0 — Đóng T0
+### Bước 0 — Đóng T0 ✅ (2026-11-28)
 
 - Commit toàn bộ code đang chờ, để cây code sạch. Thay đổi trong `docs/standards/` không tính là code.
-- Chạy `python3 scripts/standards-gate.py run T0` không `--allow-dirty`.
-- Xử lý `TestQueueFullIsRefusedNotBlocked` (test có ngưỡng thời gian, dễ timeout dưới tải). Đây là nợ T0 trước khi đóng, không được bỏ qua bằng cách tăng timeout.
-- Xác nhận hoặc đóng `GOOSIE-LICENSE-001`.
-
-Điều kiện đóng: `docs/standards/checklists/T0.md`.
+- Đã commit code sạch, chạy `run T0`, và sửa hai test chờ đúng điều kiện (`TestQueueFullIsRefusedNotBlocked`, `TestLateTileNeverBlocksPresent`).
+- `GOOSIE-LICENSE-001` được xác nhận là **không thuộc cổng T0**: licence provenance đã phủ đủ 5 target; phần còn mở là chưa chạy binary non-darwin và không có CI, thuộc T8.
+- Report: `docs/standards/reports/T0/20261128T162325Z.json`. Điều kiện đóng: `docs/standards/checklists/T0.md`.
 
 ### Bước 1 — Đóng T1
 

@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "tier": "T0",
+  "state": "regressed",
+  "commit": "609b494533876647b9f232a4aaa5eedb800fd48e",
+  "head": "609b494533876647b9f232a4aaa5eedb800fd48e",
+  "dirty": false,
+  "metadata_dirty": false,
+  "started": "2026-11-28T16:14:21Z",
+  "finished": "2026-11-28T16:19:30Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "3d95d27efd48879d7593b5879db768652b7df386de5a60e93d4666739cc9b8a8",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    },
+    "testdata/parity.py": {
+      "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+      "values": {
+        "parity_channel_tolerance": 30.0,
+        "parity_pass_at": 90.0,
+        "parity_corpus_floor": 127.0
+      }
+    },
+    "docs/qa-ratchet.json": {
+      "sha256": "54945eac52305142fe7500b8b6b18379cf66f46b9cdbd877f11517f647a16c06",
+      "values": {
+        "qa_p0_tagged": 20,
+        "qa_p0p1_tagged": 225
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T0-G1",
+      "state": "failed",
+      "exit": 1,
+      "detail": "",
+      "seconds": 102.581,
+      "log": "artifacts/standards/T0/20261128T161421Z/T0-G1.log",
+      "log_sha256": "e071019a85b7cfca9d37376070a231f9d9ce5a7bebb8aa30c38ebb56a7d9b7ee"
+    },
+    {
+      "id": "T0-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 8.415,
+      "log": "artifacts/standards/T0/20261128T161421Z/T0-G2.log",
+      "log_sha256": "db6002d78319c9c5053b569eeee773111198fb393e3eb70a1f6e7642f5d344a7"
+    },
+    {
+      "id": "T0-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.334,
+      "log": "artifacts/standards/T0/20261128T161421Z/T0-G3.log",
+      "log_sha256": "ba8b39903979531ad118d4d4e168c419744119e6e9bcb3408e9c8da7d2f04e9a"
+    },
+    {
+      "id": "T0-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 105.881,
+      "log": "artifacts/standards/T0/20261128T161421Z/T0-G4.log",
+      "log_sha256": "ebe1736458fa4cbffacf8f6ce2fb52827e71e1b8c74606b59fdea92702aea1ee"
+    },
+    {
+      "id": "T0-G5",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 89.643,
+      "log": "artifacts/standards/T0/20261128T161421Z/T0-G5.log",
+      "log_sha256": "af9efef418624078acd8fbd1b9d4742995128f6fab44f040eec5a15917933c04"
+    }
+  ]
+}
