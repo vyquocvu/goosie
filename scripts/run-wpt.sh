@@ -109,6 +109,7 @@ fi
 
 # Create output directory.
 mkdir -p "$WPT_OUTPUT_DIR"
+WPT_OUTPUT_DIR="$(cd "$WPT_OUTPUT_DIR" && pwd)"
 
 # Export environment for the Go test.
 export WPT_DIR
