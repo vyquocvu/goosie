@@ -26,6 +26,7 @@ type svgState struct {
 	fill, stroke svgColor
 	opacity      float64
 	strokeW      float64
+	fillRule     uint8
 	ctm          [6]float64
 }
 
@@ -485,6 +486,14 @@ func svgElementState(parent svgState, el xml.StartElement) svgState {
 	if v := svgAttr(el, "stroke-width"); v != "" {
 		st.strokeW = svgStrokeWidth(v)
 	}
+	if v := svgAttr(el, "fill-rule"); v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "evenodd":
+			st.fillRule = 1
+		case "nonzero":
+			st.fillRule = 0
+		}
+	}
 	return svgTransform(st, svgAttr(el, "transform"))
 }
 
@@ -811,25 +820,87 @@ func (c *svgCanvas) paintShape(st svgState, el xml.StartElement) {
 		}
 		c.paintPoly(st, pts, true, fill, stroke, sw)
 	case "path":
-		for _, sub := range svgPath(svgAttr(el, "d")) {
-			if len(sub.pts) < 2 {
+		c.paintPath(st, svgPath(svgAttr(el, "d")), fill, stroke, sw)
+	}
+}
+
+func (c *svgCanvas) paintPath(st svgState, subs []pathSubpath, fill, stroke svgColor, sw float64) {
+	var contours [][][2]float64
+	for _, sub := range subs {
+		if len(sub.pts) < 2 {
+			continue
+		}
+		if len(sub.pts) >= 3 {
+			pts := sub.pts
+			if !sub.closed {
+				pts = append(append([][2]float64{}, sub.pts...), sub.pts[0])
+			}
+			contours = append(contours, pts)
+		}
+		c.paintPoly(st, sub.pts, sub.closed && len(sub.pts) >= 3, svgColor{none: true}, stroke, sw)
+	}
+	if fill.none || len(contours) == 0 {
+		return
+	}
+	halo := sw * st.devScale() / 2
+	var x0, y0, x1, y1 float64
+	first := true
+	for _, pts := range contours {
+		for _, p := range pts {
+			if first {
+				x0, y0, x1, y1 = p[0], p[1], p[0], p[1]
+				first = false
 				continue
 			}
-			if sub.closed {
-				if len(sub.pts) >= 3 {
-					c.paintPoly(st, sub.pts, true, fill, stroke, sw)
-				} else {
-					c.paintPoly(st, sub.pts, false, svgColor{none: true}, stroke, sw)
-				}
-				continue
+			if p[0] < x0 {
+				x0 = p[0]
 			}
-			if !fill.none && len(sub.pts) >= 3 {
-				closed := append(append([][2]float64{}, sub.pts...), sub.pts[0])
-				c.paintPoly(st, closed, true, fill, svgColor{none: true}, sw)
+			if p[0] > x1 {
+				x1 = p[0]
 			}
-			c.paintPoly(st, sub.pts, false, svgColor{none: true}, stroke, sw)
+			if p[1] < y0 {
+				y0 = p[1]
+			}
+			if p[1] > y1 {
+				y1 = p[1]
+			}
 		}
 	}
+	if first {
+		return
+	}
+	bx0, by0, bx1, by1, ok := c.devBoxPad(st, halo, [2]float64{x0, y0}, [2]float64{x1, y1})
+	if !ok {
+		return
+	}
+	evenOdd := st.fillRule == 1
+	c.paintMask(st, bx0, by0, bx1, by1, func(sx, sy float64) bool {
+		inside := false
+		winding := 0
+		for _, pts := range contours {
+			for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
+				xi, yi := pts[i][0], pts[i][1]
+				xj, yj := pts[j][0], pts[j][1]
+				if (yi > sy) == (yj > sy) {
+					continue
+				}
+				if sx >= (xj-xi)*(sy-yi)/(yj-yi)+xi {
+					continue
+				}
+				if evenOdd {
+					inside = !inside
+				} else if yj > yi {
+					winding++
+				} else {
+					winding--
+				}
+			}
+		}
+		if !evenOdd {
+			inside = winding != 0
+		}
+		return inside
+	}, fill)
 }
 
 func svgRootState(el xml.StartElement, w, h int) svgState {
