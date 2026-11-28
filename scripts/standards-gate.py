@@ -263,10 +263,23 @@ def resolve_policy(entry, path):
     return float(match.group(1))
 
 
-def policy_records(layout):
+def policy_in_scope(layout, tier_id, fname):
+    for entry in layout.tiers.get("policy", []):
+        if entry["file"] != fname:
+            continue
+        scope = entry.get("tiers")
+        if scope is None or tier_id in scope:
+            return True
+    return False
+
+
+def policy_records(layout, tier_id=None):
     records = {}
     values = {}
     for entry in layout.tiers.get("policy", []):
+        scope = entry.get("tiers")
+        if tier_id is not None and scope is not None and tier_id not in scope:
+            continue
         path = layout.root / entry["file"]
         value = resolve_policy(entry, path)
         want = entry["value"]
@@ -343,6 +356,17 @@ def verify_evidence(layout):
             problems.append(f"{tier['id']}: report commit does not match status commit")
         if entry.get("state") == "closed" and data.get("dirty"):
             problems.append(f"{tier['id']}: a closed tier cannot rest on a dirty-tree report")
+        for fname, slot in data.get("policy", {}).items():
+            if not policy_in_scope(layout, tier["id"], fname):
+                continue
+            current = layout.root / fname
+            if not current.is_file():
+                problems.append(f"{tier['id']}: policy file {fname} is missing")
+                continue
+            if sha_file(current) != slot.get("sha256"):
+                problems.append(
+                    f"{tier['id']}: {fname} changed since this tier was validated; re-run it"
+                )
     return problems
 
 
@@ -579,6 +603,7 @@ def cmd_run(layout, args):
         out("note: only standards metadata is uncommitted; it does not affect the candidate")
 
     records, _ = policy_records(layout)
+    tier_records, _ = policy_records(layout, tier["id"])
     ratchet_problems, ratchet_warnings = check_ratchet(layout, records, False)
     for warning in ratchet_warnings:
         err(f"warning: {warning}")
@@ -633,7 +658,7 @@ def cmd_run(layout, args):
         "started": started,
         "finished": utc_now(),
         "environment": environment(layout.root),
-        "policy": records,
+        "policy": tier_records,
         "skipped_external": skipped,
         "waived": waived,
         "gates": results,
@@ -654,6 +679,7 @@ def cmd_run(layout, args):
             "updated": report["finished"],
             "report": display_path(layout, report_path),
             "report_sha256": digest,
+            "policy": tier_records,
             "gates": [{"id": r["id"], "state": r["state"], "exit": r["exit"]} for r in results],
         }
     )

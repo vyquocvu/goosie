@@ -16,7 +16,12 @@
       "pointer": "/min_pass_rate",
       "direction": "min",
       "value": 85.0,
-      "recorded_key": "wpt_min_pass_rate"
+      "recorded_key": "wpt_min_pass_rate",
+      "tiers": [
+        "T1",
+        "T2",
+        "T3"
+      ]
     },
     {
       "id": "wpt-per-test-threshold",
@@ -24,7 +29,12 @@
       "pointer": "/pass_threshold",
       "direction": "min",
       "value": 95.0,
-      "recorded_key": "wpt_per_test_threshold"
+      "recorded_key": "wpt_per_test_threshold",
+      "tiers": [
+        "T1",
+        "T2",
+        "T3"
+      ]
     },
     {
       "id": "parity-channel-tolerance",
@@ -32,7 +42,11 @@
       "regex": "(?m)^THRESHOLD = ([0-9]+)$",
       "direction": "max",
       "value": 30,
-      "recorded_key": "parity_channel_tolerance"
+      "recorded_key": "parity_channel_tolerance",
+      "tiers": [
+        "T2",
+        "T5"
+      ]
     },
     {
       "id": "parity-pass-at",
@@ -40,7 +54,11 @@
       "regex": "(?m)^PASS_AT = ([0-9.]+)$",
       "direction": "min",
       "value": 90.0,
-      "recorded_key": "parity_pass_at"
+      "recorded_key": "parity_pass_at",
+      "tiers": [
+        "T2",
+        "T5"
+      ]
     },
     {
       "id": "parity-corpus-floor",
@@ -48,7 +66,11 @@
       "regex": "(?m)^MIN_SCORED_FIXTURES = ([0-9]+)$",
       "direction": "min",
       "value": 127,
-      "recorded_key": "parity_corpus_floor"
+      "recorded_key": "parity_corpus_floor",
+      "tiers": [
+        "T2",
+        "T5"
+      ]
     },
     {
       "id": "qa-p0-ratchet",
@@ -56,7 +78,10 @@
       "pointer": "/p0_tagged",
       "direction": "min",
       "value": 20,
-      "recorded_key": "qa_p0_tagged"
+      "recorded_key": "qa_p0_tagged",
+      "tiers": [
+        "T8"
+      ]
     },
     {
       "id": "qa-p0p1-ratchet",
@@ -64,7 +89,10 @@
       "pointer": "/p0p1_tagged",
       "direction": "min",
       "value": 225,
-      "recorded_key": "qa_p0p1_tagged"
+      "recorded_key": "qa_p0p1_tagged",
+      "tiers": [
+        "T8"
+      ]
     }
   ],
   "tiers": [
