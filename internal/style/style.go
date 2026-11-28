@@ -2660,8 +2660,11 @@ func parseInlineDeclaration(s string) css.Declaration {
 			val = strings.TrimSpace(val[:idx])
 		}
 	}
+	if !strings.HasPrefix(prop, "--") {
+		prop = strings.ToLower(prop)
+	}
 	return css.Declaration{
-		Property:  strings.ToLower(prop),
+		Property:  prop,
 		Value:     val,
 		Parsed:    css.ParseValue(val),
 		Important: important,

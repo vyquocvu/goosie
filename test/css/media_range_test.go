@@ -124,3 +124,22 @@ func TestMediaConditionParsing(t *testing.T) {
 		})
 	}
 }
+
+// qc:BR-338
+func TestMediaRangeCalcWithNestedParentheses(t *testing.T) {
+	const condition = `(width < calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem))`
+	const sheet = `
+@media ` + condition + ` {
+	.mobile-only { display: block; }
+}
+`
+	if got := css.MatchMedia(condition, 1280); got {
+		t.Errorf("condition %q matched a 1280px viewport, want false (the sum is 976px)", condition)
+	}
+	if got := css.MatchMedia(condition, 800); !got {
+		t.Errorf("condition %q did not match an 800px viewport, want true", condition)
+	}
+	if classes := ruleClasses(css.ParseForViewport(sheet, 1280)); classes[".mobile-only"] {
+		t.Errorf("mobile-only rule applied at 1280px, want the media query to stay closed")
+	}
+}

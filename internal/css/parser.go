@@ -894,64 +894,7 @@ func mediaFeature(part string) (name, value string, ok bool) {
 }
 
 func calcPx(expr string) (float32, bool) {
-	expr = strings.ReplaceAll(expr, " ", "")
-	if expr == "" {
-		return 0, false
-	}
-	var terms []string
-	start := 0
-	depth := 0
-	for i := 0; i < len(expr); i++ {
-		switch expr[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case '+', '-':
-			if depth == 0 && i > start {
-				terms = append(terms, expr[start:i])
-				start = i
-			}
-		}
-	}
-	terms = append(terms, expr[start:])
-	total := float32(0)
-	for _, t := range terms {
-		neg := strings.HasPrefix(t, "-")
-		if neg || strings.HasPrefix(t, "+") {
-			t = t[1:]
-		}
-		px, ok := productPx(t)
-		if !ok {
-			return 0, false
-		}
-		if neg {
-			total -= px
-		} else {
-			total += px
-		}
-	}
-	return total, true
-}
-
-func productPx(term string) (float32, bool) {
-	scale := float32(1)
-	base := float32(-1)
-	for _, f := range strings.Split(term, "*") {
-		if n, err := strconv.ParseFloat(f, 32); err == nil {
-			scale *= float32(n)
-			continue
-		}
-		px, ok := cssPx(f)
-		if !ok || base >= 0 {
-			return 0, false
-		}
-		base = px
-	}
-	if base < 0 {
-		return 0, false
-	}
-	return base * scale, true
+	return EvalCalc(expr, 16, 0, 0)
 }
 
 func splitRange(inner string) (operands, ops []string) {
@@ -1719,8 +1662,11 @@ func parseDeclarations(s string) []Declaration {
 			val = strings.TrimSpace(val[:idx])
 		}
 
+		if !strings.HasPrefix(prop, "--") {
+			prop = strings.ToLower(prop)
+		}
 		decls = append(decls, Declaration{
-			Property:  strings.ToLower(prop),
+			Property:  prop,
 			Value:     val,
 			Parsed:    ParseValue(val),
 			Important: important,

@@ -141,7 +141,10 @@ func parseKeyframeDeclarations(s string) map[string]string {
 		if prop == "" || val == "" {
 			continue
 		}
-		decls[strings.ToLower(prop)] = val
+		if !strings.HasPrefix(prop, "--") {
+			prop = strings.ToLower(prop)
+		}
+		decls[prop] = val
 	}
 	return decls
 }
