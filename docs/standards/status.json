@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-28T16:28:07Z",
+  "updated": "2026-11-28T16:34:56Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "3d95d27efd48879d7593b5879db768652b7df386de5a60e93d4666739cc9b8a8",
@@ -28,13 +28,13 @@
   "tiers": {
     "T0": {
       "state": "closed",
-      "commit": "582305ab5fbc1a389abd37e1f1e12fb5bef3a717",
-      "head": "582305ab5fbc1a389abd37e1f1e12fb5bef3a717",
+      "commit": "beb47e6958c9a7f60922ce93081635a823bf3e58",
+      "head": "ff953356e80e9cfb92960920321e3c370d39ee33",
       "dirty": false,
-      "metadata_dirty": true,
-      "updated": "2026-11-28T16:28:07Z",
-      "report": "docs/standards/reports/T0/20261128T162325Z.json",
-      "report_sha256": "42d33f3a24591f491dcc11fbbbe989e578846e694aa2f010ce645ac7dc6bc2ae",
+      "metadata_dirty": false,
+      "updated": "2026-11-28T16:34:56Z",
+      "report": "docs/standards/reports/T0/20261128T163018Z.json",
+      "report_sha256": "47659f90e86c1daf77261c5c451060b7a4833c9c679bcf50c0149f393d9a6c30",
       "gates": [
         {
           "id": "T0-G1",
@@ -62,7 +62,7 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-11-28T16:28:07Z"
+      "closed_at": "2026-11-28T16:34:56Z"
     },
     "T1": {
       "state": "unmeasured"

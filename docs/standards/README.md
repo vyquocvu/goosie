@@ -265,11 +265,11 @@ Nhờ vậy, ba câu hỏi luôn trả lời được từ repo:
 
 | Tầng | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| T0 | `closed` | Chạy trên cây sạch 2026-11-28 16:23, commit code `582305ab`: cả 5 gate pass (83 + 7 + 2 + 100 + 89 = 281s). Report: [`reports/T0/20261128T162325Z.json`](reports/T0/20261128T162325Z.json). |
+| T0 | `closed` | Chạy trên cây sạch 2026-11-28 16:30, commit code `beb47e69`: cả 5 gate pass (83 + 7 + 2 + 96 + 89 = 278s). Report: [`reports/T0/20261128T163018Z.json`](reports/T0/20261128T163018Z.json). |
 | T1–T7 | `unmeasured` | Gate local chạy được ngay; để `closed` cần WPT/Chromium external. |
 | T8 | `unmeasured` | Chưa thể đóng: T0–T7 chưa đóng và chưa có ký nhận native CUA. |
 
-Bảy report T0 được giữ thay vì xoá. Các lần `regressed` đều do quy trình, không do sản phẩm: 10:20 timeout dưới tải do `go test` chạy song song; 10:31 đọc runner đúng lúc nó đang được sửa; 16:14 hai test surface/test mint không xác định. Ba lỗi đó đã được sửa bằng test chờ đúng điều kiện, và T0 đóng ở 16:23. Bài học giữ ở checklist T0 §7.
+Tám report T0 được giữ thay vì xoá. Các lần `regressed` đều do quy trình, không do sản phẩm: 10:20 timeout dưới tải do `go test` chạy song song; 10:31 đọc runner đúng lúc nó đang được sửa; 16:14 hai test surface/test mint không xác định. Ba lỗi đó đã được sửa bằng test chờ đúng điều kiện, và T0 đóng ở 16:23. Bài học giữ ở checklist T0 §7.
 
 Lần chạy T0 đầu tiên dừng ở `provisional` vì cây bẩn — đúng thiết kế, không phải lỗi. Nó chứng minh thang chạy được end-to-end: report có digest, `status.json` được đúc bởi lệnh, và `plan T1` bị từ chối với lý do `T0 is provisional`.
 
