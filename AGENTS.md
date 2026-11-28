@@ -16,7 +16,7 @@ Goosie is a browser engine written in Go. It implements its own web front end �
 
 The engine pipeline is **Parse → Style → Layout → Paint**, wired in `internal/engine/engine.go`. `engine.NewSession` (`internal/engine/engine.go:422`) runs parse, scripts, stylesheet collection, fonts, cascade, images, and layout; `Session.PaintChecked` (`internal/engine/paint.go:13`) validates geometry and emits a frozen per-layer display list; `raster.Scheduler` and `surface.Loop` take it from there.
 
-These are implemented subsets, not complete conformance. `docs/roadmap-v2.md` is the current production-readiness review and the ordered release gates — read it before planning new feature work, and do not re-plan things it records as already implemented. `PROJECT.md` has the full package inventory.
+These are implemented subsets, not complete conformance. `docs/roadmap.md` is the current roadmap, ordered by the standards ladder in `docs/standards/` (T0–T8) — read it and `docs/standards/status.json` before planning new feature work; a tier that is not `closed` is not claimed. `PROJECT.md` has the full package inventory.
 
 ### Code Layout
 
@@ -42,7 +42,7 @@ Binaries that touch untrusted input must call `Session.PaintChecked`, never `Pai
 
 ### Source Comments
 
-First-party Go carries no comments: 32,893 comment-only lines and 683 trailing comments were removed on 2026-11-14 (both counted off the diff — deleted lines whose first token is `//`, and deleted lines whose trailing `//` was cut), and new code follows the same rule. Put the reasoning in the identifier, or in `docs/` when it is longer than a name can hold — `docs/engine-compatibility-review.md`, `docs/roadmap-v2.md` and the defect registry are where intent lives now. Two kinds of `//` line are functional and stay:
+First-party Go carries no comments: 32,893 comment-only lines and 683 trailing comments were removed on 2026-11-14 (both counted off the diff — deleted lines whose first token is `//`, and deleted lines whose trailing `//` was cut), and new code follows the same rule. Put the reasoning in the identifier, or in `docs/` when it is longer than a name can hold — `docs/standards/`, `docs/roadmap.md` and the defect registry are where intent lives now. Two kinds of `//` line are functional and stay:
 
 - `// qc:BR-NNN` — harvested by `test/qc/traceability_test.go` from the comment group directly above a `Test`/`Fuzz` func, counted by `test/qc/traceability.golden.json`, and swept by `scripts/rc-sweep.sh`. A tag dropped or separated from its func by a blank line is a CI failure, so keep the group adjacent.
 - `//go:build` — a constraint is code, not comment.

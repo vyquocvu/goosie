@@ -49,7 +49,7 @@ plans remain a no-op (`internal/engine/refresh.go`). Single-line text input
 edits repaint without layout when no synchronous input handler mutates the DOM;
 textarea edits still run layout because their text participates in inline flow.
 
-These are implemented subsets, not complete conformance. `docs/roadmap-v2.md` holds the
+These are implemented subsets, not complete conformance. `docs/roadmap.md` holds the
 current production-readiness review and the ordered release gates.
 
 ## Code Layout

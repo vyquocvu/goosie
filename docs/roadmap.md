@@ -1,0 +1,139 @@
+# Goosie — Roadmap theo tầng chuẩn
+
+- Cập nhật: 2026-11-28
+- Thẩm quyền trạng thái: [`standards/status.json`](standards/status.json) (đúc bởi `scripts/standards-gate.py`)
+- Thẩm quyền chuẩn và cổng: [`standards/README.md`](standards/README.md)
+- Checklist thực thi từng tầng: [`standards/checklists/`](standards/checklists/)
+
+Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **tầng** quyết định: tầng dưới phải `closed` trước khi tầng trên được tuyên bố hoặc được đo. Việc mới không được nhảy qua tầng chưa đóng; nếu làm, kết quả chỉ là `provisional` và không mở khoá gì.
+
+## 1. Hiện trạng
+
+| Tầng | Trạng thái | Ghi chú |
+| --- | --- | --- |
+| T0 Nền tảng kỹ thuật | `provisional` | 5/5 gate pass lần chạy sạch 2026-11-28 (272s). Cây còn code chưa commit nên chưa đóng. |
+| T1 Tiếp nhận tài liệu | `unmeasured` | Thiếu 3 WPT directory trong `testdata/wpt-config.json`. |
+| T2 Cascade / layout | `unmeasured` | Cần WPT CSS + `make parity`. |
+| T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
+| T4 Điều hướng / mạng | `unmeasured` | Gate local, chưa chạy. |
+| T5 Paint / render | `unmeasured` | Cần `make parity`. |
+| T6 Tương tác / AX | `unmeasured` | Gate local, chưa chạy. |
+| T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
+| T8 Phát hành | `unmeasured` | Chưa có ký CUA native; không thể đóng khi T0–T7 chưa đóng. |
+
+Không tầng nào được tuyên bố đạt. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
+
+Số liệu đếm trực tiếp từ repo ngày 2026-11-28:
+
+- QA catalog [`qa-test-catalog.md`](qa-test-catalog.md): 339 case — 326 PASS, 5 BLOCKED (nửa CUA native), 7 DEFERRED, 1 NOT RUN (BR-180).
+- Defect registry [`qa-open-defects.json`](qa-open-defects.json): 65 mở — P0: 0; P1: 4; P2: 46; P3: 15.
+- Parity corpus: 131 fixture HTML trong `testdata/render`, floor 127.
+
+## 2. Bốn P1 mở cần biết trước khi lên tầng
+
+| ID | Ảnh hưởng tầng | Tóm tắt |
+| --- | --- | --- |
+| `GOOSIE-LIVE-001` | T5, T8 | Trên 9 trang thật, Goosie layout gần như rỗng nhưng vẫn exit 0 với stderr trống. |
+| `GOOSIE-CIPARITY-001` | T2, T5 | Parity chạy trên CI Ubuntu fail 14/80 fixture; máy macOS 81/81. Kết quả chưa kiểm soát host/font. |
+| `GOOSIE-SCROLLRANGE-001` | T2 | Dưới fold, layout dài và đông hơn Chromium nhiều lần. |
+| `GOOSIE-LICENSE-001` | T0 | Đã sửa trong code theo ghi chú defect nhưng vẫn để `open`; cần đóng hoặc xác nhận lại trước T0. |
+
+## 3. Thứ tự làm việc
+
+Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bước sau khi bước trước chưa xong.
+
+### Bước 0 — Đóng T0
+
+- Commit toàn bộ code đang chờ, để cây code sạch. Thay đổi trong `docs/standards/` không tính là code.
+- Chạy `python3 scripts/standards-gate.py run T0` không `--allow-dirty`.
+- Xử lý `TestQueueFullIsRefusedNotBlocked` (test có ngưỡng thời gian, dễ timeout dưới tải). Đây là nợ T0 trước khi đóng, không được bỏ qua bằng cách tăng timeout.
+- Xác nhận hoặc đóng `GOOSIE-LICENSE-001`.
+
+Điều kiện đóng: `docs/standards/checklists/T0.md`.
+
+### Bước 1 — Đóng T1
+
+- Policy PR thêm `html/syntax/parsing`, `dom/nodes`, `dom/events` vào allowlist `testdata/wpt-config.json`.
+- Chạy WPT document subset tại commit ghim. Không hạ floor 85%; dưới floor thì mở defect và tầng vẫn mở.
+
+Điều kiện đóng: `docs/standards/checklists/T1.md`.
+
+### Bước 2 — Đóng T2
+
+- WPT CSS subset (8 directory) và `make parity`.
+- Giải quyết hoặc phân loại `GOOSIE-SCROLLRANGE-001`: nếu nó là lỗi layout thật dưới fold thì phải sửa trước khi đóng T2.
+- Không nới dung sai 1px, không thêm fixture vào known gap để qua cổng.
+
+Điều kiện đóng: `docs/standards/checklists/T2.md`.
+
+### Bước 3 — Đóng T3
+
+- WPT scripting subset (`custom-elements`, `webmessaging`, `FileAPI`, `global-attributes`).
+- Lỗi ES semantics thuộc goja được ghi taxonomy riêng, không tính là lỗi binding.
+
+Điều kiện đóng: `docs/standards/checklists/T3.md`.
+
+### Bước 4 — Đóng T4
+
+- Gate local: suite mạng/lịch sử/tab/session/download và journey headless.
+- Chạy lặp hai lần để phát hiện flake. Live-URL sweep không được dùng làm bằng chứng đóng tầng.
+
+Điều kiện đóng: `docs/standards/checklists/T4.md`.
+
+### Bước 5 — Đóng T5
+
+- Goldens, hợp đồng parity, `make parity`.
+- Xử lý `GOOSIE-CIPARITY-001` trước khi tuyên bố parity trên CI. Nếu chỉ chạy được trên macOS thì phải ghi rõ host trong report, không tuyên bố đa nền tảng.
+
+Điều kiện đóng: `docs/standards/checklists/T5.md`.
+
+### Bước 6 — Đóng T6
+
+- Event/form/focus, 7 fixture tương tác so với Chromium 153, AX role/name/value/href, journey form/find/tab.
+- Gate local, không cần mạng.
+
+Điều kiện đóng: `docs/standards/checklists/T6.md`.
+
+### Bước 7 — Đóng T7
+
+- Ma trận 10 nhóm input không tin cậy, address guard, download/image probe, CSP/iframe.
+- Fuzz soak 300s × 4 entry point. Đây là gate external và chưa từng chạy; không được dùng fuzz 20s của T0 để thay thế.
+
+Điều kiện đóng: `docs/standards/checklists/T7.md`.
+
+### Bước 8 — Đóng T8 (phát hành)
+
+- Release gate tươi, QA traceability, E2E, gate counters.
+- Ký native macOS CUA bằng file trong `docs/standards/evidence/` trên đúng commit code. Nếu không có display thì T8 dừng ở `unmeasured`/`provisional`; không waiver.
+- Nightly pacing trên host tĩnh.
+- Mọi tầng T0–T7 phải cùng `commit` code.
+
+Điều kiện đóng: `docs/standards/checklists/T8.md`.
+
+## 4. Backlog ngoài cổng (không chặn tầng, nhưng không được quên)
+
+Các defect P2/P3 mở (61 mục) không nằm trong cổng nào của thang. Chúng chỉ được đưa vào tầng khi:
+
+- defect đó nằm trong phạm vi claim của một tầng cụ thể, và
+- nó được đưa vào checklist của tầng đó bằng PR chính sách.
+
+Khi một defect được sửa, cập nhật `qa-open-defects.json` và `qa-test-catalog.md` trong cùng commit.
+
+## 5. Quy tắc giữ roadmap sống
+
+- Chỉ thay đổi trạng thái tầng qua `scripts/standards-gate.py`. Không sửa tay `status.json`.
+- Khi một tầng bị `regressed` hoặc `stale`, roadmap này không được viết lại để che. Ghi lý do vào `standards/status.json` qua `invalidate` và mở lại bước tương ứng.
+- Mỗi lần đóng tầng, cập nhật bảng ở mục 1 cùng commit báo cáo.
+- Không thêm mục "tính năng mới" vào roadmap nếu nó không thuộc claim của một tầng. Muốn thêm thì trước hết phải thêm claim, gate và non-goal vào `tiers.v1.json`, qua policy PR.
+
+## 6. Ánh xạ từ roadmap cũ
+
+Roadmap P0–P3 cũ đã bị xóa. Nội dung của nó được giữ lại dưới dạng yêu cầu của các tầng:
+
+| Roadmap cũ | Tầng mới | Ghi chú |
+| --- | --- | --- |
+| P0 — Mở trang, điều hướng, tab | T4, T6 | Journey Back/Forward, Stop, Reload, tab được giữ trong `cmd/goosie` và checklist T4. |
+| P1 — Bookmark, downloads, phiên, quyền riêng tư | T4 | Suite `test/bookmarks`, `test/download`, `test/session`, `test/history`. |
+| P2 — Biểu mẫu, Find, zoom, IME | T6 | Gate form/focus/IME và journey form. |
+| P3 — Tiện ích sản phẩm | T8 | Chỉ đưa vào sau khi T0–T7 đóng; hiện không có gate riêng. |
+| Gate hiệu năng cũ (`v2-gate-check.sh`) | T8-G6 | Chỉ đo, không assert thời gian trong CI. |
