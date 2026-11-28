@@ -1912,6 +1912,7 @@
       "test/layout/grid_area_numeric_test.go:TestGridAreaNumericShorthandOverlapsItems",
       "test/layout/grid_fr_align_test.go:TestGridFrRowHonorsAlignItemsCenter",
       "test/layout/grid_item_percent_height_test.go:TestGridItemPercentHeightUsesGridContentBox",
+      "test/layout/nowrap_atomic_inline_test.go:TestWhiteSpaceNowrapKeepsAtomicInlineChildrenOnOneLine",
       "test/layout/wikipedia_header_test.go:TestEmptyBlockCollapsesItsOwnMargins",
       "test/layout/wikipedia_header_test.go:TestEmptyBlockMarginCollapsesThroughItsParent",
       "test/layout/wikipedia_header_test.go:TestEmptyBlockMarginCollapsesThroughNestedEmptyParents",
@@ -1925,6 +1926,127 @@
       "test/style/margin_auto_flags_test.go:TestNegativeShorthandMarginIsNotAuto",
       "test/style/margin_auto_flags_test.go:TestThreeValueMarginShorthandTracksBlockAuto",
       "test/style/opacity_visibility_computed_test.go:TestVisibilityInheritKeywordComputesParentValue"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-331",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/table_cell_mixed_flow_test.go:TestInlineWrapperWithBlockChildAdvancesTheFlow",
+      "test/layout/table_cell_mixed_flow_test.go:TestTableCellInlineContentAdvancesBeforeFollowingBlock",
+      "test/layout/table_cell_mixed_flow_test.go:TestTableCellInlineOnlyContentKeepsSingleFlow"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-332",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/float_grown_width_test.go:TestLeftFloatReservesItsUsedWidthWhenContentExceedsDeclaredWidth",
+      "test/layout/float_grown_width_test.go:TestRightFloatPositionsByItsUsedWidthWhenContentExceedsDeclaredWidth"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-333",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/style/custom_property_case_test.go:TestCustomPropertyCaseSurvivesInlineStyle",
+      "test/style/custom_property_case_test.go:TestCustomPropertyNamesKeepTheirCase"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-334",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/paint/focus_ring_outline_test.go:TestAuthorOutlineNoneSuppressesTheFocusRing"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-335",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/button_label_text_test.go:TestButtonIntrinsicLabelSkipsStyleText"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-336",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/absolute_static_after_shift_test.go:TestAbsoluteStaticPositionFollowsAShiftedContainingBlock"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-337",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/shadow_slot_display_test.go:TestHiddenSlotDoesNotLayOutAssignedNodes"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-338",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/css/media_range_test.go:TestMediaRangeCalcWithNestedParentheses"
+    ],
+    "enforced": false
+  },
+  {
+    "id": "BR-339",
+    "priority": "P2",
+    "methods": [
+      "INT",
+      "PARITY"
+    ],
+    "status": "PASS",
+    "tests": [
+      "test/layout/grid_minmax_fr_test.go:TestGridContentTrackShrinksBeforeFlexibleSidebarsOverflow"
     ],
     "enforced": false
   },
