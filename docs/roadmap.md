@@ -11,7 +11,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 
 | Tầng | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `beb47e69`, 2026-11-28 16:30 (278s). |
+| T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `15201764`, 2026-11-28 18:44 (292s). Fuzz bắt một panic CSS đã sửa. |
 | T1 Tiếp nhận tài liệu | `unmeasured` | Thiếu 3 WPT directory trong `testdata/wpt-config.json`. |
 | T2 Cascade / layout | `unmeasured` | Cần WPT CSS + `make parity`. |
 | T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
@@ -47,7 +47,7 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 - Commit toàn bộ code đang chờ, để cây code sạch. Thay đổi trong `docs/standards/` không tính là code.
 - Đã commit code sạch, chạy `run T0`, và sửa hai test chờ đúng điều kiện (`TestQueueFullIsRefusedNotBlocked`, `TestLateTileNeverBlocksPresent`).
 - `GOOSIE-LICENSE-001` được xác nhận là **không thuộc cổng T0**: licence provenance đã phủ đủ 5 target; phần còn mở là chưa chạy binary non-darwin và không có CI, thuộc T8.
-- Report: `docs/standards/reports/T0/20261128T163018Z.json`. Điều kiện đóng: `docs/standards/checklists/T0.md`.
+- Report: `docs/standards/reports/T0/20261128T184424Z.json`. Điều kiện đóng: `docs/standards/checklists/T0.md`.
 
 ### Bước 1 — Đóng T1
 
