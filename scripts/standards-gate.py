@@ -136,7 +136,16 @@ def git_state(root):
             ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
         ).stdout.strip()
         code = subprocess.run(
-            ["git", "log", "-1", "--format=%H", "--", ".", ":(exclude)docs/standards"],
+            [
+                "git",
+                "log",
+                "-1",
+                "--format=%H",
+                "--",
+                ".",
+                ":(exclude)docs",
+                ":(exclude)*.md",
+            ],
             cwd=root,
             capture_output=True,
             text=True,

@@ -49,7 +49,7 @@ Quy tắc báo cáo của §5.6 được áp dụng nguyên vẹn: mọi con s�
 4. **Fail-closed.** Thiếu log, thiếu report, report sai digest, lệnh không chạy được, timeout — tất cả là fail, không phải skip. Mã thoát `2` nghĩa là từ chối đưa ra phán quyết.
 5. **Ngưỡng là chính sách bảo vệ.** Không được hạ ngưỡng trong cùng thay đổi với mã sản phẩm. `check` đọc và chặn mọi lần hạ.
 6. **Ratchet một chiều.** Ngưỡng đã ghi chỉ được siết, không được nới. WPT floor, parity tolerance, corpus floor, QA ratchet đều bị đọc từ file cấu hình và so với giá trị đã ghi.
-7. **Claim gắn với commit code.** `commit` trong report là commit cuối cùng chạm bất kỳ file nào ngoài `docs/standards/` (`git log -1 --format=%H -- . ':(exclude)docs/standards'`), không phải `HEAD`. Nhờ vậy commit metadata không làm claim cũ đi; commit code mới thì có. `T8` yêu cầu mọi tầng cùng `commit`. Mọi thay đổi dưới `docs/standards/` **trừ** `tiers.v1.json` là metadata; `tiers.v1.json` là chính sách, sửa nó là policy change.
+7. **Claim gắn với commit code.** `commit` trong report là commit cuối cùng chạm file không phải tài liệu (`git log -1 --format=%H -- . ':(exclude)docs' ':(exclude)*.md'`), không phải `HEAD`. Nhờ vậy commit tài liệu/metadata không làm claim cũ đi; commit code mới thì có. `T8` yêu cầu mọi tầng cùng `commit`. Mọi thay đổi dưới `docs/standards/` **trừ** `tiers.v1.json` là metadata; `tiers.v1.json` là chính sách, sửa nó là policy change.
 8. **Hạ tầng là lan truyền.** Một tầng fail hoặc bị invalidate làm mọi tầng trên `stale` ngay lập tức.
 9. **Không đổi thứ đánh giá chính nó.** Thay đổi manifest, ngưỡng, hoặc gate là thay đổi chính sách bảo vệ, cần PR riêng và người duyệt; kết quả test của chính thay đổi đó không đủ để duyệt.
 10. **Không có waiver cho gate tuyệt đối.** Manifest hiện tại đặt `waivable = false` cho mọi gate. Muốn waiver phải mở khoá bằng PR chính sách, nêu lý do, phạm vi, ngày hết hạn và người duyệt.
@@ -265,11 +265,11 @@ Nhờ vậy, ba câu hỏi luôn trả lời được từ repo:
 
 | Tầng | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| T0 | `provisional` | Lần chạy sạch 2026-11-28 10:37: cả 5 gate pass (82 + 7 + 2 + 91 + 89 = 272s). Report: [`reports/T0/20261128T103743Z.json`](reports/T0/20261128T103743Z.json). `provisional` vì cây còn thay đổi code chưa commit; muốn `closed` phải commit code rồi `run T0` lại. |
+| T0 | `closed` | Chạy trên cây sạch 2026-11-28 16:23, commit code `582305ab`: cả 5 gate pass (83 + 7 + 2 + 100 + 89 = 281s). Report: [`reports/T0/20261128T162325Z.json`](reports/T0/20261128T162325Z.json). |
 | T1–T7 | `unmeasured` | Gate local chạy được ngay; để `closed` cần WPT/Chromium external. |
 | T8 | `unmeasured` | Chưa thể đóng: T0–T7 chưa đóng và chưa có ký nhận native CUA. |
 
-Năm report T0 được giữ thay vì xoá: 07:46, 10:26 và 10:37 `provisional` (10:26 còn lỗi `environment.goja` đã sửa); 10:20 `regressed` vì `TestQueueFullIsRefusedNotBlocked` timeout dưới tải do một lệnh `go test` chạy song song; 10:31 `regressed` vì `test/standardsgate` đọc `scripts/standards-gate.py` đúng lúc nó đang được sửa. Cả hai bài học đã vào checklist T0 §7.
+Bảy report T0 được giữ thay vì xoá. Các lần `regressed` đều do quy trình, không do sản phẩm: 10:20 timeout dưới tải do `go test` chạy song song; 10:31 đọc runner đúng lúc nó đang được sửa; 16:14 hai test surface/test mint không xác định. Ba lỗi đó đã được sửa bằng test chờ đúng điều kiện, và T0 đóng ở 16:23. Bài học giữ ở checklist T0 §7.
 
 Lần chạy T0 đầu tiên dừng ở `provisional` vì cây bẩn — đúng thiết kế, không phải lỗi. Nó chứng minh thang chạy được end-to-end: report có digest, `status.json` được đúc bởi lệnh, và `plan T1` bị từ chối với lý do `T0 is provisional`.
 

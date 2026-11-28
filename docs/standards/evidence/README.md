@@ -2,7 +2,7 @@
 
 Only gates declared `"manual": true` in [`../tiers.v1.json`](../tiers.v1.json) read files from this directory. `scripts/standards-gate.py` verifies two things and nothing else:
 
-- a line `Commit: <sha>` whose value is a prefix of the code commit (`git log -1 --format=%H -- . ':(exclude)docs/standards'`);
+- a line `Commit: <sha>` whose value is a prefix of the code commit (`git log -1 --format=%H -- . ':(exclude)docs' ':(exclude)*.md'`);
 - a non-empty line `Approved-by: <name or role>`.
 
 A manual gate passes only for the commit it names. A later commit needs a new file or a new `Commit:` line, because a signature on a different commit is not evidence for this one.
