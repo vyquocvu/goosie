@@ -1043,66 +1043,120 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 	}
 	used := float32(0)
 	sumFr := float32(0)
+	limit := make([]float32, n)
+	bounded := make([]bool, n)
 	for i, t := range tracks {
 		sizes[i] = 0
 		if t.fr > 0 {
+			if t.min > 0 {
+				sizes[i] = t.min
+				used += t.min
+			}
 			sumFr += t.fr
 			continue
 		}
-		if t.content {
-			s := float32(0)
-			if t.fill && t.max >= 0 {
-				s = t.max
-			} else if i < len(content) && content[i] > 0 {
-				s = content[i]
-			} else if t.min > 0 {
-				s = t.min
+		lo, hi := float32(0), float32(0)
+		switch {
+		case t.content && t.max >= 0:
+			hi = t.max
+			switch {
+			case t.min >= 0:
+				lo = t.min
+			case i < len(content) && content[i] > 0:
+				lo = content[i]
+				if lo > hi {
+					lo = hi
+				}
 			}
-			if t.max >= 0 && s > t.max {
-				s = t.max
+		case t.content:
+			if i < len(content) && content[i] > 0 {
+				lo = content[i]
 			}
-			if t.min > 0 && s < t.min {
-				s = t.min
+			hi = lo
+			if t.max >= 0 && hi > t.max {
+				hi = t.max
+				if lo > hi {
+					lo = hi
+				}
 			}
-			sizes[i] = s
-			used += s
-			continue
+		case t.min >= 0:
+			lo, hi = t.min, t.min
+		default:
+			if i < len(content) && content[i] > 0 {
+				lo = content[i]
+			}
+			hi = lo
 		}
-		if t.min < 0 && !t.content && i < len(content) && content[i] > 0 {
-			sizes[i] = content[i]
-			used += content[i]
-			continue
-		}
-		if t.min > 0 {
-			sizes[i] = t.min
-			used += t.min
-		}
+		sizes[i] = lo
+		limit[i] = hi
+		bounded[i] = true
+		used += lo
 	}
 	room := avail - gapsOf(gap, n)
 	if room < 0 {
 		room = 0
 	}
 	if used > room {
-		autoSum := float32(0)
+		shrinkable := float32(0)
 		for i, t := range tracks {
-			if t.min < 0 && !t.content && sizes[i] > 0 {
-				autoSum += sizes[i]
+			if t.fr <= 0 && t.min < 0 && sizes[i] > 0 {
+				shrinkable += sizes[i]
 			}
 		}
-		if autoSum > room {
+		if shrinkable > room {
 			for i, t := range tracks {
-				if t.min < 0 && !t.content && sizes[i] > 0 {
-					sizes[i] *= room / autoSum
+				if t.fr <= 0 && t.min < 0 && sizes[i] > 0 {
+					sizes[i] *= room / shrinkable
 				}
 			}
-			used -= autoSum - room
+			used = room
 		}
 	}
 	leftover := room - used
 	if leftover < 0 {
 		leftover = 0
 	}
+	if leftover > 0 {
+		for leftover > 0.01 {
+			count := 0
+			for i := range tracks {
+				if bounded[i] && limit[i] > sizes[i]+0.01 {
+					count++
+				}
+			}
+			if count == 0 {
+				break
+			}
+			share := leftover / float32(count)
+			var moved float32
+			for i := range tracks {
+				if !bounded[i] || limit[i] <= sizes[i] {
+					continue
+				}
+				add := limit[i] - sizes[i]
+				if add > share {
+					add = share
+				}
+				sizes[i] += add
+				moved += add
+			}
+			if moved <= 0.01 {
+				break
+			}
+			leftover -= moved
+		}
+	}
 	if sumFr > 0 {
+		nonFr := float32(0)
+		for i, t := range tracks {
+			if t.fr <= 0 {
+				nonFr += sizes[i]
+			}
+		}
+		free := room - nonFr
+		if free < 0 {
+			free = 0
+		}
 		freeze := make([]bool, n)
 		for {
 			weight := float32(0)
@@ -1114,13 +1168,13 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 			if weight <= 0 {
 				break
 			}
-			hyp := leftover / weight
+			hyp := free / weight
 			frozen := false
 			for i, t := range tracks {
 				if t.fr > 0 && !freeze[i] && t.min > hyp*t.fr {
 					freeze[i] = true
 					sizes[i] = t.min
-					leftover -= t.min
+					free -= t.min
 					frozen = true
 				}
 			}
@@ -1132,8 +1186,8 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 				}
 				break
 			}
-			if leftover < 0 {
-				leftover = 0
+			if free < 0 {
+				free = 0
 			}
 		}
 		return

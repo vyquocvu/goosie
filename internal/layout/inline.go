@@ -28,8 +28,20 @@ type breakCtx struct {
 	yTop          float32
 	xoff          float32
 	avail         float32
+	nowrap        bool
 	firstLine     *style.ComputedStyle
 	firstLineOpen bool
+}
+
+func noWrapStyle(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.WhiteSpace {
+	case style.WhiteSpaceNowrap, style.WhiteSpacePre:
+		return true
+	}
+	return s.TextWrap == "nowrap"
 }
 
 func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
@@ -45,32 +57,15 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 			if k.Style == nil || k.Style.Display == style.DisplayNone {
 				continue
 			}
-			if k.Style.Float != style.FloatLeft && k.Style.Float != style.FloatRight {
+			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+				if fi, ok := floatIntrusionFor(a, kid); ok {
+					out = append(out, fi)
+				}
 				continue
 			}
-			if k.flags&flagOutOfFlow != 0 {
-				continue
+			if prev != 0 && !startsNewFC(a, k) {
+				collectNestedFloats(a, kid, &out)
 			}
-			x0, y0, x1, y1 := k.BorderRect()
-			x0 -= k.MarginLeft
-			y0 -= k.MarginTop
-			x1 += k.MarginRight
-			y1 += k.MarginBottom
-			if x1 <= x0 || y1 <= y0 {
-				continue
-			}
-			fi := floatIntrusion{
-				x0:     x0,
-				x1:     x1,
-				y0:     y0,
-				y1:     y1,
-				isLeft: k.Style.Float == style.FloatLeft,
-			}
-			if k.Style.ShapeOutside != "" && k.Style.ShapeOutside != "none" {
-				fi.shapeOutside = k.Style.ShapeOutside
-				fi.shapeMargin = k.Style.ShapeMargin
-			}
-			out = append(out, fi)
 		}
 		if startsNewFC(a, co) {
 			break
@@ -79,6 +74,53 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 		c = co.Parent
 	}
 	return out
+}
+
+func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
+	obj := a.Get(id)
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || k.flags&flagOutOfFlow != 0 {
+			continue
+		}
+		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+			if fi, ok := floatIntrusionFor(a, kid); ok {
+				*out = append(*out, fi)
+			}
+			continue
+		}
+		if startsNewFC(a, k) {
+			continue
+		}
+		collectNestedFloats(a, kid, out)
+	}
+}
+
+func floatIntrusionFor(a *Arena, id ObjectID) (floatIntrusion, bool) {
+	k := a.Get(id)
+	if k.flags&flagOutOfFlow != 0 {
+		return floatIntrusion{}, false
+	}
+	x0, y0, x1, y1 := k.BorderRect()
+	x0 -= k.MarginLeft
+	y0 -= k.MarginTop
+	x1 += k.MarginRight
+	y1 += k.MarginBottom
+	if x1 <= x0 || y1 <= y0 {
+		return floatIntrusion{}, false
+	}
+	fi := floatIntrusion{
+		x0:     x0,
+		x1:     x1,
+		y0:     y0,
+		y1:     y1,
+		isLeft: k.Style.Float == style.FloatLeft,
+	}
+	if k.Style.ShapeOutside != "" && k.Style.ShapeOutside != "none" {
+		fi.shapeOutside = k.Style.ShapeOutside
+		fi.shapeMargin = k.Style.ShapeMargin
+	}
+	return fi, true
 }
 
 func (bc *breakCtx) spanAt(yTop, h float32) (float32, float32) {
@@ -478,6 +520,7 @@ func inlineInto(a *Arena, id ObjectID) {
 		x0:            obj.X + obj.PaddingLeft + obj.BorderLeft,
 		strut:         strut,
 		in:            collectFloatIntrusions(a, id),
+		nowrap:        noWrapStyle(obj.Style),
 		firstLine:     firstLine,
 		firstLineOpen: firstLine != nil,
 	}
@@ -709,10 +752,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		baseMetrics := textMetricsForStyle(a, k.Style)
 		fontSize, slot := baseMetrics.size, baseMetrics.slot
 		letterSpacing := baseMetrics.letterSpacing
-		nowrap := k.Style.WhiteSpace == style.WhiteSpaceNowrap ||
-			k.Style.WhiteSpace == style.WhiteSpacePre ||
-			k.Style.WhiteSpace == style.WhiteSpacePrewrite ||
-			k.Style.TextWrap == "nowrap"
+		nowrap := noWrapStyle(k.Style)
 		var words []string
 		if useMerged {
 			words = splitCollapsedWords(text)
@@ -1322,7 +1362,7 @@ func atomicInlineBlock(a *Arena, id ObjectID, lines *[]lineBox, current *lineBox
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight
 	lineH := k.BorderH() + k.MarginTop + k.MarginBottom
-	if len(current.runs) > 0 && current.w+lineW > bc.avail {
+	if !bc.nowrap && !noWrapStyle(k.Style) && len(current.runs) > 0 && current.w+lineW > bc.avail {
 		trimTrailingSpaces(a, current)
 		if len(current.runs) > 0 {
 			*lines = append(*lines, *current)
@@ -1374,7 +1414,7 @@ func atomicInlineReplaced(a *Arena, id ObjectID, lines *[]lineBox, current *line
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight
 	lineH := k.BorderH() + k.MarginTop + k.MarginBottom
-	if len(current.runs) > 0 && current.w+lineW > bc.avail {
+	if !bc.nowrap && !noWrapStyle(k.Style) && len(current.runs) > 0 && current.w+lineW > bc.avail {
 		trimTrailingSpaces(a, current)
 		if len(current.runs) > 0 {
 			*lines = append(*lines, *current)

@@ -13,7 +13,7 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 	}
 	stacked := false
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		if isFlowBlock(a.Get(kid)) {
+		if isFlowBlock(a.Get(kid)) || holdsFlowBlockContent(a, kid) {
 			stacked = true
 			break
 		}
@@ -31,7 +31,7 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || isFlowBlock(k) {
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isFlowBlock(k) || holdsFlowBlockContent(a, kid) {
 			flush()
 			continue
 		}

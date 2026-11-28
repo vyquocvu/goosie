@@ -473,6 +473,9 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 			continue
 		}
 		if c.Element() && c.Data == "slot" && currentHost != nil {
+			if slotStyle := styles[c.ID]; slotStyle != nil && slotStyle.Display == style.DisplayNone {
+				continue
+			}
 			slotName := c.GetAttribute("name")
 			var assigned []*dom.Node
 			for lc := currentHost.FirstChild; lc != nil; lc = lc.NextSibling {

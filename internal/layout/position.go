@@ -170,6 +170,9 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 
 	y := obj.StaticY
+	if !s.HasTop && !s.HasBottom && cb.h > 0 && (y < cb.y0-0.5 || y > cb.y0+cb.h+0.5) {
+		y = cb.y0 + obj.MarginTop
+	}
 	h := obj.H
 	explicitH := pctLenV(a, s.Height, sizeH) >= 0
 	centerY := normalizeAxis(s.AlignSelf) == "center" && s.HasTop && s.HasBottom

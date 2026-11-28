@@ -151,7 +151,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	}
 	if blockifiesChildren(obj.Style) {
 		wrapTextRuns(a, id)
-	} else if !isTableStructure(obj.Style) {
+	} else if !isTableStructure(obj.Style) || obj.Style.Display == style.DisplayTableCell {
 		wrapInlineRuns(a, id)
 	}
 	obj = a.Get(id)
@@ -160,6 +160,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	firstChild := true
 	var rowTop, rowCursor float32
 	rowActive := false
+	rowNowrap := noWrapStyle(obj.Style)
 	var sm strutMetrics
 	hasInlineRuns := flowsInlineContent(a, obj)
 	var floatLead, floatTrail, floatBottom float32
@@ -315,6 +316,17 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						inlineInto(a, kid)
 					}
 					placed := a.Get(kid)
+					usedBoxW := placed.W + placed.PaddingLeft + placed.PaddingRight + placed.BorderLeft + placed.BorderRight
+					if usedBoxW > boxW {
+						grown := usedBoxW - boxW
+						if placed.Style.Float == style.FloatRight {
+							shiftSubtree(a, kid, -grown, 0)
+							floatTrail += grown
+						} else {
+							floatLead += grown
+						}
+						placed = a.Get(kid)
+					}
 					bottom := floatY + placed.MarginTop + placed.BorderH() + placed.MarginBottom
 					if bottom > floatBottom {
 						floatBottom = bottom
@@ -380,7 +392,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						}
 					}
 					boxW := k.W + extra
-					if rowActive && rowCursor+k.MarginLeft+boxW+k.MarginRight > contentW {
+					if !rowNowrap && rowActive && rowCursor+k.MarginLeft+boxW+k.MarginRight > contentW {
 						closeRow()
 					}
 					if !rowActive {
@@ -1628,7 +1640,7 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 	obj := a.Get(id)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || (isBlock(k) && !atomicInlineLevel(k.Style)) {
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || (isBlock(k) && !atomicInlineLevel(k.Style)) {
 			continue
 		}
 		atomic := atomicInlineLevel(k.Style)
@@ -1666,7 +1678,7 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 	walk = func(cid ObjectID) {
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 			k := a.Get(kid)
-			if k.Style == nil || k.Style.Display == style.DisplayNone {
+			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
@@ -2091,8 +2103,8 @@ func replacedSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok 
 		}
 		return w, h, true
 	}
-	if obj.Node.Data == "button" {
-		w = estimateTextWidth(a, s, normalizedControlLabel(obj.Node.TextContent()))
+	if obj.Node.Data == "button" && !controlHasElementChild(obj.Node) {
+		w = estimateTextWidth(a, s, normalizedControlLabel(renderedControlText(obj.Node)))
 		if lh, _ := runHeights(a.Metrics, s.FontSize, s.FontSlot(), s.LineHeight); lh > 0 {
 			h = lh
 		} else {
@@ -2267,6 +2279,42 @@ func closedSelectContentWidth(a *Arena, n *dom.Node, s *style.ComputedStyle) flo
 
 func normalizedControlLabel(text string) string {
 	return strings.Join(strings.Fields(text), " ")
+}
+
+func controlHasElementChild(n *dom.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if !c.Element() {
+			continue
+		}
+		switch strings.ToLower(c.Data) {
+		case "style", "script", "template", "noscript":
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func renderedControlText(n *dom.Node) string {
+	var b strings.Builder
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			if c.Text() {
+				b.WriteString(c.DataContent)
+				continue
+			}
+			if c.Element() {
+				switch strings.ToLower(c.Data) {
+				case "style", "script", "template", "noscript", "head", "title", "meta", "link":
+					continue
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 func estimateTextWidth(a *Arena, s *style.ComputedStyle, text string) float32 {
@@ -2767,6 +2815,23 @@ func holdsBlockObject(a *Arena, obj *Object) bool {
 			continue
 		}
 		if isFlowBlock(k) || holdsBlockObject(a, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func holdsFlowBlockContent(a *Arena, id ObjectID) bool {
+	obj := a.Get(id)
+	if obj.Node == nil || !obj.Node.Element() || isBlock(obj) {
+		return false
+	}
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
+			continue
+		}
+		if isFlowBlock(k) || holdsFlowBlockContent(a, kid) {
 			return true
 		}
 	}
