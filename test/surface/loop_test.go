@@ -388,6 +388,20 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+func driveUntil(t *testing.T, w *fakeWindow, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		w.vsync(t)
+	}
+}
+
 func waitForCommitted(t *testing.T, loop *surface.Loop, n int64) {
 	t.Helper()
 	waitFor(t, "the loop counters to catch up", func() bool { return loop.Stats().Frames >= n })
@@ -757,10 +771,7 @@ func TestQueueFullIsRefusedNotBlocked(t *testing.T) {
 	}
 
 	close(gate)
-	for i := 0; i < 40; i++ {
-		w.vsync(t)
-	}
-	waitFor(t, "all four tiles after the queue drained", func() bool {
+	driveUntil(t, w, "all four tiles after the queue drained", func() bool {
 		return loop.Stats().Rasterize == 4
 	})
 	if err := stop(); err != nil {
