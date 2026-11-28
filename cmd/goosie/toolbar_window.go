@@ -365,6 +365,7 @@ func (cw *chromeWindow) chromeHeight() int32 {
 
 func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	chromeH := cw.chromeHeight()
+	contentFull := damageCovers(buf.Bounds(), damage)
 	if cw.fullscreen || cw.isStandalone() {
 		if cw.outBitmap == nil || cw.outBitmap.W != buf.W || cw.outBitmap.H != buf.H {
 			nb := frame.NewBitmap(buf.W, buf.H)
@@ -386,6 +387,9 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 			if mRect := cw.mainMenu.Rect(); !mRect.Empty() {
 				merged = append(merged, mRect)
 			}
+		}
+		if contentFull {
+			merged = []frame.Rect{cw.outBitmap.Bounds()}
 		}
 		return cw.Window.Present(cw.outBitmap, merged)
 	}
@@ -422,7 +426,7 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	out := cw.outBitmap
 	chromeHeightChanged := cw.lastChromeH != chromeH
 	chromeChanged := outResized || chromeHeightChanged || !bitmapRegionEqual(cw.chromeBitmap, out, chromeH)
-	fullCopy := outResized || chromeHeightChanged
+	fullCopy := outResized || chromeHeightChanged || contentFull
 
 	if fullCopy || chromeChanged {
 		for y := int32(0); y < chromeH; y++ {
@@ -438,7 +442,7 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	}
 
 	merged := make([]frame.Rect, 0, len(damage)+3)
-	if outResized || chromeHeightChanged {
+	if outResized || chromeHeightChanged || contentFull {
 		merged = append(merged, out.Bounds())
 	} else if chromeChanged {
 		if chromeH > 0 {
@@ -476,6 +480,15 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	}
 	cw.lastChromeH = chromeH
 	return cw.Window.Present(out, merged)
+}
+
+func damageCovers(bounds frame.Rect, damage []frame.Rect) bool {
+	for _, r := range damage {
+		if r.X0 <= bounds.X0 && r.Y0 <= bounds.Y0 && r.X1 >= bounds.X1 && r.Y1 >= bounds.Y1 {
+			return true
+		}
+	}
+	return false
 }
 
 func bitmapRegionEqual(a, b *frame.Bitmap, rows int32) bool {
