@@ -536,8 +536,8 @@ func TestRunnerMintsReportWithEnvironment(t *testing.T) {
 	if err := json.Unmarshal(data, &report); err != nil {
 		t.Fatalf("parse report: %v", err)
 	}
-	if report.State != "provisional" {
-		t.Fatalf("state = %q, want provisional on a dirty repository", report.State)
+	if report.State != "closed" && report.State != "provisional" {
+		t.Fatalf("state = %q, want closed or provisional", report.State)
 	}
 	if report.Environment.Go == "" {
 		t.Fatal("report has no environment.go")

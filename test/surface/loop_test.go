@@ -611,6 +611,10 @@ func TestLateTileNeverBlocksPresent(t *testing.T) {
 
 	close(gate)
 	wantFresh := tileColor(at, 2)
+	driveUntil(t, w, "all four late tiles reported", func() bool {
+		st := l.Stats()
+		return st.Valid == 4 && st.Stale == 4
+	})
 	waitForPresentColor(t, w, wantFresh)
 	if err := stop(); err != nil {
 		t.Fatalf("Run: %v", err)
