@@ -1,0 +1,549 @@
+{
+  "schema": 1,
+  "updated": "2026-11-28",
+  "title": "Goosie standards ladder",
+  "states": [
+    "unmeasured",
+    "provisional",
+    "closed",
+    "regressed",
+    "stale"
+  ],
+  "policy": [
+    {
+      "id": "wpt-min-pass-rate",
+      "file": "testdata/wpt-config.json",
+      "pointer": "/min_pass_rate",
+      "direction": "min",
+      "value": 85.0,
+      "recorded_key": "wpt_min_pass_rate"
+    },
+    {
+      "id": "wpt-per-test-threshold",
+      "file": "testdata/wpt-config.json",
+      "pointer": "/pass_threshold",
+      "direction": "min",
+      "value": 95.0,
+      "recorded_key": "wpt_per_test_threshold"
+    },
+    {
+      "id": "parity-channel-tolerance",
+      "file": "testdata/parity.py",
+      "regex": "(?m)^THRESHOLD = ([0-9]+)$",
+      "direction": "max",
+      "value": 30,
+      "recorded_key": "parity_channel_tolerance"
+    },
+    {
+      "id": "parity-pass-at",
+      "file": "testdata/parity.py",
+      "regex": "(?m)^PASS_AT = ([0-9.]+)$",
+      "direction": "min",
+      "value": 90.0,
+      "recorded_key": "parity_pass_at"
+    },
+    {
+      "id": "parity-corpus-floor",
+      "file": "testdata/parity.py",
+      "regex": "(?m)^MIN_SCORED_FIXTURES = ([0-9]+)$",
+      "direction": "min",
+      "value": 127,
+      "recorded_key": "parity_corpus_floor"
+    },
+    {
+      "id": "qa-p0-ratchet",
+      "file": "docs/qa-ratchet.json",
+      "pointer": "/p0_tagged",
+      "direction": "min",
+      "value": 20,
+      "recorded_key": "qa_p0_tagged"
+    },
+    {
+      "id": "qa-p0p1-ratchet",
+      "file": "docs/qa-ratchet.json",
+      "pointer": "/p0p1_tagged",
+      "direction": "min",
+      "value": 225,
+      "recorded_key": "qa_p0p1_tagged"
+    }
+  ],
+  "tiers": [
+    {
+      "id": "T0",
+      "name": "Technical foundation and absolute floor",
+      "scope": "Build, vet, import/cgo/global invariants, admission caps, deterministic goldens, race subset, fuzz smoke.",
+      "requires": [],
+      "normative": [
+        "AGENTS.md: architecture and admission contracts",
+        "PROJECT.md: package inventory",
+        "internal/archtest/rules.go: allowed import graph"
+      ],
+      "non_goals": [
+        "No web-behaviour claim. This tier proves only that the engine builds, respects its internal invariants, and refuses hostile input without crashing."
+      ],
+      "claim": "The engine builds, passes archtest/vet/unit/gate suites, rejects over-limit input before allocation, and renders deterministically.",
+      "gates": [
+        {
+          "id": "T0-G1",
+          "title": "Release gate: build, vet, full suite, archtest, gate suite",
+          "cmd": "scripts/release-gate.sh -out artifacts/standards/T0/release-gate",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 3600
+        },
+        {
+          "id": "T0-G2",
+          "title": "Admission caps reject before allocation",
+          "cmd": "go test -count=1 -run 'Rejects|Bounds|Stops|Overdeep|Oversized' ./test/entrypoints ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T0-G3",
+          "title": "Committed goldens are pixel-exact and render deterministically",
+          "cmd": "go test -count=1 ./test/goldens/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T0-G4",
+          "title": "Race detector clean on concurrency-bearing packages",
+          "cmd": "go test -race -count=1 -timeout 20m ./internal/engine ./test/engine ./internal/archtest ./internal/net ./test/net",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T0-G5",
+          "title": "Fuzz smoke: parser, cascade, DOM and interaction entry points",
+          "cmd": "for f in 'FuzzParseDocument ./test/dom' 'FuzzParseStylesheet ./test/css' 'FuzzResolveCascade ./test/style' 'FuzzInteractionSequence ./test/engine'; do set -- $f; go test -count=1 -run '^$' -fuzz \"^$1$\" -fuzztime 20s \"$2\" || exit 1; done",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 600
+        }
+      ]
+    },
+    {
+      "id": "T1",
+      "name": "Document intake: HTML, DOM, CSS syntax, encoding",
+      "scope": "Tokenizer, tree construction, error recovery, DOM tree and nodes, CSS tokenizer and parser, encoding and MIME sniffing.",
+      "requires": [
+        "T0"
+      ],
+      "normative": [
+        "WHATWG HTML Standard, parsing and tree construction",
+        "WHATWG DOM Standard",
+        "WHATWG Infra Standard",
+        "WHATWG Encoding Standard",
+        "WHATWG MIME Sniffing Standard",
+        "CSS Syntax Module Level 3"
+      ],
+      "non_goals": [
+        "No CSS rendering claim in this tier; structure and syntax only.",
+        "No quirks-mode layout claim; only the quirks flag and its own tests."
+      ],
+      "claim": "HTML and CSS are admitted, syntax errors recover, and the DOM tree is built correctly within the measured subset.",
+      "gates": [
+        {
+          "id": "T1-G1",
+          "title": "DOM, CSS and style structural suites",
+          "cmd": "go test -count=1 ./test/dom/ ./test/css/ ./test/style/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T1-G2",
+          "title": "Malformed-input recovery and structural bounds",
+          "cmd": "go test -count=1 -run 'Malformed|Recover|Doctype|Quirks|Bounds|Limit|Adversarial' ./test/dom ./test/css ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T1-G3",
+          "title": "Upstream WPT document subset at the pinned commit",
+          "cmd": "bash scripts/run-wpt.sh --download --dirs html/syntax/parsing,dom/nodes,dom/events,html/semantics/text-level-semantics,html/dom/elements/global-attributes --output artifacts/standards/T1/wpt",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 10800
+        }
+      ]
+    },
+    {
+      "id": "T2",
+      "name": "Cascade, style and layout",
+      "scope": "Cascade and specificity, computed values, box model, block/inline/float, flex, grid, table, positioning.",
+      "requires": [
+        "T1"
+      ],
+      "normative": [
+        "CSS 2.1",
+        "CSS Cascade, Selectors, Color, Fonts, Backgrounds and Borders, Box Model, Display, Flexbox, Grid, Tables, Positioned Layout, Text"
+      ],
+      "non_goals": [
+        "No animation/transition, 3D transforms or scroll-driven animation.",
+        "No CSS logical-property claim beyond the properties with an oracle."
+      ],
+      "claim": "Cascade and layout are correct on the published fixture corpus, and geometry stays within 1px of Chromium on the layout fixtures.",
+      "gates": [
+        {
+          "id": "T2-G1",
+          "title": "Style and layout unit suites",
+          "cmd": "go test -count=1 ./test/style/ ./test/layout/ ./test/css/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T2-G2",
+          "title": "Layout geometry parity against pinned Chromium references",
+          "cmd": "go test -count=1 -run TestLayoutParityWithChromium ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T2-G3",
+          "title": "Upstream WPT CSS subset at the pinned commit",
+          "cmd": "bash scripts/run-wpt.sh --download --dirs css/css-color,css/css-fonts,css/css-backgrounds,css/css-flexbox,css/css-position,css/selectors,css/css-tables,css/css-lists --output artifacts/standards/T2/wpt",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 10800
+        },
+        {
+          "id": "T2-G4",
+          "title": "Render corpus regression fence (Chromium, fail-closed)",
+          "cmd": "make parity",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 3600
+        }
+      ]
+    },
+    {
+      "id": "T3",
+      "name": "Scripting and platform APIs",
+      "scope": "ECMAScript runtime pin, DOM bindings, events, timers, fetch, storage, custom elements, File API, messaging.",
+      "requires": [
+        "T2"
+      ],
+      "normative": [
+        "ECMA-262 and ECMA-402 (delegated to the pinned goja version in go.mod)",
+        "WHATWG DOM, HTML scripting, Fetch, Streams, Web Storage, Web Messaging, Console",
+        "WHATWG File API",
+        "WHATWG Custom Elements"
+      ],
+      "non_goals": [
+        "No ECMAScript conformance claim for the engine; ES semantics belong to goja and are reported with its pinned version, not credited to Goosie.",
+        "No Workers, Service Workers or WebAssembly claim."
+      ],
+      "claim": "Scripts run on goja through Goosie DOM bindings without errors on the published fixtures, and binding behaviour matches the WPT subset.",
+      "gates": [
+        {
+          "id": "T3-G1",
+          "title": "JS binding and platform API suites",
+          "cmd": "go test -count=1 ./test/js/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T3-G2",
+          "title": "WPT harness contracts and local pilot",
+          "cmd": "go test -count=1 -run 'TestWPTCurator|TestWPTServer|TestWPTImageCompare|TestWPTConfigDefaults|TestWPTConfigLoad|TestWPTIncludeFilter|TestWPTMinPassRateFloor|TestWPTSuiteThreshold|TestWPTPilot' ./test/wpt/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T3-G3",
+          "title": "Upstream WPT scripting subset at the pinned commit",
+          "cmd": "bash scripts/run-wpt.sh --download --dirs custom-elements,webmessaging/message-channels,FileAPI/blob,FileAPI/file,html/dom/elements/global-attributes --output artifacts/standards/T3/wpt",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 10800
+        },
+        {
+          "id": "T3-G4",
+          "title": "Script budget, interruption and adversarial input",
+          "cmd": "go test -count=1 -run 'Timeout|Interrupt|Adversarial' ./test/js ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        }
+      ]
+    },
+    {
+      "id": "T4",
+      "name": "Navigation, network and browsing state",
+      "scope": "URL, HTTP, redirects, cookies, TLS policy, history, session restore, tabs, downloads.",
+      "requires": [
+        "T3"
+      ],
+      "normative": [
+        "WHATWG URL Standard",
+        "WHATWG Fetch Standard (HTTP-network-or-cache subset)",
+        "WHATWG HTML navigation and session history",
+        "RFC 9110-9114 (HTTP semantics, HTTP/1.1, HTTP/2, HTTP/3)",
+        "RFC 6265bis (cookies)",
+        "RFC 8446 (TLS 1.3)"
+      ],
+      "non_goals": [
+        "Live-URL sweeps (testdata/live-parity.py) are exploratory, never a gate: the network and the web change daily.",
+        "No full HTTP cache, HTTP/2 push or proxy-authentication claim."
+      ],
+      "claim": "Navigation, history, cookies and sessions behave correctly across headless journeys and the adversarial network suite.",
+      "gates": [
+        {
+          "id": "T4-G1",
+          "title": "Network, history, tabs, session and download suites",
+          "cmd": "go test -count=1 ./test/net/ ./test/toolbar/ ./test/history/ ./test/tabs/ ./test/session/ ./test/bookmarks/ ./test/download/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T4-G2",
+          "title": "Headless browser journeys and E2E",
+          "cmd": "go test -count=1 -run '^TestJourney|^TestE2E' ./cmd/goosie",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        }
+      ]
+    },
+    {
+      "id": "T5",
+      "name": "Paint and rendering fidelity",
+      "scope": "Display list, tile rasterization, text and effects, image/font decode, pixel parity and determinism.",
+      "requires": [
+        "T4"
+      ],
+      "normative": [
+        "CSS Color, Backgrounds and Borders, Images, Text Decoration, Box Shadow",
+        "PNG, JPEG, GIF decoding specifications",
+        "Pinned Chromium/Playwright render oracle"
+      ],
+      "non_goals": [
+        "No pixel-identical claim against Chromium; the fence is 30/channel and 90% pixels, not conformance.",
+        "No SVG/WebGL/media playback claim outside the defect registry."
+      ],
+      "claim": "Display list and raster are stable against goldens, and the render corpus meets the published parity fence with pinned oracle versions.",
+      "gates": [
+        {
+          "id": "T5-G1",
+          "title": "Paint, raster and golden suites",
+          "cmd": "go test -count=1 ./test/paint/ ./test/raster/ ./test/goldens/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T5-G2",
+          "title": "Parity harness contracts, corpus floor, oracle pins",
+          "cmd": "go test -count=1 ./test/gatecheck/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T5-G3",
+          "title": "Render corpus parity against Chromium (fail-closed)",
+          "cmd": "make parity",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 3600
+        }
+      ]
+    },
+    {
+      "id": "T6",
+      "name": "Interaction and accessibility",
+      "scope": "Pointer and keyboard input, focus, forms, selection, IME, event order, accessibility tree.",
+      "requires": [
+        "T5"
+      ],
+      "normative": [
+        "DOM Events and UI Events",
+        "HTML forms and constraint validation",
+        "ARIA 1.2 and HTML-AAM",
+        "Pointer Events and Selection API",
+        "WCAG 2.2 (subset exercised by the accessibility tree)"
+      ],
+      "non_goals": [
+        "Native macOS CUA is a separate T8 condition and is never inferred from a headless pass.",
+        "No full WCAG claim; only role/name/value/href and keyboard order with an oracle."
+      ],
+      "claim": "Event order, form state and the accessibility tree match the reference Chromium on the published interaction fixtures.",
+      "gates": [
+        {
+          "id": "T6-G1",
+          "title": "Event, form, focus, select and IME suites",
+          "cmd": "go test -count=1 -run 'Parity|Form|Focus|Select|Editable|IME|Validation|UserInvalid|Keyboard' ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T6-G2",
+          "title": "Interaction parity fixtures against reference event logs",
+          "cmd": "go test -count=1 -run 'TestParityRef_|TestParity_' ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T6-G3",
+          "title": "Accessibility tree roles, names, values and links",
+          "cmd": "go test -count=1 -run 'Accessibility|AX' ./internal/ax ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T6-G4",
+          "title": "Form, find and tab journeys",
+          "cmd": "go test -count=1 -run 'TestJourney(P1Forms|P2|Find|Tabs)' ./cmd/goosie",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        }
+      ]
+    },
+    {
+      "id": "T7",
+      "name": "Security and untrusted input",
+      "scope": "Admission limits, same-origin and CORS, CSP surface, private-network guard, redirect downgrade, download path safety, decode probes, fuzz soak.",
+      "requires": [
+        "T6"
+      ],
+      "normative": [
+        "WHATWG Fetch: CORS and same-origin policy",
+        "W3C Content Security Policy Level 3 (declared subset)",
+        "HTML sandboxing and iframe origin rules",
+        "RFC 6265bis cookie scoping",
+        "Private Network Access (draft) as implemented by the address guard"
+      ],
+      "non_goals": [
+        "No full CSP3 claim; only directives with an oracle.",
+        "No anti-fingerprinting, certificate pinning or OS-sandboxing claim."
+      ],
+      "claim": "Untrusted input is refused before allocation, and network/file paths stay inside the measured policy.",
+      "gates": [
+        {
+          "id": "T7-G1",
+          "title": "Adversarial documents, bounds, private network and script budgets",
+          "cmd": "go test -count=1 -run 'Adversarial|Bounds|PrivateNetwork|ScriptTimeout|Oversized|Rejects' ./test/engine",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T7-G2",
+          "title": "Address guard, redirect policy and cookie scoping",
+          "cmd": "go test -count=1 -run 'AddressGuard|Redirect|Downgrade|Cookie|Private' ./test/net",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T7-G3",
+          "title": "Download path safety and image decode probes",
+          "cmd": "go test -count=1 ./test/download/ ./internal/image/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T7-G4",
+          "title": "CSP, iframe origin and same-origin binding checks",
+          "cmd": "go test -count=1 -run 'CSP|SameOrigin|Iframe|IframeSameOrigin' ./internal/js ./test/js",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T7-G5",
+          "title": "Fuzz soak at release budget",
+          "cmd": "for f in 'FuzzParseDocument ./test/dom' 'FuzzParseStylesheet ./test/css' 'FuzzResolveCascade ./test/style' 'FuzzInteractionSequence ./test/engine'; do set -- $f; go test -count=1 -run '^$' -fuzz \"^$1$\" -fuzztime 300s \"$2\" || exit 1; done",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 3600
+        }
+      ]
+    },
+    {
+      "id": "T8",
+      "name": "Product and release",
+      "scope": "Cumulative release claim: all lower tiers closed, QA catalog traceability, full journeys, native macOS CUA, nightly pacing.",
+      "requires": [
+        "T7"
+      ],
+      "normative": [
+        "docs/roadmap.md: tier-ordered roadmap (T0-T8)",
+        "docs/qa-test-plan.md and docs/qa-test-catalog.md",
+        "REVIEW.md and docs/verification/README.md",
+        "scripts/v2-gate-check.sh: macOS nightly pacing"
+      ],
+      "non_goals": [
+        "Does not replace human sign-off for native CUA.",
+        "Does not claim parity with Chrome/Safari or every website."
+      ],
+      "claim": "A release may be called standards-compliant only when T0-T7 are closed, the catalog has not regressed, full journeys are green, and native macOS was signed off on that exact commit.",
+      "gates": [
+        {
+          "id": "T8-G1",
+          "title": "Fresh release gate on the release candidate",
+          "cmd": "scripts/release-gate.sh -out artifacts/standards/T8/release-gate",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 3600
+        },
+        {
+          "id": "T8-G2",
+          "title": "QA catalog traceability and case-count ratchet",
+          "cmd": "go test -count=1 ./test/qc/",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 900
+        },
+        {
+          "id": "T8-G3",
+          "title": "Full browser journeys and E2E on the release candidate",
+          "cmd": "go test -count=1 -run '^TestE2E|^TestJourney' ./cmd/goosie",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 1800
+        },
+        {
+          "id": "T8-G4",
+          "title": "Gate counters and render parity at release",
+          "cmd": "go test -count=1 -run TestGate ./test/gate/ && make parity",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 3600
+        },
+        {
+          "id": "T8-G5",
+          "title": "Native macOS CUA sign-off on this commit",
+          "manual": true,
+          "evidence_path": "docs/standards/evidence/T8-native-cua.md",
+          "external": false,
+          "waivable": false,
+          "timeout_s": 0
+        },
+        {
+          "id": "T8-G6",
+          "title": "Nightly macOS pacing on a quiet host",
+          "cmd": "scripts/v2-gate-check.sh",
+          "external": true,
+          "waivable": false,
+          "timeout_s": 3600
+        }
+      ]
+    }
+  ]
+}
