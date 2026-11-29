@@ -430,23 +430,43 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': parameter 2 is not of type 'Node'"))
 		}
 	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': 2 arguments required"))
+	}
 	parentConnected := parent.IsConnected()
-	if moved.Parent == nil || nodeTreeRoot(parent) != nodeTreeRoot(moved) {
+	if parentConnected != moved.IsConnected() {
+		panic(r.customElementNameException("HierarchyRequestError", "One of the nodes is connected and the other is not."))
+	}
+	if shadowIncludingRoot(parent) != shadowIncludingRoot(moved) {
 		panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into a different tree."))
 	}
-	if parent.Type == dom.NodeDocument && (moved.Type == dom.NodeText || moved.Type == dom.NodeCDATASection) {
-		panic(r.customElementNameException("HierarchyRequestError", "Text nodes cannot be moved into a document."))
+	switch parent.Type {
+	case dom.NodeDocument, dom.NodeDocumentFragment, dom.NodeElement:
+	default:
+		panic(r.customElementNameException("HierarchyRequestError", "The parent cannot contain children."))
+	}
+	for ancestor := parent; ancestor != nil; ancestor = hostIncludingParent(ancestor) {
+		if ancestor == moved {
+			panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into its descendant."))
+		}
+	}
+	if parent.Type == dom.NodeDocument {
+		if moved.Type == dom.NodeText || moved.Type == dom.NodeCDATASection {
+			panic(r.customElementNameException("HierarchyRequestError", "Text nodes cannot be moved into a document."))
+		}
+		if moved.Type == dom.NodeElement {
+			for child := parent.FirstChild; child != nil; child = child.NextSibling {
+				if child.Element() && child != moved {
+					panic(r.customElementNameException("HierarchyRequestError", "A document can hold only one element child."))
+				}
+			}
+		}
 	}
 	if reference != nil && reference.Parent != parent {
 		panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
 	}
 	if moved.Type != dom.NodeElement && moved.Type != dom.NodeText && moved.Type != dom.NodeCDATASection && moved.Type != dom.NodeComment {
 		panic(r.customElementNameException("HierarchyRequestError", "Only elements and character data nodes can be moved."))
-	}
-	for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
-		if ancestor == moved {
-			panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into its descendant."))
-		}
 	}
 	if reference == moved {
 		reference = moved.NextSibling
@@ -462,8 +482,15 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	if wasConnected {
 		var walk func(*dom.Node)
 		walk = func(node *dom.Node) {
-			if node.Type == dom.NodeElement && r.customElementDefinition(node.Data) != nil {
-				r.invokeLifecycleCallback(node, "connectedMoveCallback")
+			if node.Type == dom.NodeElement {
+				if def := r.customElementDefinition(node.Data); def != nil {
+					if def.lifecycleCallbacks["connectedMoveCallback"] != nil {
+						r.invokeLifecycleCallback(node, "connectedMoveCallback")
+					} else {
+						r.invokeLifecycleCallback(node, "disconnectedCallback")
+						r.invokeLifecycleCallback(node, "connectedCallback")
+					}
+				}
 			}
 			if node.ShadowRoot != nil {
 				for child := node.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
@@ -482,6 +509,17 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 type nodeTreeRootKey struct {
 	node       *dom.Node
 	shadowHost *dom.Node
+}
+
+func hostIncludingParent(node *dom.Node) *dom.Node {
+	return node.Parent
+}
+
+func shadowIncludingRoot(node *dom.Node) *dom.Node {
+	for node.Parent != nil {
+		node = node.Parent
+	}
+	return node
 }
 
 func nodeTreeRoot(node *dom.Node) nodeTreeRootKey {
