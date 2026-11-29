@@ -1535,12 +1535,63 @@ func IsDraggable(n *Node) bool {
 	return false
 }
 
-func (n *Node) ClassList() []string {
-	v := n.GetAttribute("class")
-	if v == "" {
-		return nil
+func SplitClassNames(s string) []string {
+	var out []string
+	start := -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\t', '\n', '\f', '\r', ' ':
+			if start >= 0 {
+				out = append(out, s[start:i])
+				start = -1
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
 	}
-	return strings.Fields(v)
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func ClassNamesMatchFold(have, want []string) bool {
+	for _, w := range want {
+		wl := asciiLower(w)
+		found := false
+		for _, h := range have {
+			if asciiLower(h) == wl {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func ClassNamesMatch(have, want []string) bool {
+	for _, w := range want {
+		found := false
+		for _, h := range have {
+			if h == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func (n *Node) ClassList() []string {
+	return SplitClassNames(n.GetAttribute("class"))
 }
 
 func (n *Node) ChildElements() []*Node {
@@ -1677,7 +1728,7 @@ func (d *Document) rebuildQueryIndex() {
 			}
 			if cls := n.GetAttribute("class"); cls != "" {
 				var prev []string
-				for _, c := range strings.Fields(cls) {
+				for _, c := range SplitClassNames(cls) {
 					dup := false
 					for _, p := range prev {
 						if p == c {
@@ -1793,33 +1844,85 @@ func (d *Document) NewDoctype(data string) *Node {
 }
 
 func (d *Document) ElementsByClassName(class string) []*Node {
-	if !d.queryIntact() {
-		var result []*Node
-		collectByClass(&d.Node, class, &result)
-		return result
-	}
-	d.ensureQueryIndex()
-	src := d.classIdx[class]
-	if len(src) == 0 {
+	want := SplitClassNames(class)
+	if len(want) == 0 {
 		return nil
 	}
-	out := make([]*Node, len(src))
-	copy(out, src)
+	if d.QuirksMode {
+		return collectByClassFold(&d.Node, want)
+	}
+	if !d.queryIntact() {
+		return collectByClass(&d.Node, want)
+	}
+	d.ensureQueryIndex()
+	if len(want) == 1 {
+		src := d.classIdx[want[0]]
+		out := make([]*Node, len(src))
+		copy(out, src)
+		return out
+	}
+	var out []*Node
+	for _, n := range d.classIdx[want[0]] {
+		if ClassNamesMatch(n.ClassList(), want[1:]) {
+			out = append(out, n)
+		}
+	}
 	return out
 }
 
-func collectByClass(n *Node, class string, result *[]*Node) {
-	if n.Element() {
-		for _, c := range n.ClassList() {
-			if c == class {
-				*result = append(*result, n)
-				break
+func collectByClassFold(n *Node, want []string) []*Node {
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() && ClassNamesMatchFold(node.ClassList(), want) {
+			result = append(result, node)
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return result
+}
+
+func (n *Node) ElementsByClassName(class string) []*Node {
+	want := SplitClassNames(class)
+	if len(want) == 0 {
+		return nil
+	}
+	fold := n.Doc != nil && n.Doc.QuirksMode
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() {
+			have := node.ClassList()
+			if (fold && ClassNamesMatchFold(have, want)) || (!fold && ClassNamesMatch(have, want)) {
+				result = append(result, node)
 			}
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		collectByClass(c, class, result)
+		walk(c)
 	}
+	return result
+}
+
+func collectByClass(n *Node, want []string) []*Node {
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() && ClassNamesMatch(node.ClassList(), want) {
+			result = append(result, node)
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return result
 }
 
 func (d *Document) ElementByID(id string) *Node {

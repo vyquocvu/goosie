@@ -558,25 +558,7 @@ func elementNamespaceURI(node *dom.Node) string {
 }
 
 func collectByClassInSubtree(root *dom.Node, class string) []*dom.Node {
-	var result []*dom.Node
-	for c := root.FirstChild; c != nil; c = c.NextSibling {
-		collectByClassRecur(c, class, &result)
-	}
-	return result
-}
-
-func collectByClassRecur(n *dom.Node, class string, result *[]*dom.Node) {
-	if n.Element() {
-		for _, c := range n.ClassList() {
-			if c == class {
-				*result = append(*result, n)
-				break
-			}
-		}
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		collectByClassRecur(c, class, result)
-	}
+	return root.ElementsByClassName(class)
 }
 
 func (r *Runtime) installElementCollectionMethods() {
