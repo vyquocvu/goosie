@@ -356,6 +356,7 @@ func (r *Runtime) jsCreateAttribute(call goja.FunctionCall, ownerDocuments ...*d
 		panic(r.vm.NewTypeError("Failed to execute 'createAttribute': 1 argument required"))
 	}
 	name := strings.ToLower(call.Argument(0).String())
+	r.requireAttributeLocalName(name, "createAttribute")
 	return r.newJSAttribute(name, "", ownerDocuments...)
 }
 
@@ -368,7 +369,7 @@ func (r *Runtime) jsCreateAttributeNS(call goja.FunctionCall, ownerDocuments ...
 		namespace = value.String()
 	}
 	qualifiedName := call.Arguments[1].String()
-	if _, _, exception := validateDOMElementQName(namespace, qualifiedName); exception != "" {
+	if _, _, exception := validateDOMAttributeQName(namespace, qualifiedName); exception != "" {
 		panic(r.domError(exception, "The namespace and qualified name are not valid for an attribute"))
 	}
 	return r.newJSAttribute(qualifiedName, namespace, ownerDocuments...)

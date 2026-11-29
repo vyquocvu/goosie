@@ -372,6 +372,9 @@ func (r *Runtime) createDocumentType(call goja.FunctionCall, doc *dom.Document) 
 		return goja.Null()
 	}
 	name := call.Arguments[0].String()
+	if !validDOMDoctypeName(name) {
+		panic(r.domError("InvalidCharacterError", "Failed to execute 'createDocumentType': the name is not valid"))
+	}
 	node := doc.NewDoctype(name)
 	node.DoctypeName = name
 	if len(call.Arguments) > 1 {

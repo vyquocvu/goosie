@@ -5687,6 +5687,7 @@ func (r *Runtime) jsSetAttribute(call goja.FunctionCall) goja.Value {
 	}
 	name := call.Arguments[0].String()
 	value := call.Arguments[1].String()
+	r.requireAttributeLocalName(name, "setAttribute")
 	before, hadValue := node.GetAttribute(name), node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
 	r.preparePopoverAttributeChange(node, name, value, true)
@@ -5743,6 +5744,9 @@ func (r *Runtime) jsSetAttributeNS(call goja.FunctionCall) goja.Value {
 	}
 	name := call.Arguments[1].String()
 	value := call.Arguments[2].String()
+	if _, _, exception := validateDOMAttributeQName(ns, name); exception != "" {
+		panic(r.domError(exception, "Failed to execute 'setAttributeNS': the qualified name is not valid"))
+	}
 	before, hadAttribute := node.GetAttributeNS(ns, name)
 	beforeOpen := node.HasAttribute(name) && node.GetAttribute(name) != ""
 	beforeDetailsOpen := ns == "" && node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
@@ -5861,6 +5865,7 @@ func (r *Runtime) jsToggleAttribute(call goja.FunctionCall) goja.Value {
 		panic(r.vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required"))
 	}
 	name := call.Arguments[0].String()
+	r.requireAttributeLocalName(name, "toggleAttribute")
 	has := node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && has
 	forcePresent := !has
@@ -6000,6 +6005,7 @@ func (r *Runtime) jsCreateElementInDocument(call goja.FunctionCall, doc *dom.Doc
 	if !doc.IsXML {
 		tag = strings.ToLower(tag)
 	}
+	r.requireElementLocalName(tag, "createElement")
 	node := doc.NewElement(tag)
 	if doc.IsXML {
 		if strings.EqualFold(doc.ContentType, "application/xhtml+xml") {
