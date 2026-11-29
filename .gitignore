@@ -63,3 +63,5 @@ node_modules/
 
 .codegraph/
 .plugins/
+# WPT runner output when a relative --output path is used
+/test/wpt/artifacts/

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-28T18:49:16Z",
+  "updated": "2026-11-28T18:59:20Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -66,7 +66,44 @@
       "closed_at": "2026-11-28T18:49:16Z"
     },
     "T1": {
-      "state": "unmeasured"
+      "state": "regressed",
+      "commit": "1520176425a6cb04b81251ac950f3fefe705bdf0",
+      "head": "bcdb3a5da71b0450eab4ad2b60f3817fb169270c",
+      "dirty": false,
+      "metadata_dirty": false,
+      "updated": "2026-11-28T18:59:20Z",
+      "report": "docs/standards/reports/T1/20261128T184947Z.json",
+      "report_sha256": "8b25c3d643c5391233a4398d3fa47b4ba5e1b0f170928555dd543752715af07a",
+      "policy": {
+        "testdata/wpt-config.json": {
+          "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
+          "values": {
+            "wpt_min_pass_rate": 85.0,
+            "wpt_per_test_threshold": 95.0
+          }
+        }
+      },
+      "gates": [
+        {
+          "id": "T1-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T1-G2",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T1-G3",
+          "state": "failed",
+          "exit": 1
+        }
+      ],
+      "failed_gates": [
+        "T1-G3"
+      ],
+      "failure_detail": "T1-G3: 1"
     },
     "T2": {
       "state": "unmeasured"

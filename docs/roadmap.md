@@ -12,7 +12,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | Tầng | Trạng thái | Ghi chú |
 | --- | --- | --- |
 | T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `15201764`, 2026-11-28 18:44 (292s). Fuzz bắt một panic CSS đã sửa. |
-| T1 Tiếp nhận tài liệu | `unmeasured` | Thiếu 3 WPT directory trong `testdata/wpt-config.json`. |
+| T1 Tiếp nhận tài liệu | `regressed` | WPT đầy đủ 74.9% (575/768), dưới floor 85%. Triage: [`standards/triage/T1.md`](standards/triage/T1.md). |
 | T2 Cascade / layout | `unmeasured` | Cần WPT CSS + `make parity`. |
 | T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
 | T4 Điều hướng / mạng | `unmeasured` | Gate local, chưa chạy. |
@@ -51,8 +51,10 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 ### Bước 1 — Đóng T1
 
-- Policy PR thêm `html/syntax/parsing`, `dom/nodes`, `dom/events` vào allowlist `testdata/wpt-config.json`.
-- Chạy WPT document subset tại commit ghim. Không hạ floor 85%; dưới floor thì mở defect và tầng vẫn mở.
+- Allowlist đã có đủ 5 directory. Đo đầy đủ ngày 2026-11-28: **74.9%**, chưa đạt 85%; T1 vẫn mở.
+- Đã sửa: class matching, `insertAdjacentText`, `queueMicrotask`, attribute presence, `moveBefore` validation. Scoped WPT xác nhận từng nhóm.
+- Còn lại: `scrollend`/`scrolling` (24 file), `moveBefore` state (16), realm (9), DOM lẻ. Chi tiết và thứ tự ở [`standards/triage/T1.md`](standards/triage/T1.md).
+- Trước khi đóng: chạy lại **T0** trên engine commit mới, rồi `run T1`.
 
 Điều kiện đóng: `docs/standards/checklists/T1.md`.
 
