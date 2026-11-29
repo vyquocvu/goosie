@@ -3522,6 +3522,21 @@ func (m *namedNodeMap) Keys() []string {
 func (r *Runtime) installAnchorInterface(p *goja.Object) {
 	r.installHyperlinkURLInterface(p)
 
+	_ = p.Set("toString", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() || node.Namespace != dom.NSHTML || node.Data != "a" {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !node.HasAttribute("href") {
+			return r.vm.ToValue("")
+		}
+		href, _, ok := r.resolveURLForNode(node.GetAttribute("href"), node)
+		if !ok {
+			return r.vm.ToValue(node.GetAttribute("href"))
+		}
+		return r.vm.ToValue(href)
+	})
+
 	for _, prop := range []string{"target", "rel", "download", "hreflang", "type", "name", "ping", "referrerPolicy"} {
 		r.installStringReflection(p, prop, strings.ToLower(prop))
 	}
