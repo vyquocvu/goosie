@@ -214,6 +214,14 @@ func (r *Runtime) installNodeTreeMethods() {
 			_ = prototype.Set("moveBefore", moveBefore)
 		}
 	}
+	if r.elementProto != nil {
+		_ = r.vm.Set("__goosieUnscopablesTarget__", r.elementProto)
+		_, _ = r.vm.RunString(`Object.defineProperty(__goosieUnscopablesTarget__, Symbol.unscopables, {
+			value: Object.freeze({ before: true, after: true, replaceWith: true, remove: true, prepend: true, append: true }),
+			configurable: true
+		});`)
+		_ = r.vm.Set("__goosieUnscopablesTarget__", nil)
+	}
 	insertBefore := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.jsInsertBefore(call)
 	}).ToObject(r.vm)
@@ -802,10 +810,26 @@ func (r *Runtime) jsInsertBefore(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
+	clearNonceAttributes(inserted)
 	for _, insertedNode := range inserted {
 		r.activateDOMInsertedSubtree(insertedNode)
 	}
 	return call.Arguments[0]
+}
+
+func clearNonceAttributes(nodes []*dom.Node) {
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		if node.Type == dom.NodeElement && node.GetAttribute("nonce") != "" {
+			node.SetAttribute("nonce", "")
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	for _, node := range nodes {
+		walk(node)
+	}
 }
 
 func (r *Runtime) jsAfter(call goja.FunctionCall) goja.Value {
