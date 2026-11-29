@@ -617,6 +617,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupStorage()
 	r.setupURLAPI()
 	r.setupTextEncoding()
+	r.setupQueueMicrotask()
 	r.setupFloat16Array()
 	r.setupFileAPI()
 	r.setupResponse()
@@ -2000,6 +2001,9 @@ func (r *Runtime) setupDOM() {
 	})
 	_ = r.elementProto.Set("insertAdjacentElement", func(call goja.FunctionCall) goja.Value {
 		return r.jsInsertAdjacentElement(call)
+	})
+	_ = r.elementProto.Set("insertAdjacentText", func(call goja.FunctionCall) goja.Value {
+		return r.jsInsertAdjacentText(call)
 	})
 	_ = r.elementProto.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
@@ -3415,6 +3419,9 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'insertAdjacentElement': 2 arguments required"))
 	}
+	if call.Argument(0).String() == "" {
+		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
+	}
 	position := strings.ToLower(call.Argument(0).String())
 	if position != "beforebegin" && position != "afterbegin" && position != "beforeend" && position != "afterend" {
 		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
@@ -3437,7 +3444,7 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 		parent = target.Parent
 		reference = target.NextSibling
 	}
-	if parent == nil || parent.Type == dom.NodeDocument {
+	if parent == nil {
 		return goja.Null()
 	}
 	r.jsInsertBefore(goja.FunctionCall{
@@ -3453,6 +3460,51 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 		},
 	})
 	return call.Argument(1)
+}
+
+func (r *Runtime) jsInsertAdjacentText(call goja.FunctionCall) goja.Value {
+	target := r.getNode(call.This)
+	if target == nil || !target.Element() {
+		return goja.Undefined()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'insertAdjacentText': 2 arguments required"))
+	}
+	position := strings.ToLower(call.Argument(0).String())
+	if position != "beforebegin" && position != "afterbegin" && position != "beforeend" && position != "afterend" {
+		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
+	}
+	doc := target.Doc
+	if doc == nil {
+		return goja.Undefined()
+	}
+	text := doc.NewText(call.Argument(1).String())
+	var parent, reference *dom.Node
+	switch position {
+	case "beforebegin":
+		parent = target.Parent
+		reference = target
+	case "afterbegin":
+		parent = target
+		reference = target.FirstChild
+	case "beforeend":
+		parent = target
+	case "afterend":
+		parent = target.Parent
+		reference = target.NextSibling
+	}
+	if parent == nil {
+		return goja.Undefined()
+	}
+	var ref goja.Value = goja.Null()
+	if reference != nil {
+		ref = r.wrapNode(reference)
+	}
+	r.jsInsertBefore(goja.FunctionCall{
+		This:      r.wrapNode(parent),
+		Arguments: []goja.Value{r.wrapNode(text), ref},
+	})
+	return goja.Undefined()
 }
 
 func (r *Runtime) jsPrepend(call goja.FunctionCall) goja.Value {

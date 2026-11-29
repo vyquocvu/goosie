@@ -1040,8 +1040,11 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 }
 
 func matchAttr(c Condition, n *dom.Node) bool {
+	if !n.HasAttribute(c.Attr) {
+		return false
+	}
 	if c.Op == "" {
-		return n.HasAttribute(c.Attr)
+		return true
 	}
 	val := n.GetAttribute(c.Attr)
 	targetVal := c.Value
