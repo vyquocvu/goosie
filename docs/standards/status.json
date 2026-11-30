@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-30T19:23:16Z",
+  "updated": "2026-11-30T20:42:42Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -28,13 +28,13 @@
   "tiers": {
     "T0": {
       "state": "closed",
-      "commit": "67a0c2935fd05427b1ba1613713fe36a7e6818ad",
-      "head": "886c9b6c57aee877718c699a0afcaaabd54449dd",
+      "commit": "780dc3adebe358f6ea82ccf575e6b5c628ce10a3",
+      "head": "4bb7d3e5f90c9434b429c5b894b287be83dbdff8",
       "dirty": false,
       "metadata_dirty": false,
-      "updated": "2026-11-30T19:14:11Z",
-      "report": "docs/standards/reports/T0/20261130T190915Z.json",
-      "report_sha256": "c866e5d5924015173e3fb6803ddd4b40ba86279d57865639d1dd69e5721f94e9",
+      "updated": "2026-11-30T20:40:14Z",
+      "report": "docs/standards/reports/T0/20261130T203522Z.json",
+      "report_sha256": "a9802d43768bc7186406c5e87c7eb68d9c380c9298436fc48e8f09c74cfa4f73",
       "policy": {},
       "gates": [
         {
@@ -63,17 +63,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-11-30T19:14:11Z"
+      "closed_at": "2026-11-30T20:40:14Z"
     },
     "T1": {
       "state": "closed",
-      "commit": "67a0c2935fd05427b1ba1613713fe36a7e6818ad",
-      "head": "886c9b6c57aee877718c699a0afcaaabd54449dd",
+      "commit": "780dc3adebe358f6ea82ccf575e6b5c628ce10a3",
+      "head": "4bb7d3e5f90c9434b429c5b894b287be83dbdff8",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-11-30T19:23:16Z",
-      "report": "docs/standards/reports/T1/20261130T191416Z.json",
-      "report_sha256": "21d8156227d970271a09649c83511fea2b4c06c4573b63e1b787f4fcb8dcff04",
+      "updated": "2026-11-30T20:42:42Z",
+      "report": "docs/standards/reports/T1/20261130T204051Z.json",
+      "report_sha256": "a9819080f93f00cd4fcc79fd5e3f156440aced7750a0c390d3b03b3a3aaba71a",
       "policy": {
         "testdata/wpt-config.json": {
           "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -100,7 +100,7 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-11-30T19:23:16Z"
+      "closed_at": "2026-11-30T20:42:42Z"
     },
     "T2": {
       "state": "unmeasured"
