@@ -2,6 +2,7 @@ package js
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -597,7 +598,11 @@ func (r *Runtime) newLiveHTMLCollectionNS(root *dom.Node, namespace, localName s
 			for child := parent.FirstChild; child != nil; child = child.NextSibling {
 				if child.Element() {
 					nsMatches := namespace == "*" || elementNamespaceURI(child) == namespace
-					nameMatches := localName == "*" || child.Data == localName
+					local := child.Data
+					if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+						local = local[idx+1:]
+					}
+					nameMatches := localName == "*" || local == localName
 					if nsMatches && nameMatches {
 						result = append(result, child)
 					}

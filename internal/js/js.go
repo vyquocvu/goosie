@@ -1994,6 +1994,9 @@ func (r *Runtime) setupDOM() {
 	_ = r.elementProto.Set("matches", func(call goja.FunctionCall) goja.Value {
 		return r.jsMatches(call)
 	})
+	_ = r.elementProto.Set("webkitMatchesSelector", func(call goja.FunctionCall) goja.Value {
+		return r.jsMatches(call)
+	})
 	_ = r.elementProto.Set("closest", func(call goja.FunctionCall) goja.Value {
 		return r.jsClosest(call)
 	})
