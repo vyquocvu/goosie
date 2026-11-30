@@ -1849,6 +1849,7 @@ func splitNthOf(arg string) (expr string, of []string) {
 
 type SiblingIndex struct {
 	lists   map[*dom.Node]*siblingList
+	shadow  map[*dom.ShadowRoot]*dom.Node
 	filt    map[filterKey]*filteredSibs
 	hasDesc map[descCacheKey]bool
 }
@@ -1878,6 +1879,7 @@ type filteredSibs struct {
 func NewSiblingIndex() *SiblingIndex {
 	return &SiblingIndex{
 		lists:   make(map[*dom.Node]*siblingList),
+		shadow:  make(map[*dom.ShadowRoot]*dom.Node),
 		filt:    make(map[filterKey]*filteredSibs),
 		hasDesc: make(map[descCacheKey]bool),
 	}
@@ -1952,19 +1954,69 @@ func nthIndexFilteredSel(n *dom.Node, ofType bool, filters []Selector, ix *Sibli
 	if ix == nil {
 		return nthIndexLive(n, ofType, filters)
 	}
-	l := ix.listOf(n.Parent)
+	scope := ix.siblingScope(n)
+	if scope == nil {
+		return 0, 0
+	}
+	l := ix.listOf(scope)
 	if len(filters) == 0 {
 		if ofType {
 			return l.tagRank[n], l.tagTotal[n.Data]
 		}
 		return l.pos[n], len(l.elems)
 	}
-	f := ix.filteredOf(n.Parent, fkey, filters)
+	f := ix.filteredOf(scope, fkey, filters)
 	p := l.pos[n]
 	if p < 1 || p > len(f.rank) {
 		return 0, f.total
 	}
 	return f.rank[p-1], f.total
+}
+
+func shadowSubtreeContains(root, target *dom.Node) bool {
+	for node := root; node != nil; node = node.NextSibling {
+		if node == target || shadowSubtreeContains(node.FirstChild, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func shadowRootContaining(n *dom.Node) *dom.ShadowRoot {
+	for parent := n.Parent; parent != nil; parent = parent.Parent {
+		if parent.ShadowRoot != nil && shadowSubtreeContains(parent.ShadowRoot.FirstChild, n) {
+			return parent.ShadowRoot
+		}
+	}
+	return nil
+}
+
+func siblingScope(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	if sr := shadowRootContaining(n); sr != nil {
+		return &dom.Node{Type: dom.NodeDocumentFragment, Doc: n.Doc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
+	}
+	return n.Parent
+}
+
+func (ix *SiblingIndex) siblingScope(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	if sr := shadowRootContaining(n); sr != nil {
+		if scope := ix.shadow[sr]; scope != nil {
+			return scope
+		}
+		scope := &dom.Node{Type: dom.NodeDocumentFragment, Doc: n.Doc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
+		if ix.shadow == nil {
+			ix.shadow = make(map[*dom.ShadowRoot]*dom.Node)
+		}
+		ix.shadow[sr] = scope
+		return scope
+	}
+	return n.Parent
 }
 
 func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total int) {
@@ -1982,7 +2034,11 @@ func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total in
 		}
 		return false
 	}
-	for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
+	scope := siblingScope(n)
+	if scope == nil {
+		return 0, 0
+	}
+	for c := scope.FirstChild; c != nil; c = c.NextSibling {
 		if !counts(c) {
 			continue
 		}
