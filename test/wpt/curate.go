@@ -378,6 +378,12 @@ func DiscoverTests(wptRoot, dir string, excludes []string) ([]DiscoveredTest, er
 			if err == nil && matched {
 				return nil
 			}
+			for _, segment := range strings.Split(filepath.ToSlash(relPath), "/") {
+				matched, err = filepath.Match(pattern, segment)
+				if err == nil && matched {
+					return nil
+				}
+			}
 		}
 
 		testType := classifyTest(path)

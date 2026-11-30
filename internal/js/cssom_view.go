@@ -329,9 +329,9 @@ func (r *Runtime) installElementGeometryMethods() {
 				if parent != nil {
 					if parentInfo, pok := provider(parent); pok {
 						if prop == "offsetTop" {
-							return r.vm.ToValue(info.Y - parentInfo.Y)
+							return r.vm.ToValue(info.Y - parentInfo.Y - parentInfo.BorderTop)
 						}
-						return r.vm.ToValue(info.X - parentInfo.X)
+						return r.vm.ToValue(info.X - parentInfo.X - parentInfo.BorderLeft)
 					}
 				}
 			}

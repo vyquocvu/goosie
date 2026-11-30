@@ -385,7 +385,37 @@ type ComputedStyle struct {
 
 	VerticalAlign string
 
-	ListStyleType ListStyleType
+	ListStyleType     ListStyleType
+	ListStyleTypeRaw  string
+	ListStylePosition string
+	ListStyleImage    string
+
+	BackgroundAttachment  string
+	BackgroundImageRaw    string
+	BackgroundSizeRaw     string
+	BackgroundPositionRaw string
+	BackgroundRepeatRaw   string
+
+	FontVariant            string
+	FontVariantCaps        string
+	FontVariantLigatures   string
+	FontVariantEastAsian   string
+	FontVariantAlternates  string
+	FontVariantPosition    string
+	FontVariantEmoji       string
+	FontFeatureSettings    string
+	FontVariationSettings  string
+	FontKerning            string
+	FontOpticalSizing      string
+	FontSizeAdjust         string
+	FontSynthesis          string
+	FontSynthesisWeight    string
+	FontSynthesisStyle     string
+	FontSynthesisSmallCaps string
+	FontSynthesisPosition  string
+	FontStretch            string
+	FontWidth              string
+	FontLanguageOverride   string
 
 	FlexDirection  FlexDirection
 	FlexWrap       FlexWrap
@@ -396,6 +426,7 @@ type ComputedStyle struct {
 	FlexGrow       float32
 	FlexShrink     float32
 	FlexBasis      float32
+	FlexBasisRaw   string
 	RowGap         float32
 	ColumnGap      float32
 	ObjectFit      string
@@ -2609,6 +2640,29 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.TextShadow = parent.TextShadow
 	cs.VerticalAlign = parent.VerticalAlign
 	cs.ListStyleType = parent.ListStyleType
+	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
+	cs.ListStylePosition = parent.ListStylePosition
+	cs.ListStyleImage = parent.ListStyleImage
+	cs.FontVariant = parent.FontVariant
+	cs.FontVariantCaps = parent.FontVariantCaps
+	cs.FontVariantLigatures = parent.FontVariantLigatures
+	cs.FontVariantEastAsian = parent.FontVariantEastAsian
+	cs.FontVariantAlternates = parent.FontVariantAlternates
+	cs.FontVariantPosition = parent.FontVariantPosition
+	cs.FontVariantEmoji = parent.FontVariantEmoji
+	cs.FontFeatureSettings = parent.FontFeatureSettings
+	cs.FontVariationSettings = parent.FontVariationSettings
+	cs.FontKerning = parent.FontKerning
+	cs.FontOpticalSizing = parent.FontOpticalSizing
+	cs.FontSizeAdjust = parent.FontSizeAdjust
+	cs.FontSynthesis = parent.FontSynthesis
+	cs.FontSynthesisWeight = parent.FontSynthesisWeight
+	cs.FontSynthesisStyle = parent.FontSynthesisStyle
+	cs.FontSynthesisSmallCaps = parent.FontSynthesisSmallCaps
+	cs.FontSynthesisPosition = parent.FontSynthesisPosition
+	cs.FontStretch = parent.FontStretch
+	cs.FontWidth = parent.FontWidth
+	cs.FontLanguageOverride = parent.FontLanguageOverride
 	cs.ColorScheme = parent.ColorScheme
 	if len(parent.Quotes) > 0 {
 		cs.Quotes = parent.Quotes
@@ -3724,6 +3778,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundGradient = parseGradient(value)
 		cs.BackgroundRadialGradient = parseRadialGradient(value)
 		cs.BackgroundImage = extractBackgroundURL(value)
+		cs.BackgroundImageRaw = strings.TrimSpace(value)
 	case "mask-image", "-webkit-mask-image":
 		cs.MaskImage = extractBackgroundURL(value)
 	case "mask-repeat", "-webkit-mask-repeat":
@@ -3739,14 +3794,19 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "background-repeat":
 		cs.BackgroundRepeat, cs.BackgroundRepeatY = parseBackgroundRepeat(value)
+		cs.BackgroundRepeatRaw = strings.ToLower(strings.TrimSpace(value))
+	case "background-attachment":
+		cs.BackgroundAttachment = strings.ToLower(strings.TrimSpace(value))
 	case "background-origin":
 		cs.BackgroundOrigin = parseBackgroundBox(value, false)
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
 	case "background-size":
 		parseBackgroundSize(cs, value)
+		cs.BackgroundSizeRaw = strings.TrimSpace(value)
 	case "background-position":
 		parseBackgroundPosition(cs, value)
+		cs.BackgroundPositionRaw = strings.TrimSpace(value)
 
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
@@ -3966,13 +4026,81 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.FontVariantNumeric = v
 		}
 
+	case "font-variant-caps", "font-variant-ligatures", "font-variant-east-asian",
+		"font-variant-alternates", "font-variant-position", "font-variant-emoji",
+		"font-feature-settings", "font-variation-settings", "font-kerning",
+		"font-optical-sizing", "font-size-adjust", "font-synthesis",
+		"font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
+		"font-synthesis-position", "font-stretch", "font-width", "font-language-override":
+		v := strings.TrimSpace(value)
+		if strings.EqualFold(v, "initial") || strings.EqualFold(v, "unset") {
+			v = fontLonghandInitial(prop)
+		}
+		if v == "" || strings.EqualFold(v, "inherit") {
+			break
+		}
+		switch prop {
+		case "font-variant-caps":
+			cs.FontVariantCaps = strings.ToLower(v)
+		case "font-variant-ligatures":
+			cs.FontVariantLigatures = strings.ToLower(v)
+		case "font-variant-east-asian":
+			cs.FontVariantEastAsian = strings.ToLower(v)
+		case "font-variant-alternates":
+			cs.FontVariantAlternates = v
+		case "font-variant-position":
+			cs.FontVariantPosition = strings.ToLower(v)
+		case "font-variant-emoji":
+			cs.FontVariantEmoji = strings.ToLower(v)
+		case "font-feature-settings":
+			cs.FontFeatureSettings = v
+		case "font-variation-settings":
+			cs.FontVariationSettings = v
+		case "font-kerning":
+			cs.FontKerning = strings.ToLower(v)
+		case "font-optical-sizing":
+			cs.FontOpticalSizing = strings.ToLower(v)
+		case "font-size-adjust":
+			cs.FontSizeAdjust = v
+		case "font-synthesis":
+			cs.FontSynthesis = strings.ToLower(v)
+		case "font-synthesis-weight":
+			cs.FontSynthesisWeight = strings.ToLower(v)
+		case "font-synthesis-style":
+			cs.FontSynthesisStyle = strings.ToLower(v)
+		case "font-synthesis-small-caps":
+			cs.FontSynthesisSmallCaps = strings.ToLower(v)
+		case "font-synthesis-position":
+			cs.FontSynthesisPosition = strings.ToLower(v)
+		case "font-stretch":
+			cs.FontStretch = strings.ToLower(v)
+			cs.FontWidth = strings.ToLower(v)
+		case "font-width":
+			cs.FontWidth = strings.ToLower(v)
+			cs.FontStretch = strings.ToLower(v)
+		case "font-language-override":
+			cs.FontLanguageOverride = v
+		}
+	case "font-variant":
+		parseFontVariantShorthand(cs, value)
+
 	case "vertical-align":
 		cs.VerticalAlign = value
 
 	case "list-style-type":
-		cs.ListStyleType = parseListStyleType(value)
+		cs.ListStyleType = parseListStyleType(strings.ToLower(strings.TrimSpace(value)))
+		cs.ListStyleTypeRaw = strings.ToLower(strings.TrimSpace(value))
+	case "list-style-position":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "inside" || v == "outside" {
+			cs.ListStylePosition = v
+		} else if v == "initial" || v == "unset" {
+			cs.ListStylePosition = "outside"
+		}
+	case "list-style-image":
+		cs.ListStyleImage = strings.TrimSpace(value)
 	case "list-style":
-		cs.ListStyleType = parseListStyleType(value)
+		parseListStyleShorthand(cs, value)
 
 	case "flex-direction":
 		cs.FlexDirection = parseFlexDirection(value)
@@ -3981,13 +4109,21 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "flex-flow":
 		parseFlexFlow(cs, value)
 	case "justify-content":
-		cs.JustifyContent = value
+		if validAlignKeyword(value) {
+			cs.JustifyContent = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "justify-self":
-		cs.JustifySelf = value
+		if validAlignKeyword(value) {
+			cs.JustifySelf = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-items":
-		cs.AlignItems = value
+		if validAlignKeyword(value) {
+			cs.AlignItems = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-self":
-		cs.AlignSelf = value
+		if validAlignKeyword(value) {
+			cs.AlignSelf = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "place-self":
 		parts := splitTopLevelSpace(value)
 		if len(parts) > 0 {
@@ -3998,13 +4134,18 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.JustifySelf = parts[1]
 		}
 	case "flex-grow":
-		cs.FlexGrow = float32(parsed.Num)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			cs.FlexGrow = float32(parsed.Num)
+		}
 	case "flex-shrink":
-		cs.FlexShrink = float32(parsed.Num)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			cs.FlexShrink = float32(parsed.Num)
+		}
 	case "flex-basis":
 		cs.FlexBasis = resolveLength(parsed, -1)
+		cs.FlexBasisRaw = strings.TrimSpace(value)
 	case "order":
-		if parsed.Type == css.ValueNumber {
+		if parsed.Type == css.ValueNumber && parsed.Num == math.Trunc(parsed.Num) {
 			cs.Order = int(parsed.Num)
 		}
 	case "object-fit":
@@ -4051,9 +4192,13 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.GridRow = buildGridPlacement(extractGridStart(cs.GridRow), strings.TrimSpace(value))
 		cs.GridRowSpan = parseGridSpan(cs.GridRow)
 	case "justify-items":
-		cs.JustifyItems = value
+		if validAlignKeyword(value) {
+			cs.JustifyItems = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-content":
-		cs.AlignContent = value
+		if validAlignKeyword(value) {
+			cs.AlignContent = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "flex":
 		parseFlexShorthand(cs, value)
 
@@ -5887,27 +6032,33 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexGrow = 0
 			cs.FlexShrink = 0
 			cs.FlexBasis = -1
+			cs.FlexBasisRaw = "auto"
 		} else if parts[0] == "auto" {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
 			cs.FlexBasis = -1
+			cs.FlexBasisRaw = "auto"
 		} else if v := css.ParseValue(parts[0]); v.Type == css.ValueNumber {
 			cs.FlexGrow = float32(v.Num)
 			cs.FlexShrink = 1
 			cs.FlexBasis = 0
+			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
 			cs.FlexBasis = resolveLength(v, -1)
+			cs.FlexBasisRaw = strings.TrimSpace(parts[0])
 		}
 	case 2:
 		cs.FlexGrow = float32(css.ParseValue(parts[0]).Num)
 		if second := css.ParseValue(parts[1]); second.Type == css.ValueNumber {
 			cs.FlexShrink = float32(second.Num)
 			cs.FlexBasis = 0
+			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexShrink = 1
 			cs.FlexBasis = resolveLength(second, -1)
+			cs.FlexBasisRaw = strings.TrimSpace(parts[1])
 		}
 	case 3:
 		basis := css.ParseValue(parts[2])
@@ -5919,6 +6070,7 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if basis.Type != css.ValueList {
 			cs.FlexBasis = resolveLength(basis, -1)
 		}
+		cs.FlexBasisRaw = strings.TrimSpace(parts[2])
 	}
 }
 
@@ -6132,4 +6284,99 @@ func extractAnchorArgs(s string) string {
 		return strings.TrimSpace(s[idx+1 : len(s)-1])
 	}
 	return s
+}
+
+func fontLonghandInitial(prop string) string {
+	switch prop {
+	case "font-variant-caps", "font-variant-ligatures", "font-variant-east-asian",
+		"font-variant-alternates", "font-variant-position", "font-variant-emoji",
+		"font-feature-settings", "font-variation-settings", "font-language-override":
+		return "normal"
+	case "font-kerning":
+		return "auto"
+	case "font-optical-sizing":
+		return "auto"
+	case "font-size-adjust":
+		return "none"
+	case "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+		"font-synthesis-small-caps", "font-synthesis-position":
+		return "auto"
+	case "font-stretch", "font-width":
+		return "100%"
+	}
+	return "normal"
+}
+
+func parseFontVariantShorthand(cs *ComputedStyle, value string) {
+	cs.FontVariant = strings.ToLower(strings.TrimSpace(value))
+	caps := map[string]bool{"small-caps": true, "all-small-caps": true, "petite-caps": true, "all-petite-caps": true, "unicase": true, "titling-caps": true}
+	ligatures := map[string]bool{"none": true, "common-ligatures": true, "no-common-ligatures": true, "discretionary-ligatures": true, "no-discretionary-ligatures": true, "historical-ligatures": true, "no-historical-ligatures": true, "contextual": true, "no-contextual": true}
+	eastAsian := map[string]bool{"jis78": true, "jis83": true, "jis90": true, "jis04": true, "simplified": true, "traditional": true, "full-width": true, "proportional-width": true, "ruby": true}
+	position := map[string]bool{"sub": true, "super": true}
+	emoji := map[string]bool{"text": true, "emoji": true, "unicode": true}
+	for _, token := range splitTopLevelSpace(strings.ToLower(strings.TrimSpace(value))) {
+		switch {
+		case caps[token]:
+			cs.FontVariantCaps = token
+		case ligatures[token]:
+			cs.FontVariantLigatures = token
+		case eastAsian[token]:
+			cs.FontVariantEastAsian = token
+		case position[token]:
+			cs.FontVariantPosition = token
+		case emoji[token]:
+			cs.FontVariantEmoji = token
+		case strings.HasPrefix(token, "historical-forms"), strings.HasPrefix(token, "styleset("),
+			strings.HasPrefix(token, "stylistic("), strings.HasPrefix(token, "character-variant("),
+			strings.HasPrefix(token, "swash("), strings.HasPrefix(token, "ornaments("),
+			strings.HasPrefix(token, "annotation("):
+			cs.FontVariantAlternates = token
+		default:
+			if strings.HasPrefix(token, "lining-nums") || strings.HasPrefix(token, "oldstyle-nums") ||
+				strings.HasPrefix(token, "proportional-nums") || strings.HasPrefix(token, "tabular-nums") ||
+				strings.HasPrefix(token, "diagonal-fractions") || strings.HasPrefix(token, "stacked-fractions") ||
+				token == "ordinal" || token == "slashed-zero" {
+				cs.FontVariantNumeric = token
+			}
+		}
+	}
+}
+
+func parseListStyleShorthand(cs *ComputedStyle, value string) {
+	value = strings.TrimSpace(value)
+	parts := splitTopLevelSpace(value)
+	for _, part := range parts {
+		lower := strings.ToLower(part)
+		switch lower {
+		case "inside", "outside":
+			cs.ListStylePosition = lower
+		case "none":
+			if cs.ListStyleImage == "" {
+				cs.ListStyleImage = "none"
+			}
+			if cs.ListStyleTypeRaw == "" {
+				cs.ListStyleTypeRaw = "none"
+				cs.ListStyleType = ListStyleNone
+			}
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") {
+				cs.ListStyleImage = part
+				continue
+			}
+			cs.ListStyleTypeRaw = lower
+			cs.ListStyleType = parseListStyleType(lower)
+		}
+	}
+}
+
+func validAlignKeyword(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "normal", "auto", "stretch", "center", "start", "end", "self-start", "self-end",
+		"flex-start", "flex-end", "left", "right", "baseline", "first baseline", "last baseline",
+		"space-between", "space-around", "space-evenly", "safe center", "unsafe center",
+		"safe flex-start", "unsafe flex-start", "safe flex-end", "unsafe flex-end":
+		return true
+	}
+	return false
 }

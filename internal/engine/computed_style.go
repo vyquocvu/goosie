@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -102,6 +103,26 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("color", cssColor(cs.Color))
 	put("background-color", cssColor(cs.BackgroundColor))
 
+	if cs.MinWidthAuto {
+		put("min-width", "auto")
+	} else if cs.MinWidth >= 0 {
+		put("min-width", px(cs.MinWidth))
+	}
+	if cs.MinHeight >= 0 {
+		put("min-height", px(cs.MinHeight))
+	} else if cs.MinWidthAuto {
+		put("min-height", "auto")
+	}
+	if cs.MaxWidth >= 0 {
+		put("max-width", px(cs.MaxWidth))
+	} else {
+		put("max-width", "none")
+	}
+	if cs.MaxHeight >= 0 {
+		put("max-height", px(cs.MaxHeight))
+	} else {
+		put("max-height", "none")
+	}
 	if hasBox {
 		put("width", px(boxW))
 		put("height", px(boxH))
@@ -138,10 +159,438 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("border-bottom-color", cssColor(cs.BorderBottomColor))
 	put("border-left-color", cssColor(cs.BorderLeftColor))
 
+	put("align-content", axisKeywordValue(cs.AlignContent, "normal"))
+	put("align-items", axisKeywordValue(cs.AlignItems, "normal"))
+	put("align-self", axisKeywordValue(cs.AlignSelf, "auto"))
+	put("justify-content", axisKeywordValue(cs.JustifyContent, "normal"))
+	put("justify-items", axisKeywordValue(cs.JustifyItems, "normal"))
+	put("justify-self", axisKeywordValue(cs.JustifySelf, "auto"))
+	direction := flexDirectionKeyword(cs.FlexDirection)
+	wrap := flexWrapKeyword(cs.FlexWrap)
+	put("flex-direction", direction)
+	put("flex-wrap", wrap)
+	put("flex-flow", direction+" "+wrap)
+	put("flex-grow", formatCSSNumber(float64(cs.FlexGrow)))
+	put("flex-shrink", formatCSSNumber(float64(cs.FlexShrink)))
+	basis := "auto"
+	if cs.FlexBasisRaw != "" {
+		basis = cs.FlexBasisRaw
+	} else if cs.FlexBasis >= 0 {
+		basis = px(cs.FlexBasis)
+	}
+	put("flex-basis", basis)
+	put("flex", formatCSSNumber(float64(cs.FlexGrow))+" "+formatCSSNumber(float64(cs.FlexShrink))+" "+basis)
+	put("order", strconv.Itoa(cs.Order))
+	rowGap, columnGap := "normal", "normal"
+	if cs.RowGap != 0 {
+		rowGap = px(cs.RowGap)
+	}
+	if cs.ColumnGap != 0 {
+		columnGap = px(cs.ColumnGap)
+	}
+	put("row-gap", rowGap)
+	put("column-gap", columnGap)
+	put("gap", rowGap+" "+columnGap)
+
+	listType := cs.ListStyleTypeRaw
+	if listType == "" {
+		listType = listStyleTypeKeyword(cs.ListStyleType)
+	}
+	if listType == "" {
+		listType = "disc"
+	}
+	listPosition := cs.ListStylePosition
+	if listPosition == "" {
+		listPosition = "outside"
+	}
+	listImage := cs.ListStyleImage
+	if listImage == "" {
+		listImage = "none"
+	}
+	put("list-style-type", listType)
+	put("list-style-position", listPosition)
+	put("list-style-image", listImage)
+	put("list-style", listPosition+" "+listImage+" "+listType)
+
+	put("background-image", backgroundImageValue(cs))
+	put("background-repeat", backgroundRepeatValue(cs))
+	put("background-attachment", defaultKeyword(cs.BackgroundAttachment, "scroll"))
+	put("background-position", backgroundPositionValue(cs))
+	put("background-size", backgroundSizeValue(cs))
+	put("background-origin", bgBoxKeyword(cs.BackgroundOrigin))
+	put("background-clip", bgBoxKeyword(cs.BackgroundClip))
+	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
+		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
+
+	put("border-top-left-radius", borderCornerRadius(cs.BorderRadius[0][0], cs.BorderRadius[0][1]))
+	put("border-top-right-radius", borderCornerRadius(cs.BorderRadius[1][0], cs.BorderRadius[1][1]))
+	put("border-bottom-right-radius", borderCornerRadius(cs.BorderRadius[2][0], cs.BorderRadius[2][1]))
+	put("border-bottom-left-radius", borderCornerRadius(cs.BorderRadius[3][0], cs.BorderRadius[3][1]))
+	put("outline-width", px(cs.OutlineWidth))
+	put("outline-style", defaultKeyword(cs.OutlineStyle, "none"))
+	put("outline-color", cssColor(cs.OutlineColor))
+	put("outline-offset", px(cs.OutlineOffset))
+	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
+	put("box-shadow", boxShadowValue(cs.BoxShadow))
+	put("text-shadow", textShadowValue(cs.TextShadow))
+	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
+	if cs.BorderCollapse {
+		put("border-collapse", "collapse")
+	} else {
+		put("border-collapse", "separate")
+	}
+	put("border-spacing", px(cs.BorderSpacingH)+" "+px(cs.BorderSpacingV))
+	put("grid-template-columns", defaultKeyword(cs.GridTemplateColumns, "none"))
+	put("grid-template-rows", defaultKeyword(cs.GridTemplateRows, "none"))
+	put("grid-template-areas", defaultKeyword(cs.GridTemplateAreas, "none"))
+	put("grid-area", defaultKeyword(cs.GridArea, "auto / auto / auto / auto"))
+	put("grid-column", defaultKeyword(cs.GridColumn, "auto"))
+	put("grid-row", defaultKeyword(cs.GridRow, "auto"))
+	put("object-fit", defaultKeyword(cs.ObjectFit, "fill"))
+	put("writing-mode", defaultKeyword(cs.WritingMode, "horizontal-tb"))
+	put("text-transform", defaultKeyword(cs.TextTransform, "none"))
+	put("text-indent", px(cs.TextIndent))
+	put("letter-spacing", spacingValue(cs.LetterSpacing))
+	put("word-spacing", spacingValue(cs.WordSpacing))
+	put("vertical-align", defaultKeyword(cs.VerticalAlign, "baseline"))
+	put("content", defaultKeyword(cs.ContentRaw, "normal"))
+	put("counter-reset", counterValue(cs.CounterReset))
+	put("counter-set", counterValue(cs.CounterSet))
+	put("counter-increment", counterValue(cs.CounterIncrement))
+
+	put("font-variant-caps", fontInitial(cs.FontVariantCaps, "normal"))
+	put("font-variant-ligatures", fontInitial(cs.FontVariantLigatures, "normal"))
+	put("font-variant-east-asian", fontInitial(cs.FontVariantEastAsian, "normal"))
+	put("font-variant-alternates", fontInitial(cs.FontVariantAlternates, "normal"))
+	put("font-variant-position", fontInitial(cs.FontVariantPosition, "normal"))
+	put("font-variant-emoji", fontInitial(cs.FontVariantEmoji, "normal"))
+	put("font-variant-numeric", fontInitial(cs.FontVariantNumeric, "normal"))
+	put("font-variant", fontVariantValue(cs))
+	put("font-feature-settings", fontSettingsValue(cs.FontFeatureSettings))
+	put("font-variation-settings", fontSettingsValue(cs.FontVariationSettings))
+	put("font-kerning", fontInitial(cs.FontKerning, "auto"))
+	put("font-optical-sizing", fontInitial(cs.FontOpticalSizing, "auto"))
+	put("font-size-adjust", fontInitial(cs.FontSizeAdjust, "none"))
+	put("font-synthesis", fontInitial(cs.FontSynthesis, "weight style small-caps position"))
+	put("font-synthesis-weight", fontInitial(cs.FontSynthesisWeight, "auto"))
+	put("font-synthesis-style", fontInitial(cs.FontSynthesisStyle, "auto"))
+	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
+	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
+	put("font-stretch", fontInitial(cs.FontStretch, "100%"))
+	put("font-width", fontInitial(cs.FontWidth, "100%"))
+	put("font-language-override", fontInitial(cs.FontLanguageOverride, "normal"))
+
 	for name, value := range cs.Custom {
 		put(name, value)
 	}
 	return out
+}
+
+func axisKeywordValue(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "revert" {
+		return initial
+	}
+	return value
+}
+
+func defaultKeyword(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return initial
+	}
+	return value
+}
+
+func fontInitial(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "inherit" {
+		return initial
+	}
+	return value
+}
+
+func flexDirectionKeyword(d style.FlexDirection) string {
+	switch d {
+	case style.FlexRowReverse:
+		return "row-reverse"
+	case style.FlexColumn:
+		return "column"
+	case style.FlexColumnReverse:
+		return "column-reverse"
+	}
+	return "row"
+}
+
+func flexWrapKeyword(w style.FlexWrap) string {
+	switch w {
+	case style.FlexWrapValue:
+		return "wrap"
+	case style.FlexWrapReverse:
+		return "wrap-reverse"
+	}
+	return "nowrap"
+}
+
+func listStyleTypeKeyword(t style.ListStyleType) string {
+	switch t {
+	case style.ListStyleNone:
+		return "none"
+	case style.ListStyleDisc:
+		return "disc"
+	case style.ListStyleCircle:
+		return "circle"
+	case style.ListStyleSquare:
+		return "square"
+	case style.ListStyleDecimal:
+		return "decimal"
+	case style.ListStyleDecimalLeadingZero:
+		return "decimal-leading-zero"
+	case style.ListStyleUpperRoman:
+		return "upper-roman"
+	case style.ListStyleLowerRoman:
+		return "lower-roman"
+	case style.ListStyleUpperAlpha:
+		return "upper-alpha"
+	case style.ListStyleLowerAlpha:
+		return "lower-alpha"
+	case style.ListStyleGeorgian:
+		return "georgian"
+	case style.ListStyleArmenian:
+		return "armenian"
+	}
+	return ""
+}
+
+func bgBoxKeyword(b style.BgBox) string {
+	switch b {
+	case style.BgBoxPadding:
+		return "padding-box"
+	case style.BgBoxContent:
+		return "content-box"
+	case style.BgBoxText:
+		return "text"
+	case style.BgBoxBorderArea:
+		return "border-area"
+	}
+	return "border-box"
+}
+
+func bgRepeatKeyword(r style.BgRepeat) string {
+	switch r {
+	case style.BgRepeatRepeatX:
+		return "repeat-x"
+	case style.BgRepeatRepeatY:
+		return "repeat-y"
+	case style.BgRepeatNoRepeat:
+		return "no-repeat"
+	case style.BgRepeatRound:
+		return "round"
+	case style.BgRepeatSpace:
+		return "space"
+	}
+	return "repeat"
+}
+
+func backgroundImageValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundImageRaw != "" {
+		return cs.BackgroundImageRaw
+	}
+	if cs.BackgroundImage != "" {
+		return cs.BackgroundImage
+	}
+	return "none"
+}
+
+func backgroundRepeatValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundRepeatRaw != "" {
+		return cs.BackgroundRepeatRaw
+	}
+	x := bgRepeatKeyword(cs.BackgroundRepeat)
+	y := bgRepeatKeyword(cs.BackgroundRepeatY)
+	if x == y {
+		return x
+	}
+	return x + " " + y
+}
+
+func backgroundPositionValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundPositionRaw != "" {
+		return cs.BackgroundPositionRaw
+	}
+	x := "0%"
+	y := "0%"
+	if cs.BgPosXPct {
+		x = formatCSSNumber(float64(cs.BackgroundPosX)) + "%"
+	} else if cs.BackgroundPosX != 0 || cs.BackgroundPosXMode != style.BgPosStart {
+		x = px(cs.BackgroundPosX)
+	}
+	if cs.BgPosYPct {
+		y = formatCSSNumber(float64(cs.BackgroundPosY)) + "%"
+	} else if cs.BackgroundPosY != 0 || cs.BackgroundPosYMode != style.BgPosStart {
+		y = px(cs.BackgroundPosY)
+	}
+	return x + " " + y
+}
+
+func backgroundSizeValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundSizeRaw != "" {
+		return cs.BackgroundSizeRaw
+	}
+	if cs.BgSizeW == 0 && cs.BgSizeH == 0 {
+		return "auto"
+	}
+	w := "auto"
+	h := "auto"
+	if cs.BgSizeW != 0 || cs.BgSizeWPct {
+		if cs.BgSizeWPct {
+			w = formatCSSNumber(float64(cs.BgSizeW)) + "%"
+		} else {
+			w = px(cs.BgSizeW)
+		}
+	}
+	if cs.BgSizeH != 0 || cs.BgSizeHPct {
+		if cs.BgSizeHPct {
+			h = formatCSSNumber(float64(cs.BgSizeH)) + "%"
+		} else {
+			h = px(cs.BgSizeH)
+		}
+	}
+	return w + " " + h
+}
+
+func borderCornerRadius(x, y float32) string {
+	if x == 0 && y == 0 {
+		return "0px"
+	}
+	if x == y {
+		return px(x)
+	}
+	return px(x) + " " + px(y)
+}
+
+func boxShadowValue(shadows []css.BoxShadow) string {
+	if len(shadows) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(shadows))
+	for _, shadow := range shadows {
+		part := ""
+		if shadow.Inset {
+			part = "inset "
+		}
+		part += cssColor(shadow.Color) + " " + px(shadow.OffsetX) + " " + px(shadow.OffsetY) + " " + px(shadow.Blur) + " " + px(shadow.Spread)
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func textShadowValue(shadows []css.TextShadow) string {
+	if len(shadows) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(shadows))
+	for _, shadow := range shadows {
+		parts = append(parts, cssColor(shadow.Color)+" "+px(shadow.OffsetX)+" "+px(shadow.OffsetY)+" "+px(shadow.Blur))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func spacingValue(value float32) string {
+	if value == 0 {
+		return "normal"
+	}
+	return px(value)
+}
+
+func counterValue(counters map[string]int) string {
+	if len(counters) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(counters))
+	for name := range counters {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, name+" "+strconv.Itoa(counters[name]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func fontVariantValue(cs *style.ComputedStyle) string {
+	if cs.FontVariant != "" && cs.FontVariant != "normal" {
+		return cs.FontVariant
+	}
+	tokens := make([]string, 0, 4)
+	for _, value := range []string{cs.FontVariantLigatures, cs.FontVariantCaps, cs.FontVariantNumeric, cs.FontVariantEastAsian, cs.FontVariantAlternates, cs.FontVariantPosition, cs.FontVariantEmoji} {
+		value = strings.TrimSpace(value)
+		if value != "" && value != "normal" {
+			tokens = append(tokens, value)
+		}
+	}
+	if len(tokens) == 0 {
+		return "normal"
+	}
+	return strings.Join(tokens, " ")
+}
+
+func fontSettingsValue(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "inherit" || strings.EqualFold(value, "normal") {
+		return "normal"
+	}
+	type setting struct {
+		tag   string
+		value string
+	}
+	var settings []setting
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var tag, rest string
+		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 {
+				continue
+			}
+			tag = part[1 : 1+end]
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			fields := strings.Fields(part)
+			if len(fields) == 0 {
+				continue
+			}
+			tag = fields[0]
+			rest = strings.Join(fields[1:], " ")
+		}
+		if len(tag) != 4 {
+			continue
+		}
+		settings = append(settings, setting{tag: tag, value: rest})
+	}
+	if len(settings) == 0 {
+		return value
+	}
+	sort.SliceStable(settings, func(i, j int) bool { return settings[i].tag < settings[j].tag })
+	seen := map[string]bool{}
+	parts := make([]string, 0, len(settings))
+	for _, item := range settings {
+		if seen[item.tag] {
+			continue
+		}
+		seen[item.tag] = true
+		text := "\"" + item.tag + "\""
+		if item.value != "" && item.value != "1" {
+			text += " " + item.value
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *Session) pseudoStyleValues(n *dom.Node, pseudo string) map[string]string {

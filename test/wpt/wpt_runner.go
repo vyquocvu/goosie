@@ -11,8 +11,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -61,10 +63,39 @@ func (r *Runner) Run() (*SuiteResult, error) {
 
 	result.Total = len(allTests)
 
-	for _, dt := range allTests {
-		tr := r.runOne(dt)
-		result.Results = append(result.Results, tr)
+	results := make([]TestResult, len(allTests))
+	workers := runtime.GOMAXPROCS(0)
+	if configured, err := strconv.Atoi(os.Getenv("WPT_WORKERS")); err == nil && configured > 0 {
+		workers = configured
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(allTests) {
+		workers = len(allTests)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan int)
+	var wait sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for index := range jobs {
+				results[index] = r.runOne(allTests[index])
+			}
+		}()
+	}
+	for index := range allTests {
+		jobs <- index
+	}
+	close(jobs)
+	wait.Wait()
 
+	for _, tr := range results {
+		result.Results = append(result.Results, tr)
 		switch tr.Status {
 		case "pass":
 			result.Passed++

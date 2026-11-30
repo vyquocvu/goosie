@@ -25,10 +25,10 @@ func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 			anchors[obj.Style.AnchorName] = ObjectID(i)
 		}
 	}
-	positionSubtree(a, root, icb, icb, anchors, anchorNodes)
+	positionSubtree(a, root, icb, icb, anchors, anchorNodes, nil)
 }
 
-func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID) {
+func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
 	if s != nil && s.Display == style.DisplayNone {
@@ -97,10 +97,10 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 				obj = a.Get(id)
 			}
 		case style.PositionAbsolute:
-			placeOutOfFlow(a, id, cb, anchors, anchorNodes)
+			placeOutOfFlow(a, id, cb, anchors, anchorNodes, parent)
 			obj = a.Get(id)
 		case style.PositionFixed:
-			placeOutOfFlow(a, id, icb, anchors, anchorNodes)
+			placeOutOfFlow(a, id, icb, anchors, anchorNodes, nil)
 			obj = a.Get(id)
 		}
 		if s.OffsetPath != "" && s.OffsetPath != "none" && s.OffsetDistance != 0 {
@@ -122,11 +122,131 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 		}
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes)
+		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes, obj)
 	}
 }
 
-func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID) {
+func flexStaticOffsets(parent, child *Object) (float32, float32) {
+	if parent == nil || parent.Style == nil || child == nil || child.Style == nil {
+		return 0, 0
+	}
+	s := parent.Style
+	row := s.FlexDirection == style.FlexRow || s.FlexDirection == style.FlexRowReverse
+	mainSize, crossSize := parent.W, parent.H
+	mainChild := child.W + child.MarginLeft + child.MarginRight
+	crossChild := child.H + child.MarginTop + child.MarginBottom
+	if !row {
+		mainSize, crossSize = parent.H, parent.W
+		mainChild, crossChild = child.H+child.MarginTop+child.MarginBottom, child.W+child.MarginLeft+child.MarginRight
+	}
+	mainFree := mainSize - mainChild
+	crossFree := crossSize - crossChild
+	reverse := s.FlexDirection == style.FlexRowReverse || s.FlexDirection == style.FlexColumnReverse
+	if row && s.Direction == "rtl" {
+		reverse = !reverse
+	}
+	justify := normalizeAxis(s.JustifyContent)
+	var mainLead float32
+	switch justify {
+	case "":
+		if reverse {
+			mainLead = mainFree
+		}
+	case "center":
+		mainLead = mainFree / 2
+	case "flex-start":
+		if reverse {
+			mainLead = mainFree
+		}
+	case "flex-end":
+		if !reverse {
+			mainLead = mainFree
+		}
+	case "space-around", "space-evenly":
+		mainLead = mainFree / 2
+	case "space-between":
+		if reverse {
+			mainLead = mainFree
+		}
+	}
+	rawJustify := strings.ToLower(strings.TrimSpace(s.JustifyContent))
+	if row {
+		switch rawJustify {
+		case "left":
+			mainLead = 0
+		case "right":
+			mainLead = mainFree
+		case "start":
+			mainLead = 0
+			if s.Direction == "rtl" {
+				mainLead = mainFree
+			}
+		case "end":
+			mainLead = mainFree
+			if s.Direction == "rtl" {
+				mainLead = 0
+			}
+		}
+	} else {
+		switch rawJustify {
+		case "top", "start":
+			mainLead = 0
+		case "bottom", "end":
+			mainLead = mainFree
+		}
+	}
+	if rawJustify == "space-between" && reverse {
+		mainLead = mainFree
+	}
+	align := strings.ToLower(strings.TrimSpace(child.Style.AlignSelf))
+	if align == "" || align == "auto" {
+		align = strings.ToLower(strings.TrimSpace(s.AlignItems))
+	}
+	crossReverse := s.FlexWrap == style.FlexWrapReverse
+	alignReverse := !row && s.Direction == "rtl"
+	if alignReverse {
+		crossReverse = !crossReverse
+	}
+	var crossLead float32
+	switch align {
+	case "center", "safe center", "unsafe center":
+		crossLead = crossFree / 2
+	case "flex-start":
+		if crossReverse {
+			crossLead = crossFree
+		}
+	case "flex-end":
+		if !crossReverse {
+			crossLead = crossFree
+		}
+	case "start", "self-start", "left":
+		crossLead = 0
+	case "end", "self-end", "right":
+		crossLead = crossFree
+	case "last baseline":
+		if alignReverse {
+			crossLead = 0
+		} else {
+			crossLead = crossFree
+		}
+	case "baseline", "first baseline":
+		if alignReverse {
+			crossLead = crossFree
+		} else {
+			crossLead = 0
+		}
+	default:
+		if crossReverse {
+			crossLead = crossFree
+		}
+	}
+	if row {
+		return mainLead, crossLead
+	}
+	return crossLead, mainLead
+}
+
+func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
 	obj.flags &^= flagOutOfFlow
@@ -192,6 +312,19 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		y = cb.y0 + obj.MarginTop + insetT
 	} else if s.HasTop {
 		y = cb.y0 + obj.MarginTop + insetT
+	}
+
+	if parent != nil && parent.Style != nil && (parent.Style.Display == style.DisplayFlex || parent.Style.Display == style.DisplayInlineFlex) {
+		if parent.Style.Direction == "rtl" {
+			println("RTLFLEX", int(parent.Style.FlexDirection), int(parent.Style.FlexWrap), parent.W, parent.H, "child", obj.Style.AlignSelf, "items", parent.Style.AlignItems, "justify", parent.Style.JustifyContent)
+		}
+		flexX, flexY := flexStaticOffsets(parent, obj)
+		if !s.HasLeft && !s.HasRight {
+			x += flexX
+		}
+		if !s.HasTop && !s.HasBottom {
+			y += flexY
+		}
 	}
 
 	if s.WidthAnchor != "" {
