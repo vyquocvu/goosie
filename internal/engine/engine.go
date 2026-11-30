@@ -145,6 +145,7 @@ type Session struct {
 	parserExternalCount   int
 	runtimeBound          bool
 	onViewportScroll      func(x, y float64)
+	scrollCbMu            sync.Mutex
 	documentStartRan      bool
 
 	drag           *dragState
@@ -744,9 +745,9 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.ChainOnMutation(s.cssomMutationChanged)
 		s.jsRT.ChainOnViewportScroll(func(x, y float64) {
-			s.opMu.Lock()
+			s.scrollCbMu.Lock()
 			fn := s.onViewportScroll
-			s.opMu.Unlock()
+			s.scrollCbMu.Unlock()
 			if fn != nil {
 				fn(x, y)
 			}
@@ -3113,9 +3114,9 @@ func (s *Session) SetHighContrast(enabled bool) {
 }
 
 func (s *Session) SetViewportScrollCallback(fn func(x, y float64)) {
-	s.opMu.Lock()
+	s.scrollCbMu.Lock()
 	s.onViewportScroll = fn
-	s.opMu.Unlock()
+	s.scrollCbMu.Unlock()
 }
 
 func (s *Session) SyncViewportScroll(x, y float64) {

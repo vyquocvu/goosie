@@ -69,10 +69,29 @@ type wptHarnessReport struct {
 	Skips         []string `json:"skips"`
 }
 
+func (r *Runner) runTestHarnessWatched(dt DiscoveredTest, query string) TestResult {
+	budget := time.Duration(r.cfg.Timeout)*time.Second*2 + 10*time.Second
+	done := make(chan TestResult, 1)
+	started := time.Now()
+	go func() { done <- r.runTestHarnessVariant(dt, query) }()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(budget):
+		return TestResult{
+			Path:       dt.Path,
+			Type:       dt.Type,
+			Status:     "timeout",
+			Message:    fmt.Sprintf("the engine did not return control within %s (blocked inside script or lock; the test goroutine is abandoned)", budget),
+			DurationMS: time.Since(started).Milliseconds(),
+		}
+	}
+}
+
 func (r *Runner) runTestHarness(dt DiscoveredTest) TestResult {
 	queries := r.cfg.TestVariants[dt.Path]
 	if len(queries) == 0 {
-		return r.runTestHarnessVariant(dt, "")
+		return r.runTestHarnessWatched(dt, "")
 	}
 	combined := TestResult{Path: dt.Path, Type: dt.Type}
 	allPassed, allSkipped := true, true
@@ -85,7 +104,7 @@ func (r *Runner) runTestHarness(dt DiscoveredTest) TestResult {
 			combined.Variants = append(combined.Variants, TestVariantResult{Query: query, Status: "error", Message: err.Error()})
 			return combined
 		}
-		result := r.runTestHarnessVariant(dt, query)
+		result := r.runTestHarnessWatched(dt, query)
 		combined.Variants = append(combined.Variants, TestVariantResult{
 			Query: query, Status: result.Status, Message: result.Message, DurationMS: result.DurationMS,
 		})
