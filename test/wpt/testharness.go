@@ -527,6 +527,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			encoding = strings.ToUpper(encoding)
 		}
 		doc.CharacterSet = encoding
+		doc.ContentType = contentType
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
@@ -589,6 +590,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			return nil, err
 		}
 		doc.CharacterSet = encoding
+		doc.ContentType = contentType
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
