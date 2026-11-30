@@ -32,6 +32,9 @@ func (r *Runtime) newJSAttribute(name, namespace string, ownerDocuments ...*dom.
 	_ = obj.DefineDataProperty("nodeName", r.vm.ToValue(name), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = obj.Set("nodeType", 2)
 	_ = obj.Set("namespaceURI", namespaceValue(r.vm, namespace))
+	_ = obj.Set("isSameNode", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(call.Argument(0).StrictEquals(call.This))
+	})
 	localName := name
 	prefix := ""
 	if colon := strings.IndexByte(name, ':'); colon >= 0 {

@@ -1304,7 +1304,7 @@ func (n *Node) GetAttribute(name string) string {
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {
 	for _, a := range n.Attr {
-		if a.NamespaceURI == namespaceURI && strings.EqualFold(a.Name, qualifiedName) {
+		if a.NamespaceURI == namespaceURI && attributeLocalName(a.Name) == qualifiedName {
 			return a.Value, true
 		}
 	}
@@ -1316,7 +1316,35 @@ func isQueryAttr(name string) bool {
 		strings.EqualFold(name, "id") || strings.EqualFold(name, "class")
 }
 
+func (n *Node) SetAttributeNSNull(name, value string) {
+	n.SetAttribute(name, value)
+}
+
+func (n *Node) SetAttributeQualified(name, value string) {
+	if n.Doc == nil || !n.Doc.IsXML {
+		name = strings.ToLower(name)
+	}
+	for i := range n.Attr {
+		if n.Attr[i].Name != name {
+			continue
+		}
+		if n.Attr[i].Value == value {
+			return
+		}
+		n.Attr[i].Value = value
+		n.selectAttributeChanged(name)
+		if n.Doc != nil && isQueryAttr(name) {
+			n.Doc.MarkQueryDirty()
+		}
+		return
+	}
+	n.SetAttribute(name, value)
+}
+
 func (n *Node) SetAttribute(name, value string) {
+	if n.Doc == nil || !n.Doc.IsXML {
+		name = strings.ToLower(name)
+	}
 	typeChanged := n.Data == "input" && strings.EqualFold(name, "type")
 	oldType, oldValue := "", ""
 	if typeChanged {
@@ -1381,12 +1409,12 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	if namespaceURI == "" {
 		before, had := "", false
 		for _, a := range n.Attr {
-			if a.Namespace == NSHTML && a.NamespaceURI == "" && strings.EqualFold(a.Name, qualifiedName) {
+			if a.NamespaceURI == "" && strings.EqualFold(a.Name, qualifiedName) {
 				before, had = a.Value, true
 				break
 			}
 		}
-		n.SetAttribute(qualifiedName, value)
+		n.SetAttributeNSNull(qualifiedName, value)
 		return !had || before != value
 	}
 	localName := qualifiedName
@@ -1927,7 +1955,7 @@ func collectByClass(n *Node, want []string) []*Node {
 
 func (d *Document) ElementByID(id string) *Node {
 	if id == "" {
-		return findByID(&d.Node, id)
+		return nil
 	}
 	if !d.queryIntact() {
 		return findByID(&d.Node, id)

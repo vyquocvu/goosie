@@ -13,7 +13,22 @@ func (r *Runtime) setupDocumentImplementation() {
 	_ = r.docObj().Set("implementation", impl)
 }
 
+func (r *Runtime) domImplementationPrototype() *goja.Object {
+	if c := r.ifaceCtors["DOMImplementation"]; c != nil {
+		if proto, ok := c.Get("prototype").(*goja.Object); ok {
+			return proto
+		}
+	}
+	proto := r.vm.NewObject()
+	_ = proto.Set("hasFeature", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(true)
+	})
+	r.defineConstructor("DOMImplementation", proto)
+	return proto
+}
+
 func (r *Runtime) installDOMImplementation(impl *goja.Object, owner *dom.Document) {
+	_ = impl.SetPrototype(r.domImplementationPrototype())
 	_ = impl.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
 		return r.jsCreateHTMLDocument(call)
 	})

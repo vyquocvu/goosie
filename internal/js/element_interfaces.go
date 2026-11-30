@@ -2238,7 +2238,7 @@ func (r *Runtime) installNodeAccessors() {
 			set: function(v) {
 				var nid = this.__nid__;
 				if (nid === undefined) return;
-				document.__setTextContent__(nid, String(v));
+				document.__setTextContent__(nid, v === null || v === undefined ? '' : String(v));
 			},
 			configurable: true,
 			enumerable: true
@@ -2324,6 +2324,14 @@ func (r *Runtime) installNodeAccessors() {
 		}
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_FALSE)
+
+	_ = r.nodeProto.DefineAccessorProperty("baseURI", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if baseURL := r.documentBaseURLForNode(node); baseURL != nil {
+			return r.vm.ToValue(baseURL.String())
+		}
+		return r.vm.ToValue("")
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 	_ = r.nodeProto.DefineAccessorProperty("isConnected", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -4513,7 +4521,7 @@ func (r *Runtime) installInputValueAccessors(p *goja.Object) {
 			set: function(v) {
 				var nid = this.__nid__;
 				if (nid === undefined) return;
-				document.__setValue__(nid, v === null ? '' : String(v));
+				document.__setValue__(nid, v === null || v === undefined ? '' : String(v));
 			},
 			configurable: true,
 			enumerable: true

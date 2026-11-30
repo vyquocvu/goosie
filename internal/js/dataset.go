@@ -11,7 +11,7 @@ func (r *Runtime) setDatasetAttribute(node *dom.Node, name, value string) {
 		return
 	}
 	oldValue, hadOld := node.GetAttributeNS("", name)
-	node.SetAttribute(name, value)
+	node.SetAttributeNSNull(name, value)
 	newValue, hasNew := node.GetAttributeNS("", name)
 	r.notifyCustomElementAttributeChanged(node, strings.ToLower(name), oldValue, hadOld, newValue, hasNew, "")
 	if oldValue != newValue || hadOld != hasNew {

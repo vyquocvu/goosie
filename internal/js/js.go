@@ -2115,6 +2115,9 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return r.vm.ToValue("")
 		}
+		if node.Type == dom.NodeDocument || node.Type == dom.NodeDoctype {
+			return goja.Null()
+		}
 		if isRangeCharacterData(node) {
 			return goja.StringFromUTF16(characterDataCodeUnits(node))
 		}
@@ -2127,9 +2130,15 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return goja.Undefined()
 		}
+		if node.Type == dom.NodeDocument || node.Type == dom.NodeDoctype {
+			return goja.Undefined()
+		}
 		if isRangeCharacterData(node) {
 			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(textValue))
 			return goja.Undefined()
+		}
+		if goja.IsNull(textValue) {
+			textValue = r.vm.ToValue("")
 		}
 		r.setNodeTextContent(node, textValue.String())
 		return goja.Undefined()
@@ -5691,7 +5700,7 @@ func (r *Runtime) jsSetAttribute(call goja.FunctionCall) goja.Value {
 	before, hadValue := node.GetAttribute(name), node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
 	r.preparePopoverAttributeChange(node, name, value, true)
-	node.SetAttribute(name, value)
+	node.SetAttributeQualified(name, value)
 	canvasResized := isCanvasDimensionAttribute(node, name)
 	if canvasResized {
 		r.resetCanvasForAttribute(node)
