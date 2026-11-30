@@ -272,6 +272,7 @@ type Runtime struct {
 	tokenListObjects                   map[domTokenListKey]*goja.Object
 	attributesObjects                  map[*dom.Node]*goja.Object
 	childNodeLists                     map[*dom.Node]goja.Value
+	liveCollections                    map[*goja.Object]*liveCollectionFns
 	attributeNodes                     map[*dom.Node]map[string]*goja.Object
 	ariaElementReferences              map[*dom.Node]map[string]goja.Value
 	ariaElementListReferences          map[*dom.Node]map[string]goja.Value
@@ -6012,7 +6013,7 @@ func (r *Runtime) jsCreateElementInDocument(call goja.FunctionCall, doc *dom.Doc
 	}
 	tag := call.Arguments[0].String()
 	if !doc.IsXML {
-		tag = strings.ToLower(tag)
+		tag = asciiLowerString(tag)
 	}
 	r.requireElementLocalName(tag, "createElement")
 	node := doc.NewElement(tag)

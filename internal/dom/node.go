@@ -1816,7 +1816,7 @@ func (d *Document) AllocateNodeID() NodeID {
 func (d *Document) NewElement(tagName string) *Node {
 	name := tagName
 	if !d.IsXML {
-		name = strings.ToLower(tagName)
+		name = asciiLower(tagName)
 	}
 	n := &Node{
 		ID:       d.allocID(),
@@ -2053,7 +2053,7 @@ func matchesTagName(node *Node, tag string, xmlDocument bool) bool {
 	if xmlDocument || node.Namespace != NSHTML {
 		return node.Data == tag
 	}
-	return strings.EqualFold(node.Data, tag)
+	return node.Data == asciiLower(tag)
 }
 
 type PropertyDefinition struct {

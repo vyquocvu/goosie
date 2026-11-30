@@ -29,7 +29,7 @@ func (r *Runtime) newJSAttribute(name, namespace string, ownerDocuments ...*dom.
 	attribute.object = obj
 	_ = obj.Set("__xmlAttributeNode", true)
 	_ = obj.Set("name", name)
-	_ = obj.DefineDataProperty("nodeName", r.vm.ToValue(name), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = obj.DefineDataProperty("nodeName", r.vm.ToValue(name), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = obj.Set("nodeType", 2)
 	_ = obj.Set("namespaceURI", namespaceValue(r.vm, namespace))
 	_ = obj.Set("isSameNode", func(call goja.FunctionCall) goja.Value {

@@ -14,6 +14,14 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 		return
 	}
 	r.htmlCollectionProto = r.vm.NewObject()
+	r.installLiveCollectionProto(r.htmlCollectionProto)
+	_ = r.htmlCollectionProto.Set("namedItem", func(call goja.FunctionCall) goja.Value {
+		fns := r.liveFns(call.This)
+		if fns == nil || fns.named == nil {
+			return goja.Null()
+		}
+		return fns.named(call.Argument(0).String())
+	})
 	_ = r.vm.Set("__htmlCollectionProto__", r.htmlCollectionProto)
 	_, _ = r.vm.RunString(`Object.defineProperty(__htmlCollectionProto__, Symbol.iterator, {value: Array.prototype[Symbol.iterator], configurable: true, writable: true})`)
 	_ = r.vm.Set("__htmlCollectionProto__", nil)

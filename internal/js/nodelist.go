@@ -2,7 +2,6 @@ package js
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -32,8 +31,47 @@ func (r *Runtime) ensureCollectionProto() *goja.Object {
 		r.collectionProto = r.vm.NewObject()
 		return r.collectionProto
 	}
+	r.installLiveCollectionProto(obj)
 	r.collectionProto = obj
 	return obj
+}
+
+type liveCollectionFns struct {
+	length func() int
+	item   func(int) goja.Value
+	named  func(string) goja.Value
+}
+
+func (r *Runtime) registerLiveCollection(obj *goja.Object, fns *liveCollectionFns) {
+	if r.liveCollections == nil {
+		r.liveCollections = make(map[*goja.Object]*liveCollectionFns)
+	}
+	r.liveCollections[obj] = fns
+}
+
+func (r *Runtime) liveFns(value goja.Value) *liveCollectionFns {
+	obj, ok := value.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	return r.liveCollections[obj]
+}
+
+func (r *Runtime) installLiveCollectionProto(proto *goja.Object) {
+	_ = proto.Set("item", func(call goja.FunctionCall) goja.Value {
+		fns := r.liveFns(call.This)
+		if fns == nil || fns.item == nil {
+			return goja.Null()
+		}
+		return fns.item(int(uint32(call.Argument(0).ToInteger())))
+	})
+	_ = proto.DefineAccessorProperty("length", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		fns := r.liveFns(call.This)
+		if fns == nil || fns.length == nil {
+			return r.vm.ToValue(0)
+		}
+		return r.vm.ToValue(fns.length())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
 func (r *Runtime) newStaticNodeList(nodes []*dom.Node) goja.Value {
@@ -43,13 +81,15 @@ func (r *Runtime) newStaticNodeList(nodes []*dom.Node) goja.Value {
 	for i, node := range nodes {
 		_ = obj.Set(strconv.Itoa(i), r.wrapNode(node))
 	}
-	_ = obj.DefineDataProperty("length", r.vm.ToValue(len(nodes)), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.Set("item", func(call goja.FunctionCall) goja.Value {
-		index := int(call.Argument(0).ToInteger())
-		if index < 0 || index >= len(nodes) {
-			return goja.Null()
-		}
-		return r.wrapNode(nodes[index])
+	_ = obj.DefineDataProperty("length", r.vm.ToValue(len(nodes)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	r.registerLiveCollection(obj, &liveCollectionFns{
+		length: func() int { return len(nodes) },
+		item: func(index int) goja.Value {
+			if index < 0 || index >= len(nodes) {
+				return goja.Null()
+			}
+			return r.wrapNode(nodes[index])
+		},
 	})
 	return obj
 }
@@ -128,7 +168,9 @@ func (r *Runtime) newLiveNodeListMatching(matches func() []*dom.Node) goja.Value
 			return r.vm.NewArray(keys...)
 		},
 	})
-	return r.vm.ToValue(proxy)
+	proxyObj := r.vm.ToValue(proxy).(*goja.Object)
+	r.registerLiveCollection(proxyObj, r.liveFns(target))
+	return proxyObj
 }
 
 func (r *Runtime) newLiveHTMLCollection(root *dom.Node, tag, class string) goja.Value {
@@ -163,15 +205,15 @@ func (r *Runtime) newLiveHTMLCollectionMatching(matches func() []*dom.Node) goja
 		proto = r.htmlCollectionProto
 	}
 	target := r.newLiveCollectionMatching(matches, proto).(*goja.Object)
-	_ = target.Set("namedItem", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 {
-			return goja.Null()
-		}
-		if node := findNamedCollectionItem(matches(), call.Arguments[0].String()); node != nil {
+	named := func(name string) goja.Value {
+		if node := findNamedCollectionItem(matches(), name); node != nil {
 			return r.wrapNode(node)
 		}
 		return goja.Null()
-	}))
+	}
+	if fns := r.liveFns(target); fns != nil {
+		fns.named = named
+	}
 	var proxyValue goja.Value
 	proxy := r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		Get: func(target *goja.Object, property string, receiver goja.Value) goja.Value {
@@ -296,6 +338,9 @@ func (r *Runtime) newLiveHTMLCollectionMatching(matches func() []*dom.Node) goja
 		},
 	})
 	proxyValue = r.vm.ToValue(proxy)
+	if obj, ok := proxyValue.(*goja.Object); ok {
+		r.registerLiveCollection(obj, r.liveFns(target))
+	}
 	return proxyValue
 }
 
@@ -310,10 +355,14 @@ func supportedHTMLCollectionPropertyNames(nodes []*dom.Node) []string {
 	names := make([]string, 0)
 	seen := make(map[string]bool)
 	for _, node := range nodes {
-		if node == nil || !node.Element() || node.Namespace != dom.NSHTML {
+		if node == nil || !node.Element() {
 			continue
 		}
-		for _, name := range []string{node.GetAttribute("id"), node.GetAttribute("name")} {
+		candidates := []string{node.GetAttribute("id")}
+		if node.Namespace == dom.NSHTML {
+			candidates = append(candidates, node.GetAttribute("name"))
+		}
+		for _, name := range candidates {
 			if name != "" && !seen[name] {
 				names = append(names, name)
 				seen[name] = true
@@ -415,7 +464,13 @@ func findNamedCollectionItem(nodes []*dom.Node, name string) *dom.Node {
 		return nil
 	}
 	for _, node := range nodes {
-		if node.Element() && node.Namespace == dom.NSHTML && (node.GetAttribute("id") == name || node.GetAttribute("name") == name) {
+		if node == nil || !node.Element() {
+			continue
+		}
+		if node.GetAttribute("id") == name {
+			return node
+		}
+		if node.Namespace == dom.NSHTML && node.GetAttribute("name") == name {
 			return node
 		}
 	}
@@ -428,7 +483,10 @@ func findNamedCollectionItems(nodes []*dom.Node, name string) []*dom.Node {
 		return result
 	}
 	for _, node := range nodes {
-		if node.Element() && node.Namespace == dom.NSHTML && (node.GetAttribute("id") == name || node.GetAttribute("name") == name) {
+		if node == nil || !node.Element() {
+			continue
+		}
+		if node.GetAttribute("id") == name || node.Namespace == dom.NSHTML && node.GetAttribute("name") == name {
 			result = append(result, node)
 		}
 	}
@@ -480,20 +538,16 @@ func (r *Runtime) newLiveRadioNodeList(matches func() []*dom.Node) goja.Value {
 func (r *Runtime) newLiveCollectionMatching(matches func() []*dom.Node, proto *goja.Object) goja.Value {
 	obj := r.vm.NewObject()
 	_ = obj.SetPrototype(proto)
-	_ = obj.DefineAccessorProperty("length", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		return r.vm.ToValue(len(matches()))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.Set("item", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) < 1 {
-			return goja.Null()
-		}
-		idx := int(uint32(call.Arguments[0].ToInteger()))
-		nodes := matches()
-		if idx < 0 || idx >= len(nodes) {
-			return goja.Null()
-		}
-		return r.wrapNode(nodes[idx])
-	}))
+	r.registerLiveCollection(obj, &liveCollectionFns{
+		length: func() int { return len(matches()) },
+		item: func(index int) goja.Value {
+			nodes := matches()
+			if index < 0 || index >= len(nodes) {
+				return goja.Null()
+			}
+			return r.wrapNode(nodes[index])
+		},
+	})
 	return obj
 }
 
@@ -527,7 +581,7 @@ func matchesDOMTagName(node *dom.Node, tag string) bool {
 		return node.Data == tag
 	}
 	if node.Namespace == dom.NSHTML {
-		return strings.EqualFold(node.Data, tag)
+		return node.Data == asciiLowerString(tag)
 	}
 	return node.Data == tag
 }
