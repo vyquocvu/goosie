@@ -283,8 +283,7 @@ func (r *Runtime) installNodeTreeMethods() {
 				}
 			}
 		}
-		root := r.getRootNode(node, composed)
-		return r.wrapNode(root)
+		return r.getRootNodeValue(node, composed)
 	})
 	_ = r.nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -367,6 +366,20 @@ func (r *Runtime) compareDocumentPosition(node, other *dom.Node) int {
 		return 4
 	}
 	return 2
+}
+
+func (r *Runtime) getRootNodeValue(node *dom.Node, composed bool) goja.Value {
+	if !composed {
+		if sr := r.shadowRootForNode(node); sr != nil && sr.Host != nil {
+			r.mu.Lock()
+			obj := r.shadowRoots[r.wrapCache[sr.Host]]
+			r.mu.Unlock()
+			if obj != nil {
+				return obj
+			}
+		}
+	}
+	return r.wrapNode(r.getRootNode(node, true))
 }
 
 func (r *Runtime) getRootNode(node *dom.Node, composed bool) *dom.Node {
