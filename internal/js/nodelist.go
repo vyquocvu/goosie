@@ -36,6 +36,24 @@ func (r *Runtime) ensureCollectionProto() *goja.Object {
 	return obj
 }
 
+func (r *Runtime) newStaticNodeList(nodes []*dom.Node) goja.Value {
+	proto := r.ensureCollectionProto()
+	obj := r.vm.NewObject()
+	_ = obj.SetPrototype(proto)
+	for i, node := range nodes {
+		_ = obj.Set(strconv.Itoa(i), r.wrapNode(node))
+	}
+	_ = obj.DefineDataProperty("length", r.vm.ToValue(len(nodes)), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = obj.Set("item", func(call goja.FunctionCall) goja.Value {
+		index := int(call.Argument(0).ToInteger())
+		if index < 0 || index >= len(nodes) {
+			return goja.Null()
+		}
+		return r.wrapNode(nodes[index])
+	})
+	return obj
+}
+
 func (r *Runtime) newLiveNodeList(node *dom.Node) goja.Value {
 	if node != nil {
 		if cached := r.childNodeLists[node]; cached != nil {

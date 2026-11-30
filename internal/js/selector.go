@@ -258,11 +258,7 @@ func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
 		r.throwSelectorSyntaxError("querySelectorAll", root, p)
 	}
 	nodes := r.querySelectorAllPlan(root, p)
-	wrapped := make([]goja.Value, len(nodes))
-	for i, n := range nodes {
-		wrapped[i] = r.wrapNode(n)
-	}
-	return newJSArray(r.vm, wrapped)
+	return r.newStaticNodeList(nodes)
 }
 
 func (r *Runtime) jsMatches(call goja.FunctionCall) goja.Value {
