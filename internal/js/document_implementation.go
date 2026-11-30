@@ -56,9 +56,10 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 		qualifiedName = "undefined"
 	}
 	localName := qualifiedName
+	var prefix string
 	if qualifiedName != "" {
 		var exception string
-		_, localName, exception = validateDOMElementQName(namespace, qualifiedName)
+		prefix, localName, exception = validateDOMElementQName(namespace, qualifiedName)
 		if exception != "" {
 			panic(r.domError(exception, "The namespace and qualified name are not valid for an element"))
 		}
@@ -92,6 +93,7 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 	if qualifiedName != "" {
 		element := created.NewElement(qualifiedName)
 		element.DataAtom = dom.Lookup(localName)
+		element.Prefix = prefix
 		element.NamespaceURI = namespace
 		switch namespace {
 		case "http://www.w3.org/1999/xhtml":
@@ -117,11 +119,9 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	title := ""
 	hasTitle := false
-	if len(call.Arguments) > 0 {
-		if v := call.Arguments[0]; v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
-			hasTitle = true
-			title = v.String()
-		}
+	if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) {
+		hasTitle = true
+		title = call.Argument(0).String()
 	}
 	source := "<!DOCTYPE html><html><head></head><body></body></html>"
 	if hasTitle {
@@ -133,9 +133,13 @@ func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	if err != nil {
 		return goja.Null()
 	}
-	if titleNode := firstTitle(doc); titleNode != nil && title != "" {
-		setNodeText(titleNode, title)
+	if titleNode := firstTitle(doc); titleNode != nil && hasTitle {
+		setNodeText(titleNode, "")
+		titleNode.AppendChild(doc.NewText(title))
 	}
+	doc.CharacterSet = "UTF-8"
+	doc.ContentType = "text/html"
+	r.setDetachedDocumentURL(doc, "about:blank")
 	return r.wrapDetachedDocument(doc)
 }
 
