@@ -5946,7 +5946,16 @@ func (r *Runtime) jsHasAttributeNS(call goja.FunctionCall) goja.Value {
 	}
 	localName := call.Arguments[1].String()
 	for _, attr := range node.Attr {
-		if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name == localName {
+				return r.vm.ToValue(true)
+			}
+			continue
+		}
+		if domAttributeLocalName(attr.Name) == localName {
 			return r.vm.ToValue(true)
 		}
 	}

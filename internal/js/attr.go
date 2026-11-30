@@ -37,8 +37,10 @@ func (r *Runtime) newJSAttribute(name, namespace string, ownerDocuments ...*dom.
 	})
 	localName := name
 	prefix := ""
-	if colon := strings.IndexByte(name, ':'); colon >= 0 {
-		prefix, localName = name[:colon], name[colon+1:]
+	if namespace != "" {
+		if colon := strings.IndexByte(name, ':'); colon >= 0 {
+			prefix, localName = name[:colon], name[colon+1:]
+		}
 	}
 	_ = obj.Set("localName", localName)
 	_ = obj.Set("prefix", namespaceValue(r.vm, prefix))
@@ -166,7 +168,16 @@ func (r *Runtime) jsGetAttributeNodeNS(call goja.FunctionCall) goja.Value {
 	}
 	localName := call.Argument(1).String()
 	for _, attr := range node.Attr {
-		if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name == localName {
+				return r.jsAttributeForNode(node, attr)
+			}
+			continue
+		}
+		if domAttributeLocalName(attr.Name) == localName {
 			return r.jsAttributeForNode(node, attr)
 		}
 	}

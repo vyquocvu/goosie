@@ -311,6 +311,7 @@ func (r *Runtime) setupProtoChain() {
 	}
 	r.characterDataProto = r.newChildProto(r.nodeProto)
 	r.textProto = r.newChildProto(r.characterDataProto)
+	r.defineConstructor("CDATASection", r.textProto)
 	_ = r.textProto.Set("splitText", func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
 		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection) {

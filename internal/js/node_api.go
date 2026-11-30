@@ -399,42 +399,72 @@ func (r *Runtime) getRootNode(node *dom.Node, composed bool) *dom.Node {
 }
 
 func lookupNamespaceURI(node *dom.Node, prefix string) string {
-	for n := node; n != nil; n = n.Parent {
+	if node == nil || node.Type == dom.NodeDoctype || node.Type == dom.NodeDocumentFragment {
+		return ""
+	}
+	current := node
+	for current != nil && current.Type != dom.NodeDocument && !current.Element() {
+		current = current.Parent
+	}
+	if current == nil {
+		return ""
+	}
+	switch prefix {
+	case "xml":
+		return "http://www.w3.org/XML/1998/namespace"
+	case "xmlns":
+		return "http://www.w3.org/2000/xmlns/"
+	}
+	if current.Type == dom.NodeDocument && current.Doc != nil {
+		current = documentElementOf(current.Doc)
+	}
+	for n := current; n != nil; n = n.Parent {
 		if !n.Element() {
 			continue
 		}
-		if prefix == "" {
-			if ns := n.GetAttribute("xmlns"); ns != "" {
-				return ns
+		for _, attr := range n.Attr {
+			if prefix == "" && attr.Name == "xmlns" {
+				return attr.Value
 			}
-			if n.NamespaceURI != "" && n.Prefix == "" {
-				return n.NamespaceURI
+			if attr.Name == "xmlns:"+prefix {
+				return attr.Value
 			}
-		} else {
-			attr := "xmlns:" + prefix
-			if ns := n.GetAttribute(attr); ns != "" {
-				return ns
-			}
-			if n.Prefix == prefix && n.NamespaceURI != "" {
-				return n.NamespaceURI
-			}
+		}
+		if n.Prefix == prefix && n.NamespaceURI != "" {
+			return n.NamespaceURI
+		}
+		if prefix == "" && n.Prefix == "" && n.NamespaceURI != "" {
+			return n.NamespaceURI
 		}
 	}
 	return ""
 }
 
 func lookupPrefix(node *dom.Node, namespace string) string {
-	for n := node; n != nil; n = n.Parent {
+	if namespace == "" {
+		return ""
+	}
+	if namespace == "http://www.w3.org/XML/1998/namespace" {
+		return "xml"
+	}
+	if namespace == "http://www.w3.org/2000/xmlns/" {
+		return "xmlns"
+	}
+	current := node
+	if current != nil && current.Type == dom.NodeDocument && current.Doc != nil {
+		current = documentElementOf(current.Doc)
+	}
+	for n := current; n != nil; n = n.Parent {
 		if !n.Element() {
 			continue
-		}
-		if n.NamespaceURI == namespace && n.Prefix != "" {
-			return n.Prefix
 		}
 		for _, attr := range n.Attr {
 			if strings.HasPrefix(attr.Name, "xmlns:") && attr.Value == namespace {
 				return attr.Name[len("xmlns:"):]
 			}
+		}
+		if n.Prefix != "" && n.NamespaceURI == namespace {
+			return n.Prefix
 		}
 	}
 	return ""

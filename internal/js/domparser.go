@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,42 @@ func ParseXMLDocumentBoundedWithParserCallbacks(src string, mime string, limits 
 	return doc, nil
 }
 
+func expandInternalEntities(src string) string {
+	lower := strings.ToLower(src)
+	doctype := strings.Index(lower, "<!doctype")
+	if doctype < 0 {
+		return src
+	}
+	open := strings.IndexByte(src[doctype:], '[')
+	if open < 0 {
+		return src
+	}
+	open += doctype
+	closing := strings.IndexByte(src[open:], ']')
+	if closing < 0 {
+		return src
+	}
+	closing += open
+	subset := src[open+1 : closing]
+	entity := regexp.MustCompile(`(?s)<!ENTITY\s+([A-Za-z_][A-Za-z0-9_.:-]*)\s+(?:"([^"]*)"|'([^']*)')>`)
+	entities := make(map[string]string)
+	for _, match := range entity.FindAllStringSubmatch(subset, -1) {
+		value := match[2]
+		if value == "" {
+			value = match[3]
+		}
+		entities[match[1]] = value
+	}
+	if len(entities) == 0 {
+		return src
+	}
+	body := src[closing+1:]
+	for name, value := range entities {
+		body = strings.ReplaceAll(body, "&"+name+";", value)
+	}
+	return src[:closing+1] + body
+}
+
 func ParseXMLDocumentIntoBoundedWithParserCallbacks(doc *dom.Document, src string, mime string, limits dom.ParseLimits,
 	onElement func(*dom.Node, []dom.Attribute), onInserted func(*dom.Node), onScript func(*dom.Document, *dom.Node),
 ) error {
@@ -154,6 +191,9 @@ func ParseXMLDocumentIntoBoundedWithParserCallbacks(doc *dom.Document, src strin
 	}
 	if limits.Nodes <= 0 || limits.Depth <= 0 || limits.Attributes <= 0 || limits.AttributeBytes <= 0 {
 		return fmt.Errorf("XML parse limits must all be positive")
+	}
+	if strings.Contains(strings.ToLower(mime), "xhtml") {
+		src = expandInternalEntities(src)
 	}
 	doc.IsXML = true
 	doc.CharacterSet = "UTF-8"

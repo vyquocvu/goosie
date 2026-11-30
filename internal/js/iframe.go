@@ -3245,12 +3245,17 @@ func (r *Runtime) flushIFrameLoads() {
 				doc, _ = r.iframeLoader(r.opts.URL, src)
 			}
 			if doc != nil {
+				location := r.resolveURLString(src)
+				if doc.FinalURL != "" {
+					location = doc.FinalURL
+					r.iframeLocations[frame] = location
+				}
 				r.setIFrameDocument(frame, doc)
 				r.markIFrameSourceLoaded(frame)
 				if win := r.iframeWindows[frame]; win != nil {
 					_ = win.Set("document", r.wrapIFrameDocument(frame))
 				}
-				r.installExternalIFrameRuntime(frame, doc, r.resolveURLString(src))
+				r.installExternalIFrameRuntime(frame, doc, location)
 			}
 		}
 		if r.iframeLoadedSources[frame] == "" {

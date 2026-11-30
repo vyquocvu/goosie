@@ -1350,7 +1350,16 @@ func (n *Node) GetAttribute(name string) string {
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {
 	for _, a := range n.Attr {
-		if a.NamespaceURI == namespaceURI && attributeLocalName(a.Name) == qualifiedName {
+		if a.NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if a.Name == qualifiedName {
+				return a.Value, true
+			}
+			continue
+		}
+		if attributeLocalName(a.Name) == qualifiedName {
 			return a.Value, true
 		}
 	}
@@ -1753,6 +1762,7 @@ type Document struct {
 	ContentLanguage          string
 	CharacterSet             string
 	ContentType              string
+	FinalURL                 string
 	ParserInput              string
 	HTML                     *Node
 	Head                     *Node
