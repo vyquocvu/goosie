@@ -494,16 +494,6 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': parameter 2 is not of type 'Node'"))
 		}
 	}
-	if len(call.Arguments) < 2 {
-		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': 2 arguments required"))
-	}
-	parentConnected := parent.IsConnected()
-	if parentConnected != moved.IsConnected() {
-		panic(r.customElementNameException("HierarchyRequestError", "One of the nodes is connected and the other is not."))
-	}
-	if shadowIncludingRoot(parent) != shadowIncludingRoot(moved) {
-		panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into a different tree."))
-	}
 	switch parent.Type {
 	case dom.NodeDocument, dom.NodeDocumentFragment, dom.NodeElement:
 	default:
@@ -526,6 +516,19 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			}
 		}
 	}
+	if moved.Type != dom.NodeElement && moved.Type != dom.NodeText && moved.Type != dom.NodeCDATASection && moved.Type != dom.NodeComment {
+		panic(r.customElementNameException("HierarchyRequestError", "Only elements and character data nodes can be moved."))
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': 2 arguments required"))
+	}
+	parentConnected := parent.IsConnected()
+	if parentConnected != moved.IsConnected() {
+		panic(r.customElementNameException("HierarchyRequestError", "One of the nodes is connected and the other is not."))
+	}
+	if shadowIncludingRoot(parent) != shadowIncludingRoot(moved) {
+		panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into a different tree."))
+	}
 	if reference != nil {
 		inShadow := false
 		if shadowRoot != nil {
@@ -542,9 +545,6 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		if shadowRoot == nil && reference.Parent != parent {
 			panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
 		}
-	}
-	if moved.Type != dom.NodeElement && moved.Type != dom.NodeText && moved.Type != dom.NodeCDATASection && moved.Type != dom.NodeComment {
-		panic(r.customElementNameException("HierarchyRequestError", "Only elements and character data nodes can be moved."))
 	}
 	if reference == moved {
 		reference = moved.NextSibling
