@@ -169,7 +169,38 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	for ri := range rows {
 		rowY := cursor
 		rowH := reserved[ri]
-		if rs := a.Get(rows[ri].id).Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
+		rowObj := a.Get(rows[ri].id)
+		collapsedRow := rowObj.Style != nil && rowObj.Style.Visibility == "collapse"
+		if !collapsedRow && rowObj.Parent != 0 {
+			if group := a.Get(rowObj.Parent); group.Style != nil && group.Style.Visibility == "collapse" {
+				collapsedRow = true
+			}
+		}
+		if collapsedRow {
+			rowH = 0
+			for _, cid := range rows[ri].cells {
+				cell := a.Get(cid)
+				cell.X, cell.Y = contentX, rowY
+				cell.W, cell.H = 0, 0
+			}
+			if rowObj.Style != nil {
+				rowObj.X = contentX
+				rowObj.W = available + gaps
+				if !s.BorderCollapse {
+					rowObj.X += spacingH
+					rowObj.W -= 2 * spacingH
+					if rowObj.W < 0 {
+						rowObj.W = 0
+					}
+				}
+				rowObj.Y = rowY
+				rowObj.H = 0
+			}
+			placed[ri] = rowBox{rowY, 0}
+			cursor = rowY + spacingV
+			continue
+		}
+		if rs := rowObj.Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
 			rowH = rs.Height
 		}
 		for _, cid := range rows[ri].cells {
