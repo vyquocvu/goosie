@@ -187,6 +187,7 @@ type Runtime struct {
 	vm                       *goja.Runtime
 	opts                     Options
 	title                    string
+	performanceOrigin        time.Time
 	closed                   bool
 	workerClosed             bool
 	workerParent             *Runtime
@@ -271,6 +272,8 @@ type Runtime struct {
 	ifaceCtors                         map[string]*goja.Object
 	tokenListObjects                   map[domTokenListKey]*goja.Object
 	attributesObjects                  map[*dom.Node]*goja.Object
+	attributesNodes                    map[*goja.Object]*dom.Node
+	namedNodeMapProto                  *goja.Object
 	childNodeLists                     map[*dom.Node]goja.Value
 	liveCollections                    map[*goja.Object]*liveCollectionFns
 	attributeNodes                     map[*dom.Node]map[string]*goja.Object
@@ -1763,6 +1766,7 @@ func (r *Runtime) setupDOM() {
 	r.styleObjects = make(map[*dom.Node]*goja.Object)
 	r.tokenListObjects = make(map[domTokenListKey]*goja.Object)
 	r.attributesObjects = make(map[*dom.Node]*goja.Object)
+	r.attributesNodes = make(map[*goja.Object]*dom.Node)
 	r.childNodeLists = make(map[*dom.Node]goja.Value)
 	r.attributeNodes = make(map[*dom.Node]map[string]*goja.Object)
 	r.ariaElementReferences = make(map[*dom.Node]map[string]goja.Value)
@@ -4838,7 +4842,7 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		return r.vm.ToValue(e.Cancelable())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = obj.Set("isTrusted", e.IsTrusted())
-	_ = obj.Set("timeStamp", float64(e.TimeStamp().UnixMilli()))
+	_ = obj.Set("timeStamp", r.eventTimestamp(e.TimeStamp()))
 	_ = obj.Set("__goosieEvent", true)
 	_ = obj.Set("__initialized", true)
 	_ = obj.Set("__dispatching", e.CurrentTarget() != nil)
@@ -5820,9 +5824,17 @@ func (r *Runtime) jsRemoveAttribute(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	oldValue := node.GetAttribute(name)
+	removedName, removedNamespace := "", ""
+	for _, attr := range node.Attr {
+		if attributeNameForLookup(node, attr.Name) == attributeNameForLookup(node, name) {
+			removedName, removedNamespace = attr.Name, attr.NamespaceURI
+			break
+		}
+	}
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
 	r.preparePopoverAttributeChange(node, name, "", false)
 	node.RemoveAttribute(name)
+	r.detachAttributeNode(node, removedNamespace, removedName)
 	if isCanvasDimensionAttribute(node, name) {
 		r.resetCanvasForAttribute(node)
 	}
@@ -5854,17 +5866,20 @@ func (r *Runtime) jsRemoveAttributeNS(call goja.FunctionCall) goja.Value {
 	localName := call.Arguments[1].String()
 	beforeDetailsOpen := namespace == "" && node.Data == "details" && strings.EqualFold(localName, "open") && node.HasAttribute("open")
 	oldValue, hadAttribute := "", false
+	removedName := ""
 	for _, attr := range node.Attr {
 		name := attr.Name
-		if colon := strings.IndexByte(name, ':'); colon >= 0 {
-			name = name[colon+1:]
+		if namespace != "" {
+			name = domAttributeLocalName(name)
 		}
-		if attr.NamespaceURI == namespace && strings.EqualFold(name, localName) {
+		if attr.NamespaceURI == namespace && name == localName {
 			oldValue, hadAttribute = attr.Value, true
+			removedName = attr.Name
 			break
 		}
 	}
 	if node.RemoveAttributeNS(namespace, localName) {
+		r.detachAttributeNode(node, namespace, removedName)
 		if namespace == "" && isCanvasDimensionAttribute(node, localName) {
 			r.resetCanvasForAttribute(node)
 		}

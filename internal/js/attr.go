@@ -108,7 +108,16 @@ func (a *jsAttribute) currentValue() string {
 		return a.value
 	}
 	for _, attr := range a.owner.Attr {
-		if attr.NamespaceURI == a.namespace && strings.EqualFold(attr.Name, a.name) {
+		if attr.NamespaceURI != a.namespace {
+			continue
+		}
+		match := false
+		if a.namespace == "" {
+			match = attributeNameForLookup(a.owner, attr.Name) == attributeNameForLookup(a.owner, a.name)
+		} else {
+			match = domAttributeLocalName(attr.Name) == domAttributeLocalName(a.name)
+		}
+		if match {
 			a.value = attr.Value
 			return a.value
 		}
@@ -117,10 +126,18 @@ func (a *jsAttribute) currentValue() string {
 	return a.value
 }
 
-func attributeNodeKey(node *dom.Node, namespace, name string) string {
-	if node != nil && node.Namespace == dom.NSHTML {
-		name = strings.ToLower(name)
+func attributeNamesLowercased(node *dom.Node) bool {
+	return node != nil && node.Namespace == dom.NSHTML && (node.Doc == nil || !node.Doc.IsXML)
+}
+
+func attributeNameForLookup(node *dom.Node, name string) string {
+	if attributeNamesLowercased(node) {
+		return asciiLowerString(name)
 	}
+	return name
+}
+
+func attributeNodeKey(node *dom.Node, namespace, name string) string {
 	return namespace + "\x00" + name
 }
 
@@ -148,9 +165,9 @@ func (r *Runtime) jsGetAttributeNode(call goja.FunctionCall) goja.Value {
 	if node == nil || len(call.Arguments) == 0 {
 		return goja.Null()
 	}
-	name := call.Argument(0).String()
+	name := attributeNameForLookup(node, call.Argument(0).String())
 	for _, attr := range node.Attr {
-		if strings.EqualFold(attr.Name, name) {
+		if attr.Name == name {
 			return r.jsAttributeForNode(node, attr)
 		}
 	}
@@ -224,21 +241,53 @@ func (r *Runtime) jsSetAttributeNode(call goja.FunctionCall) goja.Value {
 	if attribute.owner != nil && attribute.owner != node {
 		panic(r.domError("InUseAttributeError", "The attribute is already in use by another element"))
 	}
-	oldValue, hadOld := "", false
-	for _, existing := range node.Attr {
-		if existing.NamespaceURI == attribute.namespace && strings.EqualFold(domAttributeLocalName(existing.Name), domAttributeLocalName(attribute.name)) {
-			oldValue, hadOld = existing.Value, true
-			break
+	existing := -1
+	oldName, oldNamespace := "", ""
+	for i := range node.Attr {
+		a := node.Attr[i]
+		if a.NamespaceURI != attribute.namespace {
+			continue
 		}
+		if attribute.namespace == "" {
+			if a.Name != attribute.name {
+				continue
+			}
+		} else if domAttributeLocalName(a.Name) != domAttributeLocalName(attribute.name) {
+			continue
+		}
+		existing = i
+		oldName, oldNamespace = a.Name, a.NamespaceURI
+		break
 	}
-	if hadOld && oldValue == attribute.value && strings.EqualFold(node.GetAttribute(attribute.name), attribute.value) {
+	if existing >= 0 {
+		oldObjValue := r.jsAttributeForNode(node, node.Attr[existing])
+		oldObj, _ := oldObjValue.(*goja.Object)
+		if oldObj == obj {
+			attribute.document = node.Doc
+			if attribute.namespace == "" && isCanvasDimensionAttribute(node, attribute.name) {
+				r.resetCanvasForAttribute(node)
+				r.notifyMutation()
+			}
+			return oldObjValue
+		}
+		if state := r.attributeValues[oldObj]; state != nil {
+			state.owner = nil
+		}
+		delete(r.attributeNodes[node], attributeNodeKey(node, oldNamespace, oldName))
+		oldValue := node.Attr[existing].Value
+		node.ReplaceAttributeNodeNS(attribute.namespace, attribute.name, attribute.value)
+		r.RefreshInputPatternMismatch(node)
 		attribute.owner = node
 		attribute.document = node.Doc
-		if attribute.namespace == "" && isCanvasDimensionAttribute(node, attribute.name) {
-			r.resetCanvasForAttribute(node)
-			r.notifyMutation()
+		if r.attributeNodes[node] == nil {
+			r.attributeNodes[node] = make(map[string]*goja.Object)
 		}
-		return goja.Null()
+		r.attributeNodes[node][attributeNodeKey(node, attribute.namespace, attribute.name)] = obj
+		old := oldValue
+		r.notifyAttributeMutation(node, attribute.namespace, domAttributeLocalName(attribute.name), &old)
+		r.notifyCustomElementAttributeChanged(node, domAttributeLocalName(attribute.name), oldValue, true, attribute.value, true, attribute.namespace)
+		r.notifyMutation()
+		return oldObjValue
 	}
 	node.SetAttributeNS(attribute.namespace, attribute.name, attribute.value)
 	if attribute.namespace == "" && isCanvasDimensionAttribute(node, attribute.name) {
@@ -251,14 +300,27 @@ func (r *Runtime) jsSetAttributeNode(call goja.FunctionCall) goja.Value {
 		r.attributeNodes[node] = make(map[string]*goja.Object)
 	}
 	r.attributeNodes[node][attributeNodeKey(node, attribute.namespace, attribute.name)] = obj
-	var old *string
-	if hadOld {
-		old = &oldValue
-	}
-	r.notifyAttributeMutation(node, attribute.namespace, domAttributeLocalName(attribute.name), old)
-	r.notifyCustomElementAttributeChanged(node, domAttributeLocalName(attribute.name), oldValue, hadOld, attribute.value, true, attribute.namespace)
+	r.notifyAttributeMutation(node, attribute.namespace, domAttributeLocalName(attribute.name), nil)
+	r.notifyCustomElementAttributeChanged(node, domAttributeLocalName(attribute.name), "", false, attribute.value, true, attribute.namespace)
 	r.notifyMutation()
 	return goja.Null()
+}
+
+func (r *Runtime) detachAttributeNode(node *dom.Node, namespace, name string) {
+	if node == nil {
+		return
+	}
+	attributes := r.attributeNodes[node]
+	if attributes == nil {
+		return
+	}
+	key := attributeNodeKey(node, namespace, name)
+	if obj := attributes[key]; obj != nil {
+		if state := r.attributeValues[obj]; state != nil {
+			state.owner = nil
+		}
+		delete(attributes, key)
+	}
 }
 
 func (r *Runtime) jsRemoveAttributeNode(call goja.FunctionCall) goja.Value {

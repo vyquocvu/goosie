@@ -52,8 +52,32 @@ func (r *Runtime) setupCrypto() {
 	}
 }
 
+func (r *Runtime) eventTimestamp(at time.Time) float64 {
+	if r.performanceOrigin.IsZero() {
+		r.performanceOrigin = at
+	}
+	microseconds := at.Sub(r.performanceOrigin).Microseconds()
+	if microseconds < 0 {
+		microseconds = 0
+	}
+	microseconds = (microseconds + 4) / 5 * 5
+	return float64(microseconds) / 1000
+}
+
+func (r *Runtime) eventTimestampNow() float64 {
+	return r.eventTimestamp(time.Now())
+}
+
+func (r *Runtime) performanceNow() float64 {
+	if r.performanceOrigin.IsZero() {
+		r.performanceOrigin = time.Now()
+	}
+	return float64(time.Since(r.performanceOrigin).Nanoseconds()) / 1e6
+}
+
 func (r *Runtime) setupPerformance() {
 	startTime := time.Now()
+	r.performanceOrigin = startTime
 
 	perfObj := r.vm.NewObject()
 	r.initializeGenericEventTarget(perfObj)
@@ -70,8 +94,7 @@ func (r *Runtime) setupPerformance() {
 	})
 
 	_ = perfObj.Set("now", func(call goja.FunctionCall) goja.Value {
-		elapsed := time.Since(startTime)
-		return r.vm.ToValue(elapsed.Seconds() * 1000)
+		return r.vm.ToValue(r.performanceNow())
 	})
 
 	_ = perfObj.Set("timeOrigin", startTime.UnixMilli())

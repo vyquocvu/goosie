@@ -3418,6 +3418,7 @@ func (r *Runtime) attributesObject(node *dom.Node) *goja.Object {
 		return obj
 	}
 	target := r.vm.NewDynamicObject(&namedNodeMap{r: r, node: node})
+	_ = target.SetPrototype(r.ensureNamedNodeMapProto())
 	proxy := r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		OwnKeys: func(target *goja.Object) *goja.Object {
 			keys := target.GetOwnPropertyNames()
@@ -3442,6 +3443,7 @@ func (r *Runtime) attributesObject(node *dom.Node) *goja.Object {
 	})
 	obj := r.vm.ToValue(proxy).(*goja.Object)
 	r.attributesObjects[node] = obj
+	r.attributesNodes[obj] = node
 	return obj
 }
 
@@ -3467,133 +3469,200 @@ func (m *namedNodeMap) attrAt(i int) goja.Value {
 }
 
 func (m *namedNodeMap) Get(key string) goja.Value {
-	switch key {
-	case "length":
+	if key == "length" {
 		return m.r.vm.ToValue(len(m.node.Attr))
-	case "item":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			v := m.attrAt(int(call.Argument(0).ToInteger()))
-			if v == nil {
-				return goja.Null()
+	}
+	if proto := m.r.namedNodeMapProto; proto != nil {
+		if value := proto.Get(key); value != nil && !goja.IsUndefined(value) {
+			if isNamedNodeMapBuiltin(key) {
+				return value
 			}
-			return v
-		})
-	case "getNamedItem":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			name := call.Argument(0).String()
-			for i := range m.node.Attr {
-				if strings.EqualFold(m.node.Attr[i].Name, name) {
-					return m.attrAt(i)
-				}
-			}
-			return goja.Null()
-		})
-	case "getNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'getNamedItemNS': 2 arguments required"))
-			}
-			namespace := ""
-			if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
-				namespace = value.String()
-			}
-			localName := call.Argument(1).String()
-			for i, attr := range m.node.Attr {
-				if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
-					return m.attrAt(i)
-				}
-			}
-			return goja.Null()
-		})
-	case "removeNamedItem":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) == 0 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'removeNamedItem': 1 argument required"))
-			}
-			name := call.Argument(0).String()
-			for i, attr := range m.node.Attr {
-				if strings.EqualFold(attr.Name, name) {
-					return m.r.jsRemoveAttributeNode(goja.FunctionCall{This: m.r.wrapNode(m.node), Arguments: []goja.Value{m.attrAt(i)}})
-				}
-			}
-			panic(m.r.domError("NotFoundError", "The attribute was not found"))
-		})
-	case "removeNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'removeNamedItemNS': 2 arguments required"))
-			}
-			namespace := ""
-			if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
-				namespace = value.String()
-			}
-			localName := call.Argument(1).String()
-			for i, attr := range m.node.Attr {
-				if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
-					return m.r.jsRemoveAttributeNode(goja.FunctionCall{This: m.r.wrapNode(m.node), Arguments: []goja.Value{m.attrAt(i)}})
-				}
-			}
-			panic(m.r.domError("NotFoundError", "The attribute was not found"))
-		})
-	case "setNamedItem", "setNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) == 0 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'setNamedItem': 1 argument required"))
-			}
-			obj, ok := call.Argument(0).(*goja.Object)
-			if !ok || m.r.attributeValues[obj] == nil {
-				panic(m.r.vm.NewTypeError("parameter 1 is not of type 'Attr'"))
-			}
-			attribute := m.r.attributeValues[obj]
-			if attribute.owner != nil && attribute.owner != m.node {
-				panic(m.r.domError("InUseAttributeError", "The attribute is already in use by another element"))
-			}
-			oldValue, hadOld := "", false
-			for _, existing := range m.node.Attr {
-				if existing.NamespaceURI == attribute.namespace && strings.EqualFold(domAttributeLocalName(existing.Name), domAttributeLocalName(attribute.name)) {
-					oldValue, hadOld = existing.Value, true
-					break
-				}
-			}
-			m.node.SetAttributeNS(attribute.namespace, attribute.name, attribute.value)
-			attribute.owner = m.node
-			var old *string
-			if hadOld {
-				old = &oldValue
-			}
-			m.r.notifyAttributeMutation(m.node, attribute.namespace, domAttributeLocalName(attribute.name), old)
-			m.r.notifyCustomElementAttributeChanged(m.node, domAttributeLocalName(attribute.name), oldValue, hadOld, attribute.value, true, attribute.namespace)
-			m.r.notifyMutation()
-			if !hadOld {
-				return goja.Null()
-			}
-			return m.r.newJSAttribute(attribute.name, attribute.namespace)
-		})
+			return nil
+		}
 	}
 	if i, err := strconv.Atoi(key); err == nil {
 		return m.attrAt(i)
 	}
+	lookup := attributeNameForLookup(m.node, key)
 	for i, attr := range m.node.Attr {
-		if strings.EqualFold(attr.Name, key) {
+		if namedNodeMapPropertyVisible(m.node, attr.Name) && attributeNameForLookup(m.node, attr.Name) == lookup {
 			return m.attrAt(i)
 		}
 	}
 	return nil
 }
 
+func namedNodeMapPropertyVisible(node *dom.Node, name string) bool {
+	if attributeNamesLowercased(node) {
+		return asciiLowerString(name) == name
+	}
+	return true
+}
+
+func (r *Runtime) namedNodeMapForValue(value goja.Value) *dom.Node {
+	obj, ok := value.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	return r.attributesNodes[obj]
+}
+
+func (r *Runtime) namedNodeMapItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	index := int(call.Argument(0).ToInteger())
+	if index < 0 || index >= len(node.Attr) {
+		return goja.Null()
+	}
+	return r.jsAttributeForNode(node, node.Attr[index])
+}
+
+func (r *Runtime) namedNodeMapGetNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	lookup := attributeNameForLookup(node, call.Argument(0).String())
+	for i, attr := range node.Attr {
+		if attr.Name == lookup {
+			return r.jsAttributeForNode(node, node.Attr[i])
+		}
+	}
+	return goja.Null()
+}
+
+func (r *Runtime) namedNodeMapGetNamedItemNS(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'getNamedItemNS': 2 arguments required"))
+	}
+	namespace := ""
+	if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
+		namespace = value.String()
+	}
+	localName := call.Argument(1).String()
+	for i, attr := range node.Attr {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name == localName {
+				return r.jsAttributeForNode(node, node.Attr[i])
+			}
+			continue
+		}
+		if domAttributeLocalName(attr.Name) == localName {
+			return r.jsAttributeForNode(node, node.Attr[i])
+		}
+	}
+	return goja.Null()
+}
+
+func (r *Runtime) namedNodeMapSetNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	return r.jsSetAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: call.Arguments})
+}
+
+func (r *Runtime) namedNodeMapSetNamedItemNS(call goja.FunctionCall) goja.Value {
+	return r.namedNodeMapSetNamedItem(call)
+}
+
+func (r *Runtime) namedNodeMapRemoveNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) == 0 {
+		panic(r.vm.NewTypeError("Failed to execute 'removeNamedItem': 1 argument required"))
+	}
+	lookup := attributeNameForLookup(node, call.Argument(0).String())
+	for i, attr := range node.Attr {
+		if attr.Name != lookup {
+			continue
+		}
+		return r.jsRemoveAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: []goja.Value{r.jsAttributeForNode(node, node.Attr[i])}})
+	}
+	panic(r.domError("NotFoundError", "The attribute was not found"))
+}
+
+func (r *Runtime) namedNodeMapRemoveNamedItemNS(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'removeNamedItemNS': 2 arguments required"))
+	}
+	namespace := ""
+	if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
+		namespace = value.String()
+	}
+	localName := call.Argument(1).String()
+	for i, attr := range node.Attr {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name != localName {
+				continue
+			}
+		} else if domAttributeLocalName(attr.Name) != localName {
+			continue
+		}
+		return r.jsRemoveAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: []goja.Value{r.jsAttributeForNode(node, node.Attr[i])}})
+	}
+	panic(r.domError("NotFoundError", "The attribute was not found"))
+}
+
+func (r *Runtime) ensureNamedNodeMapProto() *goja.Object {
+	if r.namedNodeMapProto != nil {
+		return r.namedNodeMapProto
+	}
+	proto := r.vm.NewObject()
+	if constructor, ok := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		panic(r.vm.NewTypeError("Illegal constructor"))
+	}).(*goja.Object); ok {
+		_ = constructor.Set("prototype", proto)
+		_ = proto.DefineDataProperty("constructor", constructor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+		_ = r.vm.Set("NamedNodeMap", constructor)
+	}
+	define := func(name string, value goja.Value) {
+		_ = proto.DefineDataProperty(name, value, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+	define("item", r.vm.ToValue(r.namedNodeMapItem))
+	define("getNamedItem", r.vm.ToValue(r.namedNodeMapGetNamedItem))
+	define("getNamedItemNS", r.vm.ToValue(r.namedNodeMapGetNamedItemNS))
+	define("setNamedItem", r.vm.ToValue(r.namedNodeMapSetNamedItem))
+	define("setNamedItemNS", r.vm.ToValue(r.namedNodeMapSetNamedItemNS))
+	define("removeNamedItem", r.vm.ToValue(r.namedNodeMapRemoveNamedItem))
+	define("removeNamedItemNS", r.vm.ToValue(r.namedNodeMapRemoveNamedItemNS))
+	r.namedNodeMapProto = proto
+	return proto
+}
+
 func (m *namedNodeMap) Set(string, goja.Value) bool { return false }
 
 func (m *namedNodeMap) Has(key string) bool {
-	switch key {
-	case "length", "item", "getNamedItem", "getNamedItemNS", "setNamedItem", "setNamedItemNS", "removeNamedItem", "removeNamedItemNS":
+	if key == "length" || isNamedNodeMapBuiltin(key) {
 		return true
 	}
-	i, err := strconv.Atoi(key)
-	if err == nil {
+	if i, err := strconv.Atoi(key); err == nil {
 		return i >= 0 && i < len(m.node.Attr)
 	}
+	if m.r.namedNodeMapProto != nil && m.r.namedNodeMapProto.Get(key) != nil && !goja.IsUndefined(m.r.namedNodeMapProto.Get(key)) {
+		return false
+	}
+	lookup := attributeNameForLookup(m.node, key)
 	for _, attr := range m.node.Attr {
-		if strings.EqualFold(attr.Name, key) {
+		if namedNodeMapPropertyVisible(m.node, attr.Name) && attributeNameForLookup(m.node, attr.Name) == lookup {
 			return true
 		}
 	}
@@ -3611,10 +3680,11 @@ func (m *namedNodeMap) Keys() []string {
 		seen[key] = true
 	}
 	for _, attr := range m.node.Attr {
-		if attr.Name != "" && !seen[attr.Name] {
-			keys = append(keys, attr.Name)
-			seen[attr.Name] = true
+		if attr.Name == "" || !namedNodeMapPropertyVisible(m.node, attr.Name) || seen[attr.Name] {
+			continue
 		}
+		keys = append(keys, attr.Name)
+		seen[attr.Name] = true
 	}
 	return keys
 }

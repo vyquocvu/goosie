@@ -467,9 +467,6 @@ func validAttrCondition(c Condition, raw string) bool {
 	val := strings.TrimSpace(inner[eq+1:])
 	if n := len(val); n >= 2 && (val[n-2] == ' ' || val[n-2] == '\t') &&
 		(val[n-1] == 'i' || val[n-1] == 'I' || val[n-1] == 's' || val[n-1] == 'S') {
-		if val[n-1] == 's' || val[n-1] == 'S' {
-			return false
-		}
 		val = strings.TrimSpace(val[:n-1])
 	}
 	if val == "" {
@@ -1100,14 +1097,14 @@ func matchTypeNamespace(n *dom.Node, namespace string) bool {
 }
 
 func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
-	xml := n.Doc != nil && n.Doc.IsXML
+	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
 	for _, a := range n.Attr {
 		local := a.Name
 		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
 			local = local[idx+1:]
 		}
 		match := local == name
-		if !xml {
+		if html {
 			match = strings.EqualFold(local, name)
 		}
 		if !match {

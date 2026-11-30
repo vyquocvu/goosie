@@ -67,6 +67,47 @@ func (r *Runtime) adjustLiveRangesForCharacterData(node *dom.Node, offset, end, 
 	visit(root)
 }
 
+func (r *Runtime) adjustLiveRangesForTextMerge(parent, target, merged *dom.Node, index, offset, mergedLength int) {
+	root := r
+	for root.iframeParent != nil {
+		root = root.iframeParent
+	}
+	visited := make(map[*Runtime]bool)
+	var visit func(*Runtime)
+	visit = func(runtime *Runtime) {
+		if runtime == nil || visited[runtime] {
+			return
+		}
+		visited[runtime] = true
+		for ran := range runtime.liveRanges {
+			adjust := func(boundary *rangeBoundary) {
+				if boundary.container == merged {
+					boundary.container = target
+					boundary.offset += offset
+					return
+				}
+				if boundary.container != parent {
+					return
+				}
+				switch boundary.offset {
+				case index:
+					boundary.container = target
+					boundary.offset = offset
+				case index + 1:
+					boundary.container = target
+					boundary.offset = mergedLength
+				}
+			}
+			adjust(&ran.start)
+			adjust(&ran.end)
+		}
+		for _, child := range runtime.iframeChildRuntimes {
+			visit(child)
+		}
+	}
+	visit(root)
+}
+
 func (r *Runtime) adjustLiveRangesForNodeRemoval(parent, removed *dom.Node, index int) {
 	root := r
 	for root.iframeParent != nil {
@@ -1370,6 +1411,7 @@ func (r *Runtime) normalizeNode(node *dom.Node) {
 			r.replaceCharacterDataUnits(child, appendAt, 0, characterDataCodeUnits(next))
 			index := childIndex(node, next)
 			removal := snapshotChildRemovals([]*dom.Node{next})[0]
+			r.adjustLiveRangesForTextMerge(node, child, next, index, appendAt, appendAt+len(characterDataCodeUnits(next)))
 			r.adjustLiveRangesForNodeRemoval(node, next, index)
 			node.RemoveChild(next)
 			r.queueChildRemoval(node, next, removal.previous, removal.next)

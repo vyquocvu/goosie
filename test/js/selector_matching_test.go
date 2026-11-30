@@ -285,7 +285,6 @@ func TestSelectorMatchingSyntaxErrors(t *testing.T) {
 		"p:nth-child(foo)",
 		"p:nth-child(2 of )",
 		"p:not(::before)",
-		`[a="v" s]`,
 		".a,",
 		",.a",
 		"p ,",

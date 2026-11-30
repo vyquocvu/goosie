@@ -3,7 +3,6 @@ package js
 import (
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"github.com/dop251/goja"
@@ -384,12 +383,12 @@ func (r *Runtime) installInputEventConstructors() {
 			_ = obj.Set("target", goja.Null())
 			_ = obj.Set("currentTarget", goja.Null())
 			_ = obj.Set("eventPhase", 0)
-			_ = obj.Set("timeStamp", time.Now().UnixMilli())
 			_ = obj.Set("srcElement", goja.Null())
 			_ = obj.Set("__passiveListener", false)
 			_ = obj.Set("__dispatching", false)
 			_ = obj.Set("__initialized", true)
 			_ = obj.Set("__goosieEvent", true)
+			_ = obj.Set("timeStamp", r.eventTimestampNow())
 			if keyboard {
 				_ = obj.Set("__goosieEventInterface", "KeyboardEvent")
 				for _, key := range []string{"key", "code"} {
@@ -498,6 +497,7 @@ func (r *Runtime) installInputEventConstructors() {
 	}
 	_ = r.vm.Set("Event", constructor("Event", false))
 	if eventCtor, ok := r.vm.Get("Event").(*goja.Object); ok {
+		_ = r.vm.Set("GamepadEvent", eventCtor)
 		if eventProto, ok := eventCtor.Get("prototype").(*goja.Object); ok {
 			for name, value := range map[string]int{"NONE": 0, "CAPTURING_PHASE": 1, "AT_TARGET": 2, "BUBBLING_PHASE": 3} {
 				_ = eventProto.Set(name, value)
@@ -575,6 +575,7 @@ func (r *Runtime) installInputEventConstructors() {
 				_ = obj.Set("__dispatching", false)
 				_ = obj.Set("__initialized", true)
 				_ = obj.Set("__goosieEvent", true)
+				_ = obj.Set("timeStamp", r.eventTimestampNow())
 				detail := goja.Null()
 				if init != nil && init.Get("detail") != nil && !goja.IsUndefined(init.Get("detail")) {
 					detail = init.Get("detail")
@@ -873,6 +874,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "MouseEvent")
 		for _, key := range []string{"clientX", "clientY", "screenX", "screenY", "button", "buttons", "detail"} {
 			v := int64(0)
@@ -927,6 +929,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("defaultPrevented", false)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "PointerEvent")
 		for _, key := range []string{"clientX", "clientY", "screenX", "screenY", "button", "buttons", "detail", "pointerId", "width", "height", "tiltX", "tiltY", "twist"} {
 			v := int64(0)
@@ -985,6 +988,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("defaultPrevented", false)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "ProgressEvent")
 		_ = obj.Set("lengthComputable", readBool(init, "lengthComputable"))
 		for _, key := range []string{"loaded", "total"} {
@@ -1057,6 +1061,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "UIEvent")
 		_ = obj.Set("target", goja.Null())
 		_ = obj.Set("currentTarget", goja.Null())
@@ -1110,6 +1115,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "FocusEvent")
 		view := goja.Value(goja.Null())
 		detail := int64(0)
@@ -1169,6 +1175,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "WheelEvent")
 		for _, key := range []string{"screenX", "screenY", "clientX", "clientY", "button", "buttons", "detail", "which"} {
 			value := int64(0)
@@ -1386,6 +1393,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("eventPhase", 0)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__propagationStopped", false)

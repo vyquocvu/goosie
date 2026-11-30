@@ -1529,6 +1529,44 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	return true
 }
 
+func (n *Node) ReplaceAttributeNodeNS(namespaceURI, qualifiedName, value string) {
+	localName := qualifiedName
+	if namespaceURI != "" {
+		localName = attributeLocalName(qualifiedName)
+	}
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		if a.NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if a.Name != qualifiedName {
+				continue
+			}
+		} else if attributeLocalName(a.Name) != localName {
+			continue
+		}
+		namespace := NSOther
+		switch namespaceURI {
+		case "":
+			namespace = NSHTML
+		case "http://www.w3.org/XML/1998/namespace":
+			namespace = NSXML
+		}
+		a.Namespace = namespace
+		a.NamespaceURI = namespaceURI
+		a.Name = qualifiedName
+		a.NameAtom = LookupAttr(qualifiedName)
+		a.Value = value
+		n.selectAttributeChanged(qualifiedName)
+		if n.Doc != nil && isQueryAttr(qualifiedName) {
+			n.Doc.MarkQueryDirty()
+		}
+		return
+	}
+	n.SetAttributeNS(namespaceURI, qualifiedName, value)
+}
+
 func attributeLocalName(qualifiedName string) string {
 	if colon := strings.IndexByte(qualifiedName, ':'); colon >= 0 {
 		return qualifiedName[colon+1:]
@@ -1538,7 +1576,17 @@ func attributeLocalName(qualifiedName string) string {
 
 func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 	for i := range n.Attr {
-		if n.Attr[i].NamespaceURI == namespaceURI && attributeLocalName(n.Attr[i].Name) == localName {
+		if n.Attr[i].NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if n.Attr[i].Name != localName {
+				continue
+			}
+		} else if attributeLocalName(n.Attr[i].Name) != localName {
+			continue
+		}
+		{
 			typeChanged := n.Data == "input" && namespaceURI == "" && strings.EqualFold(localName, "type")
 			oldType, oldValue := "", ""
 			if typeChanged {
@@ -1577,6 +1625,9 @@ func (n *Node) HasAttribute(name string) bool {
 }
 
 func (n *Node) RemoveAttribute(name string) {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	typeChanged := n.Data == "input" && strings.EqualFold(name, "type")
 	oldType, oldValue := "", ""
 	if typeChanged {
@@ -1596,7 +1647,7 @@ func (n *Node) RemoveAttribute(name string) {
 		n.RangeLimited = false
 	}
 	for i := range n.Attr {
-		if n.Attr[i].Name == name || strings.EqualFold(n.Attr[i].Name, name) {
+		if n.Attr[i].Name == name {
 			n.Attr = append(n.Attr[:i], n.Attr[i+1:]...)
 			if strings.EqualFold(name, "checked") {
 				n.syncInputCheckednessFromAttribute()
