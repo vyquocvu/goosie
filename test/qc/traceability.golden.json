@@ -2891,7 +2891,7 @@
       "test/js/document_implementation_test.go:TestDetachedDocumentConstructors",
       "test/js/document_implementation_test.go:TestDetachedDocumentIsIsolatedButIdentityStable",
       "test/js/document_implementation_test.go:TestDetachedDocumentTitleIsTextAndIsWritable",
-      "test/js/document_implementation_test.go:TestDocumentImplementationOmitsUnimplementedMembers",
+      "test/js/document_implementation_test.go:TestDocumentImplementationExposesHasFeature",
       "test/js/document_implementation_test.go:TestJQueryCreateHTMLDocumentProbeIsTheExactExpression",
       "test/js/document_implementation_test.go:TestParseHTMLBaseHrefBranchRunsAgainstTheDetachedHead"
     ],

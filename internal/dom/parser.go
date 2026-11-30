@@ -520,6 +520,29 @@ var svgTagAdjustments = map[string]string{
 	"lineargradient": "linearGradient", "radialgradient": "radialGradient", "textpath": "textPath",
 }
 
+var svgAttributeAdjustments = map[string]string{
+	"attributename": "attributeName", "attributetype": "attributeType", "basefrequency": "baseFrequency",
+	"baseprofile": "baseProfile", "calcmode": "calcMode", "clippathunits": "clipPathUnits",
+	"diffuseconstant": "diffuseConstant", "edgemode": "edgeMode", "filterunits": "filterUnits",
+	"glyphref": "glyphRef", "gradienttransform": "gradientTransform", "gradientunits": "gradientUnits",
+	"kernelmatrix": "kernelMatrix", "kernelunitlength": "kernelUnitLength", "keypoints": "keyPoints",
+	"keysplines": "keySplines", "keytimes": "keyTimes", "lengthadjust": "lengthAdjust",
+	"limitingconeangle": "limitingConeAngle", "markerheight": "markerHeight", "markerunits": "markerUnits",
+	"markerwidth": "markerWidth", "maskcontentunits": "maskContentUnits", "maskunits": "maskUnits",
+	"numoctaves": "numOctaves", "pathlength": "pathLength", "patterncontentunits": "patternContentUnits",
+	"patterntransform": "patternTransform", "patternunits": "patternUnits", "pointsatx": "pointsAtX",
+	"pointsaty": "pointsAtY", "pointsatz": "pointsAtZ", "preservealpha": "preserveAlpha",
+	"preserveaspectratio": "preserveAspectRatio", "primitiveunits": "primitiveUnits", "refx": "refX",
+	"refy": "refY", "repeatcount": "repeatCount", "repeatdur": "repeatDur",
+	"requiredextensions": "requiredExtensions", "requiredfeatures": "requiredFeatures",
+	"specularconstant": "specularConstant", "specularexponent": "specularExponent",
+	"spreadmethod": "spreadMethod", "startoffset": "startOffset", "stddeviation": "stdDeviation",
+	"stitchtiles": "stitchTiles", "surfacescale": "surfaceScale", "systemlanguage": "systemLanguage",
+	"tablevalues": "tableValues", "targetx": "targetX", "targety": "targetY", "textlength": "textLength",
+	"viewbox": "viewBox", "viewtarget": "viewTarget", "xchannelselector": "xChannelSelector",
+	"ychannelselector": "yChannelSelector", "zoomandpan": "zoomAndPan",
+}
+
 var foreignBreakoutElements = map[string]bool{
 	"b": true, "big": true, "blockquote": true, "body": true, "br": true, "center": true,
 	"code": true, "dd": true, "div": true, "dl": true, "dt": true, "em": true, "embed": true,
@@ -748,6 +771,17 @@ func (tb *treeBuilder) insertMathMLElement(tag string, attrs []Attribute, selfCl
 		tb.push(n)
 	}
 	return n
+}
+
+func adjustSVGAttributes(attrs []Attribute) []Attribute {
+	for i := range attrs {
+		attr := &attrs[i]
+		if adjusted := svgAttributeAdjustments[strings.ToLower(attr.Name)]; adjusted != "" {
+			attr.Name = adjusted
+			attr.NameAtom = LookupAttr(adjusted)
+		}
+	}
+	return attrs
 }
 
 func adjustForeignAttributes(attrs []Attribute) []Attribute {
@@ -1294,6 +1328,7 @@ func (tb *treeBuilder) processStartTag(tag string, attrs []Attribute, selfClose 
 	}
 	if tag == "svg" || tb.svgDepth > 0 {
 		attrs = adjustForeignAttributes(attrs)
+		attrs = adjustSVGAttributes(attrs)
 		if tag == "svg" {
 			tb.svgDepth++
 		}
