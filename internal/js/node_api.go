@@ -1351,7 +1351,10 @@ func nodeStaticName(node *dom.Node) string {
 	case dom.NodeDocumentFragment:
 		return "#document-fragment"
 	case dom.NodeDoctype:
-		return "#doctype"
+		if node.DoctypeName != "" {
+			return node.DoctypeName
+		}
+		return node.Data
 	case dom.NodeProcessingInstruction:
 		return node.Data
 	}

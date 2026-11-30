@@ -311,6 +311,31 @@ func (r *Runtime) setupProtoChain() {
 	}
 	r.characterDataProto = r.newChildProto(r.nodeProto)
 	r.textProto = r.newChildProto(r.characterDataProto)
+	_ = r.textProto.Set("splitText", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection) {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		offset := int(call.Argument(0).ToInteger())
+		data := node.DataContent
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > len(data) {
+			offset = len(data)
+		}
+		tail := data[offset:]
+		node.DataContent = data[:offset]
+		newNode := node.Doc.NewText(tail)
+		if node.Parent != nil {
+			node.Parent.InsertBefore(newNode, node.NextSibling)
+		}
+		if node.Doc != nil {
+			node.Doc.MarkQueryDirty()
+		}
+		r.notifyMutation()
+		return r.wrapNode(newNode)
+	})
 	r.commentProto = r.newChildProto(r.characterDataProto)
 	r.processingInstructionProto = r.newChildProto(r.characterDataProto)
 	_ = r.processingInstructionProto.DefineAccessorProperty("target", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -2315,8 +2340,14 @@ func (r *Runtime) installNodeAccessors() {
 		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection && node.Type != dom.NodeComment && node.Type != dom.NodeProcessingInstruction) {
 			return goja.Undefined()
 		}
-		if len(call.Arguments) > 0 && !goja.IsNull(call.Arguments[0]) && !goja.IsUndefined(call.Arguments[0]) {
-			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(call.Arguments[0]))
+		if len(call.Arguments) > 0 {
+			value := call.Arguments[0]
+			if goja.IsNull(value) {
+				value = r.vm.ToValue("")
+			} else if goja.IsUndefined(value) {
+				value = r.vm.ToValue("undefined")
+			}
+			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(value))
 			if node.Doc != nil {
 				node.Doc.MarkQueryDirty()
 			}
@@ -3101,16 +3132,15 @@ type domTokenList struct {
 }
 
 func (t *domTokenList) tokens() []string {
-	value := t.node.GetAttribute(t.attribute)
-	return strings.FieldsFunc(value, func(r rune) bool {
-		return r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' '
-	})
+	return dom.SplitClassNames(t.node.GetAttribute(t.attribute))
 }
 
 func (t *domTokenList) setTokens(tokens []string) {
 	oldValue, hadOld := t.node.GetAttribute(t.attribute), t.node.HasAttribute(t.attribute)
 	if len(tokens) == 0 {
-		t.node.RemoveAttribute(t.attribute)
+		if t.node.HasAttribute(t.attribute) {
+			t.node.SetAttribute(t.attribute, "")
+		}
 	} else {
 		t.node.SetAttribute(t.attribute, strings.Join(tokens, " "))
 	}
@@ -3127,11 +3157,18 @@ func (t *domTokenList) setTokens(tokens []string) {
 	}
 }
 
+func (t *domTokenList) requireToken(cls string) {
+	if cls == "" {
+		panic(t.r.domError("SyntaxError", "The token provided must not be empty."))
+	}
+	if strings.ContainsAny(cls, " \t\n\r\f") {
+		panic(t.r.domError("InvalidCharacterError", "The token provided must not contain whitespace."))
+	}
+}
+
 func (t *domTokenList) tokenArg(call goja.FunctionCall) string {
 	cls := call.Argument(0).String()
-	if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-		panic(t.r.domError("InvalidCharacterError", "Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-	}
+	t.requireToken(cls)
 	return cls
 }
 
@@ -3140,15 +3177,13 @@ func (t *domTokenList) Get(key string) goja.Value {
 	case "length":
 		return t.r.vm.ToValue(len(t.tokens()))
 	case "value":
-		return t.r.vm.ToValue(strings.Join(t.tokens(), " "))
+		return t.r.vm.ToValue(t.node.GetAttribute(t.attribute))
 	case "add":
 		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			var requested []string
 			for _, value := range call.Arguments {
 				cls := value.String()
-				if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-					panic(t.r.domError("InvalidCharacterError", "Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-				}
+				t.requireToken(cls)
 				requested = append(requested, cls)
 			}
 			existing := t.tokens()
@@ -3164,7 +3199,7 @@ func (t *domTokenList) Get(key string) goja.Value {
 					changed = true
 				}
 			}
-			if changed || len(requested) > 0 {
+			if changed || len(requested) > 0 || t.node.HasAttribute(t.attribute) {
 				t.setTokens(existing)
 			}
 			return goja.Undefined()
@@ -3174,9 +3209,7 @@ func (t *domTokenList) Get(key string) goja.Value {
 			requested := make(map[string]bool, len(call.Arguments))
 			for _, value := range call.Arguments {
 				cls := value.String()
-				if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-					panic(t.r.domError("InvalidCharacterError", "Failed to execute 'remove' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-				}
+				t.requireToken(cls)
 				requested[cls] = true
 			}
 			existing := t.tokens()
@@ -3189,29 +3222,30 @@ func (t *domTokenList) Get(key string) goja.Value {
 					found = true
 				}
 			}
-			if found {
+			if found || t.node.HasAttribute(t.attribute) {
 				t.setTokens(filtered)
-			} else if t.node.HasAttribute(t.attribute) {
-				t.setTokens(existing)
 			}
 			return goja.Undefined()
 		})
 	case "replace":
 		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			oldToken := t.tokenArg(call)
+			oldToken := call.Argument(0).String()
 			newToken := call.Argument(1).String()
-			if newToken == "" || strings.ContainsAny(newToken, " \t\n\r\f") {
-				panic(t.r.domError("InvalidCharacterError", "Failed to execute 'replace' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
+			if oldToken == "" || newToken == "" {
+				panic(t.r.domError("SyntaxError", "The token provided must not be empty."))
+			}
+			if strings.ContainsAny(oldToken, " \t\n\r\f") || strings.ContainsAny(newToken, " \t\n\r\f") {
+				panic(t.r.domError("InvalidCharacterError", "The token provided must not contain whitespace."))
 			}
 			existing := t.tokens()
 			oldIndex := -1
-			newExists := false
+			newIndex := -1
 			for i, token := range existing {
 				if token == oldToken && oldIndex < 0 {
 					oldIndex = i
 				}
 				if token == newToken {
-					newExists = true
+					newIndex = i
 				}
 			}
 			if oldIndex < 0 {
@@ -3221,12 +3255,24 @@ func (t *domTokenList) Get(key string) goja.Value {
 				t.setTokens(existing)
 				return t.r.vm.ToValue(true)
 			}
-			if newExists {
-				existing = append(existing[:oldIndex], existing[oldIndex+1:]...)
-			} else {
-				existing[oldIndex] = newToken
+			insertAt := oldIndex
+			if newIndex >= 0 && newIndex < insertAt {
+				insertAt = newIndex
 			}
-			t.setTokens(existing)
+			filtered := make([]string, 0, len(existing))
+			for _, token := range existing {
+				if token == oldToken || token == newToken {
+					continue
+				}
+				filtered = append(filtered, token)
+			}
+			if insertAt > len(filtered) {
+				insertAt = len(filtered)
+			}
+			filtered = append(filtered, "")
+			copy(filtered[insertAt+1:], filtered[insertAt:])
+			filtered[insertAt] = newToken
+			t.setTokens(filtered)
 			return t.r.vm.ToValue(true)
 		})
 	case "toggle":
@@ -3270,7 +3316,7 @@ func (t *domTokenList) Get(key string) goja.Value {
 		})
 	case "toString":
 		return t.r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			return t.r.vm.ToValue(strings.Join(t.tokens(), " "))
+			return t.r.vm.ToValue(t.node.GetAttribute(t.attribute))
 		})
 	}
 	if i, err := strconv.Atoi(key); err == nil {

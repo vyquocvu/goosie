@@ -420,7 +420,7 @@ func TestClassListAttributesAndStyleAreLive(t *testing.T) {
 		{"classList toggle", `(function(){var e=document.createElement('div');e.classList.toggle('a');return e.className})()`, "a"},
 		{"classList item", `(function(){var e=document.createElement('div');e.setAttribute('class','a b');return e.classList.item(1)})()`, "b"},
 		{"classList value empty", `(function(){var e=document.createElement('div');return e.classList.value})()`, ""},
-		{"classList add empty throws", `(function(){var e=document.createElement('div');try{e.classList.add('');return 'no'}catch(x){return x.name}})()`, "InvalidCharacterError"},
+		{"classList add empty throws", `(function(){var e=document.createElement('div');try{e.classList.add('');return 'no'}catch(x){return x.name}})()`, "SyntaxError"},
 		{"className spaces store raw and classList parses", `(function(){var e=document.createElement('div');e.className='  c   d  ';return e.getAttribute('class')+'|'+Array.prototype.join.call(e.classList,',')})()`, "  c   d  |c,d"},
 		{"attributes identity", `(function(){var e=document.createElement('div');return e.attributes===e.attributes})()`, "true"},
 		{"attributes length", `(function(){var e=document.createElement('div');e.setAttribute('id','x');e.setAttribute('data-k','v');return String(e.attributes.length)})()`, "2"},

@@ -355,9 +355,21 @@ func (r *Runtime) jsCreateAttribute(call goja.FunctionCall, ownerDocuments ...*d
 	if len(call.Arguments) < 1 {
 		panic(r.vm.NewTypeError("Failed to execute 'createAttribute': 1 argument required"))
 	}
-	name := strings.ToLower(call.Argument(0).String())
+	doc := r.domDoc
+	if len(ownerDocuments) > 0 {
+		doc = ownerDocuments[0]
+	}
+	name := call.Argument(0).String()
+	if doc == nil || !doc.IsXML {
+		name = asciiLowerString(name)
+	}
 	r.requireAttributeLocalName(name, "createAttribute")
-	return r.newJSAttribute(name, "", ownerDocuments...)
+	value := r.newJSAttribute(name, "", ownerDocuments...)
+	if obj, ok := value.(*goja.Object); ok {
+		_ = obj.Set("localName", name)
+		_ = obj.Set("prefix", goja.Null())
+	}
+	return value
 }
 
 func (r *Runtime) jsCreateAttributeNS(call goja.FunctionCall, ownerDocuments ...*dom.Document) goja.Value {

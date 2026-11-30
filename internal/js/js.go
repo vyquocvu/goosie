@@ -2078,7 +2078,14 @@ func (r *Runtime) setupDOM() {
 		return r.jsCreateTextNode(call)
 	})
 	_ = doc.Set("createComment", func(call goja.FunctionCall) goja.Value {
-		return r.jsCreateComment(call)
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'createComment': 1 argument required"))
+		}
+		data := call.Argument(0)
+		if goja.IsUndefined(data) {
+			data = r.vm.ToValue("undefined")
+		}
+		return r.wrapNode(r.domDoc.NewComment(data.String()))
 	})
 	r.installCreateCDATASection(doc, r.domDoc)
 	r.installCreateProcessingInstruction(doc, r.domDoc)

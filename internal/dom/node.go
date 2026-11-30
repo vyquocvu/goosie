@@ -1565,12 +1565,20 @@ func IsDraggable(n *Node) bool {
 
 func SplitClassNames(s string) []string {
 	var out []string
+	seen := make(map[string]bool)
 	start := -1
+	appendToken := func(token string) {
+		if token == "" || seen[token] {
+			return
+		}
+		seen[token] = true
+		out = append(out, token)
+	}
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\t', '\n', '\f', '\r', ' ':
 			if start >= 0 {
-				out = append(out, s[start:i])
+				appendToken(s[start:i])
 				start = -1
 			}
 		default:
@@ -1580,7 +1588,7 @@ func SplitClassNames(s string) []string {
 		}
 	}
 	if start >= 0 {
-		out = append(out, s[start:])
+		appendToken(s[start:])
 	}
 	return out
 }
