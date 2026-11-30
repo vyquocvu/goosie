@@ -62,6 +62,7 @@ type SelectorPart struct {
 type Condition struct {
 	Type            ConditionType
 	Value           string
+	Namespace       string
 	Attr            string
 	Op              string
 	Pseudo          string
@@ -356,9 +357,12 @@ func parseSelector(s string) (Selector, bool) {
 func validCondition(c Condition, raw string) bool {
 	switch c.Type {
 	case CondUniversal:
-		return true
+		return c.Namespace == "" || c.Namespace == "*" || c.Namespace == "|"
 	case CondType:
-		return validIdent(raw)
+		if c.Namespace != "" && c.Namespace != "*" && c.Namespace != "|" {
+			return false
+		}
+		return validIdent(c.Value)
 	case CondID, CondClass:
 		if len(raw) < 2 {
 			return false
@@ -444,6 +448,9 @@ func isCSSWhitespace(c byte) bool {
 }
 
 func validAttrCondition(c Condition, raw string) bool {
+	if c.Namespace != "" && c.Namespace != "*" {
+		return false
+	}
 	if !validIdent(c.Attr) {
 		return false
 	}
@@ -658,13 +665,24 @@ func parseCondition(s string, i int) (Condition, int) {
 		i++
 		start := i
 		i = attrConditionEnd(s, i)
-		attr := s[start:i]
+		attr := strings.TrimSpace(s[start:i])
 		if i < len(s) {
 			i++
 		}
-		if eqIdx := strings.IndexAny(attr, "=~|^$*"); eqIdx >= 0 {
-			name := strings.TrimSpace(attr[:eqIdx])
-			rest := attr[eqIdx:]
+		ns := ""
+		body := attr
+		if strings.HasPrefix(body, "*|") {
+			ns = "*"
+			body = body[2:]
+		} else if strings.HasPrefix(body, "|") {
+			body = body[1:]
+		} else if idx := strings.IndexByte(body, '|'); idx >= 0 && idx+1 < len(body) && body[idx+1] != '=' {
+			ns = body[:idx]
+			body = body[idx+1:]
+		}
+		if eqIdx := strings.IndexAny(body, "=~|^$*"); eqIdx >= 0 {
+			name := strings.TrimSpace(body[:eqIdx])
+			rest := body[eqIdx:]
 			op := "="
 			val := rest[1:]
 			if len(rest) > 1 && rest[1] == '=' {
@@ -680,9 +698,9 @@ func parseCondition(s string, i int) (Condition, int) {
 				valStr = strings.TrimSpace(valStr[:len(valStr)-2])
 			}
 			valStr = unquoteCSSValue(valStr)
-			return Condition{Type: CondAttr, Attr: name, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
+			return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
 		}
-		return Condition{Type: CondAttr, Attr: strings.TrimSpace(attr)}, i
+		return Condition{Type: CondAttr, Attr: body, Namespace: ns}, i
 
 	case ':':
 		i++
@@ -750,12 +768,34 @@ func parseCondition(s string, i int) (Condition, int) {
 
 	case '*':
 		i++
+		if i < len(s) && s[i] == '|' {
+			i++
+			if i < len(s) && s[i] == '*' {
+				i++
+				return Condition{Type: CondUniversal, Namespace: "*"}, i
+			}
+			value, end, _ := consumeCSSIdent(s, i)
+			return Condition{Type: CondType, Value: value, Namespace: "*"}, end
+		}
 		return Condition{Type: CondUniversal}, i
+
+	case '|':
+		i++
+		if i < len(s) && s[i] == '*' {
+			i++
+			return Condition{Type: CondUniversal, Namespace: "|"}, i
+		}
+		value, end, _ := consumeCSSIdent(s, i)
+		return Condition{Type: CondType, Value: value, Namespace: "|"}, end
 
 	default:
 		if isIdentStart(s[i]) || s[i] == '-' || s[i] == '\\' {
 			value, end, _ := consumeCSSIdent(s, i)
-			return Condition{Type: CondType, Value: strings.ToLower(value)}, end
+			if end < len(s) && s[end] == '|' && (end+1 >= len(s) || (s[end+1] != '=' && s[end+1] != '|')) {
+				local, next, _ := consumeCSSIdent(s, end+1)
+				return Condition{Type: CondType, Value: local, Namespace: value}, next
+			}
+			return Condition{Type: CondType, Value: value}, end
 		}
 	}
 
@@ -1019,7 +1059,17 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case CondUniversal:
 		return true
 	case CondType:
-		return n.Data == c.Value
+		if !matchTypeNamespace(n, c.Namespace) {
+			return false
+		}
+		local := n.Data
+		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+			local = local[idx+1:]
+		}
+		if n.Doc != nil && n.Doc.IsXML {
+			return local == c.Value
+		}
+		return strings.EqualFold(local, c.Value)
 	case CondClass:
 		for _, cls := range n.ClassList() {
 			if cls == c.Value {
@@ -1039,14 +1089,50 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 	return false
 }
 
+func matchTypeNamespace(n *dom.Node, namespace string) bool {
+	switch namespace {
+	case "", "*":
+		return true
+	case "|":
+		return n.NamespaceURI == ""
+	}
+	return false
+}
+
+func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
+	xml := n.Doc != nil && n.Doc.IsXML
+	for _, a := range n.Attr {
+		local := a.Name
+		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+			local = local[idx+1:]
+		}
+		match := local == name
+		if !xml {
+			match = strings.EqualFold(local, name)
+		}
+		if !match {
+			continue
+		}
+		switch namespace {
+		case "*":
+			return a.Value, true
+		case "":
+			if a.NamespaceURI == "" {
+				return a.Value, true
+			}
+		}
+	}
+	return "", false
+}
+
 func matchAttr(c Condition, n *dom.Node) bool {
-	if !n.HasAttribute(c.Attr) {
+	val, found := lookupCSSAttribute(n, c.Namespace, c.Attr)
+	if !found {
 		return false
 	}
 	if c.Op == "" {
 		return true
 	}
-	val := n.GetAttribute(c.Attr)
 	targetVal := c.Value
 	if c.CaseInsensitive {
 		val = strings.ToLower(val)
