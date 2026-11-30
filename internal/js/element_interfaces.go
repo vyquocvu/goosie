@@ -316,16 +316,14 @@ func (r *Runtime) setupProtoChain() {
 		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection) {
 			panic(r.vm.NewTypeError("Illegal invocation"))
 		}
+		units := characterDataCodeUnits(node)
 		offset := int(call.Argument(0).ToInteger())
-		data := node.DataContent
-		if offset < 0 {
-			offset = 0
+		if offset < 0 || offset > len(units) {
+			panic(r.domError("IndexSizeError", "The offset is larger than the node's length."))
 		}
-		if offset > len(data) {
-			offset = len(data)
-		}
-		tail := data[offset:]
-		node.DataContent = data[:offset]
+		head := goja.StringFromUTF16(units[:offset]).String()
+		tail := goja.StringFromUTF16(units[offset:]).String()
+		node.DataContent = head
 		newNode := node.Doc.NewText(tail)
 		if node.Parent != nil {
 			node.Parent.InsertBefore(newNode, node.NextSibling)
@@ -336,6 +334,21 @@ func (r *Runtime) setupProtoChain() {
 		r.notifyMutation()
 		return r.wrapNode(newNode)
 	})
+	_ = r.textProto.DefineAccessorProperty("wholeText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeText {
+			return r.vm.ToValue("")
+		}
+		start := node
+		for start.PrevSibling != nil && start.PrevSibling.Type == dom.NodeText {
+			start = start.PrevSibling
+		}
+		var builder strings.Builder
+		for current := start; current != nil && current.Type == dom.NodeText; current = current.NextSibling {
+			builder.WriteString(current.DataContent)
+		}
+		return r.vm.ToValue(builder.String())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	r.commentProto = r.newChildProto(r.characterDataProto)
 	r.processingInstructionProto = r.newChildProto(r.characterDataProto)
 	_ = r.processingInstructionProto.DefineAccessorProperty("target", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -741,8 +754,12 @@ func (r *Runtime) defineConstructor(name string, p *goja.Object) *goja.Object {
 		ctor, ok := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 			doc := dom.NewDocument()
 			doc.IsXML = true
+			doc.CharacterSet = "UTF-8"
+			doc.ContentType = "application/xml"
+			r.setDetachedDocumentURL(doc, "about:blank")
 			value := r.wrapDetachedDocument(doc)
 			if object, ok := value.(*goja.Object); ok {
+				_ = object.SetPrototype(r.documentProto)
 				return object
 			}
 			return r.vm.NewObject()
@@ -2355,6 +2372,34 @@ func (r *Runtime) installNodeAccessors() {
 		}
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_FALSE)
+
+	for _, spec := range []struct {
+		name string
+		next bool
+	}{{"nextElementSibling", true}, {"previousElementSibling", false}} {
+		spec := spec
+		_ = r.nodeProto.DefineAccessorProperty(spec.name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil {
+				return goja.Null()
+			}
+			sibling := node.NextSibling
+			if !spec.next {
+				sibling = node.PrevSibling
+			}
+			for sibling != nil && !sibling.Element() {
+				if spec.next {
+					sibling = sibling.NextSibling
+				} else {
+					sibling = sibling.PrevSibling
+				}
+			}
+			if sibling == nil {
+				return goja.Null()
+			}
+			return r.wrapNode(sibling)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 
 	_ = r.nodeProto.DefineAccessorProperty("baseURI", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)

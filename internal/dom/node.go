@@ -1259,6 +1259,45 @@ func (sr *ShadowRoot) AppendChild(c *Node) {
 	}
 }
 
+func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
+	if sr == nil || c == nil || c == ref {
+		return
+	}
+	if c.Parent != nil {
+		if c.Parent == sr.Host {
+			if !sr.RemoveChild(c) {
+				c.Parent.RemoveChild(c)
+			}
+		} else {
+			c.Parent.RemoveChild(c)
+		}
+	}
+	c.Parent = sr.Host
+	if sr.Host != nil && sr.Host.Doc != nil {
+		c.adopt(sr.Host.Doc)
+		sr.Host.Doc.MarkQueryDirty()
+	}
+	if ref == nil {
+		if sr.LastChild != nil {
+			sr.LastChild.NextSibling = c
+			c.PrevSibling = sr.LastChild
+			sr.LastChild = c
+		} else {
+			sr.FirstChild = c
+			sr.LastChild = c
+		}
+		return
+	}
+	c.NextSibling = ref
+	c.PrevSibling = ref.PrevSibling
+	if ref.PrevSibling != nil {
+		ref.PrevSibling.NextSibling = c
+	} else {
+		sr.FirstChild = c
+	}
+	ref.PrevSibling = c
+}
+
 func (sr *ShadowRoot) RemoveChild(c *Node) bool {
 	if sr == nil || c == nil || sr.Host == nil || c.Parent != sr.Host {
 		return false
@@ -1293,9 +1332,16 @@ func (sr *ShadowRoot) RemoveChild(c *Node) bool {
 	return true
 }
 
+func (n *Node) lowercasesAttributeNames() bool {
+	return n.Namespace == NSHTML && (n.Doc == nil || !n.Doc.IsXML)
+}
+
 func (n *Node) GetAttribute(name string) string {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	for _, a := range n.Attr {
-		if a.Name == name || strings.EqualFold(a.Name, name) {
+		if a.Name == name {
 			return a.Value
 		}
 	}
@@ -1317,12 +1363,36 @@ func isQueryAttr(name string) bool {
 }
 
 func (n *Node) SetAttributeNSNull(name, value string) {
-	n.SetAttribute(name, value)
+	switch strings.ToLower(name) {
+	case "value", "checked", "selected", "type", "pattern", "multiple", "min", "max", "step":
+		n.SetAttribute(name, value)
+		return
+	}
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		if a.NamespaceURI != "" || a.Name != name {
+			continue
+		}
+		changed := a.Value != value
+		a.Value = value
+		if changed {
+			n.selectAttributeChanged(name)
+			if n.Doc != nil && isQueryAttr(name) {
+				n.Doc.MarkQueryDirty()
+			}
+		}
+		return
+	}
+	n.Attr = append(n.Attr, Attribute{Name: name, Value: value})
+	n.selectAttributeChanged(name)
+	if n.Doc != nil && isQueryAttr(name) {
+		n.Doc.MarkQueryDirty()
+	}
 }
 
 func (n *Node) SetAttributeQualified(name, value string) {
-	if n.Doc == nil || !n.Doc.IsXML {
-		name = strings.ToLower(name)
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
 	}
 	for i := range n.Attr {
 		if n.Attr[i].Name != name {
@@ -1342,8 +1412,8 @@ func (n *Node) SetAttributeQualified(name, value string) {
 }
 
 func (n *Node) SetAttribute(name, value string) {
-	if n.Doc == nil || !n.Doc.IsXML {
-		name = strings.ToLower(name)
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
 	}
 	typeChanged := n.Data == "input" && strings.EqualFold(name, "type")
 	oldType, oldValue := "", ""
@@ -1364,8 +1434,7 @@ func (n *Node) SetAttribute(name, value string) {
 		n.RangeLimited = false
 	}
 	for i := range n.Attr {
-		if n.Attr[i].Namespace == NSHTML && n.Attr[i].NamespaceURI == "" &&
-			(n.Attr[i].Name == name || strings.EqualFold(n.Attr[i].Name, name)) {
+		if n.Attr[i].NamespaceURI == "" && n.Attr[i].Name == name {
 			attributeChanged := n.Attr[i].Value != value
 			n.Attr[i].Value = value
 			if strings.EqualFold(name, "value") {
@@ -1409,7 +1478,7 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	if namespaceURI == "" {
 		before, had := "", false
 		for _, a := range n.Attr {
-			if a.NamespaceURI == "" && strings.EqualFold(a.Name, qualifiedName) {
+			if a.NamespaceURI == "" && a.Name == qualifiedName {
 				before, had = a.Value, true
 				break
 			}
@@ -1428,9 +1497,8 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	for i := range n.Attr {
 		a := &n.Attr[i]
 		if a.NamespaceURI == namespaceURI && attributeLocalName(a.Name) == localName {
-			changed := a.Name != qualifiedName || a.Value != value
+			changed := a.Value != value
 			a.Namespace = namespace
-			a.Name = qualifiedName
 			a.NamespaceURI = namespaceURI
 			a.Value = value
 			if namespaceURI == "" && strings.EqualFold(localName, "value") {
@@ -1488,8 +1556,11 @@ func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 }
 
 func (n *Node) HasAttribute(name string) bool {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	for _, a := range n.Attr {
-		if a.Name == name || strings.EqualFold(a.Name, name) {
+		if a.Name == name {
 			return true
 		}
 	}

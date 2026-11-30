@@ -1979,6 +1979,9 @@ func (r *Runtime) setupDOM() {
 			return goja.Null()
 		}
 		wanted := call.Arguments[0].String()
+		if wanted == "" {
+			return goja.Null()
+		}
 		var found *dom.Node
 		for child := root.FirstChild; child != nil && found == nil; child = child.NextSibling {
 			child.Walk(func(node *dom.Node) bool {

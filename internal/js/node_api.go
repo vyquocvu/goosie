@@ -12,6 +12,11 @@ func (r *Runtime) jsImportNode(call goja.FunctionCall, target *dom.Document) goj
 	if len(call.Arguments) == 0 {
 		panic(r.vm.NewTypeError("Failed to execute 'importNode': 1 argument required"))
 	}
+	if obj, ok := call.Arguments[0].(*goja.Object); ok {
+		if attr := r.attributeValues[obj]; attr != nil {
+			return r.newJSAttribute(attr.name, attr.namespace, target)
+		}
+	}
 	node := r.getNode(call.Arguments[0])
 	if node == nil {
 		panic(r.vm.NewTypeError("Failed to execute 'importNode': parameter 1 is not of type 'Node'"))
@@ -437,6 +442,14 @@ func lookupPrefix(node *dom.Node, namespace string) string {
 
 func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	parent := r.getNode(call.This)
+	var shadowRoot *dom.ShadowRoot
+	if parent == nil {
+		host, root := r.shadowRootFromValue(call.This)
+		if host != nil && root != nil {
+			parent = host
+			shadowRoot = root
+		}
+	}
 	if parent == nil || len(call.Arguments) == 0 {
 		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': a node is required"))
 	}
@@ -483,8 +496,22 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			}
 		}
 	}
-	if reference != nil && reference.Parent != parent {
-		panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
+	if reference != nil {
+		inShadow := false
+		if shadowRoot != nil {
+			for child := shadowRoot.FirstChild; child != nil; child = child.NextSibling {
+				if child == reference {
+					inShadow = true
+					break
+				}
+			}
+		}
+		if shadowRoot != nil && !inShadow {
+			panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
+		}
+		if shadowRoot == nil && reference.Parent != parent {
+			panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
+		}
 	}
 	if moved.Type != dom.NodeElement && moved.Type != dom.NodeText && moved.Type != dom.NodeCDATASection && moved.Type != dom.NodeComment {
 		panic(r.customElementNameException("HierarchyRequestError", "Only elements and character data nodes can be moved."))
@@ -496,7 +523,11 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	wasConnected := parentConnected
-	parent.InsertBefore(moved, reference)
+	if shadowRoot != nil {
+		shadowRoot.InsertBefore(moved, reference)
+	} else {
+		parent.InsertBefore(moved, reference)
+	}
 	r.installWindowNamedProperties([]*dom.Node{moved})
 	r.markRadioGroupsDirtyForNodes([]*dom.Node{moved})
 	r.notifyMutation()
