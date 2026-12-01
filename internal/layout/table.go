@@ -371,9 +371,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if gs.Height <= total {
 			continue
 		}
-		share := (gs.Height - total) / float32(end-start+1)
+		deficit := gs.Height - total
 		for i := start; i <= end; i++ {
-			rowHeights[i] += share
+			if total > 0 {
+				rowHeights[i] += deficit * rowHeights[i] / total
+			} else {
+				rowHeights[i] += deficit / float32(end-start+1)
+			}
 		}
 	}
 	if obj.DefiniteH > 0 && len(rows) > 0 {
@@ -392,10 +396,21 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			total += h
 		}
 		if live > 0 && target > total {
-			share := (target - total) / float32(live)
+			base := float32(0)
 			for i := range rowHeights {
 				if !collapsedRows[i] {
-					rowHeights[i] += share
+					base += rowHeights[i]
+				}
+			}
+			deficit := target - total
+			for i := range rowHeights {
+				if collapsedRows[i] {
+					continue
+				}
+				if base > 0 {
+					rowHeights[i] += deficit * rowHeights[i] / base
+				} else {
+					rowHeights[i] += deficit / float32(live)
 				}
 			}
 		}
