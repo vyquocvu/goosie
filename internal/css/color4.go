@@ -95,6 +95,9 @@ func parseColorFunc(body string) (Color, bool) {
 	if hasAlpha && len(strings.Fields(alpha)) != 1 {
 		return Color{}, false
 	}
+	if hasAlpha && !validAlphaToken(alpha) {
+		return Color{}, false
+	}
 	if len(parts) != 4 {
 		return Color{}, false
 	}

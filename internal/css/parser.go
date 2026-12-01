@@ -681,8 +681,20 @@ func supportsConditionTrue(cond string) bool {
 	return supportsFeatureTrue(cond)
 }
 
+func SupportsSelector(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	selectors, err := ParseSelectorList(text)
+	return err == nil && len(selectors) > 0
+}
+
 func supportsFeatureTrue(test string) bool {
 	test = strings.TrimSpace(test)
+	if strings.HasPrefix(test, "selector(") && strings.HasSuffix(test, ")") {
+		return SupportsSelector(test[len("selector(") : len(test)-1])
+	}
 	if !strings.HasPrefix(test, "(") || !strings.HasSuffix(test, ")") {
 		return false
 	}
@@ -697,16 +709,21 @@ func supportsFeatureTrue(test string) bool {
 		_, ok := ParseColor(value)
 		return ok
 	}
-	if prop != "display" {
+	if !SupportsProperty(prop) {
 		return false
 	}
-	switch value {
-	case "grid", "inline-grid", "flex", "inline-flex", "subgrid":
-		return value != "subgrid"
-	case "block", "inline-block", "table", "table-row", "table-cell", "table-row-group":
-		return true
+	if value == "" {
+		return false
 	}
-	return false
+	if prop == "display" {
+		switch value {
+		case "grid", "inline-grid", "flex", "inline-flex", "subgrid":
+			return value != "subgrid"
+		case "block", "inline-block", "table", "table-row", "table-cell", "table-row-group":
+			return true
+		}
+	}
+	return true
 }
 
 func SplitOutsideParens(s, sep string) []string {

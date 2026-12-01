@@ -322,6 +322,8 @@ func TestFocusVisiblePseudoClassRequiresFocusedVisibleState(t *testing.T) {
 	if selector.Matches(button) {
 		t.Fatal(":focus-visible matched an unfocused button")
 	}
+	css.SetKeyboardModality(false)
+	defer css.SetKeyboardModality(true)
 	css.SetFocus(button, true)
 	if selector.Matches(button) {
 		t.Fatal(":focus-visible matched pointer-style focus without a visible indicator")

@@ -175,6 +175,24 @@ placed:
 	return changed
 }
 
+func (s *Session) SetKeyboardFocusModality(modality bool) {
+	if s == nil {
+		return
+	}
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(modality)
+	}
+	s.opMu.Lock()
+	s.keyboardFocusModality = modality
+	if modality && s.focus != nil {
+		css.SetFocusVisible(s.focus, true)
+		if s.Styles != nil {
+			s.focusStylePending = true
+		}
+	}
+	s.opMu.Unlock()
+}
+
 func (s *Session) FocusNode(n *dom.Node) bool {
 	return s.focusNode(n, true)
 }
@@ -412,6 +430,9 @@ func (s *Session) setFocusedNodeUnlocked(n *dom.Node) bool {
 func (s *Session) setFocusedNodeLocked(n *dom.Node) ([]trustedEvent, []trustedEvent) {
 	blurEvents := s.focusBlurEventsLocked()
 	focusEvents := s.applyFocusLocked(n)
+	if s.Styles != nil {
+		s.focusStylePending = true
+	}
 	return blurEvents, focusEvents
 }
 
@@ -464,12 +485,17 @@ func (s *Session) applyFocusLocked(n *dom.Node) []trustedEvent {
 		return nil
 	}
 	nextHost := s.delegatesFocusHost(n)
+	modality := s.keyboardFocusModality
+	if s.jsRT != nil {
+		modality = s.jsRT.KeyboardModality()
+	}
+	visible := modality || focusVisibleByDefault(n)
 	css.SetFocus(n, true)
-	css.SetFocusVisible(n, focusVisibleByDefault(n))
+	css.SetFocusVisible(n, visible)
 	events := []trustedEvent{{n, dom.NewTrustedEvent("focus", false, false)}}
 	if nextHost != nil {
 		css.SetFocus(nextHost, true)
-		css.SetFocusVisible(nextHost, focusVisibleByDefault(nextHost))
+		css.SetFocusVisible(nextHost, visible)
 		events = append(events, trustedEvent{nextHost, dom.NewTrustedEvent("focus", false, false)})
 	}
 	events = append(events, trustedEvent{n, dom.NewTrustedEvent("focusin", true, false)})
@@ -487,7 +513,18 @@ func focusVisibleByDefault(n *dom.Node) bool {
 		return true
 	}
 	if n.DataAtom == dom.AtomInput {
-		return !strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "hidden")
+		inputType := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+		if inputType == "" {
+			inputType = "text"
+		}
+		switch inputType {
+		case "hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color":
+			return false
+		}
+		return true
+	}
+	if n.Data == "select" {
+		return true
 	}
 	if dom.IsContentEditable(n) {
 		return true

@@ -198,6 +198,9 @@ type Runtime struct {
 	hasBeenActive            bool
 	transientActivationUntil time.Time
 	testUserActivationHook   bool
+	testKeyboardModality     func(bool)
+	cssomDeclaration         func(prop, value string) bool
+	keyboardModality         atomic.Bool
 	documentDomains          map[*dom.Document]string
 	mu                       sync.Mutex
 	timers                   map[int]*timer
@@ -596,6 +599,7 @@ func New(opts Options) (*Runtime, error) {
 		mediaQueryQueued:           make(map[*mediaQueryList]bool),
 	}
 
+	r.keyboardModality.Store(true)
 	r.setupConsole(consoleWriter)
 	r.setupDocument()
 	r.setupWindow()
@@ -1552,12 +1556,41 @@ func runtimeOrigin(u *url.URL) string {
 	return scheme + "://" + host + ":" + port
 }
 
+func (r *Runtime) SetKeyboardModality(modality bool) {
+	if r == nil {
+		return
+	}
+	r.keyboardModality.Store(modality)
+	css.SetKeyboardModality(modality)
+}
+
+func (r *Runtime) KeyboardModality() bool {
+	if r == nil {
+		return true
+	}
+	return r.keyboardModality.Load()
+}
+
+func (r *Runtime) SetTestKeyboardModalityHook(fn func(bool)) {
+	if r == nil {
+		return
+	}
+	r.testKeyboardModality = fn
+}
+
 func (r *Runtime) EnableTestUserActivationHook() {
 	if r == nil {
 		return
 	}
 	r.testUserActivationHook = true
 	_ = r.vm.Set("__goosieGrantUserActivation", func() { r.SetTransientUserActivation(true) })
+	_ = r.vm.Set("__goosieSetKeyboardModality", func(call goja.FunctionCall) goja.Value {
+		r.SetKeyboardModality(call.Argument(0).ToBoolean())
+		if r.testKeyboardModality != nil {
+			r.testKeyboardModality(call.Argument(0).ToBoolean())
+		}
+		return goja.Undefined()
+	})
 	_ = r.vm.Set("__goosieTestDriverClick", func(call goja.FunctionCall) goja.Value {
 		r.testDriverClick(call.Argument(0))
 		return goja.Undefined()

@@ -20,6 +20,22 @@ func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.computedStyle = fn
 }
 
+func (r *Runtime) SetCSSOMDeclarationProvider(fn func(prop, value string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cssomDeclaration = fn
+}
+
+func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
+	r.mu.Lock()
+	fn := r.cssomDeclaration
+	r.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	return fn(prop, value)
+}
+
 func (r *Runtime) computedStyleProvider() ComputedStyleFunc {
 	r.mu.Lock()
 	defer r.mu.Unlock()

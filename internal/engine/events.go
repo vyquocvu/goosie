@@ -78,6 +78,10 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 	if s.Doc == nil {
 		return false
 	}
+	s.keyboardFocusModality = true
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(true)
+	}
 	s.pendingKey = nil
 	s.clearKeyboardActiveLocked()
 	active := s.keyboardActivationTarget(key)

@@ -342,6 +342,11 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		return tr
 	}
 	runtime.EnableTestUserActivationHook()
+	runtime.SetTestKeyboardModalityHook(func(modality bool) {
+		if session != nil {
+			session.SetKeyboardFocusModality(modality)
+		}
+	})
 	fetchScriptImpl := func(_ string, resourceURL string) ([]byte, error) {
 		parsed, err := url.Parse(resourceURL)
 		if err != nil {
@@ -1378,14 +1383,21 @@ const wptTestDriverInputShim = `(function () {
           const selection = element.ownerDocument && element.ownerDocument.getSelection();
           if (selection) selection.collapse(textNode, textNode.length);
         }
-      } else if (typeof element.focus === "function") element.focus();
+      }
       const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
+      if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(false);
       if (typeof targetWindow.__goosieGrantUserActivation === "function") targetWindow.__goosieGrantUserActivation();
       if (typeof targetWindow.__goosieTestDriverClick === "function") targetWindow.__goosieTestDriverClick(element);
       else element.click();
+      const focusable = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary"].includes(element.localName);
+      if (focusable && typeof element.focus === "function" && element.ownerDocument && element.ownerDocument.activeElement !== element) {
+        element.focus();
+      }
     });
   };
   window.test_driver.send_keys = function (element, keys) {
+    const targetWindow = element && element.ownerDocument && element.ownerDocument.defaultView || window;
+    if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(true);
     const activeEditableAncestor = document.activeElement && document.activeElement !== element &&
       document.activeElement.isContentEditable && document.activeElement.contains && document.activeElement.contains(element);
     if (element && document.activeElement !== element && !activeEditableAncestor && typeof element.focus === "function") {
@@ -1415,7 +1427,12 @@ const wptTestDriverInputShim = `(function () {
           const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
       const keyName = keyNames[key] || key;
       const code = ["Backspace", "Delete", "Enter", "Escape"].includes(keyName) ? keyName : (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : "");
-      const keydown = new KeyboardEvent("keydown", {key: keyName, code, bubbles: true, cancelable: true});
+      const modifierFlags = {};
+      if (key === "\uE009") modifierFlags.ctrlKey = true;
+      if (key === "\uE00A") modifierFlags.altKey = true;
+      if (key === "\uE03D") modifierFlags.metaKey = true;
+      if (key === "\uE008") modifierFlags.shiftKey = true;
+      const keydown = new KeyboardEvent("keydown", {key: keyName, code, bubbles: true, cancelable: true, ...modifierFlags});
       element.dispatchEvent(keydown);
       let keyCanceled = keydown.defaultPrevented;
       if (!keyCanceled && key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000) {

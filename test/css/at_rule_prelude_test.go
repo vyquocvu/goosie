@@ -31,7 +31,7 @@ func TestMinifiedSupportsPreludeStillGatesOnTheFeature(t *testing.T) {
 		@supports(backdrop-filter:blur(4px)){.blur{}}
 		@supports(display:grid)and(display:flex){.both{}}
 	`), ",")
-	want := "a,.gridcards,.flexcards"
+	want := "a,.gridcards,.flexcards,.blur,.both"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -84,8 +84,8 @@ func TestAtRuleConditionKeepsTheTextBeforeTheFirstParen(t *testing.T) {
 	if got := strings.Join(rulesText(t, `@media all and (min-width: 601px) { .w{} } @media all and (max-width: 600px) { .n{}}`), ","); got != ".w" {
 		t.Fatalf("got %q, want \".w\"", got)
 	}
-	if got := strings.Join(rulesText(t, `@supports (display: grid) and (min-width: 1px) { .s{} }`), ","); got != "" {
-		t.Fatalf("got %q, want nothing — a supports test on a non-display feature must stay false", got)
+	if got := strings.Join(rulesText(t, `@supports (display: grid) and (min-width: 1px) { .s{} }`), ","); got != ".s" {
+		t.Fatalf("got %q, want .s — both declarations are supported", got)
 	}
 }
 

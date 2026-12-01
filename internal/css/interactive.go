@@ -3,6 +3,7 @@ package css
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 )
@@ -13,9 +14,22 @@ var (
 	focusState sync.Map
 
 	focusVisibleState sync.Map
+	keyboardModality  atomic.Bool
 
 	activeState sync.Map
 )
+
+func init() {
+	keyboardModality.Store(true)
+}
+
+func SetKeyboardModality(modality bool) {
+	keyboardModality.Store(modality)
+}
+
+func IsKeyboardModality() bool {
+	return keyboardModality.Load()
+}
 
 func SetHover(n *dom.Node, hovered bool) {
 	if n == nil {
@@ -75,8 +89,22 @@ func IsFocusVisible(n *dom.Node) bool {
 	if ok && v.(bool) {
 		return true
 	}
+	if keyboardModality.Load() {
+		return true
+	}
 	if n.Element() && n.Data == "input" {
-		return !strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "hidden")
+		inputType := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+		if inputType == "" {
+			inputType = "text"
+		}
+		switch inputType {
+		case "hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color":
+			return false
+		}
+		return true
+	}
+	if n.Element() && (n.Data == "textarea" || n.Data == "select") {
+		return true
 	}
 	return false
 }

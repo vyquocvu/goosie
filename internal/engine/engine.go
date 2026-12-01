@@ -101,6 +101,7 @@ type Session struct {
 	active                 *dom.Node
 	keyboardActive         *dom.Node
 	keyboardActiveMarked   []*dom.Node
+	keyboardFocusModality  bool
 	pendingKey             *heldKey
 	caret                  int
 	controlSelectionAnchor int
@@ -447,7 +448,7 @@ type fontJob struct {
 }
 
 func NewSession(html string, authorCSS []string, viewportW float32, opts ...Option) (*Session, error) {
-	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}}
+	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}, keyboardFocusModality: true}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -643,6 +644,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
 		s.cssomOverlay = s.jsRT.CSSOMOverlayProvider()
 		s.jsRT.SetCSSOMAdmissionProvider(s.admitCSSOMText)
+		s.jsRT.SetCSSOMDeclarationProvider(s.acceptsCSSOMDeclaration)
 		s.installLayoutProviders()
 		s.jsRT.SetSubresourceBudget(s.sub)
 		s.jsRT.SetImageLoader(s)
@@ -1897,6 +1899,10 @@ func (s *Session) dispatchPointerSequence(target *dom.Node, x, y float32, disabl
 		return nil
 	}
 	cx, cy := int32(x), int32(y)
+	s.keyboardFocusModality = false
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(false)
+	}
 	s.Doc.BeginPointerPress()
 	defer s.Doc.EndPointerPress()
 	down := dom.NewTrustedPointerEvent("pointerdown", cx, cy, 0)

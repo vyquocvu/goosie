@@ -221,6 +221,9 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 		value = strings.TrimSpace(value[:i])
 		priority = "important"
 	}
+	if value != "" && !s.runtime.acceptsCSSOMDeclaration(name, value) {
+		return
+	}
 	s.replaceProperty(name, value, priority, value == "")
 }
 

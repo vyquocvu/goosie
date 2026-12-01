@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -179,8 +180,10 @@ func ParseColorWithScheme(s, colorScheme string) (Color, bool) {
 		return system, true
 	}
 
-	if named, ok := namedColors[lower]; ok {
-		return named, true
+	if asciiLower(s) == lower {
+		if named, ok := namedColors[lower]; ok {
+			return named, true
+		}
 	}
 
 	if strings.HasPrefix(s, "#") {
@@ -326,7 +329,28 @@ func colorComponents(body string) (vals []string, alpha string, hasAlpha bool, o
 	if hasAlpha && len(strings.Fields(alpha)) != 1 {
 		return nil, "", false, false
 	}
+	if hasAlpha && !validAlphaToken(alpha) {
+		return nil, "", false, false
+	}
 	return vals, alpha, hasAlpha, len(vals) == 3
+}
+
+func validAlphaToken(token string) bool {
+	token = strings.TrimSpace(strings.ToLower(token))
+	if token == "" {
+		return false
+	}
+	if token == "none" {
+		return true
+	}
+	if strings.HasPrefix(token, "calc(") {
+		return strings.HasSuffix(token, ")")
+	}
+	if strings.HasSuffix(token, "%") {
+		token = strings.TrimSpace(token[:len(token)-1])
+	}
+	_, err := strconv.ParseFloat(token, 64)
+	return err == nil
 }
 
 func alphaComponent(s string, present bool) uint8 {
@@ -396,8 +420,36 @@ func parsePercent(s string) float64 {
 	return parseFloat(s)
 }
 
+func isASCIIHexDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] >= '0' && s[i] <= '9':
+		case s[i] >= 'a' && s[i] <= 'f':
+		case s[i] >= 'A' && s[i] <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func parseHex(s string) (Color, bool) {
 	s = s[1:]
+	if !isASCIIHexDigits(s) {
+		return Color{}, false
+	}
 	switch len(s) {
 	case 3:
 		r := unhex(s[0]) * 17

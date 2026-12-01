@@ -675,6 +675,15 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if err := s.flushCSSOMStyles(false); err != nil {
 		return
 	}
+	s.opMu.Lock()
+	focusPending := s.focusStylePending
+	if focusPending {
+		s.focusStylePending = false
+	}
+	s.opMu.Unlock()
+	if focusPending {
+		s.styleDirty.Store(true)
+	}
 	if !s.styleDirty.Swap(false) {
 		return
 	}
@@ -757,6 +766,123 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 		return s.Reflow(viewportW)
 	}
 	return nil
+}
+
+var initialComputedStyleValues = func() map[string]string {
+	cs := style.DefaultStyle()
+	return styleValuesFrom(&cs, 0, 0, false)
+}()
+
+func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	if prop == "" || value == "" {
+		return false
+	}
+	if strings.HasPrefix(prop, "--") {
+		return true
+	}
+	if !css.SupportsProperty(prop) {
+		return false
+	}
+	if strings.Contains(value, "var(") || strings.Contains(value, "env(") {
+		return true
+	}
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if strings.HasSuffix(prop, "color") || prop == "color" {
+		switch normalized {
+		case "currentcolor", "transparent", "inherit", "initial", "unset", "revert", "revert-layer":
+			return true
+		}
+		_, ok := css.ParseColor(value)
+		return ok
+	}
+	if normalized == "inherit" || normalized == "initial" || normalized == "unset" ||
+		normalized == "revert" || normalized == "revert-layer" {
+		return true
+	}
+	if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") ||
+		strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+		return true
+	}
+	if style.DeclarationChanges(prop, value) {
+		return true
+	}
+	if initial, ok := initialComputedStyleValues[prop]; ok {
+		if strings.ToLower(strings.Join(strings.Fields(initial), " ")) == normalized {
+			return true
+		}
+	}
+	switch prop {
+	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
+		switch normalized {
+		case "thin", "medium", "thick":
+			return true
+		}
+	case "font-size":
+		switch normalized {
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+			return true
+		}
+	case "background-origin", "background-clip":
+		for _, part := range strings.Split(normalized, ",") {
+			switch strings.TrimSpace(part) {
+			case "border-box", "padding-box", "content-box", "text", "border-area":
+			default:
+				return false
+			}
+		}
+		return true
+	case "font-palette":
+		switch normalized {
+		case "normal", "light", "dark":
+			return true
+		}
+		if strings.HasPrefix(normalized, "--") || (len(normalized) > 0 && normalized[0] != '-') {
+			return true
+		}
+	case "border-image-source":
+		switch {
+		case normalized == "none":
+			return true
+		case strings.HasPrefix(normalized, "url("), strings.HasPrefix(normalized, "image("),
+			strings.HasPrefix(normalized, "linear-gradient("), strings.HasPrefix(normalized, "radial-gradient("),
+			strings.HasPrefix(normalized, "conic-gradient("):
+			return true
+		}
+	case "flex-line-count":
+		if n, err := strconv.Atoi(normalized); err == nil && n >= 1 {
+			return true
+		}
+	case "overlay":
+		switch normalized {
+		case "auto", "none":
+			return true
+		}
+	case "caption-side":
+		switch normalized {
+		case "top", "bottom", "block-start", "block-end", "inline-start", "inline-end":
+			return true
+		}
+	case "empty-cells":
+		switch normalized {
+		case "show", "hide":
+			return true
+		}
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"top", "right", "bottom", "left", "inset", "inset-block", "inset-inline",
+		"margin", "padding", "border", "border-width", "border-style",
+		"outline", "outline-width", "flex", "flex-basis", "grid", "gap",
+		"row-gap", "column-gap", "list-style", "background", "background-image",
+		"background-position", "background-size", "font", "font-family",
+		"box-shadow", "text-shadow", "transform", "filter", "transition",
+		"animation", "content", "counter-reset", "counter-set", "counter-increment":
+		switch normalized {
+		case "auto", "none", "normal", "0", "0px", "0%", "initial", "inherit", "unset", "revert":
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) admitCSSOMText(text string) error {
