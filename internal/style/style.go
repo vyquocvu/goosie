@@ -5288,6 +5288,7 @@ type CustomFontKey struct {
 }
 
 func parseFontFamily(v string, fonts *CustomFonts) (frame.FontFamily, string) {
+	fallback := ""
 	for _, part := range strings.Split(v, ",") {
 		name := normalizeFontName(part)
 		if fam, ok := fontFamilies[name]; ok {
@@ -5296,8 +5297,11 @@ func parseFontFamily(v string, fonts *CustomFonts) (frame.FontFamily, string) {
 		if fonts.has(name) {
 			return frame.FontGo, name
 		}
+		if fallback == "" && name != "" {
+			fallback = name
+		}
 	}
-	return frame.FontTimes, ""
+	return frame.FontTimes, fallback
 }
 
 func normalizeFontName(v string) string {

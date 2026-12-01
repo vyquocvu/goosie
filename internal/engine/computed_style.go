@@ -144,17 +144,41 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("z-index", "auto")
 	}
 	put("font-size", px(cs.FontSize))
+	familyValue := ""
 	if cs.FontFamilyRaw != "" {
-		put("font-family", cs.FontFamilyRaw)
+		familyValue = cs.FontFamilyRaw
 	} else if cs.FontFamily.String() != "" {
-		family := cs.FontFamily.String()
+		familyValue = cs.FontFamily.String()
 		if cs.CustomFamily != "" {
-			family = cs.CustomFamily
+			familyValue = cs.CustomFamily
 		}
-		put("font-family", family)
 	}
+	put("font-family", familyValue)
 	if cs.FontWeight > 0 {
 		put("font-weight", formatCSSNumber(float64(cs.FontWeight)))
+	}
+	fontParts := make([]string, 0, 6)
+	if cs.FontStyle != style.FontStyleNormal {
+		fontParts = append(fontParts, computedFontStyle(cs))
+	}
+	if cs.FontVariant != "" && !strings.EqualFold(cs.FontVariant, "normal") {
+		fontParts = append(fontParts, cs.FontVariant)
+	}
+	if cs.FontWeight > 0 && cs.FontWeight != style.WeightNormal {
+		fontParts = append(fontParts, formatCSSNumber(float64(cs.FontWeight)))
+	}
+	if cs.FontSize > 0 {
+		size := px(cs.FontSize)
+		if cs.LineHeight > 0 {
+			size += "/" + px(cs.LineHeight)
+		}
+		fontParts = append(fontParts, size)
+	}
+	if familyValue != "" {
+		fontParts = append(fontParts, familyValue)
+	}
+	if len(fontParts) > 0 {
+		put("font", strings.Join(fontParts, " "))
 	}
 	if cs.LineHeight > 0 {
 		put("line-height", px(cs.LineHeight))
