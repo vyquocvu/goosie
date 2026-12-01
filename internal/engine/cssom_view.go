@@ -273,6 +273,10 @@ func (s *Session) offsetParentNode(n *dom.Node) *dom.Node {
 		if cs.Position != style.PositionStatic {
 			return p
 		}
+		switch p.Data {
+		case "td", "th", "table":
+			return p
+		}
 	}
 	return nil
 }
