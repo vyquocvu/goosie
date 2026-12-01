@@ -1753,6 +1753,91 @@ func validBorderImageShorthand(value string) bool {
 	return true
 }
 
+func validBackgroundShorthand(value string) bool {
+	layers := splitTopLevelComma(value)
+	if len(layers) == 0 {
+		return false
+	}
+	for layerIndex, layer := range layers {
+		tokens := splitTopLevelSpaceTokens(strings.TrimSpace(layer))
+		if len(tokens) == 0 {
+			return false
+		}
+		colorSeen := false
+		slash := -1
+		for i, token := range tokens {
+			lower := strings.ToLower(token)
+			if lower == "/" {
+				if slash >= 0 {
+					return false
+				}
+				slash = i
+				continue
+			}
+			if lower == "currentcolor" || isSystemColor(lower) {
+				colorSeen = true
+				continue
+			}
+			if _, ok := css.ParseColor(token); ok {
+				colorSeen = true
+			}
+		}
+		if colorSeen && layerIndex != len(layers)-1 {
+			return false
+		}
+		if slash >= 0 {
+			if slash == 0 || slash == len(tokens)-1 {
+				return false
+			}
+			if !isBackgroundPositionToken(tokens[slash-1]) {
+				return false
+			}
+			sizeTokens := tokens[slash+1:]
+			if len(sizeTokens) > 2 {
+				return false
+			}
+			for _, size := range sizeTokens {
+				if !isBackgroundSizeToken(size) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func isBackgroundPositionToken(token string) bool {
+	switch strings.ToLower(token) {
+	case "left", "right", "top", "bottom", "center", "x-start", "x-end", "y-start", "y-end":
+		return true
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueLength, css.ValuePercentage:
+		return parsed.Num >= 0
+	case css.ValueNumber:
+		return parsed.Num == 0
+	case css.ValueFunc:
+		return true
+	}
+	return false
+}
+
+func isBackgroundSizeToken(token string) bool {
+	lower := strings.ToLower(token)
+	if lower == "auto" || lower == "contain" || lower == "cover" {
+		return true
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueLength, css.ValuePercentage:
+		return parsed.Num >= 0
+	case css.ValueFunc:
+		return true
+	}
+	return false
+}
+
 func validBackgroundImageList(value string) bool {
 	lowerAll := strings.ToLower(value)
 	if strings.Contains(lowerAll, "cross-fade(") {
@@ -2798,6 +2883,51 @@ func hasASCILLetter(value string) bool {
 		}
 	}
 	return false
+}
+
+func canonicalContrastColor(value string) string {
+	out := value
+	pos := 0
+	for pos < len(out) {
+		rel := strings.Index(out[pos:], "calc(")
+		if rel < 0 {
+			break
+		}
+		idx := pos + rel
+		depth := 0
+		end := idx + len("calc(") - 1
+		for end < len(out) {
+			if out[end] == '(' {
+				depth++
+			} else if out[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		if depth != 0 {
+			break
+		}
+		expr := out[idx:end]
+		parsed := css.ParseValue(expr)
+		if parsed.Type != css.ValueFunc {
+			pos = end
+			continue
+		}
+		v, ok := css.EvalCalc(parsed.Str, 16, 1440, 900)
+		if !ok {
+			pos = end
+			continue
+		}
+		replacement := "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		out = out[:idx] + replacement + out[end:]
+		pos = idx + len(replacement)
+	}
+	out = strings.ReplaceAll(out, "/ .", "/ 0.")
+	return out
 }
 
 func isRelativeOpaqueAlpha(value string) bool {
@@ -3888,6 +4018,12 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isSystemColor(strings.ToLower(strings.TrimSpace(value))) {
 		return strings.ToLower(strings.TrimSpace(value)), true
 	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); strings.HasPrefix(lowerColor, "color-layers(") {
+		return strings.ReplaceAll(lowerColor, "color-layers(normal, ", "color-layers("), true
+	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); strings.Contains(lowerColor, "contrast-color(") {
+		return canonicalContrastColor(lowerColor), true
+	}
 	if lowerColor := strings.ToLower(strings.TrimSpace(value)); validAlphaColor(lowerColor) || isRelativeOpaqueAlpha(lowerColor) {
 		return canonicalAlphaColor(lowerColor), true
 	}
@@ -4079,6 +4215,12 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		if isSystemColor(normalized) {
 			return true
 		}
+		if strings.HasPrefix(normalized, "color-layers(") || strings.HasPrefix(normalized, "contrast-color(") {
+			return true
+		}
+		if strings.Contains(normalized, "contrast-color(") {
+			return true
+		}
 		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) {
 			return true
 		}
@@ -4096,6 +4238,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if prop == "box-shadow" {
 		_, ok := canonicalBoxShadow(value)
 		return ok
+	}
+	if prop == "background" {
+		return validBackgroundShorthand(value)
 	}
 	if prop == "background-image" {
 		return validBackgroundImageList(value)
