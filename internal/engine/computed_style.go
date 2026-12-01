@@ -693,6 +693,66 @@ func canonicalBorderImageSlice(value string) string {
 	return out
 }
 
+func validFlexShorthand(value string) bool {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+	if len(fields) == 0 || len(fields) > 3 {
+		return false
+	}
+	numbers := 0
+	basisTokens := 0
+	for _, field := range fields {
+		switch field {
+		case "none", "auto":
+			if len(fields) != 1 {
+				return false
+			}
+			return true
+		case "content", "max-content", "min-content", "fit-content":
+			basisTokens++
+			continue
+		}
+		if strings.HasPrefix(field, "calc(") {
+			hasUnit := false
+			for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
+				if strings.Contains(field, unit) {
+					hasUnit = true
+					break
+				}
+			}
+			if !hasUnit {
+				return false
+			}
+			basisTokens++
+			continue
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueNumber:
+			if parsed.Num < 0 {
+				return false
+			}
+			if basisTokens > 0 && parsed.Num != 0 {
+				return false
+			}
+			numbers++
+		case css.ValueLength, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+			basisTokens++
+		default:
+			return false
+		}
+	}
+	if numbers > 2 || basisTokens > 1 {
+		return false
+	}
+	if basisTokens > 0 && numbers == 0 && len(fields) > 1 {
+		return false
+	}
+	return true
+}
+
 func validBorderImageSlice(value string) bool {
 	_, _, ok := splitBorderImageSlice(value)
 	return ok
@@ -2129,8 +2189,10 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	switch prop {
 	case "font-family":
 		return true, validFontFamilyList(value)
-	case "font-feature-settings", "font-variation-settings":
-		return true, validFontSettingList(value)
+	case "font-feature-settings":
+		return true, validFontSettingList(value, false)
+	case "font-variation-settings":
+		return true, validFontSettingList(value, true)
 	case "font-language-override":
 		if normalized == "normal" {
 			return true, true
@@ -2299,7 +2361,7 @@ func validFontFamilyList(value string) bool {
 	return true
 }
 
-func validFontSettingList(value string) bool {
+func validFontSettingList(value string, requireValue bool) bool {
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	if normalized == "normal" {
 		return true
@@ -2313,14 +2375,18 @@ func validFontSettingList(value string) bool {
 		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
 			quote := part[0]
 			end := strings.IndexByte(part[1:], quote)
-			if end < 0 || end+1 != 4 {
+			if end < 0 || end != 4 {
 				return false
 			}
 			rest = strings.TrimSpace(part[end+2:])
 		} else {
 			return false
 		}
-		if rest != "" && rest != "on" && rest != "off" {
+		if rest == "" {
+			if requireValue {
+				return false
+			}
+		} else if rest != "on" && rest != "off" {
 			if _, err := strconv.ParseFloat(rest, 64); err != nil {
 				return false
 			}
@@ -2369,6 +2435,11 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		return canonicalInsetValue(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "flex-grow") || strings.EqualFold(strings.TrimSpace(prop), "flex-shrink") {
+		if n, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+			return strconv.FormatFloat(n, 'f', -1, 64), true
+		}
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-image") {
 		return canonicalBorderImageShorthand(value), true
@@ -2651,6 +2722,49 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			}
 		}
 		return true
+	}
+	if prop == "flex-grow" || prop == "flex-shrink" {
+		if strings.HasSuffix(normalized, ".") || strings.HasPrefix(normalized, "-") || strings.HasPrefix(normalized, "-+") {
+			return false
+		}
+		n, err := strconv.ParseFloat(normalized, 64)
+		return err == nil && n >= 0 && !strings.Contains(normalized, ",")
+	}
+	if prop == "flex-basis" {
+		if normalized == "auto" || normalized == "content" || normalized == "max-content" || normalized == "min-content" || normalized == "fit-content" {
+			return true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		switch parsed.Type {
+		case css.ValueLength:
+			return parsed.Num >= 0
+		case css.ValuePercentage:
+			return parsed.Num >= 0
+		case css.ValueNumber:
+			return parsed.Num == 0
+		}
+		return false
+	}
+	if prop == "flex" {
+		return validFlexShorthand(value)
+	}
+	if prop == "list-style-image" {
+		fields := splitTopLevelSpaceTokens(normalized)
+		if len(fields) != 1 {
+			return false
+		}
+		field := fields[0]
+		switch {
+		case field == "none":
+			return true
+		case strings.HasPrefix(field, "url("), strings.HasPrefix(field, "image("),
+			strings.Contains(field, "gradient("):
+			return true
+		}
+		return false
 	}
 	if prop == "table-layout" {
 		return normalized == "auto" || normalized == "fixed"
