@@ -112,6 +112,18 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		available = 0
 	}
 	colW := distributeColumns(colMin, colMax, available)
+	if collapsed := collapsedTableColumns(a, id, colCount); len(collapsed) > 0 {
+		changed := false
+		for i := range colW {
+			if i < len(collapsed) && collapsed[i] {
+				colW[i] = 0
+				changed = true
+			}
+		}
+		if changed && autoWidth {
+			available = sumOf(colW)
+		}
+	}
 	if s != nil {
 		leftAuto := s.MarginLeftAuto
 		rightAuto := s.MarginRightAuto
@@ -565,6 +577,33 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 		spread(c.maxW, colMax)
 	}
 	return colMin, colMax
+}
+
+func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
+	collapsed := make([]bool, colCount)
+	index := 0
+	var walk func(pid ObjectID, inherited bool)
+	walk = func(pid ObjectID, inherited bool) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				collapsedHere := inherited || k.Style.Visibility == "collapse"
+				span := tableSpan(a, kid, "span")
+				for i := 0; i < span && index < colCount; i++ {
+					collapsed[index] = collapsedHere
+					index++
+				}
+			case style.DisplayTableColumnGroup:
+				walk(kid, inherited || k.Style.Visibility == "collapse")
+			}
+		}
+	}
+	walk(id, false)
+	return collapsed[:index]
 }
 
 func distributeColumns(colMin, colMax []float32, available float32) []float32 {
