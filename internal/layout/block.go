@@ -311,11 +311,16 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						floatTrail += outer
 					}
 					k.Y = contentY + floatY + k.MarginTop
+					floatX, floatYPos := k.X, k.Y
 					blockIntoSized(a, kid, boxW)
 					if !blockifiesChildren(a.Get(kid).Style) {
 						inlineInto(a, kid)
 					}
 					placed := a.Get(kid)
+					if placed.X != floatX || placed.Y != floatYPos {
+						shiftSubtree(a, kid, floatX-placed.X, floatYPos-placed.Y)
+						placed = a.Get(kid)
+					}
 					usedBoxW := placed.W + placed.PaddingLeft + placed.PaddingRight + placed.BorderLeft + placed.BorderRight
 					if usedBoxW > boxW {
 						grown := usedBoxW - boxW
