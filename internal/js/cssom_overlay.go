@@ -349,8 +349,31 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 	r.markCSSOMDirty()
 }
 
+func splitFontFaceSrcComponents(value string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, value[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, value[start:])
+	return out
+}
+
 func validFontFaceSrc(value string) bool {
-	for _, component := range strings.Split(value, ",") {
+	for _, component := range splitFontFaceSrcComponents(value) {
 		if validFontFaceSrcComponent(strings.TrimSpace(component)) {
 			return true
 		}
@@ -399,13 +422,19 @@ func validFontFaceSrcComponent(component string) bool {
 	if strings.HasPrefix(lower, "local(") && rest != "" {
 		return false
 	}
+	seenTech := false
 	for rest != "" {
 		r, next, ok := consumeFontFaceFunction(rest)
 		if !ok {
 			return false
 		}
+		if r == "format" && seenTech {
+			return false
+		}
+		if r == "tech" {
+			seenTech = true
+		}
 		rest = next
-		_ = r
 	}
 	return true
 }
