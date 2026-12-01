@@ -453,13 +453,16 @@ type ComputedStyle struct {
 	BorderSpacingH float32
 	BorderSpacingV float32
 
-	Content          string
-	ContentRaw       string
-	ContentIsString  bool
-	ContentParts     []ContentPart
-	CounterReset     map[string]int
-	CounterSet       map[string]int
-	CounterIncrement map[string]int
+	Content             string
+	ContentRaw          string
+	ContentIsString     bool
+	ContentParts        []ContentPart
+	CounterReset        map[string]int
+	CounterSet          map[string]int
+	CounterIncrement    map[string]int
+	CounterResetRaw     string
+	CounterSetRaw       string
+	CounterIncrementRaw string
 
 	BoxShadow  []css.BoxShadow
 	TextShadow []css.TextShadow
@@ -2666,6 +2669,9 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
 	cs.FontFamilyRaw = parent.FontFamilyRaw
+	cs.CounterResetRaw = parent.CounterResetRaw
+	cs.CounterSetRaw = parent.CounterSetRaw
+	cs.CounterIncrementRaw = parent.CounterIncrementRaw
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
@@ -3215,10 +3221,13 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "counter-reset":
 		cs.CounterReset = ParseCounterDecls(value, 0)
+		cs.CounterResetRaw = strings.TrimSpace(value)
 	case "counter-set":
 		cs.CounterSet = ParseCounterDecls(value, 0)
+		cs.CounterSetRaw = strings.TrimSpace(value)
 	case "counter-increment":
 		cs.CounterIncrement = ParseCounterDecls(value, 1)
+		cs.CounterIncrementRaw = strings.TrimSpace(value)
 	case "opacity":
 		switch parsed.Type {
 		case css.ValueNumber:

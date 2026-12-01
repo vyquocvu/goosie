@@ -274,9 +274,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("word-spacing", spacingValue(cs.WordSpacing))
 	put("vertical-align", defaultKeyword(cs.VerticalAlign, "baseline"))
 	put("content", defaultKeyword(cs.ContentRaw, "normal"))
-	put("counter-reset", counterValue(cs.CounterReset))
-	put("counter-set", counterValue(cs.CounterSet))
-	put("counter-increment", counterValue(cs.CounterIncrement))
+	put("counter-reset", counterRawValue(cs.CounterResetRaw, 0, cs.CounterReset))
+	put("counter-set", counterRawValue(cs.CounterSetRaw, 0, cs.CounterSet))
+	put("counter-increment", counterRawValue(cs.CounterIncrementRaw, 1, cs.CounterIncrement))
 
 	put("font-variant-caps", fontInitial(cs.FontVariantCaps, "normal"))
 	put("font-variant-ligatures", fontInitial(cs.FontVariantLigatures, "normal"))
@@ -523,6 +523,33 @@ func spacingValue(value float32) string {
 	return px(value)
 }
 
+func counterRawValue(raw string, def int, parsed map[string]int) string {
+	if len(parsed) == 0 {
+		return "none"
+	}
+	fields := strings.Fields(raw)
+	if len(fields) == 0 || strings.EqualFold(raw, "none") || strings.Contains(strings.ToLower(raw), "calc(") {
+		return counterValue(parsed)
+	}
+	var parts []string
+	for i := 0; i < len(fields); {
+		name := fields[i]
+		i++
+		value := def
+		if i < len(fields) {
+			if n, err := strconv.Atoi(fields[i]); err == nil {
+				value = n
+				i++
+			}
+		}
+		parts = append(parts, name+" "+strconv.Itoa(value))
+	}
+	if len(parts) == 0 {
+		return counterValue(parsed)
+	}
+	return strings.Join(parts, " ")
+}
+
 func counterValue(counters map[string]int) string {
 	if len(counters) == 0 {
 		return "none"
@@ -536,7 +563,7 @@ func counterValue(counters map[string]int) string {
 	for _, name := range names {
 		parts = append(parts, name+" "+strconv.Itoa(counters[name]))
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, " ")
 }
 
 func fontVariantValue(cs *style.ComputedStyle) string {
