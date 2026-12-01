@@ -49,7 +49,31 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if cs == nil {
 		return nil
 	}
-	return styleValuesFrom(cs, boxW, boxH, hasBox)
+	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
+		values["position"] = "absolute"
+	}
+	if s.withinDisplayNone(n) {
+		if values["min-width"] == "auto" {
+			values["min-width"] = "0px"
+		}
+		if values["min-height"] == "auto" {
+			values["min-height"] = "0px"
+		}
+	}
+	return values
+}
+
+func (s *Session) withinDisplayNone(n *dom.Node) bool {
+	for node := n; node != nil; node = node.Parent {
+		if !node.Element() {
+			continue
+		}
+		if cs := s.Styles[node.ID]; cs != nil && cs.Display == style.DisplayNone {
+			return true
+		}
+	}
+	return false
 }
 
 func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) map[string]string {
