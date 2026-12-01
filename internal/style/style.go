@@ -2645,8 +2645,8 @@ func (e *varExpander) resolve(name string) (string, bool) {
 }
 
 func clampFontSize(f float32) float32 {
-	if !(f > 0) {
-		return 16
+	if f < 0 {
+		return 0
 	}
 	return f
 }
@@ -4807,12 +4807,12 @@ func resolveFontSize(v css.Value, parent, root float32) float32 {
 		return v.ToLength()
 	case css.ValueFunc:
 		if v.FuncHasPercent() {
-			if f, ok := css.EvalFuncWithBase(v.Func, v.Str, parent, 0, 0, parent); ok && f > 0 {
+			if f, ok := css.EvalFuncWithBase(v.Func, v.Str, parent, 0, 0, parent); ok {
 				return f
 			}
 			return parent
 		}
-		if f := v.ToLengthWithEm(parent); f > 0 {
+		if f := v.ToLengthWithEm(parent); f >= -1e6 {
 			return f
 		}
 		return parent
@@ -6077,6 +6077,13 @@ func cssWideKeywordValue(v css.Value) (string, bool) {
 		return "initial", true
 	case css.ValueUnset:
 		return "unset", true
+	case css.ValueKeyword:
+		switch strings.ToLower(strings.TrimSpace(v.Str)) {
+		case "revert":
+			return "revert", true
+		case "revert-layer":
+			return "revert-layer", true
+		}
 	}
 	return "", false
 }
