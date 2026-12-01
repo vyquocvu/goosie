@@ -1926,6 +1926,18 @@ func (r *Runtime) setupDOM() {
 	_ = r.htmlElementProto.Set("click", func(call goja.FunctionCall) goja.Value {
 		return r.clickHTMLElement(call)
 	})
+	_ = r.htmlElementProto.Set("requestFullscreen", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		p := r.newPromiseObj()
+		if node == nil || r.domDoc == nil {
+			r.rejectPromise(p, r.domError("TypeError", "The element is not usable"))
+			return p.obj
+		}
+		r.domDoc.FullscreenElement = node
+		r.notifyMutation()
+		r.resolvePromise(p, goja.Undefined())
+		return p.obj
+	})
 	_ = r.elementProto.Set("setPointerCapture", func(call goja.FunctionCall) goja.Value {
 		if node := r.getNode(call.This); node != nil {
 			r.domDoc.RequestPointerCapture(node)

@@ -114,6 +114,15 @@ func (r *Runtime) setupProtoChain() {
 	r.htmlElementProto = r.newChildProto(r.elementProto)
 	r.unknownElementProto = r.newChildProto(r.htmlElementProto)
 	r.documentProto = r.newChildProto(r.nodeProto)
+	_ = r.documentProto.Set("exitFullscreen", func(call goja.FunctionCall) goja.Value {
+		p := r.newPromiseObj()
+		if r.domDoc != nil {
+			r.domDoc.FullscreenElement = nil
+			r.notifyMutation()
+		}
+		r.resolvePromise(p, goja.Undefined())
+		return p.obj
+	})
 	_ = r.documentProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("Failed to execute 'createEvent': 1 argument required"))

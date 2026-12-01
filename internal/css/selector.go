@@ -1395,7 +1395,10 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		}
 		return false
 	case "modal":
-		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open")
+		if n.Doc != nil && n.Doc.FullscreenElement == n {
+			return true
+		}
+		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open") && n.IsConnected()
 	case "checked":
 		return matchesChecked(n)
 	case "required":
@@ -2347,7 +2350,7 @@ func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total in
 }
 
 func parseNth(arg string) (a, b int, ok bool) {
-	s := strings.ToLower(strings.Join(strings.Fields(arg), ""))
+	s := strings.ToLower(strings.TrimSpace(arg))
 	switch s {
 	case "":
 		return 0, 0, false
@@ -2356,45 +2359,73 @@ func parseNth(arg string) (a, b int, ok bool) {
 	case "even":
 		return 2, 0, true
 	}
-	i := strings.IndexByte(s, 'n')
-	if i < 0 {
-		v, ok := parseNthInt(s)
+	i := 0
+	sign := 1
+	if s[0] == '+' || s[0] == '-' {
+		if s[0] == '-' {
+			sign = -1
+		}
+		i++
+		if i >= len(s) {
+			return 0, 0, false
+		}
+	}
+	hasN := false
+	if i < len(s) && s[i] == 'n' {
+		a = sign
+		i++
+		hasN = true
+	} else {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == start {
+			return 0, 0, false
+		}
+		v, ok := parseNthInt(s[start:i])
 		if !ok {
 			return 0, 0, false
 		}
-		return 0, v, true
-	}
-	switch coef := s[:i]; coef {
-	case "", "+":
-		a = 1
-	case "-":
-		a = -1
-	default:
-		v, ok := parseNthInt(coef)
-		if !ok {
-			return 0, 0, false
+		a = sign * v
+		if i < len(s) && s[i] == 'n' {
+			hasN = true
+			i++
+		} else {
+			if strings.TrimSpace(s[i:]) != "" {
+				return 0, 0, false
+			}
+			return 0, a, true
 		}
-		a = v
 	}
-	rest := s[i+1:]
+	if !hasN {
+		return 0, 0, false
+	}
+	rest := strings.TrimLeft(s[i:], " \t\r\n")
 	if rest == "" {
 		return a, 0, true
 	}
-	sign := 1
-	switch rest[0] {
-	case '+':
-		rest = rest[1:]
-	case '-':
-		sign = -1
-		rest = rest[1:]
-	default:
+	bsign := 1
+	if rest[0] == '+' || rest[0] == '-' {
+		if rest[0] == '-' {
+			bsign = -1
+		}
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
+	} else {
 		return 0, 0, false
 	}
-	v, ok := parseNthInt(rest)
-	if !ok {
+	start := 0
+	for start < len(rest) && rest[start] >= '0' && rest[start] <= '9' {
+		start++
+	}
+	if start == 0 {
 		return 0, 0, false
 	}
-	return a, sign * v, true
+	v, ok := parseNthInt(rest[:start])
+	if !ok || strings.TrimSpace(rest[start:]) != "" {
+		return 0, 0, false
+	}
+	return a, bsign * v, true
 }
 
 func parseNthInt(value string) (int, bool) {
@@ -2422,6 +2453,32 @@ func parseNthInt(value string) (int, bool) {
 		return int(-maxNth), true
 	}
 	return int(maxNth), true
+}
+
+func CanonicalNth(arg string) (string, bool) {
+	a, b, ok := parseNth(arg)
+	if !ok {
+		return "", false
+	}
+	var out string
+	switch a {
+	case 0:
+		out = strconv.Itoa(b)
+	case 1:
+		out = "n"
+	case -1:
+		out = "-n"
+	default:
+		out = strconv.Itoa(a) + "n"
+	}
+	if a != 0 {
+		if b > 0 {
+			out += "+" + strconv.Itoa(b)
+		} else if b < 0 {
+			out += strconv.Itoa(b)
+		}
+	}
+	return out, true
 }
 
 func isFirstElementChild(n *dom.Node) bool {

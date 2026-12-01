@@ -1090,6 +1090,9 @@ func (n *Node) RemoveChild(c *Node) {
 	c.Parent = nil
 	c.PrevSibling = nil
 	c.NextSibling = nil
+	if c.Element() && c.Data == "dialog" {
+		c.IsModal = false
+	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
 	}
@@ -1825,6 +1828,7 @@ type Document struct {
 	DesignMode               bool
 	IsXML                    bool
 	IsDOMParserDocument      bool
+	FullscreenElement        *Node
 	idIdx                    map[string]*Node
 	tagIdx                   map[Atom][]*Node
 	tagStrIdx                map[string][]*Node
