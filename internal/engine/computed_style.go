@@ -555,6 +555,169 @@ func backgroundRepeatValue(cs *style.ComputedStyle) string {
 	return x + " " + y
 }
 
+func validBackgroundSizeList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			return false
+		case 1:
+			if fields[0] == "contain" || fields[0] == "cover" {
+				continue
+			}
+		case 2:
+			if fields[0] == "contain" || fields[0] == "cover" || fields[1] == "contain" || fields[1] == "cover" {
+				return false
+			}
+		default:
+			return false
+		}
+		for _, field := range fields {
+			if strings.HasPrefix(field, "calc(") || strings.HasPrefix(field, "min(") || strings.HasPrefix(field, "max(") || strings.HasPrefix(field, "clamp(") {
+				continue
+			}
+			if field == "auto" {
+				continue
+			}
+			if strings.HasPrefix(field, "-") {
+				return false
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValuePercentage, css.ValueLength:
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validBackgroundPositionList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		axes := map[int]bool{}
+		bareOffsets := 0
+		for i := 0; i < len(fields); i++ {
+			field := fields[i]
+			if field == "center" {
+				continue
+			}
+			if axis, ok := isPositionAxisKeyword(field); ok {
+				if axes[axis] {
+					return false
+				}
+				axes[axis] = true
+				if i+1 < len(fields) && isPositionOffsetToken(fields[i+1]) {
+					i++
+				}
+				continue
+			}
+			if isPositionOffsetToken(field) {
+				bareOffsets++
+				continue
+			}
+			return false
+		}
+		if bareOffsets > 0 && (len(fields) > 2 || len(axes) > 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func validBackgroundPositionAxis(value string, axis int) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			return false
+		case 1:
+			field := fields[0]
+			if field == "center" {
+				continue
+			}
+			if keywordAxis, ok := isPositionAxisKeyword(field); ok {
+				if keywordAxis != axis {
+					return false
+				}
+				continue
+			}
+			if !isPositionOffsetToken(field) {
+				return false
+			}
+		case 2:
+			keywordAxis, ok := isPositionAxisKeyword(fields[0])
+			if !ok || keywordAxis != axis {
+				return false
+			}
+			if !isPositionOffsetToken(fields[1]) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validBackgroundRepeatList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round":
+			default:
+				return false
+			}
+		}
+		if len(fields) == 2 && (fields[0] == "repeat-x" || fields[0] == "repeat-y" || fields[1] == "repeat-x" || fields[1] == "repeat-y") {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalBackgroundBoxList(value string, allowClip bool) string {
+	layers := splitTopLevelComma(strings.ToLower(value))
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if allowClip && len(fields) > 1 {
+			sort.Strings(fields)
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func validBackgroundBoxList(value string, allowClip bool) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "border-box", "padding-box", "content-box":
+			case "text", "border-area":
+				if !allowClip {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func backgroundBoxList(raw, fallback string, allowClipExtras bool) string {
 	if strings.TrimSpace(raw) == "" {
 		return fallback
@@ -665,6 +828,97 @@ func derivePositionAxis(raw string, axis int) string {
 				out = append(out, "center")
 			}
 		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func isPositionAxisKeyword(field string) (axis int, ok bool) {
+	switch field {
+	case "left", "right", "x-start", "x-end":
+		return 0, true
+	case "top", "bottom", "y-start", "y-end":
+		return 1, true
+	}
+	return 0, false
+}
+
+func isPositionOffsetToken(field string) bool {
+	if field == "center" {
+		return false
+	}
+	if strings.HasPrefix(field, "calc(") || strings.HasPrefix(field, "min(") || strings.HasPrefix(field, "max(") || strings.HasPrefix(field, "clamp(") {
+		return true
+	}
+	parsed := css.ParseValue(field)
+	switch parsed.Type {
+	case css.ValueNumber, css.ValuePercentage, css.ValueLength:
+		return true
+	}
+	return false
+}
+
+func canonicalBackgroundPositionSpecified(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		var xTokens, yTokens []string
+		xSet, ySet := false, false
+		centers := 0
+		for i := 0; i < len(fields); i++ {
+			field := fields[i]
+			lower := strings.ToLower(field)
+			if axis, ok := isPositionAxisKeyword(lower); ok {
+				offset := ""
+				if i+1 < len(fields) && isPositionOffsetToken(fields[i+1]) {
+					offset = " " + fields[i+1]
+					i++
+				}
+				if axis == 0 {
+					xTokens = append(xTokens, field+offset)
+					xSet = true
+				} else {
+					yTokens = append(yTokens, field+offset)
+					ySet = true
+				}
+				continue
+			}
+			if lower == "center" {
+				centers++
+				continue
+			}
+			if isPositionOffsetToken(field) {
+				if centers > 0 && !xSet && !ySet {
+					xTokens = append(xTokens, "center")
+					xSet = true
+					centers--
+					yTokens = append(yTokens, field)
+					ySet = true
+					continue
+				}
+				if !xSet {
+					xTokens = append(xTokens, field)
+					xSet = true
+				} else if !ySet {
+					yTokens = append(yTokens, field)
+					ySet = true
+				} else {
+					xTokens = append(xTokens, field)
+				}
+			}
+		}
+		if !xSet && centers > 0 {
+			xTokens = append(xTokens, "center")
+			centers--
+			xSet = true
+		}
+		if !ySet && centers > 0 {
+			yTokens = append(yTokens, "center")
+			centers--
+			ySet = true
+		}
+		parts := append(append([]string{}, xTokens...), yTokens...)
+		out = append(out, strings.Join(parts, " "))
 	}
 	return strings.Join(out, ", ")
 }
@@ -1542,6 +1796,21 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-size") {
+		return canonicalBackgroundSize(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
+		return canonicalBackgroundRepeat(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-clip") || strings.EqualFold(strings.TrimSpace(prop), "-webkit-background-clip") {
+		return canonicalBackgroundBoxList(value, true), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-origin") {
+		return canonicalBackgroundBoxList(value, false), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-position") {
+		return canonicalBackgroundPositionSpecified(value), true
+	}
 	return value, true
 }
 
@@ -1653,6 +1922,24 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if prop == "border-color" {
 		_, ok := style.CanonicalBorderColorList(value)
 		return ok
+	}
+	if prop == "background-size" {
+		return validBackgroundSizeList(value)
+	}
+	if prop == "background-repeat" {
+		return validBackgroundRepeatList(value)
+	}
+	if prop == "background-clip" || prop == "-webkit-background-clip" || prop == "background-origin" {
+		return validBackgroundBoxList(value, prop != "background-origin")
+	}
+	if prop == "background-position-x" {
+		return validBackgroundPositionAxis(value, 0)
+	}
+	if prop == "background-position-y" {
+		return validBackgroundPositionAxis(value, 1)
+	}
+	if prop == "background-position" {
+		return validBackgroundPositionList(value)
 	}
 	if handled, ok := validFontDeclaration(prop, value); handled {
 		return ok
