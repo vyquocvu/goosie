@@ -232,6 +232,82 @@ func jsColorString(c css.Color) string {
 	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.FormatFloat(float64(c.A)/255, 'f', -1, 64) + ")"
 }
 
+func splitBorderImageParts(value string) []string {
+	var out []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func parseBorderImageShorthandParts(value string) (source, sliceValue, widthValue, outsetValue, repeatValue string) {
+	source, sliceValue, widthValue, outsetValue, repeatValue = "none", "100%", "1", "0", "stretch"
+	parts := splitBorderImageParts(value)
+	var slices []string
+	var repeats []string
+	fill := false
+	for _, token := range splitInlineStyleTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			source = "none"
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats = append(repeats, lower)
+			continue
+		case "fill":
+			fill = true
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			source = token
+			continue
+		}
+		slices = append(slices, token)
+	}
+	if len(slices) > 0 {
+		sliceValue = strings.Join(slices, " ")
+		if fill {
+			sliceValue += " fill"
+		}
+	}
+	if len(repeats) > 0 {
+		repeatValue = strings.Join(repeats, " ")
+	}
+	if len(parts) > 1 && strings.TrimSpace(parts[1]) != "" {
+		widthValue = strings.TrimSpace(parts[1])
+	}
+	if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+		outsetValue = strings.TrimSpace(parts[2])
+	}
+	return
+}
+
 func borderShorthandsForClear(name string) []string {
 	if strings.HasPrefix(name, "border-image-") {
 		return []string{"border-image", "border"}
@@ -316,25 +392,26 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 		if inlineProperty(node, "border").value != "" {
 			return "none", true
 		}
-	case "border-image-source":
-		if inlineProperty(node, "border").value != "" {
-			return "none", true
+	case "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+		imageSource := inlineProperty(node, "border-image").value
+		if imageSource == "" {
+			if inlineProperty(node, "border").value == "" {
+				return "", false
+			}
+			imageSource = "none"
 		}
-	case "border-image-slice":
-		if inlineProperty(node, "border").value != "" {
-			return "100%", true
-		}
-	case "border-image-width":
-		if inlineProperty(node, "border").value != "" {
-			return "1", true
-		}
-	case "border-image-outset":
-		if inlineProperty(node, "border").value != "" {
-			return "0", true
-		}
-	case "border-image-repeat":
-		if inlineProperty(node, "border").value != "" {
-			return "stretch", true
+		source, sliceValue, widthValue, outsetValue, repeatValue := parseBorderImageShorthandParts(imageSource)
+		switch name {
+		case "border-image-source":
+			return source, true
+		case "border-image-slice":
+			return sliceValue, true
+		case "border-image-width":
+			return widthValue, true
+		case "border-image-outset":
+			return outsetValue, true
+		default:
+			return repeatValue, true
 		}
 	}
 	return "", false

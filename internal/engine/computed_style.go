@@ -588,6 +588,144 @@ func backgroundRepeatValue(cs *style.ComputedStyle) string {
 	return x + " " + y
 }
 
+func splitTopLevelSlash(value string) []string {
+	var out []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func validBorderImageShorthand(value string) bool {
+	if len(splitTopLevelComma(value)) != 1 {
+		return false
+	}
+	parts := splitTopLevelSlash(value)
+	if len(parts) > 3 {
+		return false
+	}
+	var slices []string
+	sourceSeen := false
+	fillSeen := false
+	slicesBeforeFill := false
+	repeats := 0
+	for _, token := range splitTopLevelSpaceTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			sourceSeen = true
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats++
+			if repeats > 2 || fillSeen || len(slices) > 0 {
+				return false
+			}
+			continue
+		case "fill":
+			if fillSeen {
+				return false
+			}
+			fillSeen = true
+			slicesBeforeFill = len(slices) > 0
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			sourceSeen = true
+			continue
+		}
+		if fillSeen && slicesBeforeFill {
+			return false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueNumber, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+			slices = append(slices, token)
+		default:
+			return false
+		}
+	}
+	if len(slices) > 4 {
+		return false
+	}
+	if fillSeen && len(slices) == 0 {
+		return false
+	}
+	if !sourceSeen && len(slices) == 0 && repeats == 0 {
+		return false
+	}
+	if len(parts) > 1 && strings.TrimSpace(parts[1]) != "" {
+		widths := splitTopLevelSpaceTokens(strings.TrimSpace(parts[1]))
+		if len(widths) == 0 || len(widths) > 4 {
+			return false
+		}
+		for _, token := range widths {
+			if strings.EqualFold(token, "auto") {
+				continue
+			}
+			parsed := css.ParseValue(token)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValuePercentage:
+			case css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueLength && parsed.Num < 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+		outset := splitTopLevelSpaceTokens(strings.TrimSpace(parts[2]))
+		if len(outset) == 0 || len(outset) > 4 {
+			return false
+		}
+		for _, token := range outset {
+			switch strings.ToLower(token) {
+			case "stretch", "repeat", "round", "space":
+				continue
+			}
+			parsed := css.ParseValue(token)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueLength && parsed.Num < 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validBackgroundSizeList(value string) bool {
 	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
 		fields := splitTopLevelSpaceTokens(layer)
@@ -1257,6 +1395,48 @@ func canonicalOpaqueColor(value string) string {
 		return cssColor(color)
 	}
 	return value
+}
+
+func canonicalBorderImageShorthand(value string) string {
+	parts := splitTopLevelSlash(value)
+	var sources, slices, repeats []string
+	noneSeen, fill := false, false
+	for _, token := range splitTopLevelSpaceTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			noneSeen = true
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats = append(repeats, lower)
+			continue
+		case "fill":
+			fill = true
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			sources = append(sources, token)
+			continue
+		}
+		slices = append(slices, token)
+	}
+	fields := append([]string{}, sources...)
+	if noneSeen && len(sources) == 0 {
+		fields = append(fields, "none")
+	}
+	fields = append(fields, slices...)
+	if fill {
+		fields = append(fields, "fill")
+	}
+	fields = append(fields, repeats...)
+	out := strings.Join(fields, " ")
+	for i := 1; i < len(parts); i++ {
+		out += " /"
+		if trimmed := strings.TrimSpace(parts[i]); trimmed != "" {
+			out += " " + trimmed
+		}
+	}
+	return out
 }
 
 func canonicalBorderShorthand(value string) string {
@@ -2062,6 +2242,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
 		return canonicalBorderRadius(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image") {
+		return canonicalBorderImageShorthand(value), true
+	}
 	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		lowerValue := strings.ToLower(value)
 		if strings.Contains(lowerValue, "color-contrast(") {
@@ -2251,6 +2434,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			}
 		}
 		return true
+	}
+	if prop == "border-image" {
+		return validBorderImageShorthand(value)
 	}
 	if prop == "border-image-source" {
 		if len(splitTopLevelComma(value)) != 1 {
