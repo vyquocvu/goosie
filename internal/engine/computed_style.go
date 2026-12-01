@@ -1472,6 +1472,62 @@ func canonicalFontVariantEastAsian(value string) string {
 	return strings.Join(fields, " ")
 }
 
+func canonicalFontVariantSpecified(value string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	category := func(field string) int {
+		name := field
+		if idx := strings.IndexByte(name, '('); idx >= 0 {
+			name = name[:idx]
+		}
+		switch name {
+		case "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures",
+			"historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual":
+			return 0
+		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+			return 1
+		case "stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation":
+			return 2
+		case "lining-nums", "oldstyle-nums", "proportional-nums", "tabular-nums", "diagonal-fractions", "stacked-fractions", "ordinal", "slashed-zero":
+			return 3
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional", "full-width", "proportional-width", "ruby":
+			return 4
+		case "sub", "super":
+			return 5
+		case "text", "emoji", "unicode":
+			return 6
+		}
+		return 7
+	}
+	subOrder := func(field string) int {
+		name := field
+		if idx := strings.IndexByte(name, '('); idx >= 0 {
+			name = name[:idx]
+		}
+		maps := []map[string]int{
+			{"common-ligatures": 0, "no-common-ligatures": 0, "discretionary-ligatures": 1, "no-discretionary-ligatures": 1, "historical-ligatures": 2, "no-historical-ligatures": 2, "contextual": 3, "no-contextual": 3},
+			{"stylistic": 0, "historical-forms": 1, "styleset": 2, "character-variant": 3, "swash": 4, "ornaments": 5, "annotation": 6},
+			{"lining-nums": 0, "oldstyle-nums": 0, "proportional-nums": 1, "tabular-nums": 1, "diagonal-fractions": 2, "stacked-fractions": 2, "ordinal": 3, "slashed-zero": 4},
+			{"jis78": 0, "jis83": 0, "jis90": 0, "jis04": 0, "simplified": 0, "traditional": 0, "full-width": 1, "proportional-width": 1, "ruby": 2},
+		}
+		categoryIndex := map[int]int{0: 0, 2: 1, 3: 2, 4: 3}
+		if idx, ok := categoryIndex[category(field)]; ok {
+			return maps[idx][name]
+		}
+		return 0
+	}
+	sort.SliceStable(fields, func(i, j int) bool {
+		ci, cj := category(fields[i]), category(fields[j])
+		if ci != cj {
+			return ci < cj
+		}
+		return subOrder(fields[i]) < subOrder(fields[j])
+	})
+	return strings.Join(fields, " ")
+}
+
 func validFontVariantShorthand(value string) bool {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
@@ -1481,6 +1537,9 @@ func validFontVariantShorthand(value string) bool {
 		return true
 	}
 	groupOf := func(field string) int {
+		if idx := strings.IndexByte(field, '('); idx >= 0 {
+			field = field[:idx]
+		}
 		switch field {
 		case "common-ligatures", "no-common-ligatures":
 			return 1
@@ -1512,6 +1571,20 @@ func validFontVariantShorthand(value string) bool {
 			return 14
 		case "text", "emoji", "unicode":
 			return 15
+		case "stylistic":
+			return 20
+		case "historical-forms":
+			return 21
+		case "styleset":
+			return 22
+		case "character-variant":
+			return 23
+		case "swash":
+			return 24
+		case "ornaments":
+			return 25
+		case "annotation":
+			return 26
 		}
 		return 0
 	}
@@ -2885,6 +2958,70 @@ func hasASCILLetter(value string) bool {
 	return false
 }
 
+func looksColorValue(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "currentcolor" || isSystemColor(lower) {
+		return true
+	}
+	if _, ok := css.ParseColor(lower); ok {
+		return true
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color(", "color-mix(", "color-layers(", "light-dark(", "contrast-color(", "alpha("} {
+		if strings.HasPrefix(lower, prefix) && strings.HasSuffix(lower, ")") {
+			return true
+		}
+	}
+	if strings.Contains(lower, "from ") && strings.HasSuffix(lower, ")") {
+		return true
+	}
+	return false
+}
+
+func validColorLayers(value string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "color-layers("), ")")
+	args := splitTopLevelComma(inner)
+	if len(args) == 0 {
+		return false
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			return false
+		}
+	}
+	start := 0
+	first := strings.ToLower(strings.TrimSpace(args[0]))
+	if isColorLayersBlendMode(first) {
+		start = 1
+	}
+	if start >= len(args) {
+		return false
+	}
+	for _, arg := range args[start:] {
+		if !looksColorValue(arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func isColorLayersBlendMode(value string) bool {
+	switch value {
+	case "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+		"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity":
+		return true
+	}
+	return false
+}
+
+func validContrastColor(value string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "contrast-color("), ")")
+	args := splitTopLevelComma(inner)
+	if len(args) != 1 {
+		return false
+	}
+	return looksColorValue(args[0])
+}
+
 func canonicalContrastColor(value string) string {
 	out := value
 	pos := 0
@@ -4058,6 +4195,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		}
 		return canonical, true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variant") {
+		return canonicalFontVariantSpecified(value), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-variant-east-asian") {
 		return canonicalFontVariantEastAsian(value), true
 	}
@@ -4215,8 +4355,11 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		if isSystemColor(normalized) {
 			return true
 		}
-		if strings.HasPrefix(normalized, "color-layers(") || strings.HasPrefix(normalized, "contrast-color(") {
-			return true
+		if strings.HasPrefix(normalized, "color-layers(") {
+			return validColorLayers(normalized)
+		}
+		if strings.HasPrefix(normalized, "contrast-color(") {
+			return validContrastColor(normalized)
 		}
 		if strings.Contains(normalized, "contrast-color(") {
 			return true
