@@ -389,7 +389,11 @@ func normalizeInlineProperty(name string) string {
 	if strings.HasPrefix(name, "--") {
 		return name
 	}
-	return strings.ToLower(name)
+	lower := strings.ToLower(name)
+	if lower == "font-stretch" {
+		return "font-width"
+	}
+	return lower
 }
 
 func sameInlineProperty(a, b string) bool {

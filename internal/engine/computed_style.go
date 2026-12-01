@@ -301,7 +301,6 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-synthesis-style", fontInitial(cs.FontSynthesisStyle, "auto"))
 	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
 	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
-	put("font-stretch", fontInitial(cs.FontStretch, "100%"))
 	put("font-width", fontInitial(cs.FontWidth, "100%"))
 	put("font-language-override", fontInitial(cs.FontLanguageOverride, "normal"))
 
