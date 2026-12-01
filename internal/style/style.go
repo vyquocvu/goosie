@@ -4782,8 +4782,10 @@ func resolveFontSize(v css.Value, parent, root float32) float32 {
 			return 24
 		case "xx-large":
 			return 32
+		case "xxx-large":
+			return 48
 		case "smaller":
-			return parent * 0.83
+			return parent / 1.2
 		case "larger":
 			return parent * 1.2
 		}
