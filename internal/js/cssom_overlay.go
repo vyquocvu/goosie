@@ -383,7 +383,22 @@ func validFontFaceSrcComponent(component string) bool {
 	if close < 0 || strings.TrimSpace(component[open+1:close]) == "" {
 		return false
 	}
+	if strings.HasPrefix(lower, "local(") && !validFontLocalReference(component[open+1:close]) {
+		return false
+	}
+	if strings.HasPrefix(lower, "url(") {
+		body := strings.TrimSpace(component[open+1 : close])
+		if body == "" {
+			return false
+		}
+		if body[0] != '"' && body[0] != '\'' && strings.ContainsAny(body, " \t\n\r") {
+			return false
+		}
+	}
 	rest := strings.TrimSpace(component[close+1:])
+	if strings.HasPrefix(lower, "local(") && rest != "" {
+		return false
+	}
 	for rest != "" {
 		r, next, ok := consumeFontFaceFunction(rest)
 		if !ok {
@@ -437,10 +452,7 @@ func validFontLocalReference(body string) bool {
 	if body[0] == '"' || body[0] == '\'' {
 		return len(body) >= 2 && body[len(body)-1] == body[0]
 	}
-	if strings.ContainsAny(body, " \t\n\r") {
-		return false
-	}
-	switch strings.ToLower(body) {
+	switch strings.ToLower(strings.Join(strings.Fields(body), " ")) {
 	case "default", "inherit", "initial", "unset", "revert", "revert-layer", "none", "normal", "auto":
 		return false
 	}
@@ -448,12 +460,47 @@ func validFontLocalReference(body string) bool {
 }
 
 func validFontTechReference(body string) bool {
-	fields := strings.Fields(strings.ToLower(body))
-	if len(fields) != 1 {
-		return false
-	}
 	known := map[string]bool{"color-colrv0": true, "color-colrv1": true, "color-svg": true, "color-sbix": true, "color-cbdt": true, "variations": true, "palettes": true, "incremental": true, "features-opentype": true, "features-aat": true, "features-graphite": true}
-	return known[fields[0]]
+	for _, token := range strings.Split(strings.ToLower(body), ",") {
+		if !known[strings.TrimSpace(token)] {
+			return false
+		}
+	}
+	return strings.TrimSpace(body) != ""
+}
+
+func canonicalFontFaceSrc(value string) string {
+	lower := strings.ToLower(value)
+	var b strings.Builder
+	for i := 0; i < len(value); {
+		idx := strings.Index(lower[i:], "tech(")
+		if idx < 0 {
+			b.WriteString(value[i:])
+			break
+		}
+		idx += i
+		b.WriteString(value[i:idx])
+		open := idx + len("tech(")
+		depth := 1
+		end := open
+		for end < len(value) && depth > 0 {
+			if value[end] == '(' {
+				depth++
+			} else if value[end] == ')' {
+				depth--
+			}
+			end++
+		}
+		if depth != 0 {
+			b.WriteString(value[idx:])
+			break
+		}
+		b.WriteString("tech(")
+		b.WriteString(strings.ToLower(value[open : end-1]))
+		b.WriteString(")")
+		i = end
+	}
+	return b.String()
 }
 func validFontFormatTokens(body string) bool {
 	if body == "" {
@@ -541,6 +588,9 @@ func filterFontFaceDeclarations(decls []css.Declaration) []css.Declaration {
 		}
 		if name == "font-width" {
 			d.Property = "font-stretch"
+		}
+		if name == "src" {
+			d.Value = canonicalFontFaceSrc(d.Value)
 		}
 		out = append(out, d)
 	}
