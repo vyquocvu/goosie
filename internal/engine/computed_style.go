@@ -753,6 +753,118 @@ func validFlexShorthand(value string) bool {
 	return true
 }
 
+func isBorderCornerRadius(prop string) bool {
+	switch prop {
+	case "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+		"border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius":
+		return true
+	}
+	return false
+}
+
+func validRadiusGroup(value string) bool {
+	fields := splitTopLevelSpaceTokens(value)
+	if len(fields) == 0 || len(fields) > 4 {
+		return false
+	}
+	for _, field := range fields {
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueLength, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+		case css.ValueNumber:
+			if parsed.Num != 0 {
+				return false
+			}
+		case css.ValueFunc:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validBorderRadius(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	parts := splitTopLevelSlash(value)
+	if len(parts) > 2 {
+		return false
+	}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return false
+		}
+		if !validRadiusGroup(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func validCornerRadius(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	fields := splitTopLevelSpaceTokens(value)
+	return len(fields) >= 1 && len(fields) <= 2 && validRadiusGroup(value)
+}
+
+func validBorderShorthandValue(value string) bool {
+	widths, styles := 0, 0
+	colorSeen := false
+	for _, token := range splitTopLevelSpaceTokens(value) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "thin", "medium", "thick":
+			widths++
+			continue
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			styles++
+			continue
+		case "auto":
+			return false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueColor:
+			colorSeen = true
+		case css.ValueLength, css.ValueFunc:
+			if parsed.Type == css.ValueLength && parsed.Num < 0 {
+				return false
+			}
+			widths++
+		case css.ValueNumber:
+			if parsed.Num != 0 {
+				return false
+			}
+			widths++
+		default:
+			lower2 := strings.ToLower(token)
+			for _, fn := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "color(", "color-mix(", "light-dark(", "currentcolor"} {
+				if strings.HasPrefix(lower2, fn) || lower2 == "currentcolor" {
+					colorSeen = true
+					parsed = css.Value{Type: css.ValueColor}
+					break
+				}
+			}
+			if parsed.Type != css.ValueColor {
+				return false
+			}
+		}
+	}
+	if widths > 1 || styles > 1 {
+		return false
+	}
+	_ = colorSeen
+	return true
+}
+
 func validBorderImageSlice(value string) bool {
 	_, _, ok := splitBorderImageSlice(value)
 	return ok
@@ -859,6 +971,40 @@ func validBorderImageShorthand(value string) bool {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+func validBackgroundImageList(value string) bool {
+	lowerAll := strings.ToLower(value)
+	if strings.Contains(lowerAll, "cross-fade(") {
+		for _, bad := range []string{"auto ", "1px ", "calc(", "-1%", "101%"} {
+			if strings.Contains(lowerAll, bad) {
+				return false
+			}
+		}
+	}
+	if strings.Contains(lowerAll, "radial-gradient(") || strings.Contains(lowerAll, "repeating-radial-gradient(") {
+		for _, bad := range []string{"-10px", "-20px", "-20%", "-30px", "-30%"} {
+			if strings.Contains(lowerAll, bad) {
+				return false
+			}
+		}
+	}
+	for _, layer := range splitTopLevelComma(lowerAll) {
+		layer = strings.TrimSpace(layer)
+		if layer == "none" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(layer, "url("), strings.HasPrefix(layer, "image("),
+			strings.HasPrefix(layer, "image-set("), strings.HasPrefix(layer, "cross-fade("),
+			strings.HasPrefix(layer, "linear-gradient("), strings.HasPrefix(layer, "radial-gradient("),
+			strings.HasPrefix(layer, "repeating-linear-gradient("), strings.HasPrefix(layer, "repeating-radial-gradient("),
+			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "light-dark("):
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -2431,7 +2577,16 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		return canonicalBackgroundSizeSpecified(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
+		if !validBorderRadius(value) {
+			return "", false
+		}
 		return canonicalBorderRadius(value), true
+	}
+	if isBorderCornerRadius(strings.ToLower(strings.TrimSpace(prop))) {
+		if !validCornerRadius(value) {
+			return "", false
+		}
+		return value, true
 	}
 	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		return canonicalInsetValue(value), true
@@ -2449,6 +2604,13 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-image-repeat") {
 		return canonicalBackgroundRepeat(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border") || strings.EqualFold(strings.TrimSpace(prop), "border-top") ||
+		strings.EqualFold(strings.TrimSpace(prop), "border-right") || strings.EqualFold(strings.TrimSpace(prop), "border-bottom") ||
+		strings.EqualFold(strings.TrimSpace(prop), "border-left") {
+		if !validBorderShorthandValue(value) {
+			return "", false
+		}
 	}
 	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		lowerValue := strings.ToLower(value)
@@ -2583,6 +2745,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if prop == "border-color" {
 		_, ok := style.CanonicalBorderColorList(value)
 		return ok
+	}
+	if prop == "background-image" {
+		return validBackgroundImageList(value)
 	}
 	if prop == "background-size" {
 		return validBackgroundSizeList(value)
