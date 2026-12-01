@@ -788,6 +788,177 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	return nil
 }
 
+func validFontDeclaration(prop, value string) (bool, bool) {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	switch prop {
+	case "font-family":
+		return true, validFontFamilyList(value)
+	case "font-feature-settings", "font-variation-settings":
+		return true, validFontSettingList(value)
+	case "font-language-override":
+		if normalized == "normal" {
+			return true, true
+		}
+		return true, len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"'
+	case "font-kerning":
+		switch normalized {
+		case "auto", "normal", "none":
+			return true, true
+		}
+		return true, false
+	case "font-size-adjust":
+		if normalized == "none" || normalized == "from-font" {
+			return true, true
+		}
+		if n, err := strconv.ParseFloat(normalized, 64); err == nil && n > 0 {
+			return true, true
+		}
+		return true, false
+	case "font-synthesis", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position":
+		allowed := map[string]bool{"none": true, "auto": true, "weight": true, "style": true, "small-caps": true, "position": true}
+		for _, part := range strings.Fields(normalized) {
+			if !allowed[part] {
+				return true, false
+			}
+		}
+		return true, len(strings.Fields(normalized)) > 0
+	case "font-size":
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true, true
+		}
+		switch normalized {
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+			return true, true
+		}
+		if strings.HasSuffix(normalized, "%") || strings.HasPrefix(normalized, "-") {
+			if strings.HasPrefix(normalized, "-") {
+				return true, false
+			}
+			if _, err := strconv.ParseFloat(strings.TrimSuffix(normalized, "%"), 64); err == nil {
+				return true, true
+			}
+		}
+		parsed := css.ParseValue(normalized)
+		return true, parsed.Type == css.ValueLength && parsed.Num > 0
+	case "font-style":
+		if normalized == "normal" || normalized == "italic" {
+			return true, true
+		}
+		return true, strings.HasPrefix(normalized, "oblique")
+	case "font-weight":
+		switch normalized {
+		case "normal", "bold", "bolder", "lighter":
+			return true, true
+		}
+		if n, err := strconv.ParseFloat(normalized, 64); err == nil && n >= 1 && n <= 1000 {
+			return true, true
+		}
+		return true, false
+	case "font-stretch", "font-width":
+		switch normalized {
+		case "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+			return true, true
+		}
+		if strings.HasSuffix(normalized, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(normalized, "%"), 64); err == nil && n >= 0 {
+				return true, true
+			}
+		}
+		return true, false
+	case "font-variant-caps":
+		return true, matchKeywords(normalized, "normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps")
+	case "font-variant-ligatures":
+		return true, matchKeywords(normalized, "normal", "none", "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures", "historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual")
+	case "font-variant-position":
+		return true, matchKeywords(normalized, "normal", "sub", "super")
+	case "font-variant-emoji":
+		return true, matchKeywords(normalized, "normal", "text", "emoji", "unicode")
+	case "font-palette":
+		if normalized == "normal" || normalized == "light" || normalized == "dark" || strings.HasPrefix(normalized, "--") || strings.HasPrefix(normalized, "palette-mix(") {
+			return true, true
+		}
+		return true, false
+	}
+	return false, false
+}
+
+func matchKeywords(value string, allowed ...string) bool {
+	for _, candidate := range allowed {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func validFontFamilyList(value string) bool {
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
+	for _, family := range strings.Split(value, ",") {
+		family = strings.TrimSpace(family)
+		if family == "" {
+			return false
+		}
+		if family[0] == '"' || family[0] == '\'' {
+			continue
+		}
+		fields := strings.Fields(family)
+		if len(fields) == 0 {
+			return false
+		}
+		genericCount := 0
+		for _, field := range fields {
+			lower := strings.ToLower(field)
+			if generic[lower] {
+				genericCount++
+				continue
+			}
+			for i := 0; i < len(field); i++ {
+				c := field[i]
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_' || c >= 0x80) {
+					return false
+				}
+			}
+		}
+		if genericCount > 1 || (genericCount == 1 && len(fields) != 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func validFontSettingList(value string) bool {
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if normalized == "normal" {
+		return true
+	}
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return false
+		}
+		var rest string
+		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 || end+1 != 4 {
+				return false
+			}
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			return false
+		}
+		if rest != "" && rest != "on" && rest != "off" {
+			if _, err := strconv.ParseFloat(rest, 64); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 var initialComputedStyleValues = func() map[string]string {
 	cs := style.DefaultStyle()
 	return styleValuesFrom(&cs, 0, 0, false)
@@ -820,6 +991,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if normalized == "inherit" || normalized == "initial" || normalized == "unset" ||
 		normalized == "revert" || normalized == "revert-layer" {
 		return true
+	}
+	if handled, ok := validFontDeclaration(prop, value); handled {
+		return ok
 	}
 	if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") ||
 		strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
