@@ -232,6 +232,25 @@ func jsColorString(c css.Color) string {
 	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.FormatFloat(float64(c.A)/255, 'f', -1, 64) + ")"
 }
 
+func borderShorthandsForClear(name string) []string {
+	if strings.HasPrefix(name, "border-image-") {
+		return []string{"border-image", "border"}
+	}
+	switch name {
+	case "border-top", "border-right", "border-bottom", "border-left",
+		"border-width", "border-style", "border-color":
+		return []string{"border"}
+	}
+	for _, side := range []string{"top", "right", "bottom", "left"} {
+		for _, part := range []string{"width", "style", "color"} {
+			if name == "border-"+side+"-"+part {
+				return []string{"border-" + side, "border"}
+			}
+		}
+	}
+	return nil
+}
+
 func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 	if inlineProperty(node, name).value != "" {
 		return "", false
@@ -250,6 +269,15 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 				return "", false
 			}
 			width, style, color := borderShorthandTokens(source)
+			if width == "" {
+				width = "medium"
+			}
+			if style == "" {
+				style = "none"
+			}
+			if color == "" {
+				color = "currentcolor"
+			}
 			switch name[len(name)-5:] {
 			case "width":
 				return width, true
@@ -267,6 +295,15 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 			return "", false
 		}
 		width, style, color := borderShorthandTokens(source)
+		if width == "" {
+			width = "medium"
+		}
+		if style == "" {
+			style = "none"
+		}
+		if color == "" {
+			color = "currentcolor"
+		}
 		switch name {
 		case "border-width":
 			return width, true
@@ -278,6 +315,26 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 	case "border-image":
 		if inlineProperty(node, "border").value != "" {
 			return "none", true
+		}
+	case "border-image-source":
+		if inlineProperty(node, "border").value != "" {
+			return "none", true
+		}
+	case "border-image-slice":
+		if inlineProperty(node, "border").value != "" {
+			return "100%", true
+		}
+	case "border-image-width":
+		if inlineProperty(node, "border").value != "" {
+			return "1", true
+		}
+	case "border-image-outset":
+		if inlineProperty(node, "border").value != "" {
+			return "0", true
+		}
+	case "border-image-repeat":
+		if inlineProperty(node, "border").value != "" {
+			return "stretch", true
 		}
 	}
 	return "", false
@@ -496,6 +553,9 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 			return
 		}
 		value = canonical
+	}
+	for _, shorthand := range borderShorthandsForClear(name) {
+		s.replaceProperty(shorthand, "", "", true)
 	}
 	if longhands, values, ok := expandInlineShorthand(name, value); ok {
 		s.replaceProperty(name, "", "", true)

@@ -1248,6 +1248,17 @@ func borderShorthandProperty(prop string) bool {
 	return false
 }
 
+func canonicalOpaqueColor(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "rgba(") && !strings.HasPrefix(trimmed, "#") {
+		return value
+	}
+	if color, ok := css.ParseColor(trimmed); ok {
+		return cssColor(color)
+	}
+	return value
+}
+
 func canonicalBorderShorthand(value string) string {
 	fields := splitTopLevelSpaceTokens(value)
 	width, style, color := "", "", ""
@@ -2027,7 +2038,16 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-color") {
 		if canonical, ok := style.CanonicalBorderColorList(value); ok {
-			return canonical, true
+			fields := strings.Fields(canonical)
+			for i, field := range fields {
+				fields[i] = canonicalOpaqueColor(field)
+			}
+			return strings.Join(fields, " "), true
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(prop)), "-color") || strings.EqualFold(strings.TrimSpace(prop), "color") {
+		if converted := canonicalOpaqueColor(value); converted != value {
+			return converted, true
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(value), "currentcolor") {
@@ -2043,6 +2063,13 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		return canonicalBorderRadius(value), true
 	}
 	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
+		lowerValue := strings.ToLower(value)
+		if strings.Contains(lowerValue, "color-contrast(") {
+			return "", false
+		}
+		if idx := strings.Index(lowerValue, "color-mix("); idx >= 0 && !strings.Contains(lowerValue[idx:], " in ") {
+			return "", false
+		}
 		return canonicalBorderShorthand(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
