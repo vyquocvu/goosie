@@ -178,13 +178,42 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		name string
 		has  bool
 		v    float32
-	}{{"top", cs.HasTop, cs.Top}, {"right", cs.HasRight, cs.Right}, {"bottom", cs.HasBottom, cs.Bottom}, {"left", cs.HasLeft, cs.Left}} {
-		if inset.has {
-			put(inset.name, px(inset.v))
-		} else {
+		pct  bool
+		calc string
+	}{
+		{"top", cs.HasTop, cs.Top, cs.TopPct, cs.TopCalc},
+		{"right", cs.HasRight, cs.Right, cs.RightPct, cs.RightCalc},
+		{"bottom", cs.HasBottom, cs.Bottom, cs.BottomPct, cs.BottomCalc},
+		{"left", cs.HasLeft, cs.Left, cs.LeftPct, cs.LeftCalc},
+	} {
+		if !inset.has {
 			put(inset.name, "auto")
+			continue
 		}
+		if inset.calc != "" {
+			put(inset.name, inset.calc)
+			continue
+		}
+		if inset.pct {
+			put(inset.name, formatCSSNumber(float64(-2-inset.v))+"%")
+			continue
+		}
+		put(inset.name, px(inset.v))
 	}
+	inlineStart, inlineEnd := cs.HasLeft, cs.HasRight
+	inlineStartPct, inlineEndPct := cs.LeftPct, cs.RightPct
+	inlineStartCalc, inlineEndCalc := cs.LeftCalc, cs.RightCalc
+	inlineStartV, inlineEndV := cs.Left, cs.Right
+	if cs.Direction == "rtl" {
+		inlineStart, inlineEnd = cs.HasRight, cs.HasLeft
+		inlineStartPct, inlineEndPct = cs.RightPct, cs.LeftPct
+		inlineStartCalc, inlineEndCalc = cs.RightCalc, cs.LeftCalc
+		inlineStartV, inlineEndV = cs.Right, cs.Left
+	}
+	put("inset-block-start", insetComputedValue(cs.HasTop, cs.TopPct, cs.TopCalc, cs.Top))
+	put("inset-block-end", insetComputedValue(cs.HasBottom, cs.BottomPct, cs.BottomCalc, cs.Bottom))
+	put("inset-inline-start", insetComputedValue(inlineStart, inlineStartPct, inlineStartCalc, inlineStartV))
+	put("inset-inline-end", insetComputedValue(inlineEnd, inlineEndPct, inlineEndCalc, inlineEndV))
 	put("align-content", axisKeywordValue(cs.AlignContent, "normal"))
 	put("align-items", axisKeywordValue(cs.AlignItems, "normal"))
 	put("align-self", axisKeywordValue(cs.AlignSelf, "auto"))
@@ -1446,6 +1475,33 @@ func canonicalOpaqueColor(value string) string {
 	return value
 }
 
+func isInsetProperty(prop string) bool {
+	switch prop {
+	case "inset", "inset-block", "inset-inline",
+		"inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end":
+		return true
+	}
+	return false
+}
+
+func canonicalInsetValue(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	for i, field := range fields {
+		if field == "0" {
+			fields[i] = "0px"
+			continue
+		}
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueNumber && parsed.Num == 0 {
+			fields[i] = "0px"
+		}
+	}
+	if len(fields) == 2 && fields[0] == fields[1] {
+		fields = fields[:1]
+	}
+	return strings.Join(fields, " ")
+}
+
 func canonicalBorderImageShorthand(value string) string {
 	parts := splitTopLevelSlash(value)
 	var sources, slices, repeats []string
@@ -1600,6 +1656,19 @@ func canonicalBackgroundSize(value string, fontSize ...float32) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+func insetComputedValue(has, pct bool, calc string, v float32) string {
+	if !has {
+		return "auto"
+	}
+	if calc != "" {
+		return calc
+	}
+	if pct {
+		return formatCSSNumber(float64(-2-v)) + "%"
+	}
+	return px(v)
 }
 
 func visibleBorderWidth(width float32, style string) float32 {
@@ -2291,6 +2360,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
 		return canonicalBorderRadius(value), true
 	}
+	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
+		return canonicalInsetValue(value), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-image") {
 		return canonicalBorderImageShorthand(value), true
 	}
@@ -2492,6 +2564,81 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 					return false
 				}
 			case css.ValueFunc:
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "z-index" {
+		switch normalized {
+		case "auto":
+			return true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		if parsed.Type != css.ValueNumber {
+			return false
+		}
+		return parsed.Num == float64(int64(parsed.Num))
+	}
+	if prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
+		prop == "inset-block-start" || prop == "inset-block-end" || prop == "inset-inline-start" || prop == "inset-inline-end" {
+		if normalized == "auto" {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		switch parsed.Type {
+		case css.ValueLength:
+			switch parsed.Unit {
+			case "deg", "rad", "grad", "turn":
+				return false
+			}
+			return true
+		case css.ValuePercentage:
+			return true
+		case css.ValueFunc:
+			lower := strings.ToLower(normalized)
+			for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+				if strings.Contains(lower, unit) {
+					return false
+				}
+			}
+			return true
+		case css.ValueNumber:
+			return parsed.Num == 0
+		}
+		return false
+	}
+	if prop == "inset" || prop == "inset-block" || prop == "inset-inline" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			if field == "auto" {
+				continue
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueLength:
+				switch parsed.Unit {
+				case "deg", "rad", "grad", "turn":
+					return false
+				}
+			case css.ValuePercentage:
+			case css.ValueFunc:
+				for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+					if strings.Contains(field, unit) {
+						return false
+					}
+				}
+			case css.ValueNumber:
+				if parsed.Num != 0 {
+					return false
+				}
 			default:
 				return false
 			}

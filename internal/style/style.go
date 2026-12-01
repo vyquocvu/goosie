@@ -333,11 +333,13 @@ type ComputedStyle struct {
 	BorderRadius    [4][2]float32
 	BorderRadiusPct [4][2]bool
 
-	Top                                  float32
-	Right                                float32
-	Bottom                               float32
-	Left                                 float32
-	HasTop, HasRight, HasBottom, HasLeft bool
+	Top                                      float32
+	Right                                    float32
+	Bottom                                   float32
+	Left                                     float32
+	TopPct, RightPct, BottomPct, LeftPct     bool
+	TopCalc, RightCalc, BottomCalc, LeftCalc string
+	HasTop, HasRight, HasBottom, HasLeft     bool
 
 	Color                                  css.Color
 	BackgroundColor                        css.Color
@@ -3372,6 +3374,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "z-index":
 		if value == "auto" {
 			cs.HasZIndex = false
+		} else if parsed.Type == css.ValueFunc {
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, cs.FontSize, 16, 1440, 900); ok {
+				cs.HasZIndex = true
+				cs.ZIndex = int32(v)
+			}
 		} else {
 			cs.HasZIndex = true
 			cs.ZIndex = int32(parsed.Num)
@@ -3857,6 +3864,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasTop = lengthSpecified(parsed)
+			cs.TopPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.TopCalc = strings.TrimSpace(value)
+			} else {
+				cs.TopCalc = ""
+			}
 		}
 	case "right":
 		if isAnchorFunc(value) {
@@ -3865,6 +3878,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Right = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.RightCalc = strings.TrimSpace(value)
+			} else {
+				cs.RightCalc = ""
+			}
 		}
 	case "bottom":
 		if isAnchorFunc(value) {
@@ -3873,6 +3892,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasBottom = lengthSpecified(parsed)
+			cs.BottomPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.BottomCalc = strings.TrimSpace(value)
+			} else {
+				cs.BottomCalc = ""
+			}
 		}
 	case "left":
 		if isAnchorFunc(value) {
@@ -3881,6 +3906,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Left = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.LeftCalc = strings.TrimSpace(value)
+			} else {
+				cs.LeftCalc = ""
+			}
 		}
 	case "inset":
 		if kw, ok := cssWideKeywordValue(parsed); ok {
@@ -3955,26 +3986,38 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "inset-block-start":
 		cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasTop = lengthSpecified(parsed)
+		cs.TopPct = parsed.Type == css.ValuePercentage
+		cs.TopCalc = insetCalcString(parsed, value)
 	case "inset-block-end":
 		cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasBottom = lengthSpecified(parsed)
+		cs.BottomPct = parsed.Type == css.ValuePercentage
+		cs.BottomCalc = insetCalcString(parsed, value)
 	case "inset-inline-start":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		if cs.Direction == "rtl" {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			cs.RightCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			cs.LeftCalc = insetCalcString(parsed, value)
 		}
 	case "inset-inline-end":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		if cs.Direction == "rtl" {
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			cs.LeftCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			cs.RightCalc = insetCalcString(parsed, value)
 		}
 
 	case "math-style":
@@ -4793,6 +4836,13 @@ func resolveLength(v css.Value, auto float32) float32 {
 	return v.ToLength()
 }
 
+func insetCalcString(parsed css.Value, value string) string {
+	if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+		return strings.TrimSpace(value)
+	}
+	return ""
+}
+
 func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float32) float32 {
 	if v.Type == css.ValueKeyword && (v.Str == "auto" || v.Str == "") {
 		return auto
@@ -4806,7 +4856,7 @@ func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float3
 
 func lengthSpecified(v css.Value) bool {
 	switch v.Type {
-	case css.ValueLength, css.ValuePercentage:
+	case css.ValueLength, css.ValuePercentage, css.ValueFunc:
 		return true
 	case css.ValueNumber:
 		return v.Num == 0
@@ -6925,6 +6975,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.HasRight, cs.Right = src.HasRight, src.Right
 		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
 		cs.HasLeft, cs.Left = src.HasLeft, src.Left
+		cs.TopPct, cs.RightPct, cs.BottomPct, cs.LeftPct = src.TopPct, src.RightPct, src.BottomPct, src.LeftPct
+		cs.TopCalc, cs.RightCalc, cs.BottomCalc, cs.LeftCalc = src.TopCalc, src.RightCalc, src.BottomCalc, src.LeftCalc
 	case "z-index":
 		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
 	case "border-width":
