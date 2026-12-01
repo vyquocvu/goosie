@@ -955,6 +955,12 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 			return true, true
 		}
 		return true, false
+	case "font-optical-sizing":
+		switch normalized {
+		case "auto", "none":
+			return true, true
+		}
+		return true, false
 	case "font-size-adjust":
 		if normalized == "none" || normalized == "from-font" {
 			return true, true
