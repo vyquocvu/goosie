@@ -2338,6 +2338,21 @@ func borderShorthandProperty(prop string) bool {
 	return false
 }
 
+func isSystemColor(value string) bool {
+	switch value {
+	case "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
+		"field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
+		"mark", "marktext", "visitedtext", "selecteditem", "selecteditemtext",
+		"accentcolor", "accentcolortext", "activeborder", "activecaption", "appworkspace",
+		"background", "buttonhighlight", "buttonshadow", "captiontext", "inactiveborder",
+		"inactivecaption", "inactivecaptiontext", "infobackground", "infotext", "menu",
+		"menutext", "scrollbar", "threeddarkshadow", "threedface", "threedhighlight",
+		"threedlightshadow", "threedshadow", "window", "windowframe", "windowtext":
+		return true
+	}
+	return false
+}
+
 func canonicalOpaqueColor(value string) string {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
@@ -3309,6 +3324,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(value), "currentcolor") {
 		return "currentcolor", true
 	}
+	if isSystemColor(strings.ToLower(strings.TrimSpace(value))) {
+		return strings.ToLower(strings.TrimSpace(value)), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
 	}
@@ -3492,6 +3510,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {
 		switch normalized {
 		case "currentcolor", "transparent", "inherit", "initial", "unset", "revert", "revert-layer":
+			return true
+		}
+		if isSystemColor(normalized) {
 			return true
 		}
 		_, ok := css.ParseColor(value)

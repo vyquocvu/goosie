@@ -182,7 +182,7 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 			name, kind := pseudoElementArg(arg.String())
 			switch kind {
 			case pseudoArgInvalid:
-				return r.computedStyleObject(map[string]string{})
+				return r.computedStyleObject(map[string]string{}, nil)
 			case pseudoArgPseudo:
 				pseudo = name
 			}
@@ -191,15 +191,15 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 	if pseudo != "" {
 		if fn := r.pseudoStyleProvider(); fn != nil {
 			if got := fn(node, pseudo); got != nil {
-				return r.computedStyleObject(got)
+				return r.computedStyleObject(got, nil)
 			}
 		}
 	}
 	values := r.computedValues(node)
-	return r.computedStyleObject(values)
+	return r.computedStyleObject(values, node)
 }
 
-func (r *Runtime) computedStyleObject(values map[string]string) *goja.Object {
+func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) *goja.Object {
 	obj := r.vm.NewObject()
 	names := make([]string, 0, len(values))
 	for name, value := range values {
@@ -235,7 +235,14 @@ func (r *Runtime) computedStyleObject(values map[string]string) *goja.Object {
 			return r.vm.ToValue("")
 		}
 		name := cssNameFromJS(call.Arguments[0].String())
-		if v, ok := values[name]; ok {
+		current := values
+		if node != nil {
+			current = r.computedValues(node)
+		}
+		if v, ok := current[name]; ok {
+			return r.vm.ToValue(v)
+		}
+		if v, ok := derivedRadiusValue(node, name); ok {
 			return r.vm.ToValue(v)
 		}
 		return r.vm.ToValue("")

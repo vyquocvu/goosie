@@ -171,6 +171,33 @@ func expandRadiusGroup(value string) []string {
 	}
 }
 
+func derivedRadiusValue(node *dom.Node, name string) (string, bool) {
+	corner, ok := radiusCornerIndex(name)
+	if !ok || node == nil {
+		return "", false
+	}
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	shorthand := inlineProperty(node, "border-radius").value
+	if shorthand == "" {
+		return "", false
+	}
+	horizontal, vertical := shorthand, ""
+	if i := strings.Index(shorthand, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(shorthand[:i]), strings.TrimSpace(shorthand[i+1:])
+	}
+	h := expandRadiusGroup(horizontal)
+	v := append([]string(nil), h...)
+	if vertical != "" {
+		v = expandRadiusGroup(vertical)
+	}
+	if h[corner] == v[corner] {
+		return h[corner], true
+	}
+	return h[corner] + " " + v[corner], true
+}
+
 func updateRadiusCorner(shorthand string, corner int, value string) (string, bool) {
 	horizontal, vertical := shorthand, ""
 	if i := strings.Index(shorthand, "/"); i >= 0 {
@@ -633,6 +660,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if value, ok := derivedFlexValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
+			if value, ok := derivedRadiusValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
 			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 		})
 	case "getPropertyPriority":
@@ -683,6 +713,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		return s.runtime.vm.ToValue(value)
 	}
 	if value, ok := derivedFlexValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedRadiusValue(s.node, name); ok {
 		return s.runtime.vm.ToValue(value)
 	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
@@ -855,6 +888,17 @@ func parseInlineStyle(text string) []inlineDeclaration {
 	return decls
 }
 
+func isInlineSystemColor(value string) bool {
+	switch value {
+	case "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
+		"field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
+		"mark", "marktext", "visitedtext", "selecteditem", "selecteditemtext",
+		"accentcolor", "accentcolortext":
+		return true
+	}
+	return false
+}
+
 func validInlineStyleValue(name, value string) bool {
 	if value == "" || strings.HasPrefix(value, ":") {
 		return false
@@ -867,6 +911,9 @@ func validInlineStyleValue(name, value string) bool {
 		return true
 	}
 	if name == "color" || (strings.HasSuffix(name, "-color") && name != "border-color") {
+		if isInlineSystemColor(strings.ToLower(strings.TrimSpace(value))) {
+			return true
+		}
 		_, ok := css.ParseColor(value)
 		return ok
 	}
@@ -963,6 +1010,14 @@ func normalizeInlineProperty(name string) string {
 	lower := strings.ToLower(name)
 	if lower == "font-stretch" {
 		return "font-width"
+	}
+	if lower == "-webkit-border-radius" {
+		return "border-radius"
+	}
+	for _, corner := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
+		if lower == "-webkit-border-"+corner+"-radius" {
+			return "border-" + corner + "-radius"
+		}
 	}
 	return lower
 }
