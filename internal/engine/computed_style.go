@@ -947,6 +947,59 @@ func validBorderShorthandValue(value string) bool {
 	return true
 }
 
+func canonicalFontSettingsSpecified(value string, variation bool) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "normal" {
+		return "normal"
+	}
+	parts := splitTopLevelComma(value)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var tag, rest string
+		if part[0] == '"' || part[0] == '\'' {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 {
+				continue
+			}
+			tag = part[1 : 1+end]
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			continue
+		}
+		canonicalTag := "\"" + tag + "\""
+		if variation {
+			if n, err := strconv.ParseFloat(rest, 64); err == nil {
+				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
+			} else {
+				canonicalTag += " " + rest
+			}
+			out = append(out, canonicalTag)
+			continue
+		}
+		lowerRest := strings.ToLower(rest)
+		switch lowerRest {
+		case "", "on", "1":
+		case "off":
+			canonicalTag += " 0"
+		default:
+			if strings.HasPrefix(lowerRest, "calc(") || strings.HasPrefix(lowerRest, "min(") || strings.HasPrefix(lowerRest, "max(") || strings.HasPrefix(lowerRest, "clamp(") {
+				canonicalTag += " " + rest
+				break
+			}
+			if n, err := strconv.ParseFloat(rest, 64); err == nil && n != 1 {
+				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
+			}
+		}
+		out = append(out, canonicalTag)
+	}
+	return strings.Join(out, ", ")
+}
+
 func validFontLanguageOverride(value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "normal" {
@@ -2407,6 +2460,34 @@ func fontVariantValue(cs *style.ComputedStyle) string {
 	return strings.Join(tokens, " ")
 }
 
+func trimFixedNumber(value string) string {
+	if strings.Contains(value, ".") {
+		value = strings.TrimRight(value, "0")
+		value = strings.TrimSuffix(value, ".")
+	}
+	if value == "" || value == "-" {
+		return "0"
+	}
+	return value
+}
+
+func evaluateUnitlessSetting(value string) string {
+	lower := strings.ToLower(value)
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "ch", "ex", "cm", "mm", "in", "pt", "pc"} {
+		if strings.Contains(lower, unit) {
+			return value
+		}
+	}
+	parsed := css.ParseValue(value)
+	if parsed.Type != css.ValueFunc {
+		return value
+	}
+	if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
+		return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
+	}
+	return value
+}
+
 func fontSettingsValue(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || value == "initial" || value == "unset" || value == "inherit" || strings.EqualFold(value, "normal") {
@@ -2467,7 +2548,7 @@ func fontSettingsValue(value string) string {
 			item.value = "0"
 		}
 		if item.value != "" && item.value != "1" {
-			text += " " + item.value
+			text += " " + evaluateUnitlessSetting(item.value)
 		}
 		parts = append(parts, text)
 	}
@@ -2848,6 +2929,9 @@ func validFontSettingList(value string, requireValue bool) bool {
 				return false
 			}
 		} else if rest != "on" && rest != "off" {
+			if strings.HasPrefix(rest, "calc(") || strings.HasPrefix(rest, "min(") || strings.HasPrefix(rest, "max(") || strings.HasPrefix(rest, "clamp(") {
+				continue
+			}
 			if _, err := strconv.ParseFloat(rest, 64); err != nil {
 				return false
 			}
@@ -2870,6 +2954,12 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-language-override") {
 		return canonicalLanguageOverride(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-feature-settings") {
+		return canonicalFontSettingsSpecified(value, false), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variation-settings") {
+		return canonicalFontSettingsSpecified(value, true), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-synthesis") {
 		return canonicalFontSynthesis(value), true
