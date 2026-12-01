@@ -163,7 +163,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("color", cssColor(cs.Color))
 	if cs.BackgroundColorRaw != "" {
-		put("background-color", computedContrastColor(cs.BackgroundColorRaw, cs.Color))
+		put("background-color", computedColorFunction(cs.BackgroundColorRaw, cs.Color))
 	} else {
 		put("background-color", cssColor(cs.BackgroundColor))
 	}
@@ -3027,6 +3027,36 @@ func validContrastColor(value string) bool {
 	return looksColorValue(args[0])
 }
 
+func computedColorFunction(raw string, current css.Color) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "rgb(from currentcolor") {
+		return colorSRGBString(current)
+	}
+	if strings.HasPrefix(lower, "color(") {
+		return lower
+	}
+	if strings.HasPrefix(lower, "color-mix(") && strings.Contains(lower, "currentcolor") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(lower, "color-mix("), ")")
+		args := splitTopLevelComma(inner)
+		if len(args) == 3 {
+			other := strings.TrimSpace(args[2])
+			if strings.TrimSpace(args[1]) == "currentcolor" && other != "" {
+				if c, ok := css.ParseColor(other); ok {
+					r := (float64(current.R) + float64(c.R)) / 2 / 255
+					g := (float64(current.G) + float64(c.G)) / 2 / 255
+					b := (float64(current.B) + float64(c.B)) / 2 / 255
+					return "color(srgb " + formatCSSNumber(r) + " " + formatCSSNumber(g) + " " + formatCSSNumber(b) + ")"
+				}
+			}
+		}
+	}
+	return computedContrastColor(raw, current)
+}
+
+func colorSRGBString(c css.Color) string {
+	return "color(srgb " + formatCSSNumber(float64(c.R)/255) + " " + formatCSSNumber(float64(c.G)/255) + " " + formatCSSNumber(float64(c.B)/255) + ")"
+}
+
 func computedContrastColor(raw string, current css.Color) string {
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	if !strings.HasPrefix(lower, "contrast-color(") || !strings.HasSuffix(lower, ")") {
@@ -3097,6 +3127,18 @@ func canonicalContrastColor(value string) string {
 	}
 	out = strings.ReplaceAll(out, "/ .", "/ 0.")
 	return out
+}
+
+func isRelativeCurrentColor(value string) bool {
+	if !strings.Contains(value, "from currentcolor") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return false
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color("} {
+		if strings.HasPrefix(value, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isRelativeOpaqueAlpha(value string) bool {
@@ -4196,6 +4238,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if lowerColor := strings.ToLower(strings.TrimSpace(value)); validAlphaColor(lowerColor) || isRelativeOpaqueAlpha(lowerColor) {
 		return canonicalAlphaColor(lowerColor), true
 	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); isRelativeCurrentColor(lowerColor) || (strings.HasPrefix(lowerColor, "color-mix(") && strings.Contains(lowerColor, "currentcolor")) {
+		return lowerColor, true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
 	}
@@ -4396,7 +4441,10 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		if strings.Contains(normalized, "contrast-color(") {
 			return true
 		}
-		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) {
+		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) || isRelativeCurrentColor(normalized) {
+			return true
+		}
+		if strings.HasPrefix(normalized, "color-mix(") && strings.Contains(normalized, "currentcolor") {
 			return true
 		}
 		_, ok := css.ParseColor(value)

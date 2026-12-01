@@ -933,7 +933,7 @@ func validInlineStyleValue(name, value string) bool {
 		if isInlineSystemColor(lowerValue) {
 			return true
 		}
-		if strings.HasPrefix(lowerValue, "alpha(") || strings.HasPrefix(lowerValue, "color-layers(") || strings.Contains(lowerValue, "contrast-color(") || (strings.Contains(lowerValue, "from ") && strings.HasSuffix(lowerValue, ")")) {
+		if strings.HasPrefix(lowerValue, "alpha(") || strings.HasPrefix(lowerValue, "color-layers(") || strings.HasPrefix(lowerValue, "color-mix(") || strings.HasPrefix(lowerValue, "color(") || strings.Contains(lowerValue, "contrast-color(") || (strings.Contains(lowerValue, "from ") && strings.HasSuffix(lowerValue, ")")) {
 			return true
 		}
 		_, ok := css.ParseColor(value)

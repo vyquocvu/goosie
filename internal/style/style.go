@@ -4066,7 +4066,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "background-color":
 		lowerValue := strings.ToLower(strings.TrimSpace(value))
-		if strings.HasPrefix(lowerValue, "contrast-color(") {
+		if strings.HasPrefix(lowerValue, "contrast-color(") || strings.HasPrefix(lowerValue, "color(") || strings.Contains(lowerValue, "from currentcolor") || (strings.HasPrefix(lowerValue, "color-mix(") && strings.Contains(lowerValue, "currentcolor")) {
 			cs.BackgroundColorRaw = lowerValue
 			break
 		}
