@@ -2978,6 +2978,7 @@ func applyBorderImageShorthand(cs *ComputedStyle, value string) {
 	}
 	var bi css.BorderImage
 	bi.Source = css.ParseBorderImageSource(source)
+	bi.SourceRaw = strings.TrimSpace(source)
 	if slice != "" {
 		s, ok := css.ParseBorderImageSlice(slice)
 		if !ok {
@@ -3855,6 +3856,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "border-image-source":
 		cs.BorderImage.Source = css.ParseBorderImageSource(value)
+		cs.BorderImage.SourceRaw = strings.TrimSpace(value)
 	case "border-image-slice":
 		if bi, ok := css.ParseBorderImageSlice(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)

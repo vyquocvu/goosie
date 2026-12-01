@@ -23,6 +23,7 @@ const (
 
 type BorderImage struct {
 	Source         string
+	SourceRaw      string
 	HasSlice       bool
 	Slice          [4]float32
 	SlicePct       [4]bool

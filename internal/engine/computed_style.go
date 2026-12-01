@@ -53,6 +53,15 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
 		values["position"] = "absolute"
 	}
+	if src := values["border-image-source"]; strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "url(") && s.Doc != nil {
+		base := s.Doc.FinalURL
+		if base == "" {
+			base = s.documentURL
+		}
+		if resolved := resolveComputedCSSURL(src, base); resolved != "" {
+			values["border-image-source"] = resolved
+		}
+	}
 	if s.withinDisplayNone(n) {
 		if values["min-width"] == "auto" {
 			values["min-width"] = "0px"
@@ -62,6 +71,31 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	return values
+}
+
+func resolveComputedCSSURL(value, base string) string {
+	if base == "" {
+		return ""
+	}
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "url(") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return ""
+	}
+	raw := strings.TrimSpace(value)
+	inner := strings.TrimSpace(raw[4 : len(raw)-1])
+	inner = strings.Trim(inner, "\"'")
+	if inner == "" || strings.Contains(inner, "://") || strings.HasPrefix(inner, "data:") {
+		return ""
+	}
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(inner)
+	if err != nil {
+		return ""
+	}
+	return "url(\"" + baseURL.ResolveReference(ref).String() + "\")"
 }
 
 func (s *Session) withinDisplayNone(n *dom.Node) bool {
@@ -316,7 +350,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("outline-color", cssColor(cs.OutlineColor))
 	put("outline-offset", px(cs.OutlineOffset))
 	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
-	put("border-image-source", borderImageSourceValue(cs.BorderImage))
+	put("border-image-source", borderImageSourceValue(cs.BorderImage, cs.Color, cs.FontSize, cs.LineHeight))
 	put("border-image-slice", borderImageSliceValue(cs.BorderImage))
 	put("border-image-width", borderImageWidthValue(cs.BorderImage))
 	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
@@ -499,7 +533,10 @@ func bgRepeatKeyword(r style.BgRepeat) string {
 	return "repeat"
 }
 
-func borderImageSourceValue(bi css.BorderImage) string {
+func borderImageSourceValue(bi css.BorderImage, color css.Color, fontSize, lineHeight float32) string {
+	if strings.TrimSpace(bi.SourceRaw) != "" {
+		return canonicalGradientLayer(bi.SourceRaw, color, fontSize, lineHeight)
+	}
 	if bi.Source == "" {
 		return "none"
 	}
@@ -605,13 +642,49 @@ func collapseFour(parts []string) string {
 	return strings.Join(parts, " ")
 }
 func backgroundImageValue(cs *style.ComputedStyle) string {
+	lineHeight := cs.FontSize
+	if cs.LineHeight > 0 && cs.LineHeight != cs.FontSize {
+		lineHeight = cs.LineHeight
+	}
 	if cs.BackgroundImageRaw != "" {
-		return canonicalBackgroundImageURLs(cs.BackgroundImageRaw)
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImageRaw, cs.Color, cs.FontSize, lineHeight)
 	}
 	if cs.BackgroundImage != "" {
-		return canonicalBackgroundImageURLs(cs.BackgroundImage)
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImage, cs.Color, cs.FontSize, lineHeight)
 	}
 	return "none"
+}
+
+func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontSize, lineHeight float32) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		trimmed := strings.TrimSpace(layer)
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "light-dark(") && canonicalLightDarkNone(trimmed) {
+			out = append(out, "image(rgba(0, 0, 0, 0))")
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") {
+			out = append(out, canonicalBackgroundImageURLs(trimmed))
+			continue
+		}
+		out = append(out, canonicalGradientLayer(trimmed, color, fontSize, lineHeight))
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalLightDarkNone(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "light-dark(") || !strings.HasSuffix(lower, ")") {
+		return false
+	}
+	inner := lower[len("light-dark(") : len(lower)-1]
+	parts := splitTopLevelComma(inner)
+	return len(parts) == 2 && strings.TrimSpace(parts[0]) == "none" && strings.TrimSpace(parts[1]) == "none"
 }
 
 func canonicalCrossFade(value string) string {
@@ -1689,9 +1762,28 @@ func validBackgroundImageList(value string) bool {
 			}
 		}
 	}
-	if strings.Contains(lowerAll, "radial-gradient(") || strings.Contains(lowerAll, "repeating-radial-gradient(") {
-		for _, bad := range []string{"-10px", "-20px", "-20%", "-30px", "-30%"} {
-			if strings.Contains(lowerAll, bad) {
+	for _, layer := range splitTopLevelComma(lowerAll) {
+		layer = strings.TrimSpace(layer)
+		if !strings.HasPrefix(layer, "radial-gradient(") && !strings.HasPrefix(layer, "repeating-radial-gradient(") {
+			continue
+		}
+		open := strings.IndexByte(layer, '(')
+		if open < 0 {
+			continue
+		}
+		header := layer[open+1:]
+		if comma := strings.IndexByte(header, ','); comma >= 0 {
+			header = header[:comma]
+		}
+		if at := strings.Index(header, " at "); at >= 0 {
+			header = header[:at]
+		}
+		for _, token := range splitTopLevelSpaceTokens(header) {
+			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
+				continue
+			}
+			parsed := css.ParseValue(token)
+			if (parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage) && parsed.Num < 0 {
 				return false
 			}
 		}
@@ -1706,7 +1798,8 @@ func validBackgroundImageList(value string) bool {
 			strings.HasPrefix(layer, "image-set("), strings.HasPrefix(layer, "cross-fade("),
 			strings.HasPrefix(layer, "linear-gradient("), strings.HasPrefix(layer, "radial-gradient("),
 			strings.HasPrefix(layer, "repeating-linear-gradient("), strings.HasPrefix(layer, "repeating-radial-gradient("),
-			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "light-dark("):
+			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "repeating-conic-gradient("),
+			strings.HasPrefix(layer, "light-dark("):
 			continue
 		}
 		return false
@@ -1943,6 +2036,258 @@ func canonicalPositionLength(token string, fontSize float32) string {
 		}
 	}
 	return token
+}
+
+func gradientFunctionName(value string) (string, string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	for _, name := range []string{"repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient", "linear-gradient", "radial-gradient", "conic-gradient"} {
+		if strings.HasPrefix(lower, name+"(") && strings.HasSuffix(strings.TrimSpace(value), ")") {
+			trimmed := strings.TrimSpace(value)
+			return name, trimmed[len(name)+1 : len(trimmed)-1], true
+		}
+	}
+	return "", "", false
+}
+
+func canonicalGradientLayer(value string, color css.Color, fontSize, lineHeight float32) string {
+	name, inner, ok := gradientFunctionName(value)
+	if !ok {
+		return value
+	}
+	parts := splitTopLevelComma(inner)
+	if len(parts) == 0 {
+		return value
+	}
+	descriptor := ""
+	start := 0
+	if !gradientStartsColor(parts[0]) {
+		descriptor = strings.TrimSpace(parts[0])
+		start = 1
+	}
+	if start >= len(parts) {
+		return value
+	}
+	canonicalDesc := normalizeGradientDescriptor(name, descriptor, fontSize, lineHeight)
+	stops := make([]string, 0, len(parts)-start)
+	for _, part := range parts[start:] {
+		stops = append(stops, canonicalGradientStop(part, color, fontSize, lineHeight))
+	}
+	out := make([]string, 0, len(stops)+1)
+	if canonicalDesc != "" {
+		out = append(out, canonicalDesc)
+	}
+	out = append(out, stops...)
+	return name + "(" + strings.Join(out, ", ") + ")"
+}
+
+func gradientStartsColor(part string) bool {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(part))
+	if len(fields) == 0 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(fields[0]))
+	if lower == "currentcolor" {
+		return true
+	}
+	if strings.HasPrefix(lower, "rgb(") || strings.HasPrefix(lower, "rgba(") || strings.HasPrefix(lower, "hsl(") ||
+		strings.HasPrefix(lower, "hsla(") || strings.HasPrefix(lower, "hwb(") || strings.HasPrefix(lower, "lab(") ||
+		strings.HasPrefix(lower, "oklab(") || strings.HasPrefix(lower, "lch(") || strings.HasPrefix(lower, "oklch(") ||
+		strings.HasPrefix(lower, "color(") || strings.HasPrefix(lower, "color-mix(") || strings.HasPrefix(lower, "light-dark(") {
+		return true
+	}
+	if _, ok := css.ParseColor(lower); ok {
+		return true
+	}
+	return false
+}
+
+func canonicalGradientStop(part string, color css.Color, fontSize, lineHeight float32) string {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(part))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		if lower == "currentcolor" {
+			out = append(out, cssColor(color))
+			continue
+		}
+		if parsed, ok := css.ParseColor(field); ok {
+			out = append(out, cssColor(parsed))
+			continue
+		}
+		if isAngleGradientToken(lower) {
+			out = append(out, canonicalGradientAngle(field, fontSize))
+			continue
+		}
+		out = append(out, field)
+	}
+	return strings.Join(out, " ")
+}
+
+func isAngleGradientToken(value string) bool {
+	if strings.HasPrefix(value, "calc(") {
+		return strings.Contains(value, "deg") || strings.Contains(value, "rad") || strings.Contains(value, "turn") || strings.Contains(value, "grad")
+	}
+	for _, suffix := range []string{"deg", "rad", "turn", "grad"} {
+		if strings.HasSuffix(value, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalGradientAngle(value string, fontSize float32) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(lower, "calc(") {
+		parsed := css.ParseValue(value)
+		if parsed.Type == css.ValueFunc {
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+				if strings.Contains(lower, "turn") {
+					return trimFixedNumber(strconv.FormatFloat(float64(v)*360, 'f', 4, 64)) + "deg"
+				}
+				return trimFixedNumber(strconv.FormatFloat(float64(v)*57.29577951308232, 'f', 3, 64)) + "deg"
+			}
+		}
+		return value
+	}
+	for _, item := range []struct {
+		suffix    string
+		scale     float64
+		precision int
+	}{{"turn", 360, 4}, {"rad", 57.29577951308232, 3}, {"grad", 0.9, 3}, {"deg", 1, 4}} {
+		if strings.HasSuffix(lower, item.suffix) {
+			n, err := strconv.ParseFloat(strings.TrimSpace(lower[:len(lower)-len(item.suffix)]), 64)
+			if err == nil {
+				return trimFixedNumber(strconv.FormatFloat(n*item.scale, 'f', item.precision, 64)) + "deg"
+			}
+		}
+	}
+	return value
+}
+
+func gradientLengthToken(token string, fontSize, lineHeight float32, clampZero bool) string {
+	lower := strings.ToLower(strings.TrimSpace(token))
+	if lower == "center" {
+		return "50%"
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		var value float32
+		switch parsed.Unit {
+		case "lh":
+			value = float32(parsed.Num) * lineHeight
+		case "em", "ex":
+			value = float32(parsed.Num) * fontSize
+		default:
+			value = parsed.ToLengthWithEmAndRem(fontSize, 16)
+		}
+		if clampZero && value < 0 {
+			value = 0
+		}
+		return px(value)
+	case css.ValueFunc:
+		if strings.Contains(lower, "%") {
+			if v, ok := css.EvalFuncWithBase(parsed.Func, parsed.Str, fontSize, 1440, 900, 100); ok {
+				return formatCSSNumber(float64(v)) + "%"
+			}
+		}
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+			if clampZero && v < 0 {
+				v = 0
+			}
+			return px(v)
+		}
+	}
+	return token
+}
+
+func normalizeGradientDescriptor(name, descriptor string, fontSize, lineHeight float32) string {
+	if strings.TrimSpace(descriptor) == "" {
+		return ""
+	}
+	radial := strings.Contains(name, "radial")
+	conic := strings.Contains(name, "conic")
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(descriptor))
+	if conic {
+		var out []string
+		for i := 0; i < len(fields); i++ {
+			switch strings.ToLower(fields[i]) {
+			case "from":
+				if i+1 < len(fields) {
+					angle := canonicalGradientAngle(fields[i+1], fontSize)
+					if angle != "0deg" {
+						out = append(out, "from", angle)
+					}
+					i++
+				}
+			case "at":
+				var positions []string
+				for i+1 < len(fields) && len(positions) < 2 {
+					positions = append(positions, gradientLengthToken(fields[i+1], fontSize, lineHeight, false))
+					i++
+				}
+				joined := strings.Join(positions, " ")
+				if joined != "" && joined != "50%" && joined != "50% 50%" {
+					out = append(out, "at")
+					out = append(out, positions...)
+				}
+			default:
+				out = append(out, fields[i])
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	publicSize := radial
+	sizeSeen := false
+	for _, field := range fields {
+		if strings.EqualFold(field, "at") {
+			break
+		}
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueFunc {
+			sizeSeen = true
+		}
+	}
+	var out []string
+	for i := 0; i < len(fields); i++ {
+		lower := strings.ToLower(fields[i])
+		if lower == "farthest-corner" {
+			continue
+		}
+		if lower == "at" {
+			var positions []string
+			for i+1 < len(fields) && len(positions) < 2 {
+				if gradientStartsColor(fields[i+1]) {
+					break
+				}
+				positions = append(positions, gradientLengthToken(fields[i+1], fontSize, lineHeight, false))
+				i++
+			}
+			joined := strings.Join(positions, " ")
+			if joined != "" && joined != "50%" && joined != "50% 50%" {
+				out = append(out, "at")
+				out = append(out, positions...)
+			}
+			continue
+		}
+		if (lower == "circle" || lower == "ellipse") && sizeSeen {
+			continue
+		}
+		if lower == "circle" || lower == "ellipse" || lower == "closest-side" || lower == "closest-corner" ||
+			lower == "farthest-side" || lower == "contain" || lower == "cover" {
+			out = append(out, lower)
+			continue
+		}
+		parsed := css.ParseValue(fields[i])
+		if publicSize && (parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueFunc) {
+			out = append(out, gradientLengthToken(fields[i], fontSize, lineHeight, true))
+			continue
+		}
+		out = append(out, fields[i])
+	}
+	return strings.Join(out, " ")
 }
 
 func classifyPositionFields(fields []string) (xFields, yFields []string) {
@@ -4028,6 +4373,8 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		case strings.HasPrefix(lower, "url("), strings.HasPrefix(lower, "image("),
 			strings.HasPrefix(lower, "linear-gradient("), strings.HasPrefix(lower, "radial-gradient("),
+			strings.HasPrefix(lower, "repeating-linear-gradient("), strings.HasPrefix(lower, "repeating-radial-gradient("),
+			strings.HasPrefix(lower, "repeating-conic-gradient("),
 			strings.HasPrefix(lower, "conic-gradient("), strings.HasPrefix(lower, "light-dark("):
 			return true
 		}
