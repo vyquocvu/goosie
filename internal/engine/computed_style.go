@@ -168,6 +168,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("border-bottom-color", cssColor(cs.BorderBottomColor))
 	put("border-left-color", cssColor(cs.BorderLeftColor))
 	put("border-color", collapseBox(cssColor(cs.BorderTopColor), cssColor(cs.BorderRightColor), cssColor(cs.BorderBottomColor), cssColor(cs.BorderLeftColor)))
+	put("border", px(borderTopWidth)+" "+borderTopStyle+" "+cssColor(cs.BorderTopColor))
+	put("border-top", px(borderTopWidth)+" "+borderTopStyle+" "+cssColor(cs.BorderTopColor))
+	put("border-right", px(borderRightWidth)+" "+borderRightStyle+" "+cssColor(cs.BorderRightColor))
+	put("border-bottom", px(borderBottomWidth)+" "+borderBottomStyle+" "+cssColor(cs.BorderBottomColor))
+	put("border-left", px(borderLeftWidth)+" "+borderLeftStyle+" "+cssColor(cs.BorderLeftColor))
 
 	for _, inset := range []struct {
 		name string
@@ -1233,6 +1238,58 @@ func expandRadiusTokens(value string) []string {
 	}
 }
 
+func borderShorthandProperty(prop string) bool {
+	switch prop {
+	case "border", "border-top", "border-right", "border-bottom", "border-left",
+		"border-block", "border-inline", "border-block-start", "border-block-end",
+		"border-inline-start", "border-inline-end":
+		return true
+	}
+	return false
+}
+
+func canonicalBorderShorthand(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	width, style, color := "", "", ""
+	other := false
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		switch lower {
+		case "thin", "medium", "thick":
+			width = field
+			continue
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			style = field
+			continue
+		case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
+			return value
+		}
+		if strings.Contains(field, "var(") || strings.Contains(field, "calc(") || strings.Contains(field, "color-mix(") || strings.Contains(field, "color-contrast(") {
+			other = true
+			continue
+		}
+		if strings.HasPrefix(field, "#") {
+			if parsed, ok := css.ParseColor(field); ok {
+				color = cssColor(parsed)
+				continue
+			}
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueColor:
+			color = strings.ToLower(field)
+		case css.ValueLength, css.ValueNumber, css.ValueFunc:
+			width = field
+		default:
+			other = true
+		}
+	}
+	if other || width == "" || style == "" || color == "" {
+		return value
+	}
+	return width + " " + style + " " + color
+}
+
 func canonicalBorderRadius(value string) string {
 	horizontal, vertical := value, ""
 	if i := strings.Index(value, "/"); i >= 0 {
@@ -1984,6 +2041,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
 		return canonicalBorderRadius(value), true
+	}
+	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
+		return canonicalBorderShorthand(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
 		return canonicalBackgroundRepeat(value), true

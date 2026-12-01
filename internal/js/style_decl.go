@@ -198,6 +198,91 @@ func updateRadiusCorner(shorthand string, corner int, value string) (string, boo
 	return hc + " / " + vc, true
 }
 
+func borderShorthandTokens(value string) (width, style, color string) {
+	for _, token := range splitInlineStyleTokens(strings.TrimSpace(value)) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			style = lower
+			continue
+		case "thin", "medium", "thick":
+			width = lower
+			continue
+		}
+		parsed := css.ParseValue(token)
+		if parsed.Type == css.ValueColor {
+			if strings.HasPrefix(token, "#") {
+				color = jsColorString(parsed.Color)
+			} else {
+				color = strings.ToLower(token)
+			}
+			continue
+		}
+		if parsed.Type == css.ValueLength || parsed.Type == css.ValueNumber || parsed.Type == css.ValueFunc {
+			width = token
+		}
+	}
+	return
+}
+
+func jsColorString(c css.Color) string {
+	if c.A == 255 {
+		return "rgb(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ")"
+	}
+	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.FormatFloat(float64(c.A)/255, 'f', -1, 64) + ")"
+}
+
+func derivedBorderValue(node *dom.Node, name string) (string, bool) {
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	sides := map[string]string{"top": "border-top", "right": "border-right", "bottom": "border-bottom", "left": "border-left"}
+	for side, shorthand := range sides {
+		for _, longhand := range []string{"border-" + side + "-width", "border-" + side + "-style", "border-" + side + "-color"} {
+			if name != longhand {
+				continue
+			}
+			source := inlineProperty(node, shorthand).value
+			if source == "" {
+				source = inlineProperty(node, "border").value
+			}
+			if source == "" {
+				return "", false
+			}
+			width, style, color := borderShorthandTokens(source)
+			switch name[len(name)-5:] {
+			case "width":
+				return width, true
+			case "style":
+				return style, true
+			case "color":
+				return color, true
+			}
+		}
+	}
+	switch name {
+	case "border-width", "border-style", "border-color":
+		source := inlineProperty(node, "border").value
+		if source == "" {
+			return "", false
+		}
+		width, style, color := borderShorthandTokens(source)
+		switch name {
+		case "border-width":
+			return width, true
+		case "border-style":
+			return style, true
+		default:
+			return color, true
+		}
+	case "border-image":
+		if inlineProperty(node, "border").value != "" {
+			return "none", true
+		}
+	}
+	return "", false
+}
+
 func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	if r.styleObjects == nil {
 		r.styleObjects = make(map[*dom.Node]*goja.Object)
@@ -274,6 +359,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if value, ok := inlineShorthandValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
+			if value, ok := derivedBorderValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
 			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 		})
 	case "getPropertyPriority":
@@ -318,6 +406,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		return nil
 	}
 	if value, ok := inlineShorthandValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedBorderValue(s.node, name); ok {
 		return s.runtime.vm.ToValue(value)
 	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
