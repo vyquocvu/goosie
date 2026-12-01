@@ -299,7 +299,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
 	put("caption-side", defaultKeyword(cs.CaptionSide, "top"))
 	put("empty-cells", defaultKeyword(cs.EmptyCells, "show"))
-	put("overlay", defaultKeyword(cs.Overlay, "none"))
+	put("overlay", "none")
 	if cs.BorderCollapse {
 		put("border-collapse", "collapse")
 	} else {
@@ -1965,6 +1965,13 @@ func (s *Session) pseudoStyleValues(n *dom.Node, pseudo string) map[string]strin
 	if _, ok := values["height"]; !ok {
 		values["height"] = "auto"
 	}
+	if pseudo == "backdrop" {
+		values["position"] = "fixed"
+		values["top"] = "0px"
+		values["right"] = "0px"
+		values["bottom"] = "0px"
+		values["left"] = "0px"
+	}
 	if pseudo == "first-line" {
 		values["width"] = "auto"
 		values["height"] = "auto"
@@ -2640,6 +2647,31 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 					return false
 				}
 			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "table-layout" {
+		return normalized == "auto" || normalized == "fixed"
+	}
+	if prop == "caption-side" {
+		return normalized == "top" || normalized == "bottom"
+	}
+	if prop == "empty-cells" {
+		return normalized == "show" || normalized == "hide"
+	}
+	if prop == "border-collapse" {
+		return normalized == "collapse" || normalized == "separate"
+	}
+	if prop == "border-spacing" {
+		fields := splitTopLevelSpaceTokens(normalized)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			parsed := css.ParseValue(field)
+			if parsed.Type != css.ValueLength || parsed.Num < 0 {
 				return false
 			}
 		}
