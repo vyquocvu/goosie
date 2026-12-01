@@ -285,7 +285,8 @@ type ComputedStyle struct {
 
 	WidthFitContent bool
 
-	MinWidthAuto bool
+	MinWidthAuto  bool
+	MinHeightAuto bool
 
 	WidthCalc     DeferredLength
 	HeightCalc    DeferredLength
@@ -617,6 +618,7 @@ func DefaultStyle() ComputedStyle {
 		MaxWidth:               -1,
 		MaxHeight:              -1,
 		MinWidthAuto:           true,
+		MinHeightAuto:          true,
 		Color:                  css.Color{R: 0, G: 0, B: 0, A: 255},
 		FontSize:               16,
 		rootFontSize:           16,
@@ -3484,6 +3486,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.MinWidth = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		}
 	case "min-height", "min-block-size":
+		cs.MinHeightAuto = valueIsAuto(parsed) || (parsed.Type == css.ValueKeyword && strings.EqualFold(strings.TrimSpace(value), "auto"))
 		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 			cs.MinHeightCalc, cs.MinHeight = d, 0
 		} else {

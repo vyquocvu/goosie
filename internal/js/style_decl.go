@@ -109,6 +109,24 @@ func collapseInlineBox(values []string) string {
 }
 
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "font" {
+		base := inlineProperty(node, "font").value
+		if base == "" {
+			return "", false
+		}
+		variant := strings.ToLower(strings.TrimSpace(inlineProperty(node, "font-variant").value))
+		switch variant {
+		case "", "normal":
+			return base, true
+		case "small-caps":
+			if strings.HasPrefix(strings.ToLower(base), "small-caps ") {
+				return base, true
+			}
+			return "small-caps " + base, true
+		default:
+			return "", true
+		}
+	}
 	if name == "font-variant" {
 		order := []string{"font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"}
 		var parts []string

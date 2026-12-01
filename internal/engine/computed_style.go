@@ -110,10 +110,10 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else if cs.MinWidth >= 0 {
 		put("min-width", px(cs.MinWidth))
 	}
-	if cs.MinHeight >= 0 {
-		put("min-height", px(cs.MinHeight))
-	} else if cs.MinWidthAuto {
+	if cs.MinHeightAuto {
 		put("min-height", "auto")
+	} else if cs.MinHeight >= 0 {
+		put("min-height", px(cs.MinHeight))
 	}
 	if cs.MaxWidth >= 0 {
 		put("max-width", px(cs.MaxWidth))
@@ -230,6 +230,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	basis := "auto"
 	if cs.FlexBasisRaw != "" {
 		basis = cs.FlexBasisRaw
+		if basis == "0" {
+			basis = "0px"
+		}
 	} else if cs.FlexBasis >= 0 {
 		basis = px(cs.FlexBasis)
 	}
@@ -1269,6 +1272,32 @@ func canonicalFontSettingsSpecified(value string, variation bool) string {
 		out = append(out, canonicalTag)
 	}
 	return strings.Join(out, ", ")
+}
+
+func validFontShorthand(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	switch lower {
+	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
+		return true
+	}
+	fields := splitTopLevelSpaceTokens(value)
+	for i, field := range fields {
+		token := strings.ToLower(field)
+		switch token {
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger":
+			return len(fields) > i+1
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueLength, css.ValuePercentage:
+			return len(fields) > i+1
+		case css.ValueFunc:
+			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
+				return len(fields) > i+1
+			}
+		}
+	}
+	return false
 }
 
 func validFontLanguageOverride(value string) bool {
@@ -3237,6 +3266,8 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	value = strings.TrimSpace(value)
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	switch prop {
+	case "font":
+		return true, validFontShorthand(value)
 	case "font-family":
 		return true, validFontFamilyList(value)
 	case "font-feature-settings":
