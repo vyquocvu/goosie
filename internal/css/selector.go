@@ -543,7 +543,31 @@ func validPseudoClass(c Condition) bool {
 		"optional", "read-only", "read-write", "default", "indeterminate",
 		"in-range", "out-of-range", "open", "picture-in-picture",
 		"fullscreen", "autofill", "user-invalid", "user-valid", "current",
-		"past", "future", "active-view-transition", "host":
+		"past", "future", "active-view-transition":
+		return true
+	case "host":
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return true
+		}
+		alts, ok := splitSelectorListExact(c.Pseudo)
+		if !ok || len(alts) == 0 {
+			return false
+		}
+		for _, alt := range alts {
+			sel, ok := parseSelector(strings.TrimSpace(alt))
+			if !ok || len(sel.Parts) != 1 {
+				return false
+			}
+			for _, cond := range sel.Parts[0].Conditions {
+				if cond.Type == CondPseudoClass && strings.EqualFold(cond.Value, "not") {
+					for _, nested := range splitSelectorList(cond.Pseudo) {
+						if inner, ok := parseSelector(strings.TrimSpace(nested)); !ok || len(inner.Parts) != 1 {
+							return false
+						}
+					}
+				}
+			}
+		}
 		return true
 	case "lang", "host-context", "active-view-transition-type":
 		return strings.TrimSpace(c.Pseudo) != ""

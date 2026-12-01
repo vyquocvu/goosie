@@ -960,9 +960,147 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part))
+		parts[i] = canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part)))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func canonicalSelectorAtoms(selector string) string {
+	out := make([]byte, 0, len(selector))
+	var quote byte
+	escaped := false
+	compoundStart := true
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			out = append(out, ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			out = append(out, ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			out = append(out, ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			out = append(out, ch)
+			continue
+		}
+		if ch == '[' {
+			end := i + 1
+			var innerQuote byte
+			var innerEscape bool
+			for end < len(selector) {
+				c := selector[end]
+				if innerEscape {
+					innerEscape = false
+				} else if c == '\\' {
+					innerEscape = true
+				} else if innerQuote != 0 {
+					if c == innerQuote {
+						innerQuote = 0
+					}
+				} else if c == '\'' || c == '"' {
+					innerQuote = c
+				} else if c == ']' {
+					break
+				}
+				end++
+			}
+			if end < len(selector) {
+				out = append(out, canonicalAttributeSelector(selector[i+1:end])...)
+				i = end
+				compoundStart = false
+				continue
+			}
+		}
+		if ch == ',' {
+			for len(out) > 0 && out[len(out)-1] == ' ' {
+				out = out[:len(out)-1]
+			}
+			out = append(out, ',', ' ')
+			for i+1 < len(selector) && selector[i+1] == ' ' {
+				i++
+			}
+			compoundStart = true
+			continue
+		}
+		if ch == '*' && i+2 < len(selector) && selector[i+1] == '|' && selector[i+2] == '*' {
+			if compoundStart {
+				if i+3 < len(selector) && selector[i+3] == ')' {
+					out = append(out, '*')
+					i += 2
+					compoundStart = false
+					continue
+				}
+				i += 2
+				continue
+			}
+			out = append(out, '*')
+			i += 2
+			compoundStart = false
+			continue
+		}
+		if ch == ' ' || ch == '>' || ch == '+' || ch == '~' || ch == '(' {
+			compoundStart = true
+		} else if ch != ')' {
+			compoundStart = false
+		}
+		out = append(out, ch)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func canonicalAttributeSelector(body string) string {
+	b := strings.TrimSpace(body)
+	if strings.HasPrefix(b, "|") {
+		b = strings.TrimSpace(b[1:])
+	}
+	opStart, opEnd := -1, -1
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '=':
+			opEnd = i + 1
+			opStart = i
+			if i > 0 && strings.ContainsRune("~|^$*", rune(b[i-1])) {
+				opStart = i - 1
+			}
+		}
+		if opEnd >= 0 {
+			break
+		}
+	}
+	if opEnd < 0 {
+		return "[" + b + "]"
+	}
+	name := strings.TrimSpace(b[:opStart])
+	op := b[opStart:opEnd]
+	rest := strings.TrimSpace(b[opEnd:])
+	flag := ""
+	if n := len(rest); n >= 2 && (rest[n-2] == ' ' || rest[n-2] == '\t') {
+		last := rest[n-1]
+		if last == 'i' || last == 'I' || last == 's' || last == 'S' {
+			flag = " " + strings.ToLower(string(last))
+			rest = strings.TrimSpace(rest[:n-1])
+		}
+	}
+	var value string
+	if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') {
+		value = css.DecodeEscapes(rest[1 : len(rest)-1])
+	} else {
+		value = css.DecodeEscapes(rest)
+	}
+	value = strings.ReplaceAll(value, "\\", "\\\\")
+	value = strings.ReplaceAll(value, "\"", "\\\"")
+	return "[" + name + op + "\"" + value + "\"" + flag + "]"
 }
 
 func canonicalSelectorCombinators(selector string) string {
