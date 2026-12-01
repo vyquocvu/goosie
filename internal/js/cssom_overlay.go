@@ -350,8 +350,32 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 }
 
 func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uint32) {
-	r.admitCSSOMText(source)
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(source)), "@font-face") {
+		r.admitCSSOMText(source)
+	}
 	parsed := css.Parse(source)
+	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 1 {
+		if uint64(index) > uint64(len(view.parsed)) {
+			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
+		}
+		at := int(index)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index >= at {
+				info.index++
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		rule := css.Rule{SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(parsed.FontFaces[0].Declarations)}
+		view.parsed = append(view.parsed, css.Rule{})
+		copy(view.parsed[at+1:], view.parsed[at:])
+		view.parsed[at] = rule
+		view.rules = append(view.rules, nil)
+		copy(view.rules[at+1:], view.rules[at:])
+		view.rules[at] = r.wrapCSSStyleRule(view, at)
+		view.effective += "\n" + source
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if len(parsed.Rules) != 1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
@@ -383,7 +407,114 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 	r.notifyCSSOMChange(view)
 }
 
+func isFontFaceCSSRule(rule css.Rule) bool {
+	return len(rule.SelectorStrs) == 1 && rule.SelectorStrs[0] == "@font-face"
+}
+
+func filterFontFaceDeclarations(decls []css.Declaration) []css.Declaration {
+	out := make([]css.Declaration, 0, len(decls))
+	for _, d := range decls {
+		name := strings.ToLower(strings.TrimSpace(d.Property))
+		if !validFontFaceDescriptor(name, strings.TrimSpace(d.Value)) {
+			continue
+		}
+		if name == "font-width" {
+			d.Property = "font-stretch"
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func validFontFaceDescriptor(name, value string) bool {
+	v := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	switch name {
+	case "font-stretch", "font-width":
+		if v == "auto" {
+			return true
+		}
+		keywords := map[string]bool{"ultra-condensed": true, "extra-condensed": true, "condensed": true, "semi-condensed": true, "normal": true, "semi-expanded": true, "expanded": true, "extra-expanded": true, "ultra-expanded": true}
+		fields := strings.Fields(v)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, f := range fields {
+			if keywords[f] {
+				continue
+			}
+			if strings.HasSuffix(f, "%") {
+				if n, err := strconv.ParseFloat(strings.TrimSuffix(f, "%"), 64); err == nil && n >= 0 {
+					continue
+				}
+			}
+			return false
+		}
+		return true
+	case "ascent-override", "descent-override", "line-gap-override":
+		if v == "normal" {
+			return true
+		}
+		if strings.HasSuffix(v, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil && n >= 0 {
+				return true
+			}
+		}
+		return false
+	case "size-adjust":
+		if v == "auto" {
+			return true
+		}
+		if strings.HasSuffix(v, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil && n >= 0 {
+				return true
+			}
+		}
+		return false
+	case "font-style":
+		if v == "normal" || v == "italic" {
+			return true
+		}
+		return strings.HasPrefix(v, "oblique") && !strings.Contains(v, "normal")
+	case "font-weight":
+		fields := strings.Fields(v)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, f := range fields {
+			switch f {
+			case "normal", "bold":
+			default:
+				if n, err := strconv.ParseFloat(f, 64); err != nil || n < 1 || n > 1000 {
+					return false
+				}
+			}
+		}
+		return true
+	case "font-family":
+		return strings.TrimSpace(value) != ""
+	case "src", "unicode-range", "font-display", "font-feature-settings", "font-variation-settings":
+		return strings.TrimSpace(value) != ""
+	}
+	return false
+}
+
 func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
+	if uint64(index) < uint64(len(view.parsed)) && isFontFaceCSSRule(view.parsed[int(index)]) {
+		at := int(index)
+		view.parsed = append(view.parsed[:at], view.parsed[at+1:]...)
+		view.rules = append(view.rules[:at], view.rules[at+1:]...)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index > at {
+				info.index--
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		if len(view.parsed) == 0 {
+			view.effective = ""
+		}
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if uint64(index) >= uint64(len(view.parsed)) {
 		max := int64(len(view.parsed)) - 1
 		panic(r.domError("IndexSizeError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The index provided ("+strconv.FormatUint(uint64(index), 10)+") is larger than the maximum index ("+strconv.FormatInt(max, 10)+")."))
