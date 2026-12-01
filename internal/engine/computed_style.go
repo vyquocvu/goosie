@@ -544,12 +544,31 @@ func collapseFour(parts []string) string {
 }
 func backgroundImageValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundImageRaw != "" {
-		return cs.BackgroundImageRaw
+		return canonicalBackgroundImageURLs(cs.BackgroundImageRaw)
 	}
 	if cs.BackgroundImage != "" {
-		return cs.BackgroundImage
+		return canonicalBackgroundImageURLs(cs.BackgroundImage)
 	}
 	return "none"
+}
+
+func canonicalBackgroundImageURLs(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		layer = strings.TrimSpace(layer)
+		lower := strings.ToLower(layer)
+		if strings.HasPrefix(lower, "url(") && strings.HasSuffix(layer, ")") {
+			inner := strings.TrimSpace(layer[4 : len(layer)-1])
+			if inner != "" && inner[0] != '"' && inner[0] != '\'' {
+				inner = "\"" + inner + "\""
+			}
+			out = append(out, "url("+inner+")")
+			continue
+		}
+		out = append(out, layer)
+	}
+	return strings.Join(out, ", ")
 }
 
 func backgroundRepeatValue(cs *style.ComputedStyle) string {
@@ -1196,6 +1215,40 @@ func canonicalBackgroundRepeat(value string) string {
 		out = append(out, strings.Join(fields, " "))
 	}
 	return strings.Join(out, ", ")
+}
+
+func expandRadiusTokens(value string) []string {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(value))
+	switch len(fields) {
+	case 0:
+		return []string{"0px", "0px", "0px", "0px"}
+	case 1:
+		return []string{fields[0], fields[0], fields[0], fields[0]}
+	case 2:
+		return []string{fields[0], fields[1], fields[0], fields[1]}
+	case 3:
+		return []string{fields[0], fields[1], fields[2], fields[1]}
+	default:
+		return []string{fields[0], fields[1], fields[2], fields[3]}
+	}
+}
+
+func canonicalBorderRadius(value string) string {
+	horizontal, vertical := value, ""
+	if i := strings.Index(value, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(value[:i]), strings.TrimSpace(value[i+1:])
+	}
+	h := expandRadiusTokens(horizontal)
+	hc := collapseBox(h[0], h[1], h[2], h[3])
+	if strings.TrimSpace(vertical) == "" {
+		return hc
+	}
+	v := expandRadiusTokens(vertical)
+	vc := collapseBox(v[0], v[1], v[2], v[3])
+	if hc == vc {
+		return hc
+	}
+	return hc + " / " + vc
 }
 
 func canonicalBackgroundSizeSpecified(value string) string {
@@ -1928,6 +1981,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-size") {
 		return canonicalBackgroundSizeSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
+		return canonicalBorderRadius(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
 		return canonicalBackgroundRepeat(value), true

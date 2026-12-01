@@ -140,6 +140,64 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 	}
 	return collapseInlineBox(values), true
 }
+
+func radiusCornerIndex(name string) (int, bool) {
+	switch name {
+	case "border-top-left-radius":
+		return 0, true
+	case "border-top-right-radius":
+		return 1, true
+	case "border-bottom-right-radius":
+		return 2, true
+	case "border-bottom-left-radius":
+		return 3, true
+	}
+	return 0, false
+}
+
+func expandRadiusGroup(value string) []string {
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 0:
+		return []string{"0px", "0px", "0px", "0px"}
+	case 1:
+		return []string{tokens[0], tokens[0], tokens[0], tokens[0]}
+	case 2:
+		return []string{tokens[0], tokens[1], tokens[0], tokens[1]}
+	case 3:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[1]}
+	default:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[3]}
+	}
+}
+
+func updateRadiusCorner(shorthand string, corner int, value string) (string, bool) {
+	horizontal, vertical := shorthand, ""
+	if i := strings.Index(shorthand, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(shorthand[:i]), strings.TrimSpace(shorthand[i+1:])
+	}
+	h := expandRadiusGroup(horizontal)
+	v := append([]string(nil), h...)
+	if vertical != "" {
+		v = expandRadiusGroup(vertical)
+	}
+	parts := splitInlineStyleTokens(strings.TrimSpace(value))
+	if len(parts) == 0 {
+		return "", false
+	}
+	h[corner] = parts[0]
+	v[corner] = parts[0]
+	if len(parts) > 1 {
+		v[corner] = parts[1]
+	}
+	hc := collapseInlineBox(h)
+	vc := collapseInlineBox(v)
+	if hc == vc {
+		return hc, true
+	}
+	return hc + " / " + vc, true
+}
+
 func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	if r.styleObjects == nil {
 		r.styleObjects = make(map[*dom.Node]*goja.Object)
@@ -354,6 +412,15 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 			s.replaceProperty(longhand, values[i], priority, values[i] == "")
 		}
 		return
+	}
+	if corner, ok := radiusCornerIndex(name); ok {
+		if shorthand := inlineProperty(s.node, "border-radius").value; shorthand != "" {
+			if updated, ok := updateRadiusCorner(shorthand, corner, value); ok {
+				s.replaceProperty(name, "", "", true)
+				s.replaceProperty("border-radius", updated, priority, false)
+				return
+			}
+		}
 	}
 	s.replaceProperty(name, value, priority, value == "")
 }
