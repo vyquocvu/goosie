@@ -640,10 +640,12 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		items[i].declared = true
 		it := a.Get(items[i].id)
 		it.X, it.Y = contentX, contentY
-		blockIntoMeasure(a, items[i].id, maxFlexMeasureWidth, pctBase(a, contentW))
-		it = a.Get(items[i].id)
-		inlineInto(a, items[i].id)
-		it = a.Get(items[i].id)
+		if flexItemNeedsMeasurement(a, items[i].id) {
+			blockIntoMeasure(a, items[i].id, maxFlexMeasureWidth, pctBase(a, contentW))
+			it = a.Get(items[i].id)
+			inlineInto(a, items[i].id)
+			it = a.Get(items[i].id)
+		}
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		var floor float32
 		if it.Style.MinWidthAuto {
@@ -1007,7 +1009,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if items[i].pct > 0 {
 					pctW = containW
 				}
-				if items[i].blockKids {
+				if !flexItemNeedsMeasurement(a, items[i].id) {
+					it.X = finalX
+					it.Y = lineY[l] + mTop
+				} else if items[i].blockKids {
 					clearInlineLaidOut(a, items[i].id)
 					blockIntoMeasure(a, items[i].id, containW, pctW)
 					it = a.Get(items[i].id)
@@ -1716,6 +1721,20 @@ func intrinsicFitContentWidth(a *Arena, obj *Object) float32 {
 		}
 	}
 	return 0
+}
+
+func flexItemNeedsMeasurement(a *Arena, id ObjectID) bool {
+	obj := a.Get(id)
+	if obj == nil {
+		return false
+	}
+	if obj.FirstKid != 0 {
+		return true
+	}
+	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.Node.DataContent) != "" {
+		return true
+	}
+	return isReplacedElement(obj)
 }
 
 func isReplacedElement(obj *Object) bool {
