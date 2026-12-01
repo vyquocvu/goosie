@@ -3141,6 +3141,28 @@ func isRelativeCurrentColor(value string) bool {
 	return false
 }
 
+func legacyRGBMixedUnits(value string) bool {
+	open := strings.IndexByte(value, '(')
+	if open < 0 || !strings.HasSuffix(value, ")") {
+		return false
+	}
+	inner := value[open+1 : len(value)-1]
+	args := strings.Split(inner, ",")
+	if len(args) < 3 {
+		return false
+	}
+	percent, number := 0, 0
+	for _, arg := range args[:3] {
+		arg = strings.TrimSpace(arg)
+		if strings.HasSuffix(arg, "%") {
+			percent++
+		} else {
+			number++
+		}
+	}
+	return percent > 0 && number > 0
+}
+
 func isRelativeOpaqueAlpha(value string) bool {
 	if !strings.Contains(value, "from currentcolor") {
 		return false
@@ -4440,6 +4462,11 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		}
 		if strings.Contains(normalized, "contrast-color(") {
 			return true
+		}
+		if (strings.HasPrefix(normalized, "rgb(") || strings.HasPrefix(normalized, "rgba(")) && !strings.Contains(normalized, "from ") {
+			if legacyRGBMixedUnits(normalized) {
+				return false
+			}
 		}
 		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) || isRelativeCurrentColor(normalized) {
 			return true
