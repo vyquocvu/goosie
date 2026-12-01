@@ -471,10 +471,22 @@ type cachedCSSRules struct {
 	list        goja.Value
 }
 
+func cssRulesForCSSOM(text string) []css.Rule {
+	parsed := css.Parse(text)
+	if len(parsed.Rules) == 0 && len(parsed.FontFaces) > 0 {
+		rules := make([]css.Rule, 0, len(parsed.FontFaces))
+		for _, face := range parsed.FontFaces {
+			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
+		}
+		return rules
+	}
+	return parsed.Rules
+}
+
 func (r *Runtime) sheetRuleView(owner *dom.Node) *cachedCSSRules {
 	text := r.sheetCSSText(owner)
 	if owner == nil {
-		parsed := css.Parse(text).Rules
+		parsed := cssRulesForCSSOM(text)
 		return &cachedCSSRules{text: text, effective: text, parsed: parsed, rules: r.wrapCSSRules(nil, parsed)}
 	}
 	view, ok := r.cssRuleLists[owner]

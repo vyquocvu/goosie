@@ -590,9 +590,7 @@ func (p *parser) parseFontFaceRule(sheet *Stylesheet) {
 		p.pos++
 	}
 	decls := parseDeclarations(body)
-	if len(decls) > 0 {
-		sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls})
-	}
+	sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls})
 }
 
 func (p *parser) parseKeyframesRule(sheet *Stylesheet) {

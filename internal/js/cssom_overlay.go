@@ -344,7 +344,7 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 		}
 	}
 	view.effective = text
-	view.parsed = css.Parse(text).Rules
+	view.parsed = cssRulesForCSSOM(text)
 	view.rules = r.wrapCSSRules(view, view.parsed)
 	r.markCSSOMDirty()
 }
