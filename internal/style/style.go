@@ -4251,7 +4251,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		case "font-variant-east-asian":
 			cs.FontVariantEastAsian = strings.ToLower(v)
 		case "font-variant-alternates":
-			cs.FontVariantAlternates = v
+			cs.FontVariantAlternates = strings.ToLower(v)
 		case "font-variant-position":
 			cs.FontVariantPosition = strings.ToLower(v)
 		case "font-variant-emoji":
