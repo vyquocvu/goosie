@@ -733,15 +733,25 @@ func fontSettingsValue(value string) string {
 	if len(settings) == 0 {
 		return value
 	}
-	sort.SliceStable(settings, func(i, j int) bool { return settings[i].tag < settings[j].tag })
-	seen := map[string]bool{}
-	parts := make([]string, 0, len(settings))
+	merged := make(map[string]string, len(settings))
 	for _, item := range settings {
-		if seen[item.tag] {
-			continue
-		}
-		seen[item.tag] = true
+		merged[item.tag] = item.value
+	}
+	tags := make([]string, 0, len(merged))
+	for tag := range merged {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	parts := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		item := setting{tag: tag, value: merged[tag]}
 		text := "\"" + item.tag + "\""
+		item.value = strings.ToLower(item.value)
+		if item.value == "on" {
+			item.value = ""
+		} else if item.value == "off" {
+			item.value = "0"
+		}
 		if item.value != "" && item.value != "1" {
 			text += " " + item.value
 		}
@@ -1033,7 +1043,7 @@ func matchKeywords(value string, allowed ...string) bool {
 
 func validFontFamilyList(value string) bool {
 	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
-	for _, family := range strings.Split(value, ",") {
+	for _, family := range splitFontFamilyList(value) {
 		family = strings.TrimSpace(family)
 		if family == "" {
 			return false
@@ -1147,10 +1157,33 @@ func serializableFontFamilyName(name string) bool {
 	return true
 }
 
+func splitFontFamilyList(value string) []string {
+	var out []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ',':
+			out = append(out, value[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, value[start:])
+	return out
+}
 func canonicalFontFamily(value string) string {
 	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
 	var out []string
-	for _, family := range strings.Split(value, ",") {
+	for _, family := range splitFontFamilyList(value) {
 		family = strings.TrimSpace(family)
 		if family == "" {
 			continue
