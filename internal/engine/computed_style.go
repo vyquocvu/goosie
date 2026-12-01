@@ -815,6 +815,44 @@ func validCornerRadius(value string) bool {
 	return len(fields) >= 1 && len(fields) <= 2 && validRadiusGroup(value)
 }
 
+func canonicalFlexFlow(value string) (string, bool) {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+	if len(fields) == 0 || len(fields) > 2 {
+		return "", false
+	}
+	direction := "row"
+	wrap := "nowrap"
+	directionSeen, wrapSeen := false, false
+	for _, field := range fields {
+		switch field {
+		case "row", "row-reverse", "column", "column-reverse":
+			if directionSeen {
+				return "", false
+			}
+			direction = field
+			directionSeen = true
+		case "nowrap", "wrap", "wrap-reverse":
+			if wrapSeen {
+				return "", false
+			}
+			wrap = field
+			wrapSeen = true
+		default:
+			return "", false
+		}
+	}
+	if direction != "row" && wrap != "nowrap" {
+		return direction + " " + wrap, true
+	}
+	if direction != "row" {
+		return direction, true
+	}
+	if wrap != "nowrap" {
+		return wrap, true
+	}
+	return "row", true
+}
+
 func canonicalBoxShadow(value string) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if lower == "none" {
@@ -3002,6 +3040,13 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		return canonicalInsetValue(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "flex-flow") {
+		canonical, ok := canonicalFlexFlow(value)
+		if !ok {
+			return "", false
+		}
+		return canonical, true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-variant-east-asian") {
 		return canonicalFontVariantEastAsian(value), true
 	}
@@ -3340,6 +3385,10 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if prop == "flex" {
 		return validFlexShorthand(value)
+	}
+	if prop == "flex-flow" {
+		_, ok := canonicalFlexFlow(value)
+		return ok
 	}
 	if prop == "list-style-image" {
 		fields := splitTopLevelSpaceTokens(normalized)

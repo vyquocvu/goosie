@@ -1103,18 +1103,29 @@ func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
 		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
 			local = local[idx+1:]
 		}
-		match := local == name
-		if html {
-			match = strings.EqualFold(local, name)
-		}
-		if !match {
-			continue
-		}
 		switch namespace {
 		case "*":
-			return a.Value, true
+			match := local == name
+			if html {
+				match = strings.EqualFold(local, name)
+			}
+			if match {
+				return a.Value, true
+			}
 		case "":
-			if a.NamespaceURI == "" {
+			match := a.Name == name
+			if html {
+				match = strings.EqualFold(a.Name, name)
+			}
+			if match && a.NamespaceURI == "" {
+				return a.Value, true
+			}
+		default:
+			match := local == name
+			if html {
+				match = strings.EqualFold(local, name)
+			}
+			if match {
 				return a.Value, true
 			}
 		}
@@ -1131,7 +1142,7 @@ func matchAttr(c Condition, n *dom.Node) bool {
 		return true
 	}
 	targetVal := c.Value
-	if c.CaseInsensitive {
+	if c.CaseInsensitive || (c.Namespace == "" && strings.EqualFold(c.Attr, "lang")) {
 		val = strings.ToLower(val)
 		targetVal = strings.ToLower(targetVal)
 	}

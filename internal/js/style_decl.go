@@ -316,6 +316,8 @@ func borderShorthandsForClear(name string) []string {
 	case "border-top", "border-right", "border-bottom", "border-left",
 		"border-width", "border-style", "border-color":
 		return []string{"border"}
+	case "flex-direction", "flex-wrap":
+		return []string{"flex-flow"}
 	}
 	for _, side := range []string{"top", "right", "bottom", "left"} {
 		for _, part := range []string{"width", "style", "color"} {
@@ -325,6 +327,37 @@ func borderShorthandsForClear(name string) []string {
 		}
 	}
 	return nil
+}
+
+func flexFlowParts(value string) (direction, wrap string) {
+	direction, wrap = "row", "nowrap"
+	for _, field := range splitInlineStyleTokens(strings.ToLower(strings.TrimSpace(value))) {
+		switch field {
+		case "row", "row-reverse", "column", "column-reverse":
+			direction = field
+		case "nowrap", "wrap", "wrap-reverse":
+			wrap = field
+		}
+	}
+	return
+}
+
+func derivedFlexValue(node *dom.Node, name string) (string, bool) {
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	if name != "flex-direction" && name != "flex-wrap" {
+		return "", false
+	}
+	source := inlineProperty(node, "flex-flow").value
+	if source == "" {
+		return "", false
+	}
+	direction, wrap := flexFlowParts(source)
+	if name == "flex-direction" {
+		return direction, true
+	}
+	return wrap, true
 }
 
 func derivedBorderValue(node *dom.Node, name string) (string, bool) {
@@ -496,6 +529,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if value, ok := derivedBorderValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
+			if value, ok := derivedFlexValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
 			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 		})
 	case "getPropertyPriority":
@@ -543,6 +579,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		return s.runtime.vm.ToValue(value)
 	}
 	if value, ok := derivedBorderValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedFlexValue(s.node, name); ok {
 		return s.runtime.vm.ToValue(value)
 	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
