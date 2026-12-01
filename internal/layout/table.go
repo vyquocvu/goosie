@@ -106,8 +106,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if autoWidth {
 		intrinsicContainingW = 0
 	}
-	colMin, colMax := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
-	colMin, colMax, colCount = floorColWidths(a, id, colMin, colMax, colCount, intrinsicContainingW)
+	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
+	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
 	if autoWidth {
 		percent := tableColumnPercents(a, cells, colCount)
 		percentSum := float32(0)
@@ -145,7 +145,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if available < 0 {
 		available = 0
 	}
-	colW := distributeColumns(colMin, colMax, available)
+	colW := distributeColumns(colMin, colMax, available, colFixed)
 	if collapsed := collapsedTableColumns(a, id, colCount); len(collapsed) > 0 {
 		changed := false
 		for i := range colW {
@@ -523,7 +523,7 @@ func cellByRef(cells []tableCell, id ObjectID) *tableCell {
 	return nil
 }
 
-func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, colCount int, containingW float32) ([]float32, []float32, int) {
+func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, fixed []bool, colCount int, containingW float32) ([]float32, []float32, []bool, int) {
 	var defs []float32
 	var walk func(pid ObjectID)
 	walk = func(pid ObjectID) {
@@ -548,17 +548,19 @@ func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, colCount in
 	for len(colMin) < len(defs) {
 		colMin = append(colMin, 0)
 		colMax = append(colMax, 0)
+		fixed = append(fixed, false)
 		colCount = len(colMin)
 	}
 	for i := range defs {
 		if i >= len(colMin) || defs[i] < 0 {
 			continue
 		}
+		fixed[i] = true
 		if defs[i] > colMin[i] {
 			colMin[i] = defs[i]
 		}
 	}
-	return colMin, colMax, colCount
+	return colMin, colMax, fixed, colCount
 }
 
 func tableColumnPercents(a *Arena, cells []tableCell, colCount int) []float32 {
@@ -580,9 +582,10 @@ func tableColumnPercents(a *Arena, cells []tableCell, colCount int) []float32 {
 	return percent
 }
 
-func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32) {
+func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32, []bool) {
 	colMin := make([]float32, colCount)
 	colMax := make([]float32, colCount)
+	fixed := make([]bool, colCount)
 	for i := range cells {
 		c := &cells[i]
 		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW)
@@ -593,6 +596,9 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 				}
 				if c.maxW > colMax[c.col] {
 					colMax[c.col] = c.maxW
+				}
+				if cs := a.Get(c.id).Style; cs != nil && (cs.WidthCalc.Set || (cs.Width >= 0 && !isPctLength(cs.Width))) {
+					fixed[c.col] = true
 				}
 			}
 			continue
@@ -618,7 +624,7 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 		spread(c.minW, colMin)
 		spread(c.maxW, colMax)
 	}
-	return colMin, colMax
+	return colMin, colMax, fixed
 }
 
 func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
@@ -648,16 +654,32 @@ func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
 	return collapsed[:index]
 }
 
-func distributeColumns(colMin, colMax []float32, available float32) []float32 {
+func distributeColumns(colMin, colMax []float32, available float32, fixed []bool) []float32 {
 	widths := make([]float32, len(colMin))
 	totalMax, totalMin := sumOf(colMax), sumOf(colMin)
+	flexCount := 0
+	flexMax := float32(0)
+	for i := range fixed {
+		if !fixed[i] {
+			flexCount++
+			flexMax += colMax[i]
+		}
+	}
 	switch {
 	case len(colMin) == 0:
 	case totalMax <= available:
 		excess := available - totalMax
 		for i := range widths {
 			widths[i] = colMax[i]
-			if totalMax > 0 {
+			if flexCount > 0 {
+				if !fixed[i] {
+					if flexMax > 0 {
+						widths[i] += excess * colMax[i] / flexMax
+					} else {
+						widths[i] += excess / float32(flexCount)
+					}
+				}
+			} else if totalMax > 0 {
 				widths[i] += excess * colMax[i] / totalMax
 			} else {
 				widths[i] += excess / float32(len(colMin))
@@ -717,6 +739,22 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 	}
 	if w := cellSpecifiedWidth(a, s, containingW); w > maxW {
 		maxW = w
+	}
+	if maxWidth := resolveBoxMaxWidth(a, s, containingW); maxWidth >= 0 {
+		if maxW > maxWidth {
+			maxW = maxWidth
+		}
+		if minW > maxWidth {
+			minW = maxWidth
+		}
+	}
+	if minWidth := resolveBoxMinWidth(a, s, containingW); minWidth > 0 {
+		if minW < minWidth {
+			minW = minWidth
+		}
+		if maxW < minWidth {
+			maxW = minWidth
+		}
 	}
 	return minW, maxW
 }

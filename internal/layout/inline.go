@@ -1708,6 +1708,10 @@ func splitCollapsedWords(text string) []string {
 	return out
 }
 
+func isBreakSpace(r rune) bool {
+	return unicode.IsSpace(r) && r != '\u00a0'
+}
+
 func splitWords(text string) []string {
 	var words []string
 	var current strings.Builder
@@ -1718,7 +1722,7 @@ func splitWords(text string) []string {
 				current.Reset()
 			}
 			words = append(words, "\n")
-		} else if unicode.IsSpace(r) {
+		} else if isBreakSpace(r) {
 			if current.Len() > 0 {
 				words = append(words, current.String())
 				current.Reset()
@@ -1747,7 +1751,7 @@ func shouldCollapseWhitespace(obj *Object) bool {
 
 func isSpaceWord(s string) bool {
 	for _, r := range s {
-		if !unicode.IsSpace(r) {
+		if !isBreakSpace(r) {
 			return false
 		}
 	}
@@ -1758,7 +1762,7 @@ func collapseWhitespace(s string) string {
 	var out strings.Builder
 	prevSpace := false
 	for _, r := range s {
-		if unicode.IsSpace(r) {
+		if isBreakSpace(r) {
 			if !prevSpace {
 				out.WriteRune(' ')
 				prevSpace = true
@@ -1778,7 +1782,7 @@ func collapseWhitespacePreserveNewlines(s string) string {
 		if r == '\n' {
 			out.WriteRune('\n')
 			prevSpace = true
-		} else if unicode.IsSpace(r) {
+		} else if isBreakSpace(r) {
 			if !prevSpace {
 				out.WriteRune(' ')
 				prevSpace = true
