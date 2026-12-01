@@ -1095,14 +1095,19 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		}
 		return strings.EqualFold(local, c.Value)
 	case CondClass:
+		quirks := n.Doc != nil && n.Doc.QuirksMode
 		for _, cls := range n.ClassList() {
-			if cls == c.Value {
+			if cls == c.Value || quirks && strings.EqualFold(cls, c.Value) {
 				return true
 			}
 		}
 		return false
 	case CondID:
-		return n.GetAttribute("id") == c.Value
+		id := n.GetAttribute("id")
+		if id == c.Value {
+			return true
+		}
+		return n.Doc != nil && n.Doc.QuirksMode && strings.EqualFold(id, c.Value)
 	case CondAttr:
 		return matchAttr(c, n)
 	case CondPseudoClass:
@@ -1330,12 +1335,12 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return isConstraintControl(n) && !constraintControlInvalid(n)
 	case "user-invalid":
 		if n.Data == "form" || n.Data == "fieldset" {
-			return n.UserInteracted && formHasInvalidControl(n)
+			return false
 		}
 		return isConstraintControl(n) && n.UserInteracted && constraintControlInvalid(n)
 	case "user-valid":
 		if n.Data == "form" || n.Data == "fieldset" {
-			return n.UserInteracted && !formHasInvalidControl(n)
+			return false
 		}
 		return isConstraintControl(n) && n.UserInteracted && !constraintControlInvalid(n)
 	case "in-range":

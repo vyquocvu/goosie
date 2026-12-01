@@ -55,8 +55,8 @@ func TestUserInvalidWaitsForFailedSubmission(t *testing.T) {
 	if matchesPseudo(t, s, "q", ":user-valid") {
 		t.Fatal("an invalid control must not also match :user-valid")
 	}
-	if !matchesPseudo(t, s, "f", ":user-invalid") {
-		t.Fatal("the blocked form should match :user-invalid")
+	if matchesPseudo(t, s, "f", ":user-invalid") {
+		t.Fatal("forms must not match :user-invalid")
 	}
 
 	if s.Focused() != s.Doc.ElementByID("q") {
@@ -71,8 +71,8 @@ func TestUserInvalidWaitsForFailedSubmission(t *testing.T) {
 	if !matchesPseudo(t, s, "q", ":user-valid") {
 		t.Fatal("a corrected control should match :user-valid")
 	}
-	if !matchesPseudo(t, s, "f", ":user-valid") {
-		t.Fatal("the corrected form should match :user-valid")
+	if matchesPseudo(t, s, "f", ":user-valid") {
+		t.Fatal("forms must not match :user-valid")
 	}
 }
 
@@ -117,8 +117,8 @@ func TestUserInvalidFollowsBlur(t *testing.T) {
 	if matchesPseudo(t, s, "q", ":user-valid") {
 		t.Fatal("an invalid control must not also match :user-valid")
 	}
-	if !matchesPseudo(t, s, "f", ":user-invalid") {
-		t.Fatal("the owning form should follow its invalid control")
+	if matchesPseudo(t, s, "f", ":user-invalid") {
+		t.Fatal("forms must not match :user-invalid")
 	}
 }
 
@@ -149,8 +149,8 @@ func TestBlurMarksOnlyTheBlurredControlsForm(t *testing.T) {
 	if !s.FocusNode(s.Doc.ElementByID("b")) {
 		t.Fatal("the second form's control should accept focus")
 	}
-	if !matchesPseudo(t, s, "a", ":user-invalid") || !matchesPseudo(t, s, "one", ":user-invalid") {
-		t.Fatal("blur should mark the control that lost focus and its form")
+	if !matchesPseudo(t, s, "a", ":user-invalid") || matchesPseudo(t, s, "one", ":user-invalid") {
+		t.Fatal("blur should mark the control that lost focus but not its form")
 	}
 	if matchesPseudo(t, s, "b", ":user-invalid") || matchesPseudo(t, s, "two", ":user-invalid") {
 		t.Fatal("the receiving form and its focused control must stay untouched")

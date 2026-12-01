@@ -71,7 +71,7 @@ func SetFocus(n *dom.Node, focused bool) {
 }
 
 func IsFocused(n *dom.Node) bool {
-	if n == nil {
+	if n == nil || !n.IsConnected() {
 		return false
 	}
 	v, ok := focusState.Load(n)

@@ -76,7 +76,10 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 			return r.vm.ToValue("")
 		}
 		return r.vm.ToValue(cssRuleSelectorText(rule))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		r.setCSSStyleRuleSelector(call.This, call.Argument(0).String())
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.cssStyleDeclarationProto = r.vm.NewObject()
 	r.defineInterfaceToStringTag("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 	_ = r.cssStyleDeclarationProto.DefineDataPropertySymbol(goja.SymIterator, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -921,6 +924,37 @@ func (r *Runtime) ruleStyleDeclaration(ruleWrapper *goja.Object) *goja.Object {
 	}
 	r.ruleStyleObjects[ruleWrapper] = obj
 	return obj
+}
+
+func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
+	info := r.requireCSSRuleInfo(this)
+	rule, ok := info.rule()
+	if !ok || info.view == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+	}
+	if _, err := css.ParseSelectorList(trimmed); err != nil {
+		lower := strings.ToLower(trimmed)
+		if !strings.Contains(lower, ":is(") && !strings.Contains(lower, ":where(") {
+			panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+		}
+	}
+	parsed := css.Parse(trimmed + " {}")
+	if len(parsed.Rules) != 1 || len(parsed.Rules[0].SelectorStrs) == 0 {
+		panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+	}
+	replacement := cssRuleSelectorText(parsed.Rules[0]) + " { " + cssRuleDeclarationText(rule.Declarations) + " }"
+	text, ok := mutateCSSOMRuleText(info.view.effective, info.index, replacement, false)
+	if !ok {
+		return
+	}
+	r.admitCSSOMText(text)
+	info.view.effective = text
+	info.view.parsed = css.Parse(text).Rules
+	r.notifyCSSOMChange(info.view)
 }
 
 func cssRuleSelectorText(rule css.Rule) string {
