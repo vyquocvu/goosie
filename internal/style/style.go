@@ -4063,12 +4063,20 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "background":
 		cs.BackgroundPositionXRaw = ""
 		cs.BackgroundPositionYRaw = ""
+		cs.BackgroundPositionRaw = ""
+		cs.BackgroundSizeRaw = ""
 		cs.BackgroundOriginRaw = ""
 		cs.BackgroundClipRaw = ""
 		cs.BackgroundOrigin = BgBoxPadding
 		cs.BackgroundClip = BgBoxBorder
 		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
-		cs.BackgroundImage = extractBackgroundURL(value)
+		if target := extractBackgroundURL(value); target != "" {
+			cs.BackgroundImage = target
+			cs.BackgroundImageRaw = "url(\"" + target + "\")"
+		} else {
+			cs.BackgroundImage = ""
+			cs.BackgroundImageRaw = ""
+		}
 		parseBackgroundShorthandExtras(cs, value)
 	case "background-image":
 		cs.BackgroundGradient = parseGradient(value)
@@ -5640,7 +5648,9 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 				i = j
 			}
 			if len(size) > 0 {
-				parseBackgroundSize(cs, strings.Join(size, " "))
+				joined := strings.Join(size, " ")
+				parseBackgroundSize(cs, joined)
+				cs.BackgroundSizeRaw = joined
 			}
 			continue
 		}
@@ -5654,6 +5664,8 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 			continue
 		}
 		switch strings.ToLower(t) {
+		case "scroll", "fixed", "local":
+			cs.BackgroundAttachment = strings.ToLower(t)
 		case "border-box", "padding-box", "content-box", "text", "border-area":
 			boxes = append(boxes, strings.ToLower(t))
 		default:
@@ -5663,7 +5675,9 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 		}
 	}
 	if len(pos) > 0 {
-		parseBackgroundPosition(cs, strings.Join(pos, " "))
+		joined := strings.Join(pos, " ")
+		parseBackgroundPosition(cs, joined)
+		cs.BackgroundPositionRaw = joined
 	}
 	switch len(boxes) {
 	case 1:
@@ -5984,6 +5998,9 @@ func parseBgLen(cs *ComputedStyle, tok string) (float32, bool, bool) {
 		return float32(f), false, true
 	}
 	if v := css.ParseValue(tok); v.Type == css.ValueFunc && v.Str != "" && !strings.Contains(v.Str, "%") {
+		return resolveLengthEm(v, 0, cs.FontSize), false, true
+	}
+	if v := css.ParseValue(tok); v.Type == css.ValueLength {
 		return resolveLengthEm(v, 0, cs.FontSize), false, true
 	}
 	return 0, false, false

@@ -2524,17 +2524,25 @@ func backgroundPositionValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundPositionRaw != "" {
 		return canonicalBackgroundPositionComputed(cs.BackgroundPositionRaw, cs.FontSize)
 	}
-	x := "0%"
-	y := "0%"
-	if cs.BgPosXPct {
-		x = formatCSSNumber(float64(cs.BackgroundPosX)) + "%"
-	} else if cs.BackgroundPosX != 0 || cs.BackgroundPosXMode != style.BgPosStart {
-		x = px(cs.BackgroundPosX)
+	xSet := cs.BgPosXPct || cs.BackgroundPosX != 0 || cs.BackgroundPosXMode != style.BgPosStart
+	ySet := cs.BgPosYPct || cs.BackgroundPosY != 0 || cs.BackgroundPosYMode != style.BgPosStart
+	if !xSet && !ySet {
+		return "0% 0%"
 	}
-	if cs.BgPosYPct {
-		y = formatCSSNumber(float64(cs.BackgroundPosY)) + "%"
-	} else if cs.BackgroundPosY != 0 || cs.BackgroundPosYMode != style.BgPosStart {
-		y = px(cs.BackgroundPosY)
+	x, y := "50%", "50%"
+	if xSet {
+		if cs.BgPosXPct {
+			x = formatCSSNumber(float64(cs.BackgroundPosX)*100) + "%"
+		} else {
+			x = px(cs.BackgroundPosX)
+		}
+	}
+	if ySet {
+		if cs.BgPosYPct {
+			y = formatCSSNumber(float64(cs.BackgroundPosY)*100) + "%"
+		} else {
+			y = px(cs.BackgroundPosY)
+		}
 	}
 	return x + " " + y
 }
@@ -2550,14 +2558,14 @@ func backgroundSizeValue(cs *style.ComputedStyle) string {
 	h := "auto"
 	if cs.BgSizeW != 0 || cs.BgSizeWPct {
 		if cs.BgSizeWPct {
-			w = formatCSSNumber(float64(cs.BgSizeW)) + "%"
+			w = formatCSSNumber(float64(cs.BgSizeW)*100) + "%"
 		} else {
 			w = px(cs.BgSizeW)
 		}
 	}
 	if cs.BgSizeH != 0 || cs.BgSizeHPct {
 		if cs.BgSizeHPct {
-			h = formatCSSNumber(float64(cs.BgSizeH)) + "%"
+			h = formatCSSNumber(float64(cs.BgSizeH)*100) + "%"
 		} else {
 			h = px(cs.BgSizeH)
 		}
