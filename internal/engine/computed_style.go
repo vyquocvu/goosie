@@ -294,7 +294,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("border-image-width", borderImageWidthValue(cs.BorderImage))
 	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
 	put("border-image-repeat", borderImageRepeatValue(cs.BorderImage))
-	put("box-shadow", boxShadowValue(cs.BoxShadow))
+	put("box-shadow", boxShadowValue(cs))
 	put("text-shadow", textShadowValue(cs.TextShadow))
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
 	put("caption-side", defaultKeyword(cs.CaptionSide, "top"))
@@ -883,6 +883,14 @@ func canonicalBoxShadow(value string) (string, bool) {
 			}
 			if lowerField == "auto" {
 				return "", false
+			}
+			if lowerField == "currentcolor" {
+				if color != "" {
+					return "", false
+				}
+				colorAfterLength = len(lengths) > 0
+				color = "currentcolor"
+				continue
 			}
 			parsed := css.ParseValue(field)
 			if parsed.Type == css.ValueColor {
@@ -2596,17 +2604,22 @@ func radiusComponent(cs *style.ComputedStyle, corner, axis int) string {
 	return px(v)
 }
 
-func boxShadowValue(shadows []css.BoxShadow) string {
+func boxShadowValue(cs *style.ComputedStyle) string {
+	shadows := cs.BoxShadow
 	if len(shadows) == 0 {
 		return "none"
 	}
 	parts := make([]string, 0, len(shadows))
 	for _, shadow := range shadows {
 		part := ""
-		if shadow.Inset {
-			part = "inset "
+		color := shadow.Color
+		if shadow.ColorIsCurrent {
+			color = cs.Color
 		}
-		part += cssColor(shadow.Color) + " " + px(shadow.OffsetX) + " " + px(shadow.OffsetY) + " " + px(shadow.Blur) + " " + px(shadow.Spread)
+		part += cssColor(color) + " " + px(shadow.OffsetX) + " " + px(shadow.OffsetY) + " " + px(shadow.Blur) + " " + px(shadow.Spread)
+		if shadow.Inset {
+			part += " inset"
+		}
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, ", ")

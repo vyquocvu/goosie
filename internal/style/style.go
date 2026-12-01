@@ -4568,9 +4568,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 
 	case "box-shadow":
-		cs.BoxShadow = css.ParseBoxShadow(value)
+		cs.BoxShadow = css.ParseBoxShadowWithEm(value, cs.FontSize)
 	case "text-shadow":
-		cs.TextShadow = css.ParseTextShadow(value)
+		cs.TextShadow = css.ParseTextShadowWithEm(value, cs.FontSize)
 
 	case "transition":
 		cs.Transitions = css.ParseTransitionShorthand(value)
