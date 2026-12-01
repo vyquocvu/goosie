@@ -646,6 +646,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.cssomOverlay = s.jsRT.CSSOMOverlayProvider()
 		s.jsRT.SetCSSOMAdmissionProvider(s.admitCSSOMText)
 		s.jsRT.SetCSSOMDeclarationProvider(s.acceptsCSSOMDeclaration)
+		s.jsRT.SetCSSOMDeclarationValueProvider(s.cssomDeclarationValue)
 		s.installLayoutProviders()
 		s.jsRT.SetSubresourceBudget(s.sub)
 		s.jsRT.SetImageLoader(s)

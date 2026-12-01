@@ -221,8 +221,12 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 		value = strings.TrimSpace(value[:i])
 		priority = "important"
 	}
-	if value != "" && !s.runtime.acceptsCSSOMDeclaration(name, value) {
-		return
+	if value != "" {
+		canonical, ok := s.runtime.canonicalCSSOMDeclaration(name, value)
+		if !ok {
+			return
+		}
+		value = canonical
 	}
 	s.replaceProperty(name, value, priority, value == "")
 }

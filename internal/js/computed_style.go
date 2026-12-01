@@ -41,6 +41,22 @@ func (r *Runtime) SetCSSOMDeclarationProvider(fn func(prop, value string) bool) 
 	r.cssomDeclaration = fn
 }
 
+func (r *Runtime) SetCSSOMDeclarationValueProvider(fn func(prop, value string) (string, bool)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cssomDeclarationValue = fn
+}
+
+func (r *Runtime) canonicalCSSOMDeclaration(prop, value string) (string, bool) {
+	r.mu.Lock()
+	fn := r.cssomDeclarationValue
+	r.mu.Unlock()
+	if fn == nil {
+		return value, r.acceptsCSSOMDeclaration(prop, value)
+	}
+	return fn(prop, value)
+}
+
 func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
 	r.mu.Lock()
 	fn := r.cssomDeclaration

@@ -902,11 +902,22 @@ func validFontFamilyList(value string) bool {
 			return false
 		}
 		if family[0] == '"' || family[0] == '\'' {
+			quote := family[0]
+			end := strings.IndexByte(family[1:], quote)
+			if end < 0 || strings.TrimSpace(family[end+2:]) != "" {
+				return false
+			}
 			continue
 		}
 		fields := strings.Fields(family)
 		if len(fields) == 0 {
 			return false
+		}
+		for _, field := range fields {
+			switch strings.ToLower(field) {
+			case "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default":
+				return false
+			}
 		}
 		genericCount := 0
 		for _, field := range fields {
@@ -963,6 +974,70 @@ var initialComputedStyleValues = func() map[string]string {
 	cs := style.DefaultStyle()
 	return styleValuesFrom(&cs, 0, 0, false)
 }()
+
+func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
+	if !s.acceptsCSSOMDeclaration(prop, value) {
+		return "", false
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
+		return canonicalFontFamily(value), true
+	}
+	return value, true
+}
+
+func serializableFontFamilyName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "math": true, "emoji": true}
+	for _, field := range strings.Fields(name) {
+		lower := strings.ToLower(field)
+		if generic[lower] || lower == "inherit" || lower == "initial" || lower == "unset" ||
+			lower == "revert" || lower == "revert-layer" || lower == "revert-rule" || lower == "default" {
+			return false
+		}
+		if field[0] >= '0' && field[0] <= '9' {
+			return false
+		}
+		for i := 0; i < len(field); i++ {
+			c := field[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func canonicalFontFamily(value string) string {
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
+	var out []string
+	for _, family := range strings.Split(value, ",") {
+		family = strings.TrimSpace(family)
+		if family == "" {
+			continue
+		}
+		if family[0] == '"' || family[0] == '\'' {
+			quote := family[0]
+			if end := strings.IndexByte(family[1:], quote); end >= 0 {
+				content := family[1 : 1+end]
+				if serializableFontFamilyName(content) {
+					family = content
+				} else {
+					family = "\"" + content + "\""
+				}
+			}
+		} else {
+			fields := strings.Fields(family)
+			if len(fields) == 1 && generic[strings.ToLower(fields[0])] {
+				family = strings.ToLower(fields[0])
+			}
+		}
+		out = append(out, family)
+	}
+	return strings.Join(out, ", ")
+}
 
 func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	prop = strings.ToLower(strings.TrimSpace(prop))
