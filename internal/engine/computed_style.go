@@ -3092,6 +3092,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if !s.acceptsCSSOMDeclaration(prop, value) {
 		return "", false
 	}
+	if isWideKeywordValue(value) {
+		return strings.TrimSpace(value), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
 	}

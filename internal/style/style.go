@@ -2525,6 +2525,26 @@ func applyWideKeyword(cs, parent *ComputedStyle, prop, keyword string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	if prop == "background-color" {
 	}
+	if keyword == "initial" {
+		switch prop {
+		case "border-top-width":
+			cs.BorderTopWidth = 3
+			return
+		case "border-right-width":
+			cs.BorderRightWidth = 3
+			return
+		case "border-bottom-width":
+			cs.BorderBottomWidth = 3
+			return
+		case "border-left-width":
+			cs.BorderLeftWidth = 3
+			return
+		case "border-width":
+			cs.BorderTopWidth, cs.BorderRightWidth = 3, 3
+			cs.BorderBottomWidth, cs.BorderLeftWidth = 3, 3
+			return
+		}
+	}
 	switch keyword {
 	case "inherit":
 		if parent != nil {
