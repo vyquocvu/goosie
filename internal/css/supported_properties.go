@@ -40,6 +40,8 @@ var supportedProperties = map[string]bool{
 	"background-image":           true,
 	"background-origin":          true,
 	"background-position":        true,
+	"background-position-x":      true,
+	"background-position-y":      true,
 	"background-repeat":          true,
 	"background-size":            true,
 	"bidi-override":              true,

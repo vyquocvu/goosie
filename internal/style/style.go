@@ -353,6 +353,8 @@ type ComputedStyle struct {
 	BackgroundSize                         BgSize
 	BackgroundOrigin                       BgBox
 	BackgroundClip                         BgBox
+	BackgroundOriginRaw                    string
+	BackgroundClipRaw                      string
 	BgSizeW, BgSizeH                       float32
 	BgSizeWPct, BgSizeHPct                 bool
 	BackgroundPosXMode, BackgroundPosYMode BgPosMode
@@ -394,11 +396,13 @@ type ComputedStyle struct {
 	ListStylePosition string
 	ListStyleImage    string
 
-	BackgroundAttachment  string
-	BackgroundImageRaw    string
-	BackgroundSizeRaw     string
-	BackgroundPositionRaw string
-	BackgroundRepeatRaw   string
+	BackgroundAttachment   string
+	BackgroundImageRaw     string
+	BackgroundSizeRaw      string
+	BackgroundPositionRaw  string
+	BackgroundPositionXRaw string
+	BackgroundPositionYRaw string
+	BackgroundRepeatRaw    string
 
 	FontVariant            string
 	FontVariantCaps        string
@@ -3986,6 +3990,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "background-color":
 		cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
 	case "background":
+		cs.BackgroundPositionXRaw = ""
+		cs.BackgroundPositionYRaw = ""
+		cs.BackgroundOriginRaw = ""
+		cs.BackgroundClipRaw = ""
+		cs.BackgroundOrigin = BgBoxPadding
+		cs.BackgroundClip = BgBoxBorder
 		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
 		cs.BackgroundImage = extractBackgroundURL(value)
 		parseBackgroundShorthandExtras(cs, value)
@@ -4014,14 +4024,22 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundAttachment = strings.ToLower(strings.TrimSpace(value))
 	case "background-origin":
 		cs.BackgroundOrigin = parseBackgroundBox(value, false)
+		cs.BackgroundOriginRaw = strings.TrimSpace(value)
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
+		cs.BackgroundClipRaw = strings.TrimSpace(value)
 	case "background-size":
 		parseBackgroundSize(cs, value)
 		cs.BackgroundSizeRaw = strings.TrimSpace(value)
 	case "background-position":
 		parseBackgroundPosition(cs, value)
 		cs.BackgroundPositionRaw = strings.TrimSpace(value)
+		cs.BackgroundPositionXRaw = ""
+		cs.BackgroundPositionYRaw = ""
+	case "background-position-x":
+		cs.BackgroundPositionXRaw = strings.TrimSpace(value)
+	case "background-position-y":
+		cs.BackgroundPositionYRaw = strings.TrimSpace(value)
 
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
@@ -5518,6 +5536,7 @@ func isRepeatTok(t string) bool {
 func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 	toks := firstBackgroundLayer(tokenizeBackground(v))
 	var pos []string
+	var boxes []string
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if t == "/" {
@@ -5544,6 +5563,8 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 			continue
 		}
 		switch strings.ToLower(t) {
+		case "border-box", "padding-box", "content-box", "text", "border-area":
+			boxes = append(boxes, strings.ToLower(t))
 		default:
 			if isPositionTok(cs, t) {
 				pos = append(pos, t)
@@ -5552,6 +5573,22 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 	}
 	if len(pos) > 0 {
 		parseBackgroundPosition(cs, strings.Join(pos, " "))
+	}
+	switch len(boxes) {
+	case 1:
+		cs.BackgroundOriginRaw = boxes[0]
+		cs.BackgroundClipRaw = boxes[0]
+	case 2:
+		if boxes[0] == "text" || boxes[0] == "border-area" || boxes[1] == "text" || boxes[1] == "border-area" {
+			sorted := append([]string(nil), boxes...)
+			if sorted[0] > sorted[1] {
+				sorted[0], sorted[1] = sorted[1], sorted[0]
+			}
+			cs.BackgroundClipRaw = strings.Join(sorted, " ")
+		} else {
+			cs.BackgroundOriginRaw = boxes[0]
+			cs.BackgroundClipRaw = boxes[1]
+		}
 	}
 }
 
@@ -6808,13 +6845,17 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
 	case "background-position", "background-position-x", "background-position-y":
 		cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+		cs.BackgroundPositionXRaw = src.BackgroundPositionXRaw
+		cs.BackgroundPositionYRaw = src.BackgroundPositionYRaw
 		cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
 		cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
 		cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
 	case "background-origin":
 		cs.BackgroundOrigin = src.BackgroundOrigin
+		cs.BackgroundOriginRaw = src.BackgroundOriginRaw
 	case "background-clip":
 		cs.BackgroundClip = src.BackgroundClip
+		cs.BackgroundClipRaw = src.BackgroundClipRaw
 	case "align-content":
 		cs.AlignContent = src.AlignContent
 	case "align-items":

@@ -237,9 +237,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("background-repeat", backgroundRepeatValue(cs))
 	put("background-attachment", defaultKeyword(cs.BackgroundAttachment, "scroll"))
 	put("background-position", backgroundPositionValue(cs))
+	put("background-position-x", backgroundPositionAxisValue(cs, 0))
+	put("background-position-y", backgroundPositionAxisValue(cs, 1))
 	put("background-size", backgroundSizeValue(cs))
-	put("background-origin", bgBoxKeyword(cs.BackgroundOrigin))
-	put("background-clip", bgBoxKeyword(cs.BackgroundClip))
+	put("background-origin", backgroundBoxList(cs.BackgroundOriginRaw, bgBoxKeyword(cs.BackgroundOrigin), false))
+	put("background-clip", backgroundBoxList(cs.BackgroundClipRaw, bgBoxKeyword(cs.BackgroundClip), true))
 	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
 		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
 
@@ -311,6 +313,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
 	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
 	put("font-width", fontInitial(cs.FontWidth, "100%"))
+	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
 	put("font-language-override", fontInitial(cs.FontLanguageOverride, "normal"))
 
 	for name, value := range cs.Custom {
@@ -542,7 +545,7 @@ func backgroundImageValue(cs *style.ComputedStyle) string {
 
 func backgroundRepeatValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundRepeatRaw != "" {
-		return cs.BackgroundRepeatRaw
+		return canonicalBackgroundRepeat(cs.BackgroundRepeatRaw)
 	}
 	x := bgRepeatKeyword(cs.BackgroundRepeat)
 	y := bgRepeatKeyword(cs.BackgroundRepeatY)
@@ -550,6 +553,328 @@ func backgroundRepeatValue(cs *style.ComputedStyle) string {
 		return x
 	}
 	return x + " " + y
+}
+
+func backgroundBoxList(raw, fallback string, allowClipExtras bool) string {
+	if strings.TrimSpace(raw) == "" {
+		return fallback
+	}
+	layers := splitTopLevelComma(raw)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := strings.Fields(layer)
+		if len(fields) == 0 {
+			continue
+		}
+		if allowClipExtras && len(fields) > 1 {
+			sorted := append([]string(nil), fields...)
+			sort.Strings(sorted)
+			fields = sorted
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalSizeComponent(token string, fontSize []float32) string {
+	em := float32(16)
+	if len(fontSize) > 0 && fontSize[0] > 0 {
+		em = fontSize[0]
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueFunc:
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, em, 16, 1440, 900); ok {
+			if v < 0 {
+				v = 0
+			}
+			return formatCSSNumber(float64(v)) + "px"
+		}
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		if parsed.Unit == "em" || parsed.Unit == "ex" {
+			return formatCSSNumber(float64(parsed.Num*float64(em))) + "px"
+		}
+	}
+	return token
+}
+
+func canonicalPositionLength(token string, fontSize float32) string {
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueFunc:
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+			return formatCSSNumber(float64(v)) + "px"
+		}
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		if parsed.Unit == "em" || parsed.Unit == "ex" {
+			return formatCSSNumber(parsed.Num*float64(fontSize)) + "px"
+		}
+	}
+	return token
+}
+
+func backgroundPositionAxisValue(cs *style.ComputedStyle, axis int) string {
+	raw := cs.BackgroundPositionXRaw
+	if axis == 1 {
+		raw = cs.BackgroundPositionYRaw
+	}
+	if strings.TrimSpace(raw) == "" {
+		raw = derivePositionAxis(cs.BackgroundPositionRaw, axis)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return "0%"
+	}
+	layers := splitTopLevelComma(raw)
+	multiple := len(layers) > 1
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 {
+			out = append(out, "50%")
+			continue
+		}
+		out = append(out, canonicalPositionAxisToken(fields, axis, cs.FontSize, multiple))
+	}
+	return strings.Join(out, ", ")
+}
+
+func derivePositionAxis(raw string, axis int) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	layers := splitTopLevelComma(raw)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch axis {
+		case 0:
+			if len(fields) > 0 {
+				out = append(out, fields[0])
+			}
+		case 1:
+			if len(fields) > 1 {
+				out = append(out, fields[1])
+			} else {
+				out = append(out, "center")
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalPositionSpecified(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		for i, field := range fields {
+			if strings.HasPrefix(strings.ToLower(field), "calc(") && strings.HasSuffix(field, ")") {
+				inner := field[len("calc(") : len(field)-1]
+				if idx := strings.Index(inner, " - "); idx >= 0 {
+					left := strings.TrimSpace(inner[:idx])
+					right := strings.TrimSpace(inner[idx+3:])
+					if !strings.Contains(left, "%") && !strings.Contains(right, "%") {
+						fields[i] = "calc(-" + right + " + " + left + ")"
+					}
+				}
+			}
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalPositionAxisToken(fields []string, axis int, fontSize float32, multiple bool) string {
+	first := strings.ToLower(fields[0])
+	isX := func(tok string) bool {
+		switch tok {
+		case "left", "right", "x-start", "x-end", "center":
+			return true
+		}
+		return false
+	}
+	isY := func(tok string) bool {
+		switch tok {
+		case "top", "bottom", "y-start", "y-end", "center":
+			return true
+		}
+		return false
+	}
+	base := ""
+	mapped := map[string]string{"center": "50%"}
+	if axis == 0 {
+		mapped["left"] = "0%"
+		mapped["right"] = "100%"
+		mapped["x-start"], mapped["x-end"] = "x-start", "x-end"
+		if !isX(first) {
+			return canonicalPositionLength(first, fontSize)
+		}
+	} else {
+		mapped["top"] = "0%"
+		mapped["bottom"] = "100%"
+		mapped["y-start"], mapped["y-end"] = "y-start", "y-end"
+		if !isY(first) {
+			return canonicalPositionLength(first, fontSize)
+		}
+	}
+	base = mapped[first]
+	if base == "x-start" || base == "x-end" || base == "y-start" || base == "y-end" {
+		if multiple {
+			switch base {
+			case "x-start", "y-start":
+				return "0%"
+			default:
+				return "100%"
+			}
+		}
+		return base
+	}
+	if len(fields) < 2 {
+		return base
+	}
+	offset := strings.ToLower(fields[1])
+	parsed := css.ParseValue(offset)
+	end := first == "right" || first == "x-end" || first == "bottom" || first == "y-end"
+	switch parsed.Type {
+	case css.ValuePercentage:
+		value := parsed.Num
+		baseValue := 0.0
+		if base == "50%" {
+			baseValue = 50
+		} else if base == "100%" {
+			baseValue = 100
+		}
+		if end {
+			return formatCSSNumber(baseValue-value) + "%"
+		}
+		return formatCSSNumber(baseValue+value) + "%"
+	case css.ValueFunc:
+		value, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900)
+		if !ok {
+			return base
+		}
+		if end {
+			if value < 0 {
+				return "calc(100% + " + formatCSSNumber(float64(-value)) + "px)"
+			}
+			return "calc(100% - " + formatCSSNumber(float64(value)) + "px)"
+		}
+		return formatCSSNumber(float64(value)) + "px"
+	}
+	length := canonicalPositionLength(offset, fontSize)
+	if end {
+		if strings.HasPrefix(length, "-") {
+			return "calc(100% + " + strings.TrimPrefix(length, "-") + ")"
+		}
+		return "calc(100% - " + length + ")"
+	}
+	if base == "0%" {
+		return length
+	}
+	return "calc(" + base + " + " + length + ")"
+}
+
+func splitTopLevelSpaceTokens(value string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, value[start:i])
+					start = -1
+				}
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, value[start:])
+	}
+	return out
+}
+
+func splitTopLevelComma(value string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func canonicalBackgroundRepeat(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 2 && fields[0] == fields[1] {
+			fields = fields[:1]
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalBackgroundSize(value string, fontSize ...float32) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			out = append(out, "auto")
+		case 1:
+			switch fields[0] {
+			case "contain", "cover":
+				out = append(out, fields[0])
+			case "auto":
+				out = append(out, "auto")
+			default:
+				out = append(out, canonicalSizeComponent(fields[0], fontSize)+" auto")
+			}
+		default:
+			if fields[0] == fields[1] && fields[0] == "auto" {
+				out = append(out, "auto")
+			} else {
+				out = append(out, canonicalSizeComponent(fields[0], fontSize)+" "+canonicalSizeComponent(fields[1], fontSize))
+			}
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 func visibleBorderWidth(width float32, style string) float32 {
@@ -614,7 +939,7 @@ func backgroundPositionValue(cs *style.ComputedStyle) string {
 
 func backgroundSizeValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundSizeRaw != "" {
-		return cs.BackgroundSizeRaw
+		return canonicalBackgroundSize(cs.BackgroundSizeRaw, cs.FontSize)
 	}
 	if cs.BgSizeW == 0 && cs.BgSizeH == 0 {
 		return "auto"
@@ -1213,6 +1538,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(value), "currentcolor") {
 		return "currentcolor", true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
+		return canonicalPositionSpecified(value), true
 	}
 	return value, true
 }
