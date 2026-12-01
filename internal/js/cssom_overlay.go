@@ -615,8 +615,8 @@ func filterFontFaceDeclarations(decls []css.Declaration) []css.Declaration {
 		if !validFontFaceDescriptor(name, strings.TrimSpace(d.Value)) {
 			continue
 		}
-		if name == "font-width" {
-			d.Property = "font-stretch"
+		if name == "font-width" || name == "font-stretch" {
+			d.Property = "font-width"
 		}
 		if name == "src" {
 			d.Value = canonicalFontFaceSrc(d.Value)
