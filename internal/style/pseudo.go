@@ -161,6 +161,16 @@ func reResolvePseudoSubtree(roots []*dom.Node, index *ruleIndex, elementStyles m
 	}
 }
 
+func firstLetterExcludedProperty(prop string) bool {
+	switch prop {
+	case "order", "gap", "row-gap", "column-gap", "flex", "flex-grow", "flex-shrink", "flex-basis",
+		"flex-direction", "flex-wrap", "flex-flow", "align-content", "align-items", "align-self",
+		"justify-content", "justify-items", "justify-self", "place-content", "place-items", "place-self":
+		return true
+	}
+	return strings.HasPrefix(prop, "grid-")
+}
+
 func entryValues(entries []cascadeEntry) []string {
 	values := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -207,6 +217,9 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	}
 	for _, e := range entries {
 		decl := e.decl
+		if pseudo == "first-letter" && firstLetterExcludedProperty(decl.Property) {
+			continue
+		}
 		value := decl.Value
 		parsed := decl.Parsed
 		if vars != nil && strings.Contains(value, "var(") {
