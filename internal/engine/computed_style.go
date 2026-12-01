@@ -244,6 +244,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("outline-color", cssColor(cs.OutlineColor))
 	put("outline-offset", px(cs.OutlineOffset))
 	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
+	put("border-image-source", borderImageSourceValue(cs.BorderImage))
+	put("border-image-slice", borderImageSliceValue(cs.BorderImage))
+	put("border-image-width", borderImageWidthValue(cs.BorderImage))
+	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
+	put("border-image-repeat", borderImageRepeatValue(cs.BorderImage))
 	put("box-shadow", boxShadowValue(cs.BoxShadow))
 	put("text-shadow", textShadowValue(cs.TextShadow))
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
@@ -412,6 +417,102 @@ func bgRepeatKeyword(r style.BgRepeat) string {
 	return "repeat"
 }
 
+func borderImageSourceValue(bi css.BorderImage) string {
+	if bi.Source == "" {
+		return "none"
+	}
+	return "url(\"" + bi.Source + "\")"
+}
+
+func borderImageSliceValue(bi css.BorderImage) string {
+	if !bi.HasSlice {
+		return "100%"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		if bi.SlicePct[i] {
+			parts[i] = formatCSSNumber(float64(bi.Slice[i])) + "%"
+		} else {
+			parts[i] = formatCSSNumber(float64(bi.Slice[i]))
+		}
+	}
+	out := collapseFour(parts)
+	if bi.Fill {
+		out += " fill"
+	}
+	return out
+}
+
+func borderImageWidthValue(bi css.BorderImage) string {
+	if !bi.HasWidth {
+		return "1"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		switch bi.WidthU[i] {
+		case css.BiWidthAuto:
+			parts[i] = "auto"
+		case css.BiWidthLength:
+			if bi.WidthPct[i] {
+				parts[i] = formatCSSNumber(float64(bi.Width[i])) + "%"
+			} else {
+				parts[i] = px(bi.Width[i])
+			}
+		default:
+			parts[i] = formatCSSNumber(float64(bi.Width[i]))
+		}
+	}
+	return collapseFour(parts)
+}
+
+func borderImageOutsetValue(bi css.BorderImage) string {
+	if !bi.HasOutset {
+		return "0"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		if bi.OutsetN[i] {
+			parts[i] = formatCSSNumber(float64(bi.Outset[i]))
+		} else {
+			parts[i] = px(bi.Outset[i])
+		}
+	}
+	return collapseFour(parts)
+}
+
+func borderImageRepeatKeyword(r css.BorderImageRepeat) string {
+	switch r {
+	case css.BiRepeatRepeat:
+		return "repeat"
+	case css.BiRepeatRound:
+		return "round"
+	case css.BiRepeatSpace:
+		return "space"
+	}
+	return "stretch"
+}
+
+func borderImageRepeatValue(bi css.BorderImage) string {
+	x := borderImageRepeatKeyword(bi.RepeatX)
+	y := borderImageRepeatKeyword(bi.RepeatY)
+	if x == y {
+		return x
+	}
+	return x + " " + y
+}
+
+func collapseFour(parts []string) string {
+	if parts[0] == parts[1] && parts[1] == parts[2] && parts[2] == parts[3] {
+		return parts[0]
+	}
+	if parts[0] == parts[2] && parts[1] == parts[3] {
+		return parts[0] + " " + parts[1]
+	}
+	if parts[1] == parts[3] {
+		return parts[0] + " " + parts[1] + " " + parts[2]
+	}
+	return strings.Join(parts, " ")
+}
 func backgroundImageValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundImageRaw != "" {
 		return cs.BackgroundImageRaw
