@@ -145,21 +145,29 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("padding-right", px(cs.PaddingRight))
 	put("padding-bottom", px(cs.PaddingBottom))
 	put("padding-left", px(cs.PaddingLeft))
-	put("border-top-width", px(cs.BorderTopWidth))
-	put("border-right-width", px(cs.BorderRightWidth))
-	put("border-bottom-width", px(cs.BorderBottomWidth))
-	put("border-left-width", px(cs.BorderLeftWidth))
-	put("border-top-style", cs.BorderTopStyle)
-	if cs.BorderTopStyle == cs.BorderRightStyle && cs.BorderTopStyle == cs.BorderBottomStyle && cs.BorderTopStyle == cs.BorderLeftStyle {
-		put("border-style", cs.BorderTopStyle)
-	}
-	put("border-right-style", cs.BorderRightStyle)
-	put("border-bottom-style", cs.BorderBottomStyle)
-	put("border-left-style", cs.BorderLeftStyle)
+	borderTopStyle := defaultKeyword(cs.BorderTopStyle, "none")
+	borderRightStyle := defaultKeyword(cs.BorderRightStyle, "none")
+	borderBottomStyle := defaultKeyword(cs.BorderBottomStyle, "none")
+	borderLeftStyle := defaultKeyword(cs.BorderLeftStyle, "none")
+	borderTopWidth := visibleBorderWidth(cs.BorderTopWidth, borderTopStyle)
+	borderRightWidth := visibleBorderWidth(cs.BorderRightWidth, borderRightStyle)
+	borderBottomWidth := visibleBorderWidth(cs.BorderBottomWidth, borderBottomStyle)
+	borderLeftWidth := visibleBorderWidth(cs.BorderLeftWidth, borderLeftStyle)
+	put("border-top-width", px(borderTopWidth))
+	put("border-right-width", px(borderRightWidth))
+	put("border-bottom-width", px(borderBottomWidth))
+	put("border-left-width", px(borderLeftWidth))
+	put("border-width", collapseBox(px(borderTopWidth), px(borderRightWidth), px(borderBottomWidth), px(borderLeftWidth)))
+	put("border-top-style", borderTopStyle)
+	put("border-style", collapseBox(borderTopStyle, borderRightStyle, borderBottomStyle, borderLeftStyle))
+	put("border-right-style", borderRightStyle)
+	put("border-bottom-style", borderBottomStyle)
+	put("border-left-style", borderLeftStyle)
 	put("border-top-color", cssColor(cs.BorderTopColor))
 	put("border-right-color", cssColor(cs.BorderRightColor))
 	put("border-bottom-color", cssColor(cs.BorderBottomColor))
 	put("border-left-color", cssColor(cs.BorderLeftColor))
+	put("border-color", collapseBox(cssColor(cs.BorderTopColor), cssColor(cs.BorderRightColor), cssColor(cs.BorderBottomColor), cssColor(cs.BorderLeftColor)))
 
 	for _, inset := range []struct {
 		name string
@@ -235,10 +243,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
 		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
 
-	put("border-top-left-radius", borderCornerRadius(cs.BorderRadius[0][0], cs.BorderRadius[0][1]))
-	put("border-top-right-radius", borderCornerRadius(cs.BorderRadius[1][0], cs.BorderRadius[1][1]))
-	put("border-bottom-right-radius", borderCornerRadius(cs.BorderRadius[2][0], cs.BorderRadius[2][1]))
-	put("border-bottom-left-radius", borderCornerRadius(cs.BorderRadius[3][0], cs.BorderRadius[3][1]))
+	put("border-top-left-radius", borderCornerRadius(cs, 0))
+	put("border-top-right-radius", borderCornerRadius(cs, 1))
+	put("border-bottom-right-radius", borderCornerRadius(cs, 2))
+	put("border-bottom-left-radius", borderCornerRadius(cs, 3))
+	put("border-radius", borderRadiusShorthand(cs))
 	put("outline-width", px(cs.OutlineWidth))
 	put("outline-style", defaultKeyword(cs.OutlineStyle, "none"))
 	put("outline-color", cssColor(cs.OutlineColor))
@@ -543,6 +552,47 @@ func backgroundRepeatValue(cs *style.ComputedStyle) string {
 	return x + " " + y
 }
 
+func visibleBorderWidth(width float32, style string) float32 {
+	if style == "none" || style == "hidden" {
+		return 0
+	}
+	if width < 0 {
+		return 0
+	}
+	return width
+}
+func collapseBox(top, right, bottom, left string) string {
+	if top == bottom && right == left {
+		if top == right {
+			return top
+		}
+		return top + " " + right
+	}
+	if right == left {
+		return top + " " + right + " " + bottom
+	}
+	return top + " " + right + " " + bottom + " " + left
+}
+
+func borderRadiusShorthand(cs *style.ComputedStyle) string {
+	horizontal := collapseBox(
+		radiusComponent(cs, 0, 0),
+		radiusComponent(cs, 1, 0),
+		radiusComponent(cs, 2, 0),
+		radiusComponent(cs, 3, 0),
+	)
+	vertical := collapseBox(
+		radiusComponent(cs, 0, 1),
+		radiusComponent(cs, 1, 1),
+		radiusComponent(cs, 2, 1),
+		radiusComponent(cs, 3, 1),
+	)
+	if horizontal == vertical {
+		return horizontal
+	}
+	return horizontal + " / " + vertical
+}
+
 func backgroundPositionValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundPositionRaw != "" {
 		return cs.BackgroundPositionRaw
@@ -588,14 +638,26 @@ func backgroundSizeValue(cs *style.ComputedStyle) string {
 	return w + " " + h
 }
 
-func borderCornerRadius(x, y float32) string {
-	if x == 0 && y == 0 {
-		return "0px"
-	}
+func borderCornerRadius(cs *style.ComputedStyle, corner int) string {
+	x, y := radiusComponent(cs, corner, 0), radiusComponent(cs, corner, 1)
 	if x == y {
-		return px(x)
+		return x
 	}
-	return px(x) + " " + px(y)
+	return x + " " + y
+}
+
+func radiusComponent(cs *style.ComputedStyle, corner, axis int) string {
+	v := cs.BorderRadius[corner][axis]
+	if cs.BorderRadiusPct[corner][axis] {
+		if v < -2 {
+			v = -2 - v
+		}
+		return formatCSSNumber(float64(v)) + "%"
+	}
+	if v < 0 {
+		v = 0
+	}
+	return px(v)
 }
 
 func boxShadowValue(shadows []css.BoxShadow) string {
@@ -1144,6 +1206,14 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-color") {
+		if canonical, ok := style.CanonicalBorderColorList(value); ok {
+			return canonical, true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(value), "currentcolor") {
+		return "currentcolor", true
+	}
 	return value, true
 }
 
@@ -1240,7 +1310,7 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		return true
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
-	if strings.HasSuffix(prop, "color") || prop == "color" {
+	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {
 		switch normalized {
 		case "currentcolor", "transparent", "inherit", "initial", "unset", "revert", "revert-layer":
 			return true
@@ -1251,6 +1321,10 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if normalized == "inherit" || normalized == "initial" || normalized == "unset" ||
 		normalized == "revert" || normalized == "revert-layer" {
 		return true
+	}
+	if prop == "border-color" {
+		_, ok := style.CanonicalBorderColorList(value)
+		return ok
 	}
 	if handled, ok := validFontDeclaration(prop, value); handled {
 		return ok

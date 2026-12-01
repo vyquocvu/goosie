@@ -34,6 +34,97 @@ func (r *Runtime) defineStyleAccessor(obj *goja.Object, node *dom.Node) {
 	_ = obj.DefineAccessorProperty("style", getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+var inlineShorthandLonghands = map[string][]string{
+	"border-width": {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
+	"border-style": {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
+	"border-color": {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
+}
+
+func splitInlineStyleTokens(value string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, value[start:i])
+					start = -1
+				}
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, value[start:])
+	}
+	return out
+}
+
+func expandInlineShorthand(name, value string) ([]string, []string, bool) {
+	longhands, ok := inlineShorthandLonghands[name]
+	if !ok {
+		return nil, nil, false
+	}
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 0:
+		return longhands, []string{"", "", "", ""}, true
+	case 1:
+		return longhands, []string{tokens[0], tokens[0], tokens[0], tokens[0]}, true
+	case 2:
+		return longhands, []string{tokens[0], tokens[1], tokens[0], tokens[1]}, true
+	case 3:
+		return longhands, []string{tokens[0], tokens[1], tokens[2], tokens[1]}, true
+	case 4:
+		return longhands, []string{tokens[0], tokens[1], tokens[2], tokens[3]}, true
+	}
+	return nil, nil, false
+}
+
+func collapseInlineBox(values []string) string {
+	top, right, bottom, left := values[0], values[1], values[2], values[3]
+	if top == bottom && right == left {
+		if top == right {
+			return top
+		}
+		return top + " " + right
+	}
+	if right == left {
+		return top + " " + right + " " + bottom
+	}
+	return top + " " + right + " " + bottom + " " + left
+}
+
+func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	longhands, ok := inlineShorthandLonghands[name]
+	if !ok {
+		return "", false
+	}
+	if stored := inlineProperty(node, name).value; stored != "" {
+		return stored, true
+	}
+	values := make([]string, 4)
+	for i, longhand := range longhands {
+		values[i] = inlineProperty(node, longhand).value
+		if values[i] == "" {
+			return "", false
+		}
+	}
+	return collapseInlineBox(values), true
+}
 func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	if r.styleObjects == nil {
 		r.styleObjects = make(map[*dom.Node]*goja.Object)
@@ -106,7 +197,11 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			return s.runtime.vm.ToValue(inlineProperty(s.node, call.Arguments[0].String()).value)
+			name := normalizeInlineProperty(call.Arguments[0].String())
+			if value, ok := inlineShorthandValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 		})
 	case "getPropertyPriority":
 		return s.runtime.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -149,6 +244,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	if name == "" {
 		return nil
 	}
+	if value, ok := inlineShorthandValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 }
 
@@ -167,6 +265,13 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	name := idlCSSPropertyName(key)
 	if name == "" {
 		return false
+	}
+	if longhands, values, ok := expandInlineShorthand(name, text); ok {
+		s.setProperty(name, "", "")
+		for i, longhand := range longhands {
+			s.setProperty(longhand, values[i], "")
+		}
+		return true
 	}
 	s.setProperty(name, text, "")
 	return true
@@ -227,6 +332,13 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 			return
 		}
 		value = canonical
+	}
+	if longhands, values, ok := expandInlineShorthand(name, value); ok {
+		s.replaceProperty(name, "", "", true)
+		for i, longhand := range longhands {
+			s.replaceProperty(longhand, values[i], priority, values[i] == "")
+		}
+		return
 	}
 	s.replaceProperty(name, value, priority, value == "")
 }
@@ -295,7 +407,7 @@ func validInlineStyleValue(name, value string) bool {
 	case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
 		return true
 	}
-	if name == "color" || strings.HasSuffix(name, "-color") {
+	if name == "color" || (strings.HasSuffix(name, "-color") && name != "border-color") {
 		_, ok := css.ParseColor(value)
 		return ok
 	}

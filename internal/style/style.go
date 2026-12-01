@@ -330,7 +330,8 @@ type ComputedStyle struct {
 
 	BorderImage css.BorderImage
 
-	BorderRadius [4][2]float32
+	BorderRadius    [4][2]float32
+	BorderRadiusPct [4][2]bool
 
 	Top                                  float32
 	Right                                float32
@@ -552,6 +553,7 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	s.BackgroundRadialGradient = RadialGradient{}
 	s.BoxShadow = nil
 	s.BorderRadius = [4][2]float32{}
+	s.BorderRadiusPct = [4][2]bool{}
 	s.MaskImage = ""
 	s.MaskRepeat = ""
 	s.MaskSize = ""
@@ -578,6 +580,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.PaddingTop, s.PaddingRight, s.PaddingBottom, s.PaddingLeft = 0, 0, 0, 0
 	s.BorderTopWidth, s.BorderRightWidth, s.BorderBottomWidth, s.BorderLeftWidth = 0, 0, 0, 0
 	s.BorderRadius = [4][2]float32{}
+	s.BorderRadiusPct = [4][2]bool{}
 	s.OutlineWidth, s.OutlineOffset = 0, 0
 	s.OutlineStyle = ""
 	s.OutlineColor = css.Color{}
@@ -2498,6 +2501,13 @@ func specialWideHandling(prop string) bool {
 	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" || prop == "background" {
 		return true
 	}
+	switch prop {
+	case "border-width", "border-style", "border-color",
+		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+		"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+		"border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
+		return false
+	}
 	return strings.HasPrefix(prop, "border")
 }
 
@@ -3709,19 +3719,19 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "outline-offset":
 		cs.OutlineOffset = resolveLength(parsed, 0)
 	case "border-width":
-		t, r, b, l := parseBoxShorthand(value)
+		t, r, b, l := parseBorderWidthShorthand(value, cs.FontSize)
 		cs.BorderTopWidth = t
 		cs.BorderRightWidth = r
 		cs.BorderBottomWidth = b
 		cs.BorderLeftWidth = l
 	case "border-top-width":
-		cs.BorderTopWidth = resolveLength(parsed, 0)
+		cs.BorderTopWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-right-width":
-		cs.BorderRightWidth = resolveLength(parsed, 0)
+		cs.BorderRightWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-bottom-width":
-		cs.BorderBottomWidth = resolveLength(parsed, 0)
+		cs.BorderBottomWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-left-width":
-		cs.BorderLeftWidth = resolveLength(parsed, 0)
+		cs.BorderLeftWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-style":
 		t, r, b, l := parseBorderStyles(value)
 		cs.BorderTopStyle = t
@@ -3773,36 +3783,36 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "border-radius":
 		parseBorderRadius(cs, value)
 	case "border-top-left-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[0], value)
+		parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 	case "border-top-right-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[1], value)
+		parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 	case "border-bottom-right-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[2], value)
+		parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 	case "border-bottom-left-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[3], value)
+		parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 	case "border-start-start-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[1], value)
+			parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[0], value)
+			parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 		}
 	case "border-start-end-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[0], value)
+			parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[1], value)
+			parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 		}
 	case "border-end-start-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[2], value)
+			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[3], value)
+			parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 		}
 	case "border-end-end-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[3], value)
+			parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[2], value)
+			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		}
 	case "border-image-source":
 		cs.BorderImage.Source = css.ParseBorderImageSource(value)
@@ -5905,6 +5915,45 @@ func parsePaddingShorthand(v string, fontSize float32, rootFontSize ...float32) 
 	return
 }
 
+func borderWidthLength(v css.Value, fontSize float32) float32 {
+	if v.Type == css.ValueKeyword {
+		switch v.Str {
+		case "thin":
+			return 1
+		case "medium":
+			return 3
+		case "thick":
+			return 5
+		}
+	}
+	return resolveLengthEm(v, 0, fontSize)
+}
+
+func parseBorderWidthShorthand(value string, fontSize float32) (top, right, bottom, left float32) {
+	parts := splitTopLevelSpace(value)
+	switch len(parts) {
+	case 1:
+		val := borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		return val, val, val, val
+	case 2:
+		tb := borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		rl := borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		return tb, rl, tb, rl
+	case 3:
+		top = borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		rl := borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		bottom = borderWidthLength(css.ParseValue(parts[2]), fontSize)
+		return top, rl, bottom, rl
+	case 4:
+		top = borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		right = borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		bottom = borderWidthLength(css.ParseValue(parts[2]), fontSize)
+		left = borderWidthLength(css.ParseValue(parts[3]), fontSize)
+		return
+	}
+	return
+}
+
 func parseBoxShorthand(v string) (top, right, bottom, left float32) {
 	parts := splitTopLevelSpace(v)
 	switch len(parts) {
@@ -5939,6 +5988,20 @@ func parseBorderShorthand(v string) (width float32, style string, color css.Colo
 		} else if c, ok := css.ParseColor(lower); ok {
 			color = c
 		} else {
+			switch lower {
+			case "thin":
+				width = 1
+				widthSpecified = true
+				continue
+			case "medium":
+				width = 3
+				widthSpecified = true
+				continue
+			case "thick":
+				width = 5
+				widthSpecified = true
+				continue
+			}
 			parsed := css.ParseValue(p)
 			if parsed.Type == css.ValueNumber || parsed.Type == css.ValueLength || parsed.Type == css.ValueFunc {
 				width = resolveLength(parsed, 0)
@@ -6010,6 +6073,26 @@ func splitColorTokens(v string) []string {
 		tokens = append(tokens, strings.TrimSpace(v[start:]))
 	}
 	return tokens
+}
+
+func CanonicalBorderColorList(value string) (string, bool) {
+	tokens := splitColorTokens(value)
+	if len(tokens) == 0 || len(tokens) > 4 {
+		return "", false
+	}
+	for i, token := range tokens {
+		switch strings.ToLower(token) {
+		case "currentcolor":
+			tokens[i] = "currentcolor"
+			continue
+		case "transparent":
+			continue
+		}
+		if _, ok := css.ParseColor(token); !ok {
+			return "", false
+		}
+	}
+	return strings.Join(tokens, " "), true
 }
 
 func parseBorderColors(v string) [4]css.Color {
@@ -6205,25 +6288,31 @@ func parseBorderRadius(cs *ComputedStyle, v string) {
 	if i := strings.Index(v, "/"); i >= 0 {
 		horizontal, vertical = v[:i], v[i+1:]
 	}
-	hs := radiusGroup(cs, horizontal)
-	vs := hs
+	hs, hp := radiusGroup(cs, horizontal)
+	vs, vp := hs, hp
 	if strings.TrimSpace(vertical) != "" {
-		vs = radiusGroup(cs, vertical)
+		vs, vp = radiusGroup(cs, vertical)
 	}
 	for c := 0; c < 4; c++ {
 		cs.BorderRadius[c][0] = hs[c]
 		cs.BorderRadius[c][1] = vs[c]
+		cs.BorderRadiusPct[c][0] = hp[c]
+		cs.BorderRadiusPct[c][1] = vp[c]
 	}
 }
 
-func radiusGroup(cs *ComputedStyle, v string) [4]float32 {
+func radiusGroup(cs *ComputedStyle, v string) ([4]float32, [4]bool) {
 	vals := make([]float32, 0, 4)
+	pcts := make([]bool, 0, 4)
 	for _, p := range splitTopLevelSpace(v) {
-		vals = append(vals, resolveLengthEm(css.ParseValue(p), 0, cs.FontSize))
+		parsed := css.ParseValue(p)
+		vals = append(vals, resolveLengthEm(parsed, 0, cs.FontSize))
+		pcts = append(pcts, parsed.Type == css.ValuePercentage)
 	}
 	var out [4]float32
+	var outp [4]bool
 	if len(vals) == 0 {
-		return out
+		return out, outp
 	}
 	at := func(i int) float32 {
 		if i >= len(vals) {
@@ -6231,28 +6320,43 @@ func radiusGroup(cs *ComputedStyle, v string) [4]float32 {
 		}
 		return vals[i]
 	}
+	atp := func(i int) bool {
+		if i >= len(pcts) {
+			i = len(pcts) - 1
+		}
+		return pcts[i]
+	}
 	switch len(vals) {
 	case 1:
 		out = [4]float32{vals[0], vals[0], vals[0], vals[0]}
+		outp = [4]bool{pcts[0], pcts[0], pcts[0], pcts[0]}
 	case 2:
 		out = [4]float32{vals[0], vals[1], vals[0], vals[1]}
+		outp = [4]bool{pcts[0], pcts[1], pcts[0], pcts[1]}
 	case 3:
 		out = [4]float32{vals[0], vals[1], vals[2], vals[1]}
+		outp = [4]bool{pcts[0], pcts[1], pcts[2], pcts[1]}
 	default:
 		out = [4]float32{at(0), at(1), at(2), at(3)}
+		outp = [4]bool{atp(0), atp(1), atp(2), atp(3)}
 	}
-	return out
+	return out, outp
 }
 
-func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, v string) {
+func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, pct *[2]bool, v string) {
 	parts := splitTopLevelSpace(v)
 	if len(parts) == 0 {
 		return
 	}
-	corner[0] = resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize)
+	first := css.ParseValue(parts[0])
+	corner[0] = resolveLengthEm(first, 0, cs.FontSize)
 	corner[1] = corner[0]
+	pct[0] = first.Type == css.ValuePercentage
+	pct[1] = pct[0]
 	if len(parts) > 1 {
-		corner[1] = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize)
+		second := css.ParseValue(parts[1])
+		corner[1] = resolveLengthEm(second, 0, cs.FontSize)
+		pct[1] = second.Type == css.ValuePercentage
 	}
 }
 
@@ -6763,6 +6867,41 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.HasLeft, cs.Left = src.HasLeft, src.Left
 	case "z-index":
 		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
+	case "border-width":
+		cs.BorderTopWidth = src.BorderTopWidth
+		cs.BorderRightWidth = src.BorderRightWidth
+		cs.BorderBottomWidth = src.BorderBottomWidth
+		cs.BorderLeftWidth = src.BorderLeftWidth
+	case "border-top-width":
+		cs.BorderTopWidth = src.BorderTopWidth
+	case "border-right-width":
+		cs.BorderRightWidth = src.BorderRightWidth
+	case "border-bottom-width":
+		cs.BorderBottomWidth = src.BorderBottomWidth
+	case "border-left-width":
+		cs.BorderLeftWidth = src.BorderLeftWidth
+	case "border-style":
+		cs.BorderTopStyle, cs.BorderRightStyle = src.BorderTopStyle, src.BorderRightStyle
+		cs.BorderBottomStyle, cs.BorderLeftStyle = src.BorderBottomStyle, src.BorderLeftStyle
+	case "border-top-style":
+		cs.BorderTopStyle = src.BorderTopStyle
+	case "border-right-style":
+		cs.BorderRightStyle = src.BorderRightStyle
+	case "border-bottom-style":
+		cs.BorderBottomStyle = src.BorderBottomStyle
+	case "border-left-style":
+		cs.BorderLeftStyle = src.BorderLeftStyle
+	case "border-color":
+		cs.BorderTopColor, cs.BorderRightColor = src.BorderTopColor, src.BorderRightColor
+		cs.BorderBottomColor, cs.BorderLeftColor = src.BorderBottomColor, src.BorderLeftColor
+	case "border-top-color":
+		cs.BorderTopColor = src.BorderTopColor
+	case "border-right-color":
+		cs.BorderRightColor = src.BorderRightColor
+	case "border-bottom-color":
+		cs.BorderBottomColor = src.BorderBottomColor
+	case "border-left-color":
+		cs.BorderLeftColor = src.BorderLeftColor
 	case "border-collapse":
 		cs.BorderCollapse = src.BorderCollapse
 	case "border-spacing":
