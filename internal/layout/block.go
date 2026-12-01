@@ -2466,7 +2466,11 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 			h = w * ratio
 		}
 	}
+	originalH := h
 	h = clampReplaced(h, resolveBoxMinHeight(a, s, containingH), resolveBoxMaxHeight(a, s, containingH))
+	if cssW < 0 && ratio > 0 && h != originalH {
+		w = clampReplaced(h/ratio, resolveBoxMinWidth(a, s, containingW), resolveBoxMaxWidth(a, s, containingW))
+	}
 	return w, h, true
 }
 
