@@ -1725,9 +1725,6 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 			if walkHasCandidate(sib, visit) {
 				return true
 			}
-			if combinator == '+' {
-				break
-			}
 		}
 		return false
 	default:

@@ -1726,6 +1726,49 @@ func ExpandNestedSelectors(parentSelectors, nestedSelectors []string) []string {
 	return result
 }
 
+func selectorFunctionAt(selector string, pos int) string {
+	var stack []string
+	var quote byte
+	escaped := false
+	for i := 0; i < pos && i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		switch ch {
+		case '(':
+			start := i
+			for start > 0 && isIdentChar(selector[start-1]) {
+				start--
+			}
+			stack = append(stack, strings.ToLower(selector[start:i]))
+		case ')':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	if len(stack) == 0 {
+		return ""
+	}
+	return stack[len(stack)-1]
+}
+
 func ExpandSingleNestedSelector(parent, nested string) string {
 	hasAmpersand := false
 	var quote byte
@@ -1765,7 +1808,11 @@ func ExpandSingleNestedSelector(parent, nested string) string {
 				quote = c
 				buf.WriteByte(c)
 			} else if c == '&' {
-				buf.WriteString(parent)
+				if selectorFunctionAt(nested, i) == "has" {
+					buf.WriteString(":is(" + parent + ")")
+				} else {
+					buf.WriteString(parent)
+				}
 			} else {
 				buf.WriteByte(c)
 			}
