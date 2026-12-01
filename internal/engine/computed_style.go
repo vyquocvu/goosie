@@ -318,6 +318,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("grid-row", defaultKeyword(cs.GridRow, "auto"))
 	put("object-fit", defaultKeyword(cs.ObjectFit, "fill"))
 	put("writing-mode", defaultKeyword(cs.WritingMode, "horizontal-tb"))
+	put("color-scheme", defaultKeyword(cs.ColorScheme, "normal"))
 	put("text-transform", defaultKeyword(cs.TextTransform, "none"))
 	put("text-indent", px(cs.TextIndent))
 	put("letter-spacing", spacingValue(cs.LetterSpacing))
@@ -2809,12 +2810,27 @@ func (s *Session) pseudoStyleValues(n *dom.Node, pseudo string) map[string]strin
 	if _, ok := values["height"]; !ok {
 		values["height"] = "auto"
 	}
+	if parent := s.Styles[n.ID]; parent != nil {
+		for name, value := range parent.Custom {
+			if _, exists := values[name]; !exists && strings.HasPrefix(name, "--") {
+				values[name] = value
+			}
+		}
+	}
 	if pseudo == "backdrop" {
 		values["position"] = "fixed"
-		values["top"] = "0px"
-		values["right"] = "0px"
-		values["bottom"] = "0px"
-		values["left"] = "0px"
+		if !cs.HasTop {
+			values["top"] = "0px"
+		}
+		if !cs.HasRight {
+			values["right"] = "0px"
+		}
+		if !cs.HasBottom {
+			values["bottom"] = "0px"
+		}
+		if !cs.HasLeft {
+			values["left"] = "0px"
+		}
 	}
 	if pseudo == "first-line" {
 		values["width"] = "auto"

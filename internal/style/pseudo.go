@@ -161,6 +161,14 @@ func reResolvePseudoSubtree(roots []*dom.Node, index *ruleIndex, elementStyles m
 	}
 }
 
+func entryValues(entries []cascadeEntry) []string {
+	values := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		values = append(values, entry.decl.Value)
+	}
+	return values
+}
+
 func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex) *ComputedStyle {
 	var entries []cascadeEntry
 	for _, entry := range candidates {
@@ -182,14 +190,38 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	cs := DefaultStyle()
 	inheritFromParent(&cs, parent)
 	cs.inheritedFont = readFontGroup(&cs)
+	if len(parent.Custom) > 0 {
+		cs.Custom = make(map[string]string, len(parent.Custom))
+		for name, value := range parent.Custom {
+			cs.Custom[name] = value
+		}
+	}
 
 	if pseudo == "placeholder" {
 		cs.Color = css.Color{R: 117, G: 117, B: 117, A: 255}
 	}
 
+	var vars *varExpander
+	if strings.Contains(strings.Join(entryValues(entries), " "), "var(") {
+		vars = newVarExpander(cs.Custom, nil)
+	}
 	for _, e := range entries {
 		decl := e.decl
-		applyPropertySpecified(&cs, decl.Property, decl.Value, decl.Parsed, parent.FontSize, fonts, e.origin > 0)
+		value := decl.Value
+		parsed := decl.Parsed
+		if vars != nil && strings.Contains(value, "var(") {
+			vars.failed = false
+			value = vars.expand(value)
+			if vars.failed || strings.TrimSpace(value) == "" {
+				continue
+			}
+			parsed = css.ParseValue(value)
+		}
+		if keyword, ok := cssWideKeywordValue(parsed); ok && !specialWideHandling(decl.Property) && firstLineLonghandMask(decl.Property) == 0 {
+			applyWideKeyword(&cs, parent, decl.Property, keyword)
+			continue
+		}
+		applyPropertySpecified(&cs, decl.Property, value, parsed, parent.FontSize, fonts, e.origin > 0)
 		if pseudo == "placeholder" && strings.EqualFold(strings.TrimSpace(decl.Property), "color") &&
 			(strings.EqualFold(strings.TrimSpace(decl.Value), "inherit") || strings.EqualFold(strings.TrimSpace(decl.Value), "unset")) {
 			cs.Color = parent.Color
