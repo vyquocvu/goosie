@@ -22,21 +22,24 @@ const (
 )
 
 type BorderImage struct {
-	Source    string
-	HasSlice  bool
-	Slice     [4]float32
-	SlicePct  [4]bool
-	Fill      bool
-	HasWidth  bool
-	Width     [4]float32
-	WidthU    [4]BorderImageWidthUnit
-	WidthPct  [4]bool
-	HasOutset bool
-	Outset    [4]float32
-	OutsetN   [4]bool
-	HasRepeat bool
-	RepeatX   BorderImageRepeat
-	RepeatY   BorderImageRepeat
+	Source         string
+	HasSlice       bool
+	Slice          [4]float32
+	SlicePct       [4]bool
+	Fill           bool
+	HasWidth       bool
+	Width          [4]float32
+	WidthU         [4]BorderImageWidthUnit
+	WidthPct       [4]bool
+	HasOutset      bool
+	Outset         [4]float32
+	OutsetN        [4]bool
+	HasRepeat      bool
+	RepeatX        BorderImageRepeat
+	RepeatY        BorderImageRepeat
+	SliceComputed  string
+	WidthComputed  string
+	OutsetComputed string
 }
 
 func ParseBorderImageSource(value string) string {

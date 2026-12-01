@@ -2796,12 +2796,127 @@ type specificity struct {
 	inline  bool
 }
 
+func resolveSignLengthExpression(token string, fontSize float32) (float32, bool) {
+	lower := strings.ToLower(token)
+	si := strings.Index(lower, "+ (sign(")
+	if si < 0 {
+		return 0, false
+	}
+	left := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(token[:si]), "calc("))
+	condStart := si + len("+ (sign(")
+	condEnd := strings.Index(lower[condStart:], ")")
+	if condEnd < 0 {
+		return 0, false
+	}
+	cond := token[condStart : condStart+condEnd]
+	rest := token[condStart+condEnd+1:]
+	star := strings.Index(rest, "*")
+	if star < 0 {
+		return 0, false
+	}
+	mult := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest[star+1:]), ")"))
+	parse := func(v string) (float32, bool) {
+		v = strings.TrimSpace(strings.ToLower(v))
+		v = strings.TrimSuffix(v, "px")
+		f, err := strconv.ParseFloat(v, 32)
+		return float32(f), err == nil
+	}
+	a, okA := parse(left)
+	b, okB := parse(mult)
+	cv, okC := css.EvalCalc("calc("+cond+")", fontSize, 0, 0)
+	if !okA || !okB || !okC {
+		return 0, false
+	}
+	if cv < 0 {
+		return a - b, true
+	}
+	return a + b, true
+}
+func computedHasLengthUnitOutsideSign(token string) bool {
+	lower := strings.ToLower(token)
+	var b strings.Builder
+	for i := 0; i < len(lower); {
+		idx := strings.Index(lower[i:], "sign(")
+		if idx < 0 {
+			b.WriteString(lower[i:])
+			break
+		}
+		idx += i
+		b.WriteString(lower[i:idx])
+		depth := 0
+		j := idx + len("sign(")
+		for j < len(lower) {
+			if lower[j] == '(' {
+				depth++
+			} else if lower[j] == ')' {
+				if depth == 0 {
+					j++
+					break
+				}
+				depth--
+			}
+			j++
+		}
+		i = j
+	}
+	return computedHasLengthUnit(b.String())
+}
+
+func computedHasLengthUnit(token string) bool {
+	lower := strings.ToLower(token)
+	for _, unit := range []string{"px", "em", "rem", "ch", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveComputedCalcTokens(value string, fontSize float32, asLength bool) string {
+	value = strings.TrimSpace(strings.TrimRight(value, ";"))
+	tokens := splitTopLevelSpace(value)
+	for i, token := range tokens {
+		token = strings.TrimSpace(strings.TrimRight(token, ";"))
+		tokens[i] = token
+		if !strings.HasPrefix(strings.ToLower(token), "calc(") {
+			continue
+		}
+		evalToken := token
+		if asLength && strings.Contains(token, "%") && computedHasLengthUnitOutsideSign(token) {
+			continue
+		}
+		percentMode := strings.Contains(token, "%")
+		if percentMode {
+			evalToken = strings.ReplaceAll(token, "%", "")
+		}
+		resolved, ok := resolveSignLengthExpression(token, fontSize)
+		if !ok {
+			resolved, ok = css.EvalCalc(evalToken, fontSize, 0, 0)
+		}
+		if !ok {
+			continue
+		}
+		if resolved < 0 {
+			resolved = 0
+		}
+		text := strconv.FormatFloat(float64(resolved), 'f', -1, 32)
+		switch {
+		case percentMode:
+			tokens[i] = text + "%"
+		case asLength && computedHasLengthUnitOutsideSign(token):
+			tokens[i] = text + "px"
+		default:
+			tokens[i] = text
+		}
+	}
+	return strings.Join(tokens, " ")
+}
 func mergeBorderImage(dst *css.BorderImage, src css.BorderImage) {
 	if src.HasSlice {
 		dst.Slice, dst.SlicePct, dst.HasSlice, dst.Fill = src.Slice, src.SlicePct, src.HasSlice, src.Fill
 	}
 	if src.HasWidth {
-		dst.Width, dst.WidthU, dst.HasWidth = src.Width, src.WidthU, src.HasWidth
+		dst.Width, dst.WidthU, dst.WidthPct, dst.HasWidth = src.Width, src.WidthU, src.WidthPct, src.HasWidth
 	}
 	if src.HasOutset {
 		dst.Outset, dst.OutsetN, dst.HasOutset = src.Outset, src.OutsetN, src.HasOutset
@@ -3693,13 +3808,22 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if bi, ok := css.ParseBorderImageSlice(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.SliceComputed = resolveComputedCalcTokens(value, cs.FontSize, false)
+		}
 	case "border-image-width":
 		if bi, ok := css.ParseBorderImageWidth(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.WidthComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
+		}
 	case "border-image-outset":
 		if bi, ok := css.ParseBorderImageOutset(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
+		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.OutsetComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
 		}
 	case "border-image-repeat":
 		if bi, ok := css.ParseBorderImageRepeat(value); ok {

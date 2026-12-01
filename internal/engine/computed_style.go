@@ -425,6 +425,9 @@ func borderImageSourceValue(bi css.BorderImage) string {
 }
 
 func borderImageSliceValue(bi css.BorderImage) string {
+	if bi.SliceComputed != "" {
+		return bi.SliceComputed
+	}
 	if !bi.HasSlice {
 		return "100%"
 	}
@@ -444,6 +447,9 @@ func borderImageSliceValue(bi css.BorderImage) string {
 }
 
 func borderImageWidthValue(bi css.BorderImage) string {
+	if bi.WidthComputed != "" {
+		return bi.WidthComputed
+	}
 	if !bi.HasWidth {
 		return "1"
 	}
@@ -466,6 +472,9 @@ func borderImageWidthValue(bi css.BorderImage) string {
 }
 
 func borderImageOutsetValue(bi css.BorderImage) string {
+	if bi.OutsetComputed != "" {
+		return bi.OutsetComputed
+	}
 	if !bi.HasOutset {
 		return "0"
 	}
