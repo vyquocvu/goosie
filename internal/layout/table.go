@@ -212,6 +212,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if !s.BorderCollapse {
 		cursor += spacingV
 	}
+	hasCollapsedRow := false
+	collapsedRows := make([]bool, len(rows))
 	for ri := range rows {
 		rowY := cursor
 		rowH := reserved[ri]
@@ -223,6 +225,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		if collapsedRow {
+			hasCollapsedRow = true
+			collapsedRows[ri] = true
 			rowH = 0
 			for _, cid := range rows[ri].cells {
 				cell := a.Get(cid)
@@ -278,16 +282,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				cell.BorderBottom = 0
 			}
 			h := cell.MarginTop + cell.BorderH() + cell.MarginBottom
-			if h > rowH {
+			if c.rowSpan == 1 && h > rowH {
 				rowH = h
-			}
-			if c.rowSpan > 1 {
-				share := h / float32(c.rowSpan)
-				for r := c.row; r < c.row+c.rowSpan && r < len(reserved); r++ {
-					if share > reserved[r] {
-						reserved[r] = share
-					}
-				}
 			}
 		}
 		placed[ri] = rowBox{rowY, rowH}
@@ -310,6 +306,38 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	rowHeights := make([]float32, len(rows))
 	for i := range rows {
 		rowHeights[i] = placed[i].h
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.rowSpan <= 1 {
+			continue
+		}
+		end := c.row + c.rowSpan
+		if end > len(rows) {
+			end = len(rows)
+		}
+		if end <= c.row {
+			continue
+		}
+		cell := a.Get(c.id)
+		need := cell.MarginTop + cell.BorderH() + cell.MarginBottom
+		have := spacingV * float32(end-c.row-1)
+		base := float32(0)
+		for r := c.row; r < end; r++ {
+			have += rowHeights[r]
+			base += rowHeights[r]
+		}
+		if need <= have {
+			continue
+		}
+		deficit := need - have
+		for r := c.row; r < end; r++ {
+			if base > 0 {
+				rowHeights[r] += deficit * rowHeights[r] / base
+			} else {
+				rowHeights[r] += deficit / float32(end-c.row)
+			}
+		}
 	}
 	groupStart := make(map[ObjectID]int)
 	groupEnd := make(map[ObjectID]int)
@@ -349,14 +377,26 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 	if obj.DefiniteH > 0 && len(rows) > 0 {
-		total := spacingV * float32(len(rows)-1)
+		target := obj.DefiniteH
+		live := len(rows)
+		if hasCollapsedRow {
+			for _, collapsed := range collapsedRows {
+				if collapsed {
+					target -= obj.DefiniteH / float32(len(rows))
+					live--
+				}
+			}
+		}
+		total := spacingV * float32(max(live-1, 0))
 		for _, h := range rowHeights {
 			total += h
 		}
-		if obj.DefiniteH > total {
-			share := (obj.DefiniteH - total) / float32(len(rows))
+		if live > 0 && target > total {
+			share := (target - total) / float32(live)
 			for i := range rowHeights {
-				rowHeights[i] += share
+				if !collapsedRows[i] {
+					rowHeights[i] += share
+				}
 			}
 		}
 	}

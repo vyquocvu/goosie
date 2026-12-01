@@ -369,10 +369,10 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		}
 		flexX, flexY := flexStaticOffsets(parent, obj)
 		if !s.HasLeft && !s.HasRight {
-			x += flexX
+			x += flexX + obj.MarginLeft
 		}
 		if !s.HasTop && !s.HasBottom {
-			y += flexY
+			y += flexY + obj.MarginTop
 		}
 	}
 
