@@ -20,6 +20,7 @@ type Declaration struct {
 
 type Rule struct {
 	Raw            string
+	FeatureValues  map[string]map[string][]int
 	Selectors      []Selector
 	SelectorStrs   []string
 	Declarations   []Declaration
@@ -35,6 +36,12 @@ type FontFaceRule struct {
 	Raw          string
 }
 
+type FontFeatureValuesRule struct {
+	Family string
+	Values map[string]map[string][]int
+	Raw    string
+}
+
 type FontPaletteValuesRule struct {
 	Name           string
 	FontFamily     string
@@ -43,12 +50,13 @@ type FontPaletteValuesRule struct {
 }
 
 type Stylesheet struct {
-	Rules        []Rule
-	FontFaces    []FontFaceRule
-	Keyframes    []KeyframesRule
-	Layers       []string
-	Properties   []dom.PropertyDefinition
-	FontPalettes []FontPaletteValuesRule
+	Rules             []Rule
+	FontFaces         []FontFaceRule
+	FontFeatureValues []FontFeatureValuesRule
+	Keyframes         []KeyframesRule
+	Layers            []string
+	Properties        []dom.PropertyDefinition
+	FontPalettes      []FontPaletteValuesRule
 }
 
 type MediaOptions struct {
@@ -173,6 +181,8 @@ func (p *parser) parseInto(sheet *Stylesheet) {
 				p.parseScopeRule(sheet)
 			case "font-face":
 				p.parseFontFaceRule(sheet)
+			case "font-feature-values":
+				p.parseFontFeatureValuesRule(sheet)
 			case "keyframes", "-webkit-keyframes":
 				p.parseKeyframesRule(sheet)
 			case "property":
@@ -555,6 +565,130 @@ func (p *parser) parseSupportsRule(sheet *Stylesheet) {
 		inner.parseInto(sheet)
 		p.anonLayerCount = inner.anonLayerCount
 	}
+}
+
+func (p *parser) parseFontFeatureValuesRule(sheet *Stylesheet) {
+	p.pos++
+	nameStart := p.pos
+	for p.pos < len(p.input) && p.input[p.pos] != '{' && p.input[p.pos] != ';' {
+		p.pos++
+	}
+	if p.pos >= len(p.input) || p.input[p.pos] == ';' {
+		if p.pos < len(p.input) {
+			p.pos++
+		}
+		return
+	}
+	family := strings.TrimSpace(p.input[nameStart:p.pos])
+	family = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(family), "font-feature-values"))
+	p.pos++
+	bodyStart := p.pos
+	depth := 1
+	for p.pos < len(p.input) && depth > 0 {
+		switch p.input[p.pos] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+		if depth == 0 {
+			break
+		}
+		p.pos++
+	}
+	body := p.input[bodyStart:p.pos]
+	if p.pos < len(p.input) {
+		p.pos++
+	}
+	values := map[string]map[string][]int{}
+	i := 0
+	for i < len(body) {
+		for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
+			i++
+		}
+		if i >= len(body) || body[i] != '@' {
+			break
+		}
+		j := i + 1
+		for j < len(body) && body[j] != '{' && body[j] != ';' && body[j] != ' ' && body[j] != '\t' && body[j] != '\n' && body[j] != '\r' {
+			j++
+		}
+		feature := strings.ToLower(body[i+1 : j])
+		for j < len(body) && body[j] != '{' && body[j] != ';' {
+			j++
+		}
+		if j >= len(body) || body[j] == ';' {
+			i = j + 1
+			continue
+		}
+		j++
+		declStart := j
+		depth = 1
+		for j < len(body) && depth > 0 {
+			switch body[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+			j++
+		}
+		declBody := body[declStart:j]
+		if j < len(body) {
+			j++
+		}
+		i = j
+		canonical := canonicalFeatureValuesName(feature)
+		if canonical == "" {
+			continue
+		}
+		if values[canonical] == nil {
+			values[canonical] = map[string][]int{}
+		}
+		for _, decl := range parseDeclarations(declBody) {
+			nums := parseFeatureValuesNumbers(decl.Value)
+			if len(nums) == 0 {
+				continue
+			}
+			values[canonical][strings.TrimSpace(decl.Property)] = nums
+		}
+	}
+	sheet.FontFeatureValues = append(sheet.FontFeatureValues, FontFeatureValuesRule{Family: family, Values: values, Raw: body})
+}
+
+func canonicalFeatureValuesName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "annotation":
+		return "annotation"
+	case "ornaments":
+		return "ornaments"
+	case "stylistic":
+		return "stylistic"
+	case "swash":
+		return "swash"
+	case "styleset":
+		return "styleset"
+	case "character-variant", "charactervariant":
+		return "characterVariant"
+	}
+	return ""
+}
+
+func parseFeatureValuesNumbers(value string) []int {
+	var out []int
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(part); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (p *parser) parseFontFaceRule(sheet *Stylesheet) {

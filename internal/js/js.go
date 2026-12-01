@@ -265,6 +265,8 @@ type Runtime struct {
 	cssStyleSheetProto                 *goja.Object
 	cssRuleProto                       *goja.Object
 	cssStyleRuleProto                  *goja.Object
+	cssFontFeatureValuesRuleProto      *goja.Object
+	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object
 	fileListProto                      *goja.Object
 	characterDataProto                 *goja.Object

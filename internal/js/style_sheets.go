@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -38,6 +39,13 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 	r.cssStyleRuleProto = r.vm.NewObject()
 	_ = r.cssStyleRuleProto.SetPrototype(r.cssRuleProto)
+	r.cssFontFeatureValuesRuleProto = r.vm.NewObject()
+	_ = r.cssFontFeatureValuesRuleProto.SetPrototype(r.cssRuleProto)
+	ctor := r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+	ctorObj := ctor.ToObject(r.vm)
+	_ = ctorObj.Set("prototype", r.cssFontFeatureValuesRuleProto)
+	_ = r.cssFontFeatureValuesRuleProto.Set("constructor", ctor)
+	_ = r.vm.GlobalObject().Set("CSSFontFeatureValuesRule", ctor)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		r.requireCSSRuleInfo(call.This)
 		return r.vm.ToValue(1)
@@ -471,13 +479,118 @@ type cachedCSSRules struct {
 	list        goja.Value
 }
 
+func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rule) {
+	if r.fontFeatureValueMaps == nil {
+		r.fontFeatureValueMaps = make(map[*goja.Object]map[string]*goja.Object)
+	}
+	maps := make(map[string]*goja.Object, len(rule.FeatureValues))
+	for name, values := range rule.FeatureValues {
+		maps[name] = r.newFontFeatureValuesMap(values)
+		_ = ruleObj.Set(name, maps[name])
+	}
+	r.fontFeatureValueMaps[ruleObj] = maps
+}
+
+func (r *Runtime) newFontFeatureValuesMap(values map[string][]int) *goja.Object {
+	obj := r.vm.NewObject()
+	_ = obj.Set("get", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return r.vm.ToValue([]int{})
+		}
+		key := call.Arguments[0].String()
+		return r.vm.ToValue(append([]int(nil), values[key]...))
+	})
+	_ = obj.Set("set", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			return goja.Undefined()
+		}
+		key := call.Arguments[0].String()
+		values[key] = fontFeatureValueSequence(call.Arguments[1])
+		return goja.Undefined()
+	})
+	_ = obj.Set("delete", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return r.vm.ToValue(false)
+		}
+		key := call.Arguments[0].String()
+		_, ok := values[key]
+		delete(values, key)
+		return r.vm.ToValue(ok)
+	})
+	_ = obj.Set("entries", func(goja.FunctionCall) goja.Value {
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		index := 0
+		iterator := r.vm.NewObject()
+		_ = iterator.Set("next", func(goja.FunctionCall) goja.Value {
+			result := r.vm.NewObject()
+			if index >= len(keys) {
+				_ = result.Set("value", goja.Undefined())
+				_ = result.Set("done", true)
+				return result
+			}
+			key := keys[index]
+			index++
+			entry := r.vm.NewArray(key, append([]int(nil), values[key]...))
+			_ = result.Set("value", entry)
+			_ = result.Set("done", false)
+			return result
+		})
+		return iterator
+	})
+	return obj
+}
+
+func fontFeatureValueSequence(value goja.Value) []int {
+	exported := value.Export()
+	switch v := exported.(type) {
+	case []interface{}:
+		out := make([]int, 0, len(v))
+		for _, item := range v {
+			if n, ok := fontFeatureValueInt(item); ok {
+				out = append(out, n)
+			}
+		}
+		return out
+	case []int:
+		return append([]int(nil), v...)
+	default:
+		if n, ok := fontFeatureValueInt(exported); ok {
+			return []int{n}
+		}
+	}
+	return nil
+}
+
+func fontFeatureValueInt(value interface{}) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int32:
+		return int(v), true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	case float32:
+		return int(v), true
+	}
+	return 0, false
+}
+
 func cssRulesForCSSOM(text string) []css.Rule {
 	parsed := css.Parse(text)
-	if len(parsed.Rules) == 0 && len(parsed.FontFaces) > 0 {
-		rules := make([]css.Rule, 0, len(parsed.FontFaces))
+	if len(parsed.Rules) == 0 {
+		rules := make([]css.Rule, 0, len(parsed.FontFaces)+len(parsed.FontFeatureValues))
 		for _, face := range parsed.FontFaces {
 			raw := "@font-face {" + face.Raw + "}"
 			rules = append(rules, css.Rule{Raw: raw, SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
+		}
+		for _, feature := range parsed.FontFeatureValues {
+			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values})
 		}
 		return rules
 	}
@@ -729,6 +842,10 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 	info := cssRuleInfo{view: view, index: index}
 	if view != nil {
 		info.owner = view.owner
+	}
+	if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
+		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
+		r.installFontFeatureValueMaps(obj, rule)
 	}
 	r.cssRuleWrappers[obj] = info
 	return obj
