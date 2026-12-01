@@ -7342,10 +7342,13 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.TableLayout = src.TableLayout
 	case "counter-reset":
 		copyCounterMap(cs, src.CounterReset, &cs.CounterReset)
+		cs.CounterResetRaw = src.CounterResetRaw
 	case "counter-set":
 		copyCounterMap(cs, src.CounterSet, &cs.CounterSet)
+		cs.CounterSetRaw = src.CounterSetRaw
 	case "counter-increment":
 		copyCounterMap(cs, src.CounterIncrement, &cs.CounterIncrement)
+		cs.CounterIncrementRaw = src.CounterIncrementRaw
 	case "list-style-type":
 		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
 	case "list-style-position":
