@@ -1951,10 +1951,17 @@ func matchNthParsed(expr string, of []Selector, n *dom.Node, ofType, fromEnd boo
 }
 
 func matchHeading(n *dom.Node, levels string) bool {
-	if n == nil || !n.Element() || len(n.Data) != 2 || n.Data[0] != 'h' || n.Data[1] < '1' || n.Data[1] > '6' {
+	if n == nil || !n.Element() {
 		return false
 	}
-	level := int(n.Data[1] - '0')
+	local := n.Data
+	if i := strings.LastIndexByte(local, ':'); i >= 0 {
+		local = local[i+1:]
+	}
+	if len(local) != 2 || local[0] != 'h' || local[1] < '1' || local[1] > '6' {
+		return false
+	}
+	level := int(local[1] - '0')
 	if strings.TrimSpace(levels) == "" {
 		return true
 	}
