@@ -1075,6 +1075,21 @@ func validFontSizeAdjust(value string) bool {
 	return err == nil && n >= 0
 }
 
+func canonicalFontWeight(value string) string {
+	raw := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(raw, "calc(") {
+		return value
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(raw, "calc("), ")")
+	if strings.Contains(inner, "sign(") {
+		return "calc(" + swapSignMultiplication(inner) + ")"
+	}
+	if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+		return "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+	}
+	return value
+}
+
 func canonicalFontSizeAdjust(value string) string {
 	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
 	if len(fields) == 0 {
@@ -3258,6 +3273,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-style") {
 		return canonicalSpecifiedFontStyle(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-weight") {
+		return canonicalFontWeight(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-size-adjust") {
 		return canonicalFontSizeAdjust(value), true
