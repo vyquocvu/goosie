@@ -1,9 +1,12 @@
 package js
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/vyquocvu/goosie/internal/css"
+	"github.com/vyquocvu/goosie/internal/dom"
 )
 
 func (r *Runtime) setupFonts() {
@@ -31,7 +34,13 @@ func (r *Runtime) setupFonts() {
 			r.rejectPromise(p, namedError(r, "SyntaxError", "FontFaceSet.load: could not parse font shorthand"))
 			return p.obj
 		}
-		r.resolvePromise(p, r.vm.NewArray())
+		family := fontShorthandFamily(spec)
+		matches := r.fontFacesForFamily(family)
+		values := make([]interface{}, len(matches))
+		for i, face := range matches {
+			values[i] = face
+		}
+		r.resolvePromise(p, r.vm.NewArray(values...))
 		return p.obj
 	})
 
@@ -91,6 +100,102 @@ func (r *Runtime) setupFonts() {
 	_ = doc.Set("fonts", fonts)
 }
 
+func fontShorthandFamily(spec string) string {
+	fields := strings.Fields(spec)
+	for i := 0; i < len(fields); i++ {
+		if hasFontSizeToken(fields[i]) {
+			return strings.Trim(strings.Join(fields[i+1:], " "), "\"'")
+		}
+	}
+	return ""
+}
+
+func (r *Runtime) fontFacesForFamily(family string) []*goja.Object {
+	if r == nil || r.domDoc == nil || family == "" {
+		return nil
+	}
+	family = strings.ToLower(strings.Trim(strings.TrimSpace(family), "\"'"))
+	var faces []*goja.Object
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Element() && c.Data == "style" {
+				sheet := css.Parse(c.TextContent())
+				for _, rule := range sheet.FontFaces {
+					decls := map[string]string{}
+					for _, d := range rule.Declarations {
+						decls[strings.ToLower(d.Property)] = strings.TrimSpace(d.Value)
+					}
+					name := strings.ToLower(strings.Trim(strings.TrimSpace(decls["font-family"]), "\"'"))
+					if name != family {
+						continue
+					}
+					face := r.vm.NewObject()
+					_ = face.Set("family", strings.Trim(strings.TrimSpace(decls["font-family"]), "\"'"))
+					_ = face.Set("style", serializeFontFaceStyle(decls["font-style"]))
+					_ = face.Set("weight", serializeFontFaceWeight(decls["font-weight"]))
+					_ = face.Set("stretch", serializeFontFaceStretch(decls["font-stretch"]))
+					_ = face.Set("status", "loaded")
+					_ = face.Set("load", func(call goja.FunctionCall) goja.Value {
+						p := r.newPromiseObj()
+						r.resolvePromise(p, face)
+						return p.obj
+					})
+					faces = append(faces, face)
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(&r.domDoc.Node)
+	return faces
+}
+
+func serializeFontFaceStyle(value string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || fields[0] == "normal" {
+		return "normal"
+	}
+	if fields[0] == "oblique" {
+		clean := []string{"oblique"}
+		for _, f := range fields[1:] {
+			if strings.HasSuffix(f, "deg") {
+				clean = append(clean, f)
+			}
+		}
+		if len(clean) == 2 && clean[1] == "0deg" {
+			return "normal"
+		}
+		return strings.Join(clean, " ")
+	}
+	if fields[0] == "italic" {
+		return "italic"
+	}
+	return "normal"
+}
+
+func serializeFontFaceWeight(value string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 {
+		return "normal"
+	}
+	for _, f := range fields {
+		if f != "normal" && f != "bold" && f != "bolder" && f != "lighter" {
+			if _, err := strconv.Atoi(f); err != nil {
+				return "normal"
+			}
+		}
+	}
+	return strings.Join(fields, " ")
+}
+
+func serializeFontFaceStretch(value string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 {
+		return "normal"
+	}
+	return strings.Join(fields, " ")
+}
 func namedError(r *Runtime, name, message string) goja.Value {
 	e := r.vm.NewObject()
 	_ = e.Set("name", name)
