@@ -1022,6 +1022,63 @@ func canonicalFontVariantEastAsian(value string) string {
 	return strings.Join(fields, " ")
 }
 
+func validFontVariantShorthand(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false
+	}
+	if len(fields) == 1 && (fields[0] == "normal" || fields[0] == "none") {
+		return true
+	}
+	groupOf := func(field string) int {
+		switch field {
+		case "common-ligatures", "no-common-ligatures":
+			return 1
+		case "discretionary-ligatures", "no-discretionary-ligatures":
+			return 2
+		case "historical-ligatures", "no-historical-ligatures":
+			return 3
+		case "contextual", "no-contextual":
+			return 4
+		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+			return 5
+		case "lining-nums", "oldstyle-nums":
+			return 6
+		case "proportional-nums", "tabular-nums":
+			return 7
+		case "diagonal-fractions", "stacked-fractions":
+			return 8
+		case "ordinal":
+			return 9
+		case "slashed-zero":
+			return 10
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			return 11
+		case "full-width", "proportional-width":
+			return 12
+		case "ruby":
+			return 13
+		case "sub", "super":
+			return 14
+		case "text", "emoji", "unicode":
+			return 15
+		}
+		return 0
+	}
+	seen := map[int]bool{}
+	for _, field := range fields {
+		if field == "normal" || field == "none" {
+			return false
+		}
+		group := groupOf(field)
+		if group == 0 || seen[group] {
+			return false
+		}
+		seen[group] = true
+	}
+	return true
+}
+
 func validFontVariantAlternates(value string) bool {
 	if value == "normal" {
 		return true
@@ -3208,6 +3265,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		return false
+	}
+	if prop == "font-variant" {
+		return validFontVariantShorthand(normalized)
 	}
 	if prop == "font-variant-alternates" {
 		return validFontVariantAlternates(normalized)
