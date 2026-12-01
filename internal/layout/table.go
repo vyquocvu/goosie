@@ -37,7 +37,27 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		spacingH, spacingV = 0, 0
 	}
 
+	contentExtra := obj.BorderLeft + obj.BorderRight + obj.PaddingLeft + obj.PaddingRight
+	captionContent := float32(0)
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
+			continue
+		}
+		if w := blockMaxContentW(a, kid); w > captionContent {
+			captionContent = w
+		}
+	}
+	if captionContent > contentW+contentExtra {
+		contentW = captionContent - contentExtra
+		if contentW < 0 {
+			contentW = 0
+		}
+		obj = a.Get(id)
+		obj.W = contentW
+	}
 	captionH := float32(0)
+	captionMaxW := float32(0)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
@@ -47,7 +67,15 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		k.Y = contentY + captionH
 		blockInto(a, kid, contentW)
 		inlineInto(a, kid)
+		if k = a.Get(kid); k.BorderW() > captionMaxW {
+			captionMaxW = k.BorderW()
+		}
 		captionH += a.Get(kid).BorderH()
+	}
+	if captionMaxW > contentW {
+		contentW = captionMaxW
+		obj = a.Get(id)
+		obj.W = captionMaxW
 	}
 
 	var rows []tableRow
