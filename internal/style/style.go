@@ -2796,12 +2796,85 @@ type specificity struct {
 	inline  bool
 }
 
+func hasLengthUnitOutsideSign(token string) bool {
+	lower := strings.ToLower(token)
+	var b strings.Builder
+	for i := 0; i < len(lower); {
+		idx := strings.Index(lower[i:], "sign(")
+		if idx < 0 {
+			b.WriteString(lower[i:])
+			break
+		}
+		idx += i
+		b.WriteString(lower[i:idx])
+		depth := 0
+		j := idx + len("sign(")
+		for j < len(lower) {
+			if lower[j] == '(' {
+				depth++
+			} else if lower[j] == ')' {
+				if depth == 0 {
+					j++
+					break
+				}
+				depth--
+			}
+			j++
+		}
+		i = j
+	}
+	return hasLengthUnit(b.String())
+}
+
+func hasLengthUnit(token string) bool {
+	lower := strings.ToLower(token)
+	for _, unit := range []string{"px", "em", "rem", "ch", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveCalcTokens(value string, fontSize float32, asLength bool) string {
+	tokens := splitTopLevelSpace(value)
+	for i, token := range tokens {
+		if !strings.HasPrefix(strings.ToLower(token), "calc(") {
+			continue
+		}
+		evalToken := token
+		if asLength && strings.Contains(token, "%") && hasLengthUnitOutsideSign(token) {
+			continue
+		}
+		percentMode := strings.Contains(token, "%")
+		if percentMode {
+			evalToken = strings.ReplaceAll(token, "%", "")
+		}
+		resolved, ok := css.EvalCalc(evalToken, fontSize, 0, 0)
+		if !ok {
+			continue
+		}
+		if resolved < 0 {
+			resolved = 0
+		}
+		text := strconv.FormatFloat(float64(resolved), 'f', -1, 32)
+		switch {
+		case percentMode:
+			tokens[i] = text + "%"
+		case asLength && hasLengthUnitOutsideSign(token):
+			tokens[i] = text + "px"
+		default:
+			tokens[i] = text
+		}
+	}
+	return strings.Join(tokens, " ")
+}
 func mergeBorderImage(dst *css.BorderImage, src css.BorderImage) {
 	if src.HasSlice {
 		dst.Slice, dst.SlicePct, dst.HasSlice, dst.Fill = src.Slice, src.SlicePct, src.HasSlice, src.Fill
 	}
 	if src.HasWidth {
-		dst.Width, dst.WidthU, dst.HasWidth = src.Width, src.WidthU, src.HasWidth
+		dst.Width, dst.WidthU, dst.WidthPct, dst.HasWidth, dst.WidthRaw = src.Width, src.WidthU, src.WidthPct, src.HasWidth, src.WidthRaw
 	}
 	if src.HasOutset {
 		dst.Outset, dst.OutsetN, dst.HasOutset = src.Outset, src.OutsetN, src.HasOutset
@@ -3690,15 +3763,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "border-image-source":
 		cs.BorderImage.Source = css.ParseBorderImageSource(value)
 	case "border-image-slice":
-		if bi, ok := css.ParseBorderImageSlice(value); ok {
+		if bi, ok := css.ParseBorderImageSlice(resolveCalcTokens(value, cs.FontSize, false)); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
 	case "border-image-width":
-		if bi, ok := css.ParseBorderImageWidth(value); ok {
+		if bi, ok := css.ParseBorderImageWidth(resolveCalcTokens(value, cs.FontSize, true)); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
 	case "border-image-outset":
-		if bi, ok := css.ParseBorderImageOutset(value); ok {
+		if bi, ok := css.ParseBorderImageOutset(resolveCalcTokens(value, cs.FontSize, true)); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
 	case "border-image-repeat":
