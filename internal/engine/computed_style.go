@@ -1070,6 +1070,18 @@ func swapSignMultiplication(expr string) string {
 	return replacement
 }
 
+func escapeFontTag(tag string) string {
+	decoded := css.DecodeEscapes(tag)
+	var b strings.Builder
+	for _, r := range decoded {
+		if r == '"' || r == '\\' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func canonicalFontSettingsSpecified(value string, variation bool) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if lower == "normal" {
@@ -1094,7 +1106,7 @@ func canonicalFontSettingsSpecified(value string, variation bool) string {
 		} else {
 			continue
 		}
-		canonicalTag := "\"" + tag + "\""
+		canonicalTag := "\"" + escapeFontTag(tag) + "\""
 		if variation {
 			if n, err := strconv.ParseFloat(rest, 64); err == nil {
 				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
@@ -2683,7 +2695,7 @@ func fontSettingsValue(value string) string {
 	parts := make([]string, 0, len(tags))
 	for _, tag := range tags {
 		item := setting{tag: tag, value: merged[tag]}
-		text := "\"" + item.tag + "\""
+		text := "\"" + escapeFontTag(item.tag) + "\""
 		item.value = strings.ToLower(item.value)
 		if item.value == "on" {
 			item.value = ""
@@ -3060,7 +3072,10 @@ func validFontSettingList(value string, requireValue bool) bool {
 		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
 			quote := part[0]
 			end := strings.IndexByte(part[1:], quote)
-			if end < 0 || end != 4 {
+			if end < 0 {
+				return false
+			}
+			if len(css.DecodeEscapes(part[1:1+end])) != 4 {
 				return false
 			}
 			rest = strings.TrimSpace(part[end+2:])
