@@ -621,6 +621,54 @@ func splitTopLevelSlash(value string) []string {
 	return out
 }
 
+func splitBorderImageSlice(value string) (numbers []string, fill bool, ok bool) {
+	slicesBeforeFill := false
+	for _, token := range splitTopLevelSpaceTokens(strings.ToLower(value)) {
+		if token == "fill" {
+			if fill {
+				return nil, false, false
+			}
+			fill = true
+			slicesBeforeFill = len(numbers) > 0
+			continue
+		}
+		if fill && slicesBeforeFill {
+			return nil, false, false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueNumber, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return nil, false, false
+			}
+			numbers = append(numbers, token)
+		default:
+			return nil, false, false
+		}
+	}
+	if len(numbers) == 0 || len(numbers) > 4 {
+		return nil, false, false
+	}
+	return numbers, fill, true
+}
+
+func canonicalBorderImageSlice(value string) string {
+	numbers, fill, ok := splitBorderImageSlice(value)
+	if !ok {
+		return value
+	}
+	out := strings.Join(numbers, " ")
+	if fill {
+		out += " fill"
+	}
+	return out
+}
+
+func validBorderImageSlice(value string) bool {
+	_, _, ok := splitBorderImageSlice(value)
+	return ok
+}
+
 func validBorderImageShorthand(value string) bool {
 	if len(splitTopLevelComma(value)) != 1 {
 		return false
@@ -2246,6 +2294,12 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(prop), "border-image") {
 		return canonicalBorderImageShorthand(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image-slice") {
+		return canonicalBorderImageSlice(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image-repeat") {
+		return canonicalBackgroundRepeat(value), true
+	}
 	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		lowerValue := strings.ToLower(value)
 		if strings.Contains(lowerValue, "color-contrast(") {
@@ -2464,6 +2518,25 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if prop == "border-image" {
 		return validBorderImageShorthand(value)
+	}
+	if prop == "border-image-slice" {
+		return validBorderImageSlice(value)
+	}
+	if prop == "border-image-repeat" {
+		for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+			fields := splitTopLevelSpaceTokens(layer)
+			if len(fields) == 0 || len(fields) > 2 {
+				return false
+			}
+			for _, field := range fields {
+				switch field {
+				case "stretch", "repeat", "round", "space":
+				default:
+					return false
+				}
+			}
+		}
+		return true
 	}
 	if prop == "border-image-source" {
 		if len(splitTopLevelComma(value)) != 1 {
