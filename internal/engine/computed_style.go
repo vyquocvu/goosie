@@ -985,6 +985,72 @@ func validBorderShorthandValue(value string) bool {
 	return true
 }
 
+func validFontSizeAdjust(value string) bool {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || len(fields) > 2 {
+		return false
+	}
+	if len(fields) == 1 {
+		switch fields[0] {
+		case "none", "from-font":
+			return true
+		}
+		if strings.HasPrefix(fields[0], "calc(") {
+			return true
+		}
+		n, err := strconv.ParseFloat(fields[0], 64)
+		return err == nil && n >= 0
+	}
+	switch fields[0] {
+	case "ex-height", "cap-height", "ch-width", "ic-width", "ic-height":
+	default:
+		return false
+	}
+	second := fields[1]
+	switch second {
+	case "none":
+		return false
+	case "from-font":
+		return true
+	}
+	if strings.HasPrefix(second, "calc(") {
+		return true
+	}
+	n, err := strconv.ParseFloat(second, 64)
+	return err == nil && n >= 0
+}
+
+func canonicalFontSizeAdjust(value string) string {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 {
+		return value
+	}
+	basis := "ex-height"
+	item := fields[0]
+	if len(fields) == 2 {
+		basis = fields[0]
+		item = fields[1]
+	}
+	if item == "none" || item == "from-font" {
+		if basis == "ex-height" {
+			return item
+		}
+		return basis + " " + item
+	}
+	if strings.HasPrefix(item, "calc(") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(item, "calc("), ")")
+		if strings.Contains(inner, "sign(") {
+			item = "calc(" + swapSignMultiplication(inner) + ")"
+		} else if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+			item = "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		}
+	}
+	if basis == "ex-height" {
+		return item
+	}
+	return basis + " " + item
+}
+
 func canonicalSpecifiedFontStyle(value string) string {
 	raw := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	if strings.HasPrefix(raw, "oblique") {
@@ -2918,13 +2984,7 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 		}
 		return true, false
 	case "font-size-adjust":
-		if normalized == "none" || normalized == "from-font" {
-			return true, true
-		}
-		if n, err := strconv.ParseFloat(normalized, 64); err == nil && n > 0 {
-			return true, true
-		}
-		return true, false
+		return true, validFontSizeAdjust(value)
 	case "font-synthesis":
 		return true, validFontSynthesis(normalized)
 	case "font-synthesis-weight", "font-synthesis-small-caps", "font-synthesis-position":
@@ -3115,6 +3175,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-style") {
 		return canonicalSpecifiedFontStyle(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-size-adjust") {
+		return canonicalFontSizeAdjust(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-language-override") {
 		return canonicalLanguageOverride(value), true
