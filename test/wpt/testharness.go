@@ -467,6 +467,43 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		}
 		return string(data), nil
 	}
+	fetchFont := func(_ string, resourceURL string) (engine.FontResult, error) {
+		parsed, err := url.Parse(resourceURL)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		transportURL, ok := wptLocalTransportURL(parsed, baseURL)
+		if !ok {
+			return engine.FontResult{}, fmt.Errorf("WPT font URL is outside the local WPT server aliases")
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, transportURL.String(), nil)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		request.Host = parsed.Host
+		response, err := client.Do(request)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return engine.FontResult{}, fmt.Errorf("WPT font fetch: HTTP %d", response.StatusCode)
+		}
+		data, err := io.ReadAll(io.LimitReader(response.Body, internalnet.MaxResponseBytes+1))
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		if len(data) > internalnet.MaxResponseBytes {
+			return engine.FontResult{}, fmt.Errorf("WPT font exceeds the response byte limit")
+		}
+		headers := map[string]string{}
+		for _, name := range []string{"Access-Control-Allow-Origin", "Timing-Allow-Origin"} {
+			if value := response.Header.Get(name); value != "" {
+				headers[name] = value
+			}
+		}
+		return engine.FontResult{Data: data, Headers: headers}, nil
+	}
 	loadIFrame := func(base, source string) (*dom.Document, error) {
 		iframeRequests.Add(1)
 		if strings.HasPrefix(strings.ToLower(source), "data:") {
@@ -625,6 +662,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		engine.WithScripts(testURL, fetchScript),
 		engine.WithLinkedCSS(testURL, fetchCSS),
 		engine.WithImages(testURL, fetchImage),
+		engine.WithCustomFontLoading(testURL, fetchFont, r.fonts),
 		engine.WithIFrameDocumentLoader(loadIFrame),
 		engine.WithIFrameFormSubmitter(submitIFrame),
 	}

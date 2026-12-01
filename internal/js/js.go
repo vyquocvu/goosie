@@ -218,6 +218,11 @@ type Runtime struct {
 
 	microtasks []func() error
 
+	fontsMu            sync.Mutex
+	fontsReady         *promiseObj
+	fontsFaceSet       *goja.Object
+	fontsReadyResolved bool
+
 	domDoc                             *dom.Document
 	history                            *historyObj
 	selection                          *jsSelection

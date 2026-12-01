@@ -94,6 +94,7 @@ type Session struct {
 	pendingFonts []fontJob
 
 	customFonts *style.CustomFonts
+	fontDoc     *dom.Document
 
 	focus                  *dom.Node
 	focusState             atomic.Pointer[dom.Node]
@@ -548,6 +549,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	if err := s.Reflow(viewportW); err != nil {
 		return nil, err
 	}
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
+	}
 	startupTaskRan := s.jsRT != nil && s.jsRT.TickDeferredTimer()
 	lifecycleMutated := false
 	if s.jsRT != nil {
@@ -560,6 +564,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		if err := s.RestyleAndReflow(viewportW); err != nil {
 			return nil, err
 		}
+	}
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
 	}
 	s.noteScriptTimeout()
 	return s, nil
@@ -608,6 +615,10 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 	s.initImageMaps()
 	if s.jsRT == nil || doc == nil {
 		return
+	}
+	if s.fontDoc != doc {
+		s.jsRT.DeferFontsReady()
+		s.fontDoc = doc
 	}
 	firstBind := !s.runtimeBound
 	if firstBind {
@@ -896,6 +907,9 @@ func (s *Session) RefreshAfterFonts() {
 	s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
+	}
 }
 
 func (s *Session) applyFontJobs(jobs []fontJob) {

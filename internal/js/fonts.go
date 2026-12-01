@@ -52,6 +52,11 @@ func (r *Runtime) setupFonts() {
 	})
 
 	ready := r.newPromiseObj()
+	r.fontsMu.Lock()
+	r.fontsReady = ready
+	r.fontsFaceSet = fonts
+	r.fontsReadyResolved = true
+	r.fontsMu.Unlock()
 	r.resolvePromise(ready, fonts)
 	_ = fonts.Set("ready", ready.obj)
 
@@ -98,6 +103,43 @@ func (r *Runtime) setupFonts() {
 	})
 
 	_ = doc.Set("fonts", fonts)
+}
+
+func (r *Runtime) DeferFontsReady() {
+	if r == nil {
+		return
+	}
+	ready := r.newPromiseObj()
+	r.fontsMu.Lock()
+	r.fontsReady = ready
+	r.fontsReadyResolved = false
+	fonts := r.fontsFaceSet
+	r.fontsMu.Unlock()
+	if fonts != nil {
+		_ = fonts.Set("status", "loading")
+		_ = fonts.Set("ready", ready.obj)
+	}
+}
+
+func (r *Runtime) ResolveFontsReady() {
+	if r == nil {
+		return
+	}
+	r.fontsMu.Lock()
+	if r.fontsReadyResolved {
+		r.fontsMu.Unlock()
+		return
+	}
+	r.fontsReadyResolved = true
+	ready := r.fontsReady
+	fonts := r.fontsFaceSet
+	r.fontsMu.Unlock()
+	if fonts != nil {
+		_ = fonts.Set("status", "loaded")
+	}
+	if ready != nil {
+		r.resolvePromise(ready, fonts)
+	}
 }
 
 func fontShorthandFamily(spec string) string {
