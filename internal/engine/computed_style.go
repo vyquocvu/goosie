@@ -85,7 +85,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("z-index", "auto")
 	}
 	put("font-size", px(cs.FontSize))
-	if cs.FontFamily.String() != "" {
+	if cs.FontFamilyRaw != "" {
+		put("font-family", cs.FontFamilyRaw)
+	} else if cs.FontFamily.String() != "" {
 		family := cs.FontFamily.String()
 		if cs.CustomFamily != "" {
 			family = cs.CustomFamily
@@ -159,6 +161,17 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("border-bottom-color", cssColor(cs.BorderBottomColor))
 	put("border-left-color", cssColor(cs.BorderLeftColor))
 
+	for _, inset := range []struct {
+		name string
+		has  bool
+		v    float32
+	}{{"top", cs.HasTop, cs.Top}, {"right", cs.HasRight, cs.Right}, {"bottom", cs.HasBottom, cs.Bottom}, {"left", cs.HasLeft, cs.Left}} {
+		if inset.has {
+			put(inset.name, px(inset.v))
+		} else {
+			put(inset.name, "auto")
+		}
+	}
 	put("align-content", axisKeywordValue(cs.AlignContent, "normal"))
 	put("align-items", axisKeywordValue(cs.AlignItems, "normal"))
 	put("align-self", axisKeywordValue(cs.AlignSelf, "auto"))
@@ -195,9 +208,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	listType := cs.ListStyleTypeRaw
 	if listType == "" {
 		listType = listStyleTypeKeyword(cs.ListStyleType)
-	}
-	if listType == "" {
-		listType = "disc"
+		if listType == "" || listType == "none" {
+			listType = "disc"
+		}
 	}
 	listPosition := cs.ListStylePosition
 	if listPosition == "" {
@@ -242,7 +255,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else {
 		put("border-collapse", "separate")
 	}
-	put("border-spacing", px(cs.BorderSpacingH)+" "+px(cs.BorderSpacingV))
+	if cs.BorderSpacingH == cs.BorderSpacingV {
+		put("border-spacing", px(cs.BorderSpacingH))
+	} else {
+		put("border-spacing", px(cs.BorderSpacingH)+" "+px(cs.BorderSpacingV))
+	}
 	put("grid-template-columns", defaultKeyword(cs.GridTemplateColumns, "none"))
 	put("grid-template-rows", defaultKeyword(cs.GridTemplateRows, "none"))
 	put("grid-template-areas", defaultKeyword(cs.GridTemplateAreas, "none"))

@@ -316,7 +316,6 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 
 	if parent != nil && parent.Style != nil && (parent.Style.Display == style.DisplayFlex || parent.Style.Display == style.DisplayInlineFlex) {
 		if parent.Style.Direction == "rtl" {
-			println("RTLFLEX", int(parent.Style.FlexDirection), int(parent.Style.FlexWrap), parent.W, parent.H, "child", obj.Style.AlignSelf, "items", parent.Style.AlignItems, "justify", parent.Style.JustifyContent)
 		}
 		flexX, flexY := flexStaticOffsets(parent, obj)
 		if !s.HasLeft && !s.HasRight {

@@ -22,11 +22,14 @@ func TestUnresolvableVarLeavesThePropertyAlone(t *testing.T) {
 
 func TestUnparseableColorLeavesTheInheritedOne(t *testing.T) {
 	const html = `<html><body><p>text</p></body></html>`
-	for _, value := range []string{"initial", "initial #fff", "notacolor", "unsupported-func(#000000,#ffffff)"} {
+	for _, value := range []string{"initial #fff", "notacolor", "unsupported-func(#000000,#ffffff)"} {
 		p := styleFor(t, html, `body { color: #112233 } p { color: `+value+` }`, "p")
 		if want := col(0x11, 0x22, 0x33, 0xff); p.Color != want {
 			t.Errorf("color: %s -> %+v, want %+v (the inherited color)", value, p.Color, want)
 		}
+	}
+	if p := styleFor(t, html, `body { color: #112233 } p { color: initial }`, "p"); p.Color != (css.Color{A: 255}) {
+		t.Errorf("color: initial -> %+v, want black", p.Color)
 	}
 	p := styleFor(t, html, `body { color: #112233 } p { color: transparent }`, "p")
 	if want := (css.Color{R: 0, G: 0, B: 0, A: 0}); p.Color != want {

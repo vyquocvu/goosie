@@ -359,6 +359,7 @@ type ComputedStyle struct {
 	BgPosXPct, BgPosYPct                   bool
 
 	FontFamily          frame.FontFamily
+	FontFamilyRaw       string
 	CustomFamily        string
 	CustomFontIdx       uint16
 	FontSize            float32
@@ -1536,10 +1537,10 @@ func applyHostStyles(n *dom.Node, shadowSheets []*css.Stylesheet, cs *ComputedSt
 	sortCascade(important)
 	vars := expanderFor(cs.Custom, normal, important, nil)
 	for _, e := range normal {
-		applyCascadeEntry(cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, nil, e, parentFontSize, vars, fonts)
 	}
 	for _, e := range important {
-		applyCascadeEntry(cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, nil, e, parentFontSize, vars, fonts)
 	}
 }
 
@@ -1768,10 +1769,10 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 	cs.isDark = usedColorScheme(cs.ColorScheme, vp.DarkMode) == "dark"
 	vars := expanderFor(cs.Custom, normal, important, index.properties)
 	for _, e := range normal {
-		applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 	}
 	for _, e := range important {
-		applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 	}
 	if len(startingMatched) > 0 {
 		cs.Starting = resolveStartingStyle(startingMatched, vp, fonts, parentFontSize, vars)
@@ -1779,12 +1780,12 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 
 	for _, e := range normal {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
 	for _, e := range important {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
 
@@ -2468,7 +2469,7 @@ func resolveColorScheme(parent *ComputedStyle, normal, important []cascadeEntry)
 	return scheme
 }
 
-func applyCascadeEntry(cs *ComputedStyle, e cascadeEntry, parentFontSize float32, vars *varExpander, fonts *CustomFonts) {
+func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry, parentFontSize float32, vars *varExpander, fonts *CustomFonts) {
 	if strings.HasPrefix(e.decl.Property, "--") {
 		return
 	}
@@ -2481,7 +2482,46 @@ func applyCascadeEntry(cs *ComputedStyle, e cascadeEntry, parentFontSize float32
 		}
 		parsed = css.ParseValue(value)
 	}
+	if keyword, ok := cssWideKeywordValue(parsed); ok && !specialWideHandling(e.decl.Property) {
+		applyWideKeyword(cs, parent, e.decl.Property, keyword)
+		return
+	}
 	applyPropertySpecified(cs, e.decl.Property, value, parsed, parentFontSize, fonts, e.origin > 0)
+}
+
+func specialWideHandling(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" || prop == "background" {
+		return true
+	}
+	return strings.HasPrefix(prop, "border")
+}
+
+func applyWideKeyword(cs, parent *ComputedStyle, prop, keyword string) {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	if prop == "background-color" {
+	}
+	switch keyword {
+	case "inherit":
+		if parent != nil {
+			copyProperty(cs, parent, prop)
+		}
+	case "initial":
+		initial := DefaultStyle()
+		copyProperty(cs, &initial, prop)
+	case "unset":
+		if propertyInherits(prop) {
+			if parent != nil {
+				copyProperty(cs, parent, prop)
+			}
+		} else {
+			initial := DefaultStyle()
+			copyProperty(cs, &initial, prop)
+		}
+	case "revert", "revert-layer":
+		initial := DefaultStyle()
+		copyProperty(cs, &initial, prop)
+	}
 }
 
 const maxVarSubstitutions = 4096
@@ -2625,6 +2665,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.FontSize = parent.FontSize
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
+	cs.FontFamilyRaw = parent.FontFamilyRaw
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
@@ -3839,6 +3880,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
+		cs.FontFamilyRaw = strings.TrimSpace(value)
 		if author && strings.TrimSpace(value) != "" && !hasMixedCSSWideKeyword(parsed) {
 			cs.firstLineSpecified |= firstLineFontFamily
 		}
@@ -6421,6 +6463,259 @@ func validAlignKeyword(value string) bool {
 		"flex-start", "flex-end", "left", "right", "baseline", "first baseline", "last baseline",
 		"space-between", "space-around", "space-evenly", "safe center", "unsafe center",
 		"safe flex-start", "unsafe flex-start", "safe flex-end", "unsafe flex-end":
+		return true
+	}
+	return false
+}
+
+func copyCounterMap(dst *ComputedStyle, src map[string]int, target *map[string]int) {
+	if len(src) == 0 {
+		*target = nil
+		return
+	}
+	copied := make(map[string]int, len(src))
+	for k, v := range src {
+		copied[k] = v
+	}
+	*target = copied
+}
+
+func copyProperty(cs, src *ComputedStyle, prop string) {
+	if cs == nil || src == nil {
+		return
+	}
+	switch prop {
+	case "color":
+		cs.Color = src.Color
+	case "visibility":
+		cs.Visibility = src.Visibility
+	case "text-shadow":
+		cs.TextShadow = src.TextShadow
+	case "opacity":
+		cs.Opacity = src.Opacity
+	case "white-space":
+		cs.WhiteSpace = src.WhiteSpace
+	case "direction":
+		cs.Direction = src.Direction
+	case "unicode-bidi":
+		cs.UnicodeBidi = src.UnicodeBidi
+	case "text-align":
+		cs.TextAlign = src.TextAlign
+	case "text-transform":
+		cs.TextTransform = src.TextTransform
+	case "text-indent":
+		cs.TextIndent = src.TextIndent
+	case "letter-spacing":
+		cs.LetterSpacing = src.LetterSpacing
+	case "word-spacing":
+		cs.WordSpacing = src.WordSpacing
+	case "vertical-align":
+		cs.VerticalAlign = src.VerticalAlign
+	case "overflow":
+		cs.Overflow, cs.OverflowX, cs.OverflowY = src.Overflow, src.OverflowX, src.OverflowY
+	case "overflow-x":
+		cs.OverflowX = src.OverflowX
+	case "overflow-y":
+		cs.OverflowY = src.OverflowY
+	case "text-decoration":
+		cs.TextDecoration, cs.TextDecorationStyle = src.TextDecoration, src.TextDecorationStyle
+		cs.TextDecorationColor, cs.TextDecorationThickness = src.TextDecorationColor, src.TextDecorationThickness
+	case "text-decoration-color":
+		cs.TextDecorationColor = src.TextDecorationColor
+	case "text-decoration-style":
+		cs.TextDecorationStyle = src.TextDecorationStyle
+	case "text-decoration-thickness":
+		cs.TextDecorationThickness = src.TextDecorationThickness
+	case "background", "background-color":
+		cs.BackgroundColor = src.BackgroundColor
+		if prop == "background" {
+			cs.BackgroundGradient = src.BackgroundGradient
+			cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+			cs.BackgroundImage = src.BackgroundImage
+			cs.BackgroundImageRaw = src.BackgroundImageRaw
+			cs.BackgroundRepeat = src.BackgroundRepeat
+			cs.BackgroundRepeatY = src.BackgroundRepeatY
+			cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+			cs.BackgroundAttachment = src.BackgroundAttachment
+			cs.BackgroundSizeRaw = src.BackgroundSizeRaw
+			cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+			cs.BackgroundOrigin = src.BackgroundOrigin
+			cs.BackgroundClip = src.BackgroundClip
+		}
+	case "background-image":
+		cs.BackgroundGradient = src.BackgroundGradient
+		cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+		cs.BackgroundImage = src.BackgroundImage
+		cs.BackgroundImageRaw = src.BackgroundImageRaw
+	case "background-repeat":
+		cs.BackgroundRepeat = src.BackgroundRepeat
+		cs.BackgroundRepeatY = src.BackgroundRepeatY
+		cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+	case "background-attachment":
+		cs.BackgroundAttachment = src.BackgroundAttachment
+	case "background-size":
+		cs.BackgroundSizeRaw = src.BackgroundSizeRaw
+		cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
+		cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
+	case "background-position", "background-position-x", "background-position-y":
+		cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+		cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
+		cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
+		cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
+	case "background-origin":
+		cs.BackgroundOrigin = src.BackgroundOrigin
+	case "background-clip":
+		cs.BackgroundClip = src.BackgroundClip
+	case "align-content":
+		cs.AlignContent = src.AlignContent
+	case "align-items":
+		cs.AlignItems = src.AlignItems
+	case "align-self":
+		cs.AlignSelf = src.AlignSelf
+	case "justify-content":
+		cs.JustifyContent = src.JustifyContent
+	case "justify-items":
+		cs.JustifyItems = src.JustifyItems
+	case "justify-self":
+		cs.JustifySelf = src.JustifySelf
+	case "flex-direction":
+		cs.FlexDirection = src.FlexDirection
+	case "flex-wrap":
+		cs.FlexWrap = src.FlexWrap
+	case "flex-flow":
+		cs.FlexDirection, cs.FlexWrap = src.FlexDirection, src.FlexWrap
+	case "flex-grow":
+		cs.FlexGrow = src.FlexGrow
+	case "flex-shrink":
+		cs.FlexShrink = src.FlexShrink
+	case "flex-basis":
+		cs.FlexBasis, cs.FlexBasisRaw = src.FlexBasis, src.FlexBasisRaw
+	case "flex":
+		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisRaw
+	case "order":
+		cs.Order = src.Order
+	case "row-gap", "gap":
+		cs.RowGap = src.RowGap
+		if prop == "gap" {
+			cs.ColumnGap = src.ColumnGap
+		}
+	case "column-gap":
+		cs.ColumnGap = src.ColumnGap
+	case "position":
+		cs.Position = src.Position
+	case "top":
+		cs.HasTop, cs.Top = src.HasTop, src.Top
+	case "right":
+		cs.HasRight, cs.Right = src.HasRight, src.Right
+	case "bottom":
+		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
+	case "left":
+		cs.HasLeft, cs.Left = src.HasLeft, src.Left
+	case "inset":
+		cs.HasTop, cs.Top = src.HasTop, src.Top
+		cs.HasRight, cs.Right = src.HasRight, src.Right
+		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
+		cs.HasLeft, cs.Left = src.HasLeft, src.Left
+	case "z-index":
+		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
+	case "border-collapse":
+		cs.BorderCollapse = src.BorderCollapse
+	case "border-spacing":
+		cs.BorderSpacingH, cs.BorderSpacingV = src.BorderSpacingH, src.BorderSpacingV
+	case "caption-side":
+		cs.CaptionSide = src.CaptionSide
+	case "empty-cells":
+		cs.EmptyCells = src.EmptyCells
+	case "table-layout":
+		cs.TableLayout = src.TableLayout
+	case "counter-reset":
+		copyCounterMap(cs, src.CounterReset, &cs.CounterReset)
+	case "counter-set":
+		copyCounterMap(cs, src.CounterSet, &cs.CounterSet)
+	case "counter-increment":
+		copyCounterMap(cs, src.CounterIncrement, &cs.CounterIncrement)
+	case "list-style-type":
+		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
+	case "list-style-position":
+		cs.ListStylePosition = src.ListStylePosition
+	case "list-style-image":
+		cs.ListStyleImage = src.ListStyleImage
+	case "list-style":
+		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
+		cs.ListStylePosition, cs.ListStyleImage = src.ListStylePosition, src.ListStyleImage
+	case "font-family":
+		cs.FontFamily, cs.CustomFamily = src.FontFamily, src.CustomFamily
+		cs.FontFamilyRaw = src.FontFamilyRaw
+	case "font-size":
+		cs.FontSize = src.FontSize
+	case "font-weight":
+		cs.FontWeight = src.FontWeight
+	case "font-style":
+		cs.FontStyle = src.FontStyle
+	case "line-height":
+		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = src.LineHeight, src.LineHeightRatio, src.LineHeightEm
+	case "font-variant":
+		cs.FontVariant = src.FontVariant
+		cs.FontVariantCaps, cs.FontVariantLigatures = src.FontVariantCaps, src.FontVariantLigatures
+		cs.FontVariantEastAsian, cs.FontVariantAlternates = src.FontVariantEastAsian, src.FontVariantAlternates
+		cs.FontVariantPosition, cs.FontVariantEmoji = src.FontVariantPosition, src.FontVariantEmoji
+		cs.FontVariantNumeric = src.FontVariantNumeric
+	case "font-variant-caps":
+		cs.FontVariantCaps = src.FontVariantCaps
+	case "font-variant-ligatures":
+		cs.FontVariantLigatures = src.FontVariantLigatures
+	case "font-variant-east-asian":
+		cs.FontVariantEastAsian = src.FontVariantEastAsian
+	case "font-variant-alternates":
+		cs.FontVariantAlternates = src.FontVariantAlternates
+	case "font-variant-position":
+		cs.FontVariantPosition = src.FontVariantPosition
+	case "font-variant-emoji":
+		cs.FontVariantEmoji = src.FontVariantEmoji
+	case "font-variant-numeric":
+		cs.FontVariantNumeric = src.FontVariantNumeric
+	case "font-feature-settings":
+		cs.FontFeatureSettings = src.FontFeatureSettings
+	case "font-variation-settings":
+		cs.FontVariationSettings = src.FontVariationSettings
+	case "font-kerning":
+		cs.FontKerning = src.FontKerning
+	case "font-optical-sizing":
+		cs.FontOpticalSizing = src.FontOpticalSizing
+	case "font-size-adjust":
+		cs.FontSizeAdjust = src.FontSizeAdjust
+	case "font-synthesis":
+		cs.FontSynthesis = src.FontSynthesis
+	case "font-synthesis-weight":
+		cs.FontSynthesisWeight = src.FontSynthesisWeight
+	case "font-synthesis-style":
+		cs.FontSynthesisStyle = src.FontSynthesisStyle
+	case "font-synthesis-small-caps":
+		cs.FontSynthesisSmallCaps = src.FontSynthesisSmallCaps
+	case "font-synthesis-position":
+		cs.FontSynthesisPosition = src.FontSynthesisPosition
+	case "font-stretch", "font-width":
+		cs.FontStretch, cs.FontWidth = src.FontStretch, src.FontWidth
+	case "font-language-override":
+		cs.FontLanguageOverride = src.FontLanguageOverride
+	}
+}
+
+func propertyInherits(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	switch prop {
+	case "color", "direction", "visibility", "white-space", "font", "font-family", "font-size",
+		"font-weight", "font-style", "line-height", "font-variant", "font-variant-caps",
+		"font-variant-ligatures", "font-variant-east-asian", "font-variant-alternates",
+		"font-variant-position", "font-variant-emoji", "font-variant-numeric",
+		"font-feature-settings", "font-variation-settings", "font-kerning", "font-optical-sizing",
+		"font-size-adjust", "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+		"font-synthesis-small-caps", "font-synthesis-position", "font-stretch", "font-width",
+		"font-language-override", "list-style", "list-style-type", "list-style-position",
+		"list-style-image", "border-collapse", "border-spacing", "caption-side", "empty-cells",
+		"word-spacing", "letter-spacing", "text-align", "text-indent", "text-transform",
+		"cursor", "quotes", "tab-size", "hyphens", "word-break", "writing-mode",
+		"text-orientation", "pointer-events", "user-select", "accent-color":
 		return true
 	}
 	return false

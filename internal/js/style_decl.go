@@ -287,6 +287,10 @@ func validInlineStyleValue(name, value string) bool {
 	if strings.HasPrefix(name, "--") {
 		return true
 	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
+		return true
+	}
 	if name == "color" || strings.HasSuffix(name, "-color") {
 		_, ok := css.ParseColor(value)
 		return ok
