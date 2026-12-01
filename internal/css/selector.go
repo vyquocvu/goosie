@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -448,6 +449,21 @@ func isCSSWhitespace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
+func trimAttrValueWhitespace(val string) string {
+	val = strings.TrimLeft(val, " \t\r\n")
+	for len(val) > 0 && (val[len(val)-1] == ' ' || val[len(val)-1] == '\t' || val[len(val)-1] == '\r' || val[len(val)-1] == '\n') {
+		backslashes := 0
+		for j := len(val) - 2; j >= 0 && val[j] == '\\'; j-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
+			break
+		}
+		val = val[:len(val)-1]
+	}
+	return val
+}
+
 func validAttrCondition(c Condition, raw string) bool {
 	if c.Namespace != "" && c.Namespace != "*" {
 		return false
@@ -465,7 +481,7 @@ func validAttrCondition(c Condition, raw string) bool {
 	if eq < 0 || eq+1 >= len(inner) {
 		return false
 	}
-	val := strings.TrimSpace(inner[eq+1:])
+	val := trimAttrValueWhitespace(inner[eq+1:])
 	if n := len(val); n >= 2 && (val[n-2] == ' ' || val[n-2] == '\t') &&
 		(val[n-1] == 'i' || val[n-1] == 'I' || val[n-1] == 's' || val[n-1] == 'S') {
 		val = strings.TrimSpace(val[:n-1])
@@ -476,7 +492,44 @@ func validAttrCondition(c Condition, raw string) bool {
 	if val[0] == '"' || val[0] == '\'' {
 		return strings.TrimSpace(val[quotedRunEnd(val, 0):]) == ""
 	}
-	return validIdent(val)
+	return validUnquotedAttrValue(val)
+}
+
+func validUnquotedAttrValue(val string) bool {
+	if val == "" {
+		return false
+	}
+	runes := []rune(val)
+	escaped := false
+	for i, r := range runes {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if unicode.IsSpace(r) || r == '"' || r == '\'' || r == '(' || r == ')' || r == ']' || r == ',' {
+			return false
+		}
+		if i == 0 {
+			if r == '-' {
+				if len(runes) < 2 || runes[1] >= '0' && runes[1] <= '9' {
+					return false
+				}
+				continue
+			}
+			if !(unicode.IsLetter(r) || r == '_' || r > 127 || r == '\\') {
+				return false
+			}
+			continue
+		}
+		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r > 127) {
+			return false
+		}
+	}
+	return !escaped
 }
 
 func validPseudoClass(c Condition) bool {
@@ -689,7 +742,7 @@ func parseCondition(s string, i int) (Condition, int) {
 		i++
 		start := i
 		i = attrConditionEnd(s, i)
-		attr := strings.TrimSpace(s[start:i])
+		attr := trimAttrValueWhitespace(s[start:i])
 		if i < len(s) {
 			i++
 		}
@@ -713,7 +766,7 @@ func parseCondition(s string, i int) (Condition, int) {
 				op = rest[:2]
 				val = rest[2:]
 			}
-			valStr := strings.TrimSpace(val)
+			valStr := trimAttrValueWhitespace(val)
 			caseInsensitive := false
 			if strings.HasSuffix(valStr, " i") || strings.HasSuffix(valStr, " I") {
 				caseInsensitive = true
