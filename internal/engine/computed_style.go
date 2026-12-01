@@ -869,6 +869,58 @@ func canonicalBorderImageSlice(value string) string {
 	return out
 }
 
+func stripCalcSignCalls(field string) string {
+	for {
+		idx := strings.Index(field, "sign(")
+		if idx < 0 {
+			return field
+		}
+		depth := 0
+		end := idx + len("sign(") - 1
+		for end < len(field) {
+			if field[end] == '(' {
+				depth++
+			} else if field[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		field = field[:idx] + field[end:]
+	}
+}
+
+func calcExpressionHasUnit(field string) bool {
+	lower := strings.ToLower(stripCalcSignCalls(field))
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalFlexCalc(value string, evaluate bool) string {
+	raw := strings.TrimSpace(value)
+	lower := strings.ToLower(raw)
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(raw, ")") {
+		return value
+	}
+	inner := strings.TrimSpace(raw[len("calc(") : len(raw)-1])
+	if strings.Contains(inner, "sign(") {
+		return "calc(" + swapSignMultiplication(inner) + ")"
+	}
+	if evaluate {
+		if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+			return "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		}
+	}
+	return value
+}
+
 func validFlexShorthand(value string) bool {
 	fields := splitTopLevelSpaceTokens(strings.ToLower(value))
 	if len(fields) == 0 || len(fields) > 3 {
@@ -888,17 +940,11 @@ func validFlexShorthand(value string) bool {
 			continue
 		}
 		if strings.HasPrefix(field, "calc(") {
-			hasUnit := false
-			for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
-				if strings.Contains(field, unit) {
-					hasUnit = true
-					break
-				}
+			if calcExpressionHasUnit(field) {
+				basisTokens++
+			} else {
+				numbers++
 			}
-			if !hasUnit {
-				return false
-			}
-			basisTokens++
 			continue
 		}
 		parsed := css.ParseValue(field)
@@ -909,6 +955,13 @@ func validFlexShorthand(value string) bool {
 			}
 			if basisTokens > 0 && parsed.Num != 0 {
 				return false
+			}
+			if numbers >= 2 {
+				if parsed.Num != 0 {
+					return false
+				}
+				basisTokens++
+				continue
 			}
 			numbers++
 		case css.ValueLength, css.ValuePercentage:
@@ -4231,6 +4284,20 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isWideKeywordValue(value) {
 		return strings.TrimSpace(value), true
 	}
+	switch strings.ToLower(strings.TrimSpace(prop)) {
+	case "list-style-type":
+		if style.ValidListStyleType(value) {
+			return style.CanonicalListStyleType(value), true
+		}
+	case "flex-grow", "flex-shrink":
+		if strings.Contains(strings.ToLower(value), "calc(") {
+			return canonicalFlexCalc(value, true), true
+		}
+	case "flex-basis":
+		if strings.Contains(strings.ToLower(value), "calc(") {
+			return canonicalFlexCalc(value, false), true
+		}
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
 	}
@@ -4659,6 +4726,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		return true
 	}
 	if prop == "flex-grow" || prop == "flex-shrink" {
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return !calcExpressionHasUnit(normalized)
+		}
 		if strings.HasSuffix(normalized, ".") || strings.HasPrefix(normalized, "-") || strings.HasPrefix(normalized, "-+") {
 			return false
 		}
@@ -4716,6 +4786,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if prop == "font-variant-east-asian" {
 		return validFontVariantEastAsian(normalized)
+	}
+	if prop == "list-style-type" {
+		return style.ValidListStyleType(value)
 	}
 	if prop == "table-layout" {
 		return normalized == "auto" || normalized == "fixed"

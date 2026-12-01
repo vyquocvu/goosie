@@ -73,7 +73,111 @@ func splitInlineStyleTokens(value string) []string {
 	return out
 }
 
+func stripFlexSignCalls(token string) string {
+	for {
+		idx := strings.Index(token, "sign(")
+		if idx < 0 {
+			return token
+		}
+		depth := 0
+		end := idx + len("sign(") - 1
+		for end < len(token) {
+			if token[end] == '(' {
+				depth++
+			} else if token[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		token = token[:idx] + token[end:]
+	}
+}
+
+func flexCalcHasUnit(token string) bool {
+	lower := strings.ToLower(stripFlexSignCalls(token))
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func expandFlexInlineShorthand(value string) ([]string, []string, bool) {
+	longhands := []string{"flex-grow", "flex-shrink", "flex-basis"}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return longhands, []string{"", "", ""}, true
+	}
+	switch strings.ToLower(value) {
+	case "none":
+		return longhands, []string{"0", "0", "auto"}, true
+	case "auto":
+		return longhands, []string{"1", "1", "auto"}, true
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return longhands, []string{value, value, value}, true
+	}
+	numbers := []string{}
+	basis := ""
+	for _, token := range splitInlineStyleTokens(value) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "content", "max-content", "min-content", "fit-content":
+			if basis != "" {
+				return nil, nil, false
+			}
+			basis = lower
+			continue
+		}
+		parsed := css.ParseValue(token)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			if len(numbers) >= 2 {
+				if parsed.Num == 0 && basis == "" {
+					basis = token
+					continue
+				}
+				return nil, nil, false
+			}
+			numbers = append(numbers, token)
+			continue
+		}
+		if parsed.Type == css.ValueFunc && !flexCalcHasUnit(token) && strings.HasPrefix(strings.ToLower(token), "calc(") {
+			if len(numbers) >= 2 {
+				return nil, nil, false
+			}
+			numbers = append(numbers, token)
+			continue
+		}
+		if basis != "" {
+			return nil, nil, false
+		}
+		basis = token
+	}
+	grow, shrink := "1", "1"
+	switch len(numbers) {
+	case 1:
+		grow = numbers[0]
+	case 2:
+		grow, shrink = numbers[0], numbers[1]
+	case 0:
+		if basis == "" {
+			return nil, nil, false
+		}
+	}
+	if basis == "" {
+		basis = "0%"
+	}
+	return longhands, []string{grow, shrink, basis}, true
+}
+
 func expandInlineShorthand(name, value string) ([]string, []string, bool) {
+	if name == "flex" {
+		return expandFlexInlineShorthand(value)
+	}
 	longhands, ok := inlineShorthandLonghands[name]
 	if !ok {
 		return nil, nil, false
@@ -109,6 +213,21 @@ func collapseInlineBox(values []string) string {
 }
 
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "flex" {
+		if stored := inlineProperty(node, "flex").value; stored != "" {
+			return stored, true
+		}
+		grow := inlineProperty(node, "flex-grow").value
+		shrink := inlineProperty(node, "flex-shrink").value
+		basis := inlineProperty(node, "flex-basis").value
+		if grow == "" || shrink == "" || basis == "" {
+			return "", false
+		}
+		if basis == "0" {
+			basis = "0px"
+		}
+		return grow + " " + shrink + " " + basis, true
+	}
 	if name == "font" {
 		base := inlineProperty(node, "font").value
 		if base == "" {
