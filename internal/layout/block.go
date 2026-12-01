@@ -1101,7 +1101,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	justifyMain := normalizeAxis(obj.Style.JustifyContent)
 	alignContent := normalizeAxis(obj.Style.AlignContent)
-	if lineCount > 1 && !wrapReverse && (alignContent == "space-between" || alignContent == "stretch") {
+	if definiteCross && lineCount > 1 && !wrapReverse && alignContent == "space-between" {
 		last := lineCount - 1
 		targetY := contentY + contentH - lineCross[last]
 		if dy := targetY - lineY[last]; dy != 0 {
@@ -1111,25 +1111,34 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 		}
-		if alignContent == "stretch" {
-			contentBottom := contentY + contentH
-			for i := range items {
-				if lineOf[i] != last {
-					continue
-				}
-				it := a.Get(items[i].id)
-				targetBottom := contentBottom - flexMarginBottom(it.Style)
-				if dy := targetBottom - (it.Y + it.H); dy != 0 {
-					shiftSubtree(a, items[i].id, 0, dy)
-				}
+	}
+	if alignContent == "" && definiteCross && lineCount > 1 && !wrapReverse && crossRemaining < 1 {
+		last := lineCount - 1
+		contentBottom := contentY + contentH
+		for i := range items {
+			if lineOf[i] != last {
+				continue
+			}
+			it := a.Get(items[i].id)
+			if lineCross[last]-it.H >= 1 {
+				continue
+			}
+			targetBottom := contentBottom - flexMarginBottom(it.Style)
+			if dy := targetBottom - (it.Y + it.H); dy != 0 {
+				shiftSubtree(a, items[i].id, 0, dy)
 			}
 		}
 	}
 	for l := 0; l < lineCount; l++ {
 		rightmost := -1
+		autoMargin := false
 		for i := range items {
 			if lineOf[i] != l {
 				continue
+			}
+			st := a.Get(items[i].id).Style
+			if st.MarginLeftAuto || st.MarginRightAuto {
+				autoMargin = true
 			}
 			it := a.Get(items[i].id)
 			if rightmost < 0 {
@@ -1141,11 +1150,11 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				rightmost = i
 			}
 		}
-		if rightmost < 0 || justifyMain != "space-between" {
+		if rightmost < 0 || (justifyMain != "space-between" && !autoMargin) {
 			continue
 		}
 		it := a.Get(items[rightmost].id)
-		targetX := contentX + contentW - flexMarginRight(it.Style)
+		targetX := contentX + contentW - it.MarginRight
 		if dx := targetX - (it.X + it.W); dx != 0 {
 			shiftSubtree(a, items[rightmost].id, dx, 0)
 		}
@@ -1627,7 +1636,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	justifyMain := obj.Style.JustifyContent
 	alignContent := normalizeAxis(obj.Style.AlignContent)
-	if lineCount > 1 && !wrapReverse && (alignContent == "space-between" || alignContent == "stretch") {
+	if lineCount > 1 && !wrapReverse && alignContent == "space-between" {
 		last := lineCount - 1
 		targetX := contentX + contentW - lineCross[last]
 		if dx := targetX - lineX[last]; dx != 0 {
@@ -1637,25 +1646,16 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 		}
-		if alignContent == "stretch" {
-			contentRight := contentX + contentW
-			for i := range items {
-				if lineOf[i] != last {
-					continue
-				}
-				it := a.Get(items[i].id)
-				targetRight := contentRight - flexMarginRight(it.Style)
-				if dx := targetRight - (it.X + it.W); dx != 0 {
-					shiftSubtree(a, items[i].id, dx, 0)
-				}
-			}
-		}
 	}
 	for l := 0; l < lineCount; l++ {
 		bottommost := -1
+		autoMargin := false
 		for i := range items {
 			if lineOf[i] != l {
 				continue
+			}
+			if items[i].autoTop || items[i].autoBottom {
+				autoMargin = true
 			}
 			it := a.Get(items[i].id)
 			if bottommost < 0 {
@@ -1667,11 +1667,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				bottommost = i
 			}
 		}
-		if bottommost < 0 || justifyMain != "space-between" {
+		if bottommost < 0 || (justifyMain != "space-between" && !autoMargin) {
 			continue
 		}
 		it := a.Get(items[bottommost].id)
-		targetY := contentY + contentH - flexMarginBottom(it.Style)
+		targetY := contentY + contentH - it.MarginBottom
 		if dy := targetY - (it.Y + it.H); dy != 0 {
 			shiftSubtree(a, items[bottommost].id, 0, dy)
 		}
