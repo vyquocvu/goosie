@@ -969,14 +969,24 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 			return true, true
 		}
 		return true, false
-	case "font-synthesis", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position":
-		allowed := map[string]bool{"none": true, "auto": true, "weight": true, "style": true, "small-caps": true, "position": true}
-		for _, part := range strings.Fields(normalized) {
+	case "font-synthesis":
+		allowed := map[string]bool{"none": true, "weight": true, "style": true, "small-caps": true, "position": true}
+		fields := strings.Fields(normalized)
+		if len(fields) == 0 {
+			return true, false
+		}
+		for _, part := range fields {
 			if !allowed[part] {
 				return true, false
 			}
 		}
-		return true, len(strings.Fields(normalized)) > 0
+		return true, true
+	case "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position":
+		switch normalized {
+		case "auto", "none":
+			return true, true
+		}
+		return true, false
 	case "font-size":
 		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
 			return true, true
