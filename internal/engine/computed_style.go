@@ -865,6 +865,61 @@ func validBorderShorthandValue(value string) bool {
 	return true
 }
 
+func validFontLanguageOverride(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "normal" {
+		return true
+	}
+	if len(value) < 3 || value[0] != '"' || value[len(value)-1] != '"' {
+		return false
+	}
+	content := value[1 : len(value)-1]
+	if len(content) < 1 || len(content) > 4 || strings.TrimSpace(content) == "" {
+		return false
+	}
+	for i := 0; i < len(content); i++ {
+		if content[i] < 0x20 || content[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func validFontSynthesis(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false
+	}
+	allowed := map[string]int{"weight": 0, "style": 1, "oblique-only": 1, "small-caps": 2, "position": 3}
+	seen := map[string]bool{}
+	for _, field := range fields {
+		if field == "none" {
+			return len(fields) == 1
+		}
+		if _, ok := allowed[field]; !ok {
+			return false
+		}
+		if seen[field] {
+			return false
+		}
+		seen[field] = true
+	}
+	if seen["style"] && seen["oblique-only"] {
+		return false
+	}
+	return true
+}
+
+func canonicalFontSynthesis(value string) string {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	order := map[string]int{"weight": 0, "style": 1, "oblique-only": 1, "small-caps": 2, "position": 3}
+	sort.SliceStable(fields, func(i, j int) bool { return order[fields[i]] < order[fields[j]] })
+	return strings.Join(fields, " ")
+}
+
 func validBorderImageSlice(value string) bool {
 	_, _, ok := splitBorderImageSlice(value)
 	return ok
@@ -2340,10 +2395,7 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	case "font-variation-settings":
 		return true, validFontSettingList(value, true)
 	case "font-language-override":
-		if normalized == "normal" {
-			return true, true
-		}
-		return true, len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"'
+		return true, validFontLanguageOverride(value)
 	case "font-kerning":
 		switch normalized {
 		case "auto", "normal", "none":
@@ -2365,17 +2417,7 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 		}
 		return true, false
 	case "font-synthesis":
-		allowed := map[string]bool{"none": true, "weight": true, "style": true, "small-caps": true, "position": true}
-		fields := strings.Fields(normalized)
-		if len(fields) == 0 {
-			return true, false
-		}
-		for _, part := range fields {
-			if !allowed[part] {
-				return true, false
-			}
-		}
-		return true, true
+		return true, validFontSynthesis(normalized)
 	case "font-synthesis-weight", "font-synthesis-small-caps", "font-synthesis-position":
 		switch normalized {
 		case "auto", "none":
@@ -2552,6 +2594,12 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-language-override") {
+		return canonicalLanguageOverride(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-synthesis") {
+		return canonicalFontSynthesis(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-color") {
 		if canonical, ok := style.CanonicalBorderColorList(value); ok {
