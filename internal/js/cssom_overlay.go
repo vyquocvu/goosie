@@ -349,6 +349,127 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 	r.markCSSOMDirty()
 }
 
+func validFontFaceSrc(value string) bool {
+	for _, component := range strings.Split(value, ",") {
+		if validFontFaceSrcComponent(strings.TrimSpace(component)) {
+			return true
+		}
+	}
+	return false
+}
+
+func validFontFaceSrcComponent(component string) bool {
+	lower := strings.ToLower(component)
+	if !(strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "local(")) {
+		return false
+	}
+	open := strings.IndexByte(component, '(')
+	if open < 0 {
+		return false
+	}
+	depth := 0
+	close := -1
+	for i := open; i < len(component); i++ {
+		if component[i] == '(' {
+			depth++
+		} else if component[i] == ')' {
+			depth--
+			if depth == 0 {
+				close = i
+				break
+			}
+		}
+	}
+	if close < 0 || strings.TrimSpace(component[open+1:close]) == "" {
+		return false
+	}
+	rest := strings.TrimSpace(component[close+1:])
+	for rest != "" {
+		r, next, ok := consumeFontFaceFunction(rest)
+		if !ok {
+			return false
+		}
+		rest = next
+		_ = r
+	}
+	return true
+}
+
+func consumeFontFaceFunction(text string) (string, string, bool) {
+	text = strings.TrimSpace(text)
+	open := strings.IndexByte(text, '(')
+	if open <= 0 {
+		return "", "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(text[:open]))
+	if name != "format" && name != "tech" {
+		return "", "", false
+	}
+	depth := 0
+	for i := open; i < len(text); i++ {
+		if text[i] == '(' {
+			depth++
+		} else if text[i] == ')' {
+			depth--
+			if depth == 0 {
+				body := strings.TrimSpace(text[open+1 : i])
+				if name == "format" && !validFontFormatTokens(body) {
+					return "", "", false
+				}
+				if name == "local" && !validFontLocalReference(body) {
+					return "", "", false
+				}
+				if name == "tech" && !validFontTechReference(body) {
+					return "", "", false
+				}
+				return name, strings.TrimSpace(text[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func validFontLocalReference(body string) bool {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return false
+	}
+	if body[0] == '"' || body[0] == '\'' {
+		return len(body) >= 2 && body[len(body)-1] == body[0]
+	}
+	if strings.ContainsAny(body, " \t\n\r") {
+		return false
+	}
+	switch strings.ToLower(body) {
+	case "default", "inherit", "initial", "unset", "revert", "revert-layer", "none", "normal", "auto":
+		return false
+	}
+	return true
+}
+
+func validFontTechReference(body string) bool {
+	fields := strings.Fields(strings.ToLower(body))
+	if len(fields) != 1 {
+		return false
+	}
+	known := map[string]bool{"color-colrv0": true, "color-colrv1": true, "color-svg": true, "color-sbix": true, "color-cbdt": true, "variations": true, "palettes": true, "incremental": true, "features-opentype": true, "features-aat": true, "features-graphite": true}
+	return known[fields[0]]
+}
+func validFontFormatTokens(body string) bool {
+	if body == "" {
+		return false
+	}
+	tokens := strings.Fields(strings.ToLower(body))
+	if len(tokens) != 1 {
+		return false
+	}
+	token := strings.Trim(tokens[0], "\"'")
+	switch token {
+	case "collection", "opentype", "truetype", "woff", "woff2", "embedded-opentype", "svg", "auto", "default", "inherit", "initial", "none", "normal", "xyzzy":
+		return token == "collection" || token == "opentype" || token == "truetype" || token == "woff" || token == "woff2" || token == "embedded-opentype" || token == "svg"
+	}
+	return strings.HasPrefix(tokens[0], "\"") || strings.HasPrefix(tokens[0], "'")
+}
 func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uint32) {
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(source)), "@font-face") {
 		r.admitCSSOMText(source)
@@ -492,7 +613,9 @@ func validFontFaceDescriptor(name, value string) bool {
 		return true
 	case "font-family":
 		return strings.TrimSpace(value) != ""
-	case "src", "unicode-range", "font-display", "font-feature-settings", "font-variation-settings":
+	case "src":
+		return validFontFaceSrc(value)
+	case "unicode-range", "font-display", "font-feature-settings", "font-variation-settings":
 		return strings.TrimSpace(value) != ""
 	}
 	return false
