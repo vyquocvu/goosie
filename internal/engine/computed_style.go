@@ -95,7 +95,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("font-family", family)
 	}
 	if cs.FontWeight > 0 {
-		put("font-weight", strconv.FormatInt(int64(cs.FontWeight), 10))
+		put("font-weight", formatCSSNumber(float64(cs.FontWeight)))
 	}
 	if cs.LineHeight > 0 {
 		put("line-height", px(cs.LineHeight))

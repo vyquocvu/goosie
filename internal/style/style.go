@@ -95,7 +95,7 @@ const (
 	WhiteSpacePreline
 )
 
-type FontWeight uint16
+type FontWeight float32
 
 const (
 	WeightNormal FontWeight = 400
@@ -4147,6 +4147,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			} else {
 				cs.FontWeight = parseFontWeight(value)
 			}
+		case css.ValueKeyword:
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "bolder":
+				cs.FontWeight = relativeFontWeight(cs.FontWeight, true)
+			case "lighter":
+				cs.FontWeight = relativeFontWeight(cs.FontWeight, false)
+			default:
+				cs.FontWeight = parseFontWeight(value)
+			}
 		default:
 			cs.FontWeight = parseFontWeight(value)
 		}
@@ -5122,6 +5131,32 @@ func parseWhiteSpace(v string) WhiteSpace {
 		return WhiteSpacePreline
 	}
 	return WhiteSpaceNormal
+}
+
+func relativeFontWeight(current FontWeight, bolder bool) FontWeight {
+	w := float32(current)
+	if bolder {
+		switch {
+		case w < 350:
+			return 400
+		case w < 550:
+			return 700
+		case w < 900:
+			return 900
+		default:
+			return current
+		}
+	}
+	switch {
+	case w <= 100:
+		return current
+	case w < 550:
+		return 100
+	case w < 750:
+		return 400
+	default:
+		return 700
+	}
 }
 
 func parseFontWeight(v string) FontWeight {
