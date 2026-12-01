@@ -351,11 +351,27 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	listImage := cs.ListStyleImage
 	if listImage == "" {
 		listImage = "none"
+	} else if listImage != "none" {
+		listImage = listStyleImageValue(cs)
+	}
+	var listStyleParts []string
+	if listPosition != "outside" {
+		listStyleParts = append(listStyleParts, listPosition)
+	}
+	if listImage != "none" {
+		listStyleParts = append(listStyleParts, listImage)
+	}
+	if listType != "disc" {
+		listStyleParts = append(listStyleParts, listType)
+	}
+	listStyle := strings.Join(listStyleParts, " ")
+	if listStyle == "" {
+		listStyle = "outside"
 	}
 	put("list-style-type", listType)
 	put("list-style-position", listPosition)
 	put("list-style-image", listImage)
-	put("list-style", listPosition+" "+listImage+" "+listType)
+	put("list-style", listStyle)
 
 	put("background-image", backgroundImageValue(cs))
 	put("background-repeat", backgroundRepeatValue(cs))
@@ -682,6 +698,42 @@ func backgroundImageValue(cs *style.ComputedStyle) string {
 		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImage, cs.Color, cs.FontSize, lineHeight)
 	}
 	return "none"
+}
+
+func canonicalListStyleImageSpecified(value string) string {
+	trimmed := strings.TrimSpace(value)
+	open := strings.Index(trimmed, "(")
+	if open < 0 || !strings.HasSuffix(trimmed, ")") {
+		return trimmed
+	}
+	name := strings.TrimSpace(trimmed[:open])
+	lowerName := strings.ToLower(name)
+	if !strings.Contains(lowerName, "gradient") {
+		return trimmed
+	}
+	inner := trimmed[open+1 : len(trimmed)-1]
+	parts := splitTopLevelComma(inner)
+	for i, part := range parts {
+		fields := strings.Fields(part)
+		for j, field := range fields {
+			if strings.HasPrefix(field, "#") {
+				fields[j] = canonicalOpaqueColor(field)
+			}
+		}
+		parts[i] = strings.Join(fields, " ")
+	}
+	return name + "(" + strings.Join(parts, ", ") + ")"
+}
+
+func listStyleImageValue(cs *style.ComputedStyle) string {
+	if cs.ListStyleImage == "" {
+		return "none"
+	}
+	lineHeight := cs.FontSize
+	if cs.LineHeight > 0 && cs.LineHeight != cs.FontSize {
+		lineHeight = cs.LineHeight
+	}
+	return canonicalBackgroundImageSpecifiedValue(cs.ListStyleImage, cs.Color, cs.FontSize, lineHeight)
 }
 
 func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontSize, lineHeight float32) string {
@@ -4289,6 +4341,8 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		if style.ValidListStyleType(value) {
 			return style.CanonicalListStyleType(value), true
 		}
+	case "list-style-image":
+		return canonicalListStyleImageSpecified(value), true
 	case "flex-grow", "flex-shrink":
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, true), true
@@ -4789,6 +4843,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if prop == "list-style-type" {
 		return style.ValidListStyleType(value)
+	}
+	if prop == "list-style" {
+		return style.ValidListStyleShorthand(value)
 	}
 	if prop == "table-layout" {
 		return normalized == "auto" || normalized == "fixed"

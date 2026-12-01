@@ -926,9 +926,85 @@ func (r *Runtime) ruleStyleDeclaration(ruleWrapper *goja.Object) *goja.Object {
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = normalizeSelectorFunctionWhitespace(part)
+		parts[i] = canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func canonicalSelectorCombinators(selector string) string {
+	out := make([]byte, 0, len(selector))
+	depth := 0
+	var quote byte
+	escaped := false
+	pendingSpace := false
+	writePending := func() {
+		if pendingSpace && len(out) > 0 && out[len(out)-1] != ' ' {
+			out = append(out, ' ')
+		}
+		pendingSpace = false
+	}
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			out = append(out, ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			writePending()
+			out = append(out, ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			out = append(out, ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			writePending()
+			quote = ch
+			out = append(out, ch)
+			continue
+		}
+		if ch == '(' || ch == '[' {
+			writePending()
+			depth++
+			out = append(out, ch)
+			continue
+		}
+		if ch == ')' || ch == ']' {
+			if depth > 0 {
+				depth--
+			}
+			out = append(out, ch)
+			continue
+		}
+		if depth > 0 {
+			out = append(out, ch)
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' {
+			pendingSpace = true
+			continue
+		}
+		if ch == '>' || ch == '+' || ch == '~' {
+			for len(out) > 0 && out[len(out)-1] == ' ' {
+				out = out[:len(out)-1]
+			}
+			if len(out) > 0 {
+				out = append(out, ' ')
+			}
+			out = append(out, ch, ' ')
+			pendingSpace = false
+			continue
+		}
+		writePending()
+		out = append(out, ch)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func cssRuleDeclarationText(declarations []css.Declaration) string {

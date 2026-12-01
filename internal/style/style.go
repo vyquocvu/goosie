@@ -5508,6 +5508,70 @@ func splitListTokens(value string) []string {
 	return out
 }
 
+func ValidListStyleShorthand(value string) bool {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return false
+	}
+	typeSet, positionSet, imageSet := false, false, false
+	position := "outside"
+	tokens := splitListTokens(raw)
+	hasType, hasImage := false, false
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		if lower == "inside" || lower == "outside" || lower == "none" {
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+			strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+			strings.HasPrefix(lower, "conic-gradient(") {
+			hasImage = true
+			continue
+		}
+		hasType = true
+	}
+	noneIsImage := hasType && !hasImage
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "inside", "outside":
+			if positionSet {
+				if lower == position && !typeSet {
+					typeSet = true
+					continue
+				}
+				return false
+			}
+			position, positionSet = lower, true
+		case "none":
+			if noneIsImage && !imageSet {
+				imageSet = true
+			} else if !typeSet {
+				typeSet = true
+			} else if !imageSet {
+				imageSet = true
+			} else {
+				return false
+			}
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+				strings.HasPrefix(lower, "conic-gradient(") {
+				if imageSet {
+					return false
+				}
+				imageSet = true
+				continue
+			}
+			if typeSet || !ValidListStyleType(token) {
+				return false
+			}
+			typeSet = true
+		}
+	}
+	return true
+}
+
 func ValidListStyleType(value string) bool {
 	raw := strings.TrimSpace(value)
 	if raw == "" {

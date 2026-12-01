@@ -174,9 +174,82 @@ func expandFlexInlineShorthand(value string) ([]string, []string, bool) {
 	return longhands, []string{grow, shrink, basis}, true
 }
 
+func expandListStyleInlineShorthand(value string) ([]string, []string, bool) {
+	longhands := []string{"list-style-type", "list-style-position", "list-style-image"}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return longhands, []string{"", "", ""}, true
+	}
+	typ, position, image := "", "", ""
+	typeSet, positionSet, imageSet := false, false, false
+	tokens := splitInlineStyleTokens(value)
+	hasType, hasImage := false, false
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		if lower == "inside" || lower == "outside" || lower == "none" {
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+			strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+			strings.HasPrefix(lower, "conic-gradient(") {
+			hasImage = true
+			continue
+		}
+		hasType = true
+	}
+	noneIsImage := hasType && !hasImage
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "inside", "outside":
+			if positionSet {
+				return nil, nil, false
+			}
+			position, positionSet = lower, true
+		case "none":
+			if noneIsImage && !imageSet {
+				image, imageSet = "none", true
+			} else if !typeSet {
+				typ, typeSet = "none", true
+			} else if !imageSet {
+				image, imageSet = "none", true
+			} else {
+				return nil, nil, false
+			}
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+				strings.HasPrefix(lower, "conic-gradient(") {
+				if imageSet {
+					return nil, nil, false
+				}
+				image, imageSet = token, true
+				continue
+			}
+			if typeSet {
+				return nil, nil, false
+			}
+			typ, typeSet = token, true
+		}
+	}
+	if !typeSet {
+		typ = "disc"
+	}
+	if !positionSet {
+		position = "outside"
+	}
+	if !imageSet {
+		image = "none"
+	}
+	return longhands, []string{typ, position, image}, true
+}
+
 func expandInlineShorthand(name, value string) ([]string, []string, bool) {
 	if name == "flex" {
 		return expandFlexInlineShorthand(value)
+	}
+	if name == "list-style" {
+		return expandListStyleInlineShorthand(value)
 	}
 	longhands, ok := inlineShorthandLonghands[name]
 	if !ok {
@@ -213,6 +286,43 @@ func collapseInlineBox(values []string) string {
 }
 
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "list-style" {
+		typ := inlineProperty(node, "list-style-type").value
+		position := inlineProperty(node, "list-style-position").value
+		image := inlineProperty(node, "list-style-image").value
+		if typ == "" && position == "" && image == "" {
+			return "", false
+		}
+		if typ == "" {
+			typ = "disc"
+		}
+		if position == "" {
+			position = "outside"
+		}
+		if image == "" {
+			image = "none"
+		}
+		var parts []string
+		if position != "outside" {
+			parts = append(parts, position)
+		}
+		if image != "none" {
+			parts = append(parts, image)
+		}
+		if typ != "disc" {
+			parts = append(parts, typ)
+		}
+		if len(parts) == 0 {
+			if typ == "outside" && image == "none" && position == "outside" {
+				return "outside outside", true
+			}
+			return "outside", true
+		}
+		if position == "outside" && typ == "outside" && image == "none" {
+			return "outside outside", true
+		}
+		return strings.Join(parts, " "), true
+	}
 	if name == "flex" {
 		if stored := inlineProperty(node, "flex").value; stored != "" {
 			return stored, true
@@ -873,6 +983,9 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	name := idlCSSPropertyName(key)
 	if name == "" {
 		return false
+	}
+	if name == "list-style" && text != "" && !s.runtime.acceptsCSSOMDeclaration(name, text) {
+		return true
 	}
 	if longhands, values, ok := expandInlineShorthand(name, text); ok {
 		s.setProperty(name, "", "")
