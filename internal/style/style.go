@@ -366,6 +366,7 @@ type ComputedStyle struct {
 	rootFontSize        float32
 	FontWeight          FontWeight
 	FontStyle           FontStyle
+	FontStyleRaw        string
 	LineHeight          float32
 	LineHeightRatio     float32
 	LineHeightEm        float32
@@ -2675,6 +2676,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
+	cs.FontStyleRaw = parent.FontStyleRaw
 	cs.LineHeight = parent.LineHeight
 	cs.LineHeightRatio = parent.LineHeightRatio
 	cs.TextAlign = parent.TextAlign
@@ -4033,6 +4035,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "font-style":
 		cs.FontStyle = parseFontStyle(value)
+		cs.FontStyleRaw = strings.ToLower(strings.Join(strings.Fields(value), " "))
 		if author && acceptedFirstLineFontStyle(parsed) {
 			cs.firstLineSpecified |= firstLineFontStyle
 		}
@@ -6787,6 +6790,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FontWeight = src.FontWeight
 	case "font-style":
 		cs.FontStyle = src.FontStyle
+		cs.FontStyleRaw = src.FontStyleRaw
 	case "line-height":
 		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = src.LineHeight, src.LineHeightRatio, src.LineHeightEm
 	case "font-variant":

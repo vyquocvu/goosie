@@ -76,7 +76,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("direction", cs.Direction)
 	put("text-align", textAlignKeyword(cs.TextAlign))
 	put("white-space", whiteSpaceKeyword(cs.WhiteSpace))
-	put("font-style", fontStyleKeyword(cs.FontStyle))
+	put("font-style", computedFontStyle(cs))
 
 	out["opacity"] = formatCSSNumber(float64(cs.Opacity))
 	if cs.HasZIndex {
@@ -1664,6 +1664,75 @@ func whiteSpaceKeyword(w style.WhiteSpace) string {
 		return "pre-line"
 	}
 	return ""
+}
+
+func computedFontStyle(cs *style.ComputedStyle) string {
+	raw := strings.ToLower(strings.Join(strings.Fields(cs.FontStyleRaw), " "))
+	if raw == "" {
+		return fontStyleKeyword(cs.FontStyle)
+	}
+	if raw == "italic" || raw == "normal" {
+		return raw
+	}
+	if !strings.HasPrefix(raw, "oblique") {
+		return fontStyleKeyword(cs.FontStyle)
+	}
+	angle := strings.TrimSpace(strings.TrimPrefix(raw, "oblique"))
+	if angle == "" {
+		return "oblique"
+	}
+	parts := strings.Fields(angle)
+	if strings.HasPrefix(angle, "calc(") {
+		parts = []string{angle}
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		value, ok := obliqueAngleDegrees(part)
+		if !ok {
+			return "oblique " + angle
+		}
+		if value > 90 {
+			value = 90
+		}
+		if value < -90 {
+			value = -90
+		}
+		out = append(out, formatCSSNumber(value)+"deg")
+	}
+	if len(out) == 1 && out[0] == "0deg" {
+		return "normal"
+	}
+	return "oblique " + strings.Join(out, " ")
+}
+
+func obliqueAngleDegrees(token string) (float64, bool) {
+	token = strings.TrimSpace(strings.ToLower(token))
+	if strings.HasPrefix(token, "calc(") {
+		eval := strings.ReplaceAll(token, "deg", "")
+		v, ok := css.EvalCalc(eval, 16, 0, 0)
+		return float64(v), ok
+	}
+	unit := "deg"
+	for _, candidate := range []string{"grad", "rad", "turn", "deg"} {
+		if strings.HasSuffix(token, candidate) {
+			unit = candidate
+			token = strings.TrimSuffix(token, candidate)
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(token, 64)
+	if err != nil {
+		return 0, false
+	}
+	switch unit {
+	case "grad":
+		return n * 0.9, true
+	case "rad":
+		return n * 180 / 3.141592653589793, true
+	case "turn":
+		return n * 360, true
+	}
+	return n, true
 }
 
 func fontStyleKeyword(f style.FontStyle) string {
