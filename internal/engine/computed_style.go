@@ -587,6 +587,52 @@ func backgroundImageValue(cs *style.ComputedStyle) string {
 	return "none"
 }
 
+func canonicalCrossFade(value string) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "cross-fade(") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return value
+	}
+	trimmed := strings.TrimSpace(value)
+	inner := trimmed[len("cross-fade(") : len(trimmed)-1]
+	args := splitTopLevelComma(inner)
+	out := make([]string, 0, len(args))
+	for _, arg := range args {
+		fields := splitTopLevelSpaceTokens(strings.TrimSpace(arg))
+		percent := ""
+		var others []string
+		for _, field := range fields {
+			if parsed := css.ParseValue(field); parsed.Type == css.ValuePercentage {
+				percent = field
+				continue
+			}
+			others = append(others, field)
+		}
+		parts := append(others, percent)
+		if percent == "" {
+			parts = others
+		}
+		out = append(out, strings.Join(parts, " "))
+	}
+	return "cross-fade(" + strings.Join(out, ", ") + ")"
+}
+
+func canonicalBackgroundImageSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		trimmed := strings.TrimSpace(layer)
+		if strings.HasPrefix(strings.ToLower(trimmed), "cross-fade(") {
+			out = append(out, canonicalCrossFade(trimmed))
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return strings.Join(out, ", ")
+}
+
 func canonicalBackgroundImageURLs(value string) string {
 	layers := splitTopLevelComma(value)
 	out := make([]string, 0, len(layers))
@@ -3247,6 +3293,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-image") {
+		return canonicalBackgroundImageSpecified(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-size") {
 		return canonicalBackgroundSizeSpecified(value), true
