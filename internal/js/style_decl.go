@@ -232,6 +232,41 @@ func jsColorString(c css.Color) string {
 	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.FormatFloat(float64(c.A)/255, 'f', -1, 64) + ")"
 }
 
+func rewriteBackgroundClip(background, clip string) (string, bool) {
+	boxes := map[string]bool{"border-box": true, "padding-box": true, "content-box": true, "text": true, "border-area": true}
+	clip = strings.ToLower(strings.TrimSpace(clip))
+	if !boxes[clip] {
+		return "", false
+	}
+	var rest []string
+	var existing []string
+	for _, token := range splitInlineStyleTokens(background) {
+		if boxes[strings.ToLower(token)] {
+			existing = append(existing, strings.ToLower(token))
+			continue
+		}
+		rest = append(rest, token)
+	}
+	origin := "padding-box"
+	if len(existing) > 0 {
+		origin = existing[0]
+	}
+	newOrigin := origin
+	if newOrigin == "text" || newOrigin == "border-area" {
+		newOrigin = "padding-box"
+	}
+	var prefix []string
+	if newOrigin != "padding-box" || clip != "border-box" {
+		if newOrigin == clip && newOrigin != "text" && newOrigin != "border-area" {
+			prefix = append(prefix, newOrigin)
+		} else {
+			prefix = append(prefix, newOrigin, clip)
+		}
+	}
+	out := append(prefix, rest...)
+	return strings.Join(out, " "), true
+}
+
 func splitBorderImageParts(value string) []string {
 	var out []string
 	depth := 0
@@ -465,10 +500,76 @@ func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	return obj
 }
 
+func normalizeInlineBackgroundClip(text string) string {
+	decls := parseInlineStyle(text)
+	backgroundIdx, clipIdx := -1, -1
+	for i, decl := range decls {
+		switch decl.name {
+		case "background":
+			backgroundIdx = i
+		case "background-clip":
+			clipIdx = i
+		}
+	}
+	if backgroundIdx >= 0 {
+		switch strings.ToLower(strings.TrimSpace(decls[backgroundIdx].value)) {
+		case "inherit", "initial", "unset", "revert", "revert-layer":
+			for i, decl := range decls {
+				if i == backgroundIdx {
+					continue
+				}
+				if strings.HasPrefix(decl.name, "background-") {
+					updated := make([]inlineDeclaration, 0, len(decls)-1)
+					for j, item := range decls {
+						if j == backgroundIdx {
+							continue
+						}
+						updated = append(updated, item)
+					}
+					parts := make([]string, 0, len(updated))
+					for _, item := range updated {
+						part := item.name + ": " + item.value
+						if item.priority != "" {
+							part += " !important"
+						}
+						parts = append(parts, part+";")
+					}
+					return strings.Join(parts, " ")
+				}
+			}
+		}
+	}
+	if backgroundIdx < 0 || clipIdx < 0 {
+		return text
+	}
+	merged, ok := rewriteBackgroundClip(decls[backgroundIdx].value, decls[clipIdx].value)
+	if !ok {
+		return text
+	}
+	decls[backgroundIdx].value = merged
+	updated := make([]inlineDeclaration, 0, len(decls)-1)
+	for i, decl := range decls {
+		if i == clipIdx {
+			continue
+		}
+		updated = append(updated, decl)
+	}
+	parts := make([]string, 0, len(updated))
+	for _, decl := range updated {
+		part := decl.name + ": " + decl.value
+		if decl.priority != "" {
+			part += " !important"
+		}
+		parts = append(parts, part+";")
+	}
+	return strings.Join(parts, " ")
+}
+
 func (r *Runtime) setInlineStyleText(node *dom.Node, value string) {
 	if node == nil || !node.Element() {
 		return
 	}
+	value = normalizeInlineBackgroundClip(value)
 	value = serializeInlineStyle(value)
 	before, had := node.GetAttribute("style"), node.HasAttribute("style")
 	if value == "" {
@@ -672,6 +773,15 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 	}
 	for _, shorthand := range borderShorthandsForClear(name) {
 		s.replaceProperty(shorthand, "", "", true)
+	}
+	if name == "background-clip" {
+		if background := inlineProperty(s.node, "background").value; background != "" {
+			if merged, ok := rewriteBackgroundClip(background, value); ok {
+				s.replaceProperty("background-clip", "", "", true)
+				s.replaceProperty("background", merged, priority, merged == "")
+				return
+			}
+		}
 	}
 	if longhands, values, ok := expandInlineShorthand(name, value); ok {
 		s.replaceProperty(name, "", "", true)
