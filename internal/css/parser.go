@@ -19,6 +19,7 @@ type Declaration struct {
 }
 
 type Rule struct {
+	Raw            string
 	Selectors      []Selector
 	SelectorStrs   []string
 	Declarations   []Declaration
@@ -31,6 +32,7 @@ type Rule struct {
 
 type FontFaceRule struct {
 	Declarations []Declaration
+	Raw          string
 }
 
 type FontPaletteValuesRule struct {
@@ -590,7 +592,7 @@ func (p *parser) parseFontFaceRule(sheet *Stylesheet) {
 		p.pos++
 	}
 	decls := parseDeclarations(body)
-	sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls})
+	sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls, Raw: body})
 }
 
 func (p *parser) parseKeyframesRule(sheet *Stylesheet) {

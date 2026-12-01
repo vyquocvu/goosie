@@ -476,7 +476,8 @@ func cssRulesForCSSOM(text string) []css.Rule {
 	if len(parsed.Rules) == 0 && len(parsed.FontFaces) > 0 {
 		rules := make([]css.Rule, 0, len(parsed.FontFaces))
 		for _, face := range parsed.FontFaces {
-			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
+			raw := "@font-face {" + face.Raw + "}"
+			rules = append(rules, css.Rule{Raw: raw, SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
 		}
 		return rules
 	}
@@ -1549,7 +1550,89 @@ func isIdentByte(c byte) bool {
 	return isDigitByte(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c >= 0x80
 }
 
+func normalizeFontFaceRuleText(raw string) string {
+	out := raw
+	for _, fn := range []string{"local(", "url("} {
+		pos := 0
+		for {
+			rel := strings.Index(out[pos:], fn)
+			if rel < 0 {
+				break
+			}
+			start := pos + rel
+			depth := 0
+			end := start + len(fn) - 1
+			for end < len(out) {
+				if out[end] == '(' {
+					depth++
+				} else if out[end] == ')' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				end++
+			}
+			if end >= len(out) || depth != 0 {
+				break
+			}
+			inner := strings.TrimSpace(out[start+len(fn) : end])
+			if inner == "" {
+				pos = end + 1
+				continue
+			}
+			if inner[0] != '"' && inner[0] != '\'' {
+				inner = "\"" + inner + "\""
+			} else {
+				inner = canonicalizeCSSEscapes(inner)
+			}
+			out = out[:start+len(fn)] + inner + out[end:]
+			pos = start + len(fn) + len(inner) + 1
+		}
+	}
+	return out
+}
+
+func canonicalizeCSSEscapes(value string) string {
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] != '\\' || i+1 >= len(value) {
+			b.WriteByte(value[i])
+			continue
+		}
+		if value[i+1] == '"' || value[i+1] == '\'' || value[i+1] == '\\' {
+			b.WriteByte(value[i])
+			b.WriteByte(value[i+1])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(value) && isHexDigit(value[j]) {
+			j++
+		}
+		if j == i+1 {
+			b.WriteByte(value[i])
+			continue
+		}
+		b.WriteByte('\\')
+		b.WriteString(strings.ToLower(value[i+1 : j]))
+		for j < len(value) && (value[j] == ' ' || value[j] == '\t') {
+			b.WriteByte(value[j])
+			j++
+		}
+		i = j - 1
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
 func cssRuleStyleText(rule css.Rule) string {
+	if rule.Raw != "" {
+		return normalizeFontFaceRuleText(rule.Raw)
+	}
 	decls := cssRuleDeclarationText(rule.Declarations)
 	if decls == "" {
 		return cssRuleSelectorText(rule) + " { }"
