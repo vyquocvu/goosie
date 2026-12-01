@@ -432,6 +432,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("word-spacing", spacingValue(cs.WordSpacing))
 	put("vertical-align", defaultKeyword(cs.VerticalAlign, "baseline"))
 	put("content", defaultKeyword(cs.ContentRaw, "normal"))
+	put("will-change", defaultKeyword(cs.WillChange, "auto"))
 	put("counter-reset", counterRawValue(cs.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(cs.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(cs.CounterIncrementRaw, 1, cs.CounterIncrement))

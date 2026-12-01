@@ -360,6 +360,7 @@ type ComputedStyle struct {
 	BackgroundClip                         BgBox
 	BackgroundOriginRaw                    string
 	BackgroundClipRaw                      string
+	WillChange                             string
 	BgSizeW, BgSizeH                       float32
 	BgSizeWPct, BgSizeHPct                 bool
 	BackgroundPosXMode, BackgroundPosYMode BgPosMode
@@ -635,6 +636,7 @@ func DefaultStyle() ComputedStyle {
 		ContentRaw:             "normal",
 		BackgroundOrigin:       BgBoxPadding,
 		BackgroundClip:         BgBoxBorder,
+		WillChange:             "auto",
 		CaptionSide:            "top",
 		EmptyCells:             "show",
 		Overlay:                "none",
@@ -4126,6 +4128,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
 		cs.BackgroundClipRaw = strings.TrimSpace(value)
+	case "will-change":
+		cs.WillChange = strings.TrimSpace(value)
 	case "background-size":
 		parseBackgroundSize(cs, value)
 		cs.BackgroundSizeRaw = strings.TrimSpace(value)

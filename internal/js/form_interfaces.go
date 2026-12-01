@@ -1149,6 +1149,10 @@ func (r *Runtime) dispatchClickActivation(node *dom.Node, event *dom.Event) bool
 	}
 
 	allowed := r.dispatchWithWindowStep(node, event)
+	if allowed && node.Data == "select" {
+		node.PickerOpen = true
+		r.notifyMutation()
+	}
 	if allowed && node.Data == "input" && r.HasTransientUserActivation() {
 		typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
 		switch typ {

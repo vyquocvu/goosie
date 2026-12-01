@@ -366,6 +366,7 @@ var supportedProperties = map[string]bool{
 	"visiblestroke":                      true,
 	"white-space":                        true,
 	"width":                              true,
+	"will-change":                        true,
 	"word-break":                         true,
 	"word-spacing":                       true,
 	"writing-mode":                       true,

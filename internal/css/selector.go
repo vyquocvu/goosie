@@ -545,8 +545,10 @@ func validPseudoClass(c Condition) bool {
 		"fullscreen", "autofill", "user-invalid", "user-valid", "current",
 		"past", "future", "active-view-transition", "host":
 		return true
-	case "lang", "dir", "host-context", "active-view-transition-type":
+	case "lang", "host-context", "active-view-transition-type":
 		return strings.TrimSpace(c.Pseudo) != ""
+	case "dir":
+		return validIdent(strings.TrimSpace(c.Pseudo))
 	case "state":
 		return validIdent(strings.TrimSpace(c.Pseudo))
 	case "not":
@@ -2053,7 +2055,40 @@ func firstLanguageTag(value string) string {
 
 func langMatches(have, want string) bool {
 	have = strings.ToLower(strings.TrimSpace(have))
-	return have == want || strings.HasPrefix(have, want+"-")
+	want = strings.ToLower(strings.TrimSpace(want))
+	if have == want || want == "*" {
+		return true
+	}
+	h := strings.Split(have, "-")
+	w := strings.Split(want, "-")
+	if len(h) == 0 || len(w) == 0 || h[0] != w[0] {
+		return false
+	}
+	for _, sub := range h[1:] {
+		if len(sub) > 8 {
+			return false
+		}
+	}
+	i, j := 1, 1
+	for i < len(w) {
+		matched := false
+		for j < len(h) {
+			if h[j] == w[i] {
+				i++
+				j++
+				matched = true
+				break
+			}
+			if len(h[j]) == 1 {
+				return false
+			}
+			j++
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func splitNthOf(arg string) (expr string, of []string) {
@@ -2292,8 +2327,8 @@ func parseNth(arg string) (a, b int, ok bool) {
 	}
 	i := strings.IndexByte(s, 'n')
 	if i < 0 {
-		v, err := strconv.Atoi(s)
-		if err != nil {
+		v, ok := parseNthInt(s)
+		if !ok {
 			return 0, 0, false
 		}
 		return 0, v, true
@@ -2304,8 +2339,8 @@ func parseNth(arg string) (a, b int, ok bool) {
 	case "-":
 		a = -1
 	default:
-		v, err := strconv.Atoi(coef)
-		if err != nil {
+		v, ok := parseNthInt(coef)
+		if !ok {
 			return 0, 0, false
 		}
 		a = v
@@ -2324,11 +2359,38 @@ func parseNth(arg string) (a, b int, ok bool) {
 	default:
 		return 0, 0, false
 	}
-	v, err := strconv.Atoi(rest)
-	if err != nil {
+	v, ok := parseNthInt(rest)
+	if !ok {
 		return 0, 0, false
 	}
 	return a, sign * v, true
+}
+
+func parseNthInt(value string) (int, bool) {
+	const maxNth = int64(1<<31 - 1)
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err == nil {
+		if parsed > maxNth {
+			parsed = maxNth
+		} else if parsed < -maxNth {
+			parsed = -maxNth
+		}
+		return int(parsed), true
+	}
+	negative := strings.HasPrefix(value, "-")
+	digits := strings.TrimPrefix(strings.TrimPrefix(value, "-"), "+")
+	if digits == "" {
+		return 0, false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	if negative {
+		return int(-maxNth), true
+	}
+	return int(maxNth), true
 }
 
 func isFirstElementChild(n *dom.Node) bool {
