@@ -126,12 +126,30 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 	}
 }
 
+func verticalChild(s *style.ComputedStyle) bool {
+	return s != nil && (s.WritingMode == "vertical-rl" || s.WritingMode == "vertical-lr")
+}
+
 func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	if parent == nil || parent.Style == nil || child == nil || child.Style == nil {
 		return 0, 0
 	}
 	s := parent.Style
-	row := s.FlexDirection == style.FlexRow || s.FlexDirection == style.FlexRowReverse
+	vertical := s.WritingMode == "vertical-rl" || s.WritingMode == "vertical-lr"
+	dir := s.FlexDirection
+	if vertical {
+		switch dir {
+		case style.FlexRow:
+			dir = style.FlexColumn
+		case style.FlexRowReverse:
+			dir = style.FlexColumnReverse
+		case style.FlexColumn:
+			dir = style.FlexRow
+		case style.FlexColumnReverse:
+			dir = style.FlexRowReverse
+		}
+	}
+	row := dir == style.FlexRow || dir == style.FlexRowReverse
 	mainSize, crossSize := parent.W, parent.H
 	mainChild := child.W + child.MarginLeft + child.MarginRight
 	crossChild := child.H + child.MarginTop + child.MarginBottom
@@ -141,9 +159,12 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	}
 	mainFree := mainSize - mainChild
 	crossFree := crossSize - crossChild
-	reverse := s.FlexDirection == style.FlexRowReverse || s.FlexDirection == style.FlexColumnReverse
+	reverse := dir == style.FlexRowReverse || dir == style.FlexColumnReverse
 	if row && s.Direction == "rtl" {
 		reverse = !reverse
+	}
+	if vertical && row {
+		reverse = s.WritingMode == "vertical-rl"
 	}
 	justify := normalizeAxis(s.JustifyContent)
 	var mainLead float32
@@ -178,12 +199,12 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 			mainLead = mainFree
 		case "start":
 			mainLead = 0
-			if s.Direction == "rtl" {
+			if s.Direction == "rtl" || vertical && reverse {
 				mainLead = mainFree
 			}
 		case "end":
 			mainLead = mainFree
-			if s.Direction == "rtl" {
+			if s.Direction == "rtl" || vertical && reverse {
 				mainLead = 0
 			}
 		}
@@ -203,10 +224,10 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 		align = strings.ToLower(strings.TrimSpace(s.AlignItems))
 	}
 	crossReverse := s.FlexWrap == style.FlexWrapReverse
-	alignReverse := !row && s.Direction == "rtl"
-	if alignReverse {
+	if vertical && !row && s.WritingMode == "vertical-rl" {
 		crossReverse = !crossReverse
 	}
+	alignReverse := !row && (s.Direction == "rtl" || vertical && s.WritingMode == "vertical-rl")
 	var crossLead float32
 	switch align {
 	case "center", "safe center", "unsafe center":
@@ -219,10 +240,39 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 		if !crossReverse {
 			crossLead = crossFree
 		}
-	case "start", "self-start", "left":
-		crossLead = 0
-	case "end", "self-end", "right":
+	case "start":
+		if alignReverse {
+			crossLead = crossFree
+		}
+	case "end":
+		if !alignReverse {
+			crossLead = crossFree
+		}
+	case "self-start":
+		switch {
+		case row && verticalChild(child.Style) && child.Style.Direction == "rtl":
+			crossLead = crossFree
+		case child.Style.WritingMode == "vertical-rl" && child.Style.Direction == "rtl":
+			crossLead = crossFree
+		case child.Style.WritingMode == s.WritingMode && vertical:
+			if alignReverse {
+				crossLead = crossFree
+			}
+		}
+	case "self-end":
 		crossLead = crossFree
+		if row && verticalChild(child.Style) && child.Style.Direction == "rtl" {
+			crossLead = 0
+		} else if child.Style.WritingMode == s.WritingMode && vertical && alignReverse {
+			crossLead = 0
+		}
+	case "left", "right":
+		crossLead = 0
+		if vertical {
+			crossLead = crossFree
+		} else if align == "right" {
+			crossLead = crossFree
+		}
 	case "last baseline":
 		if alignReverse {
 			crossLead = 0
