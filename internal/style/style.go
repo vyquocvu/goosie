@@ -716,6 +716,7 @@ table {
 	box-sizing: border-box;
 }
 html { display: block; }
+:focus-visible { outline-style: auto; }
 head { display: none; }
 style, script, title, meta, link, template, noscript { display: none; }
 [hidden] { display: none; }
