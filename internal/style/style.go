@@ -2738,6 +2738,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.TextDecorationStyle = parent.TextDecorationStyle
 	cs.TextShadow = parent.TextShadow
 	cs.VerticalAlign = parent.VerticalAlign
+	cs.CaptionSide = parent.CaptionSide
 	cs.ListStyleType = parent.ListStyleType
 	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
 	cs.ListStylePosition = parent.ListStylePosition

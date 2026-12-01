@@ -2,6 +2,7 @@ package layout
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -58,6 +59,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	captionH := float32(0)
 	captionMaxW := float32(0)
+	var bottomCaptions []ObjectID
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
@@ -70,7 +72,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if k = a.Get(kid); k.BorderW() > captionMaxW {
 			captionMaxW = k.BorderW()
 		}
-		captionH += a.Get(kid).BorderH()
+		if k.Style != nil && strings.EqualFold(k.Style.CaptionSide, "bottom") {
+			bottomCaptions = append(bottomCaptions, kid)
+			continue
+		}
+		captionH += k.BorderH()
 	}
 	if captionMaxW > contentW {
 		contentW = captionMaxW
@@ -327,6 +333,14 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	for _, cid := range bottomCaptions {
+		k := a.Get(cid)
+		if dy := cursor - k.Y; dy != 0 {
+			shiftSubtree(a, cid, 0, dy)
+		}
+		k = a.Get(cid)
+		cursor += k.BorderH()
+	}
 	height := cursor - contentY
 
 	obj = a.Get(id)
