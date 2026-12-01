@@ -815,6 +815,88 @@ func validCornerRadius(value string) bool {
 	return len(fields) >= 1 && len(fields) <= 2 && validRadiusGroup(value)
 }
 
+func canonicalBoxShadow(value string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "none" {
+		return "none", true
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(strings.TrimSpace(layer))
+		if len(fields) == 0 {
+			return "", false
+		}
+		var lengths []string
+		color := ""
+		inset := false
+		colorAfterLength := false
+		insetAfterLength := false
+		for _, field := range fields {
+			lowerField := strings.ToLower(field)
+			if lowerField == "inset" {
+				if inset {
+					return "", false
+				}
+				inset = true
+				insetAfterLength = len(lengths) > 0
+				continue
+			}
+			if lowerField == "auto" {
+				return "", false
+			}
+			parsed := css.ParseValue(field)
+			if parsed.Type == css.ValueColor {
+				if color != "" {
+					return "", false
+				}
+				colorAfterLength = len(lengths) > 0
+				if strings.HasPrefix(field, "#") {
+					color = cssColor(parsed.Color)
+				} else {
+					color = lowerField
+				}
+				continue
+			}
+			if colorAfterLength || insetAfterLength {
+				return "", false
+			}
+			switch parsed.Type {
+			case css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueFunc && strings.Contains(field, "%") {
+					return "", false
+				}
+				lengths = append(lengths, field)
+			case css.ValueNumber:
+				if parsed.Num != 0 {
+					return "", false
+				}
+				lengths = append(lengths, "0px")
+			default:
+				return "", false
+			}
+		}
+		if len(lengths) < 2 || len(lengths) > 4 {
+			return "", false
+		}
+		if len(lengths) >= 3 {
+			if blur := css.ParseValue(lengths[2]); blur.Type == css.ValueLength && blur.Num < 0 {
+				return "", false
+			}
+		}
+		parts := make([]string, 0, len(lengths)+2)
+		if color != "" {
+			parts = append(parts, color)
+		}
+		parts = append(parts, lengths...)
+		if inset {
+			parts = append(parts, "inset")
+		}
+		out = append(out, strings.Join(parts, " "))
+	}
+	return strings.Join(out, ", "), true
+}
+
 func validBorderShorthandValue(value string) bool {
 	widths, styles := 0, 0
 	colorSeen := false
@@ -2639,6 +2721,13 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		return canonicalInsetValue(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "box-shadow") {
+		canonical, ok := canonicalBoxShadow(value)
+		if !ok {
+			return "", false
+		}
+		return canonical, true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "flex-grow") || strings.EqualFold(strings.TrimSpace(prop), "flex-shrink") {
 		if n, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
 			return strconv.FormatFloat(n, 'f', -1, 64), true
@@ -2792,6 +2881,10 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if prop == "border-color" {
 		_, ok := style.CanonicalBorderColorList(value)
+		return ok
+	}
+	if prop == "box-shadow" {
+		_, ok := canonicalBoxShadow(value)
 		return ok
 	}
 	if prop == "background-image" {
