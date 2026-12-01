@@ -1670,8 +1670,7 @@ func placeholderIsShown(n *dom.Node) bool {
 func IsPlaceholderShown(n *dom.Node) bool { return placeholderIsShown(n) }
 
 func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
-	selectors := splitSelectorList(arg)
-	for _, selStr := range selectors {
+	for _, selStr := range splitSelectorList(arg) {
 		selStr = strings.TrimSpace(selStr)
 		if selStr == "" {
 			continue
@@ -1694,33 +1693,8 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 		if rest == "" {
 			continue
 		}
-		sel := ParseSelector(rest)
-		switch combinator {
-		case '>':
-			for c := n.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == dom.NodeElement && sel.MatchesIndexed(c, ix) {
-					return true
-				}
-			}
-		case '+':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement {
-					if sel.MatchesIndexed(sib, ix) {
-						return true
-					}
-					break
-				}
-			}
-		case '~':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement && sel.MatchesIndexed(sib, ix) {
-					return true
-				}
-			}
-		default:
-			if hasDescendantMatching(n, sel, ix) {
-				return true
-			}
+		if matchHasSelector(ParseSelector(rest), combinator, n, ix) {
+			return true
 		}
 	}
 	return false
@@ -1728,35 +1702,121 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 
 func matchHasCompiled(args []hasArg, n *dom.Node, ix *SiblingIndex) bool {
 	for _, a := range args {
-		switch a.combinator {
-		case '>':
-			for c := n.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == dom.NodeElement && a.sel.MatchesIndexed(c, ix) {
-					return true
-				}
+		if matchHasSelector(a.sel, a.combinator, n, ix) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingIndex) bool {
+	if n == nil || !n.Element() || len(sel.Parts) == 0 {
+		return false
+	}
+	visit := func(candidate *dom.Node) bool {
+		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
+	}
+	switch combinator {
+	case '+', '~':
+		for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
+			if !sib.Element() {
+				continue
 			}
-		case '+':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement {
-					if a.sel.MatchesIndexed(sib, ix) {
-						return true
-					}
-					break
-				}
+			if walkHasCandidate(sib, visit) {
+				return true
 			}
-		case '~':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement && a.sel.MatchesIndexed(sib, ix) {
-					return true
-				}
+			if combinator == '+' {
+				break
 			}
-		default:
-			if hasDescendantMatching(n, a.sel, ix) {
+		}
+		return false
+	default:
+		return walkHasCandidate(n, visit)
+	}
+}
+
+func walkHasCandidate(root *dom.Node, visit func(*dom.Node) bool) bool {
+	if root == nil {
+		return false
+	}
+	if visit(root) {
+		return true
+	}
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if walkHasCandidate(child, visit) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchRelativeParts(parts []SelectorPart, idx int, n, anchor *dom.Node, anchorCombinator byte, ix *SiblingIndex) bool {
+	if idx < 0 || n == nil || !n.Element() {
+		return false
+	}
+	if !matchConditions(parts[idx].Conditions, n, ix) {
+		return false
+	}
+	if idx == 0 {
+		return relativeAnchorMatches(anchor, n, anchorCombinator)
+	}
+	switch parts[idx].Combinator {
+	case ' ':
+		for p := n.Parent; p != nil; p = p.Parent {
+			if matchRelativeParts(parts, idx-1, p, anchor, anchorCombinator, ix) {
+				return true
+			}
+		}
+	case '>':
+		return matchRelativeParts(parts, idx-1, n.Parent, anchor, anchorCombinator, ix)
+	case '+':
+		return matchRelativeParts(parts, idx-1, prevElement(n), anchor, anchorCombinator, ix)
+	case '~':
+		for sib := prevElement(n); sib != nil; sib = prevElement(sib) {
+			if matchRelativeParts(parts, idx-1, sib, anchor, anchorCombinator, ix) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func relativeAnchorMatches(anchor, candidate *dom.Node, combinator byte) bool {
+	if anchor == nil || candidate == nil {
+		return false
+	}
+	switch combinator {
+	case '>':
+		return candidate.Parent == anchor
+	case '+':
+		return nextElement(anchor) == candidate
+	case '~':
+		for sib := nextElement(anchor); sib != nil; sib = nextElement(sib) {
+			if sib == candidate {
+				return true
+			}
+		}
+		return false
+	default:
+		for p := candidate.Parent; p != nil; p = p.Parent {
+			if p == anchor {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func nextElement(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	for s := n.NextSibling; s != nil; s = s.NextSibling {
+		if s.Element() {
+			return s
+		}
+	}
+	return nil
 }
 
 func hasDescendantMatching(n *dom.Node, sel Selector, ix *SiblingIndex) bool {
