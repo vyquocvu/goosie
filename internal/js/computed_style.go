@@ -98,6 +98,12 @@ func (r *Runtime) computedValues(node *dom.Node) map[string]string {
 	}
 	if node.Element() && !(resolved && r.computedStyleAuthoritativeFor(node)) {
 		for _, d := range parseInlineStyle(node.GetAttribute("style")) {
+			if d.name == "font-size" {
+				if resolved := fallbackFontSize(d.value); resolved != "" {
+					out[d.name] = resolved
+					continue
+				}
+			}
 			out[d.name] = d.value
 		}
 	}
@@ -134,6 +140,33 @@ func pseudoElementArg(text string) (string, pseudoArgKind) {
 	return name, pseudoArgPseudo
 }
 
+func fallbackFontSize(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch value {
+	case "xx-small":
+		return "9px"
+	case "x-small":
+		return "10px"
+	case "small":
+		return "13px"
+	case "medium":
+		return "16px"
+	case "large":
+		return "18px"
+	case "x-large":
+		return "24px"
+	case "xx-large":
+		return "32px"
+	case "xxx-large":
+		return "48px"
+	}
+	if strings.HasPrefix(value, "calc(") {
+		if v, ok := css.EvalCalc(value, 16, 0, 0); ok {
+			return strconv.FormatFloat(float64(v), 'f', -1, 32) + "px"
+		}
+	}
+	return ""
+}
 func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 1 {
 		panic(r.vm.NewTypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'."))
