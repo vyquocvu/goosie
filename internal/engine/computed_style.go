@@ -314,7 +314,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
 	put("font-width", fontInitial(cs.FontWidth, "100%"))
 	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
-	put("font-language-override", fontInitial(cs.FontLanguageOverride, "normal"))
+	put("math-style", defaultKeyword(cs.MathStyle, "normal"))
+	put("font-language-override", canonicalLanguageOverride(fontInitial(cs.FontLanguageOverride, "normal")))
 
 	for name, value := range cs.Custom {
 		put(name, value)
@@ -334,6 +335,14 @@ func defaultKeyword(value, initial string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return initial
+	}
+	return value
+}
+
+func canonicalLanguageOverride(value string) string {
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		content := strings.TrimRight(value[1:len(value)-1], " ")
+		return value[:1] + content + value[len(value)-1:]
 	}
 	return value
 }
@@ -783,6 +792,92 @@ func canonicalPositionLength(token string, fontSize float32) string {
 	return token
 }
 
+func classifyPositionFields(fields []string) (xFields, yFields []string) {
+	if len(fields) == 2 {
+		if axis, ok := isPositionAxisKeyword(strings.ToLower(fields[0])); ok && isPositionOffsetToken(fields[1]) {
+			if axis == 0 {
+				return []string{fields[0]}, []string{fields[1]}
+			}
+			return []string{fields[1]}, []string{fields[0]}
+		}
+	}
+	centers := 0
+	xSet, ySet := false, false
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		lower := strings.ToLower(field)
+		if axis, ok := isPositionAxisKeyword(lower); ok {
+			hasOffset := i+1 < len(fields) && isPositionOffsetToken(fields[i+1])
+			if axis == 0 {
+				xFields = append(xFields, field)
+				if hasOffset {
+					xFields = append(xFields, fields[i+1])
+					i++
+				}
+				xSet = true
+			} else {
+				yFields = append(yFields, field)
+				if hasOffset {
+					yFields = append(yFields, fields[i+1])
+					i++
+				}
+				ySet = true
+			}
+			continue
+		}
+		if lower == "center" {
+			centers++
+			continue
+		}
+		if isPositionOffsetToken(field) {
+			if centers > 0 && !xSet && !ySet {
+				xFields = append(xFields, "center")
+				centers--
+				xSet = true
+				yFields = append(yFields, field)
+				ySet = true
+				continue
+			}
+			if !xSet {
+				xFields = append(xFields, field)
+				xSet = true
+			} else if !ySet {
+				yFields = append(yFields, field)
+				ySet = true
+			} else {
+				xFields = append(xFields, field)
+			}
+		}
+	}
+	if !xSet && centers > 0 {
+		xFields = append(xFields, "center")
+		centers--
+	}
+	if !ySet && centers > 0 {
+		yFields = append(yFields, "center")
+	}
+	return xFields, yFields
+}
+
+func canonicalBackgroundPositionComputed(value string, fontSize float32) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		xFields, yFields := classifyPositionFields(fields)
+		x := "50%"
+		if len(xFields) > 0 {
+			x = canonicalPositionAxisToken(xFields, 0, fontSize, false)
+		}
+		y := "50%"
+		if len(yFields) > 0 {
+			y = canonicalPositionAxisToken(yFields, 1, fontSize, false)
+		}
+		out = append(out, x+" "+y)
+	}
+	return strings.Join(out, ", ")
+}
+
 func backgroundPositionAxisValue(cs *style.ComputedStyle, axis int) string {
 	raw := cs.BackgroundPositionXRaw
 	if axis == 1 {
@@ -1103,6 +1198,32 @@ func canonicalBackgroundRepeat(value string) string {
 	return strings.Join(out, ", ")
 }
 
+func canonicalBackgroundSizeSpecified(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			out = append(out, "auto")
+		case 1:
+			switch fields[0] {
+			case "contain", "cover", "auto":
+				out = append(out, fields[0])
+			default:
+				out = append(out, fields[0]+" auto")
+			}
+		default:
+			if fields[0] == fields[1] && fields[0] == "auto" {
+				out = append(out, "auto")
+			} else {
+				out = append(out, fields[0]+" "+fields[1])
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 func canonicalBackgroundSize(value string, fontSize ...float32) string {
 	layers := splitTopLevelComma(value)
 	out := make([]string, 0, len(layers))
@@ -1174,7 +1295,7 @@ func borderRadiusShorthand(cs *style.ComputedStyle) string {
 
 func backgroundPositionValue(cs *style.ComputedStyle) string {
 	if cs.BackgroundPositionRaw != "" {
-		return cs.BackgroundPositionRaw
+		return canonicalBackgroundPositionComputed(cs.BackgroundPositionRaw, cs.FontSize)
 	}
 	x := "0%"
 	y := "0%"
@@ -1621,9 +1742,15 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 			}
 		}
 		return true, true
-	case "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position":
+	case "font-synthesis-weight", "font-synthesis-small-caps", "font-synthesis-position":
 		switch normalized {
 		case "auto", "none":
+			return true, true
+		}
+		return true, false
+	case "font-synthesis-style":
+		switch normalized {
+		case "auto", "none", "oblique-only":
 			return true, true
 		}
 		return true, false
@@ -1653,6 +1780,9 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	case "font-weight":
 		switch normalized {
 		case "normal", "bold", "bolder", "lighter":
+			return true, true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
 			return true, true
 		}
 		if n, err := strconv.ParseFloat(normalized, 64); err == nil && n >= 1 && n <= 1000 {
@@ -1797,7 +1927,7 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		return canonicalPositionSpecified(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-size") {
-		return canonicalBackgroundSize(value), true
+		return canonicalBackgroundSizeSpecified(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
 		return canonicalBackgroundRepeat(value), true

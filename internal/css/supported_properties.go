@@ -156,6 +156,7 @@ var supportedProperties = map[string]bool{
 	"font-language-override":     true,
 	"font-optical-sizing":        true,
 	"font-palette":               true,
+	"math-style":                 true,
 	"font-size":                  true,
 	"font-size-adjust":           true,
 	"font-stretch":               true,

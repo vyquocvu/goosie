@@ -424,6 +424,7 @@ type ComputedStyle struct {
 	FontStretch            string
 	FontWidth              string
 	FontLanguageOverride   string
+	MathStyle              string
 
 	FlexDirection  FlexDirection
 	FlexWrap       FlexWrap
@@ -669,6 +670,7 @@ func DefaultStyle() ComputedStyle {
 		WritingMode:            "horizontal-tb",
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
+		MathStyle:              "normal",
 	}
 }
 
@@ -2733,6 +2735,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.FontStretch = parent.FontStretch
 	cs.FontWidth = parent.FontWidth
 	cs.FontLanguageOverride = parent.FontLanguageOverride
+	cs.MathStyle = parent.MathStyle
 	cs.ColorScheme = parent.ColorScheme
 	if len(parent.Quotes) > 0 {
 		cs.Quotes = parent.Quotes
@@ -3974,6 +3977,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.HasRight = lengthSpecified(parsed)
 		}
 
+	case "math-style":
+		cs.MathStyle = strings.ToLower(strings.TrimSpace(value))
+
 	case "color-scheme":
 		cs.ColorScheme = strings.ToLower(strings.TrimSpace(value))
 	case "color":
@@ -4053,9 +4059,22 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.firstLineSpecified |= firstLineFontSize
 		}
 	case "font-weight":
-		if parsed.Type == css.ValueNumber {
+		switch parsed.Type {
+		case css.ValueNumber:
 			cs.FontWeight = FontWeight(parsed.Num)
-		} else {
+		case css.ValueFunc:
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, cs.FontSize, 16, 1440, 900); ok {
+				if v < 1 {
+					v = 1
+				}
+				if v > 1000 {
+					v = 1000
+				}
+				cs.FontWeight = FontWeight(v)
+			} else {
+				cs.FontWeight = parseFontWeight(value)
+			}
+		default:
 			cs.FontWeight = parseFontWeight(value)
 		}
 		if author && acceptedFirstLineFontWeight(parsed) {
@@ -7024,6 +7043,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FontStretch, cs.FontWidth = src.FontStretch, src.FontWidth
 	case "font-language-override":
 		cs.FontLanguageOverride = src.FontLanguageOverride
+	case "math-style":
+		cs.MathStyle = src.MathStyle
 	}
 }
 

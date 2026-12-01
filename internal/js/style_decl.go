@@ -109,6 +109,21 @@ func collapseInlineBox(values []string) string {
 }
 
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "font-variant" {
+		order := []string{"font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"}
+		var parts []string
+		for _, longhand := range order {
+			value := inlineProperty(node, longhand).value
+			if value == "" || strings.EqualFold(value, "normal") {
+				continue
+			}
+			parts = append(parts, value)
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " "), true
+		}
+		return "", false
+	}
 	longhands, ok := inlineShorthandLonghands[name]
 	if !ok {
 		return "", false
