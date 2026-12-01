@@ -344,6 +344,7 @@ type ComputedStyle struct {
 
 	Color                                  css.Color
 	BackgroundColor                        css.Color
+	BackgroundColorRaw                     string
 	BackgroundGradient                     Gradient
 	BackgroundRadialGradient               RadialGradient
 	BackgroundImage                        string
@@ -4064,6 +4065,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.AccentColor = c
 		}
 	case "background-color":
+		lowerValue := strings.ToLower(strings.TrimSpace(value))
+		if strings.HasPrefix(lowerValue, "contrast-color(") {
+			cs.BackgroundColorRaw = lowerValue
+			break
+		}
+		cs.BackgroundColorRaw = ""
 		cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
 	case "background":
 		cs.BackgroundPositionXRaw = ""
@@ -6962,6 +6969,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.TextDecorationThickness = src.TextDecorationThickness
 	case "background", "background-color":
 		cs.BackgroundColor = src.BackgroundColor
+		cs.BackgroundColorRaw = src.BackgroundColorRaw
 		if prop == "background" {
 			cs.BackgroundGradient = src.BackgroundGradient
 			cs.BackgroundRadialGradient = src.BackgroundRadialGradient

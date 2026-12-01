@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
@@ -161,7 +162,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("line-height", "normal")
 	}
 	put("color", cssColor(cs.Color))
-	put("background-color", cssColor(cs.BackgroundColor))
+	if cs.BackgroundColorRaw != "" {
+		put("background-color", computedContrastColor(cs.BackgroundColorRaw, cs.Color))
+	} else {
+		put("background-color", cssColor(cs.BackgroundColor))
+	}
 
 	if cs.MinWidthAuto {
 		put("min-width", "auto")
@@ -3020,6 +3025,33 @@ func validContrastColor(value string) bool {
 		return false
 	}
 	return looksColorValue(args[0])
+}
+
+func computedContrastColor(raw string, current css.Color) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasPrefix(lower, "contrast-color(") || !strings.HasSuffix(lower, ")") {
+		return cssColor(current)
+	}
+	inner := strings.TrimSpace(lower[len("contrast-color(") : len(lower)-1])
+	if inner != "currentcolor" {
+		if c, ok := css.ParseColor(inner); ok {
+			return cssColor(c)
+		}
+		return cssColor(current)
+	}
+	luminance := 0.2126*linearColor(current.R) + 0.7152*linearColor(current.G) + 0.0722*linearColor(current.B)
+	if luminance > 0.5 {
+		return "rgb(0, 0, 0)"
+	}
+	return "rgb(255, 255, 255)"
+}
+
+func linearColor(channel uint8) float64 {
+	v := float64(channel) / 255
+	if v <= 0.03928 {
+		return v / 12.92
+	}
+	return math.Pow((v+0.055)/1.055, 2.4)
 }
 
 func canonicalContrastColor(value string) string {
