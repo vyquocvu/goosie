@@ -985,6 +985,91 @@ func validBorderShorthandValue(value string) bool {
 	return true
 }
 
+func canonicalSpecifiedFontStyle(value string) string {
+	raw := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if strings.HasPrefix(raw, "oblique") {
+		angle := strings.TrimSpace(strings.TrimPrefix(raw, "oblique"))
+		if angle == "" {
+			return "oblique"
+		}
+		if angle == "0deg" {
+			return "normal"
+		}
+		if strings.HasPrefix(angle, "calc(") {
+			inner := angle[len("calc("):]
+			inner = strings.TrimSuffix(inner, ")")
+			if strings.Contains(inner, "sign(") {
+				return "oblique calc(" + swapSignMultiplication(inner) + ")"
+			}
+			if v, ok := css.EvalCalc(angle, 16, 1440, 900); ok {
+				if strings.Contains(angle, "deg") {
+					v *= 57.29577951308232
+				}
+				return "oblique calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + "deg)"
+			}
+		}
+		return raw
+	}
+	return raw
+}
+
+func swapSignMultiplication(expr string) string {
+	idx := strings.Index(expr, "sign(")
+	if idx < 0 {
+		return expr
+	}
+	depth := 0
+	end := idx + len("sign(") - 1
+	for end < len(expr) {
+		if expr[end] == '(' {
+			depth++
+		} else if expr[end] == ')' {
+			depth--
+			if depth == 0 {
+				end++
+				break
+			}
+		}
+		end++
+	}
+	rest := expr[end:]
+	trimmed := strings.TrimLeft(rest, " ")
+	if !strings.HasPrefix(trimmed, "*") {
+		return expr
+	}
+	after := strings.TrimSpace(strings.TrimPrefix(trimmed, "*"))
+	factorEnd := 0
+	for factorEnd < len(after) && (after[factorEnd] == '.' || after[factorEnd] == '-' || after[factorEnd] == '+' || after[factorEnd] >= '0' && after[factorEnd] <= '9') {
+		factorEnd++
+	}
+	for factorEnd < len(after) && after[factorEnd] >= 'a' && after[factorEnd] <= 'z' {
+		factorEnd++
+	}
+	if factorEnd == 0 {
+		return expr
+	}
+	factor := strings.TrimSpace(after[:factorEnd])
+	tail := strings.TrimSpace(after[factorEnd:])
+	left := strings.TrimSpace(expr[:idx])
+	right := strings.TrimSpace(tail)
+	replacement := factor + " * " + expr[idx:end]
+	if left != "" {
+		if strings.HasSuffix(left, "(") {
+			replacement = left + replacement
+		} else {
+			replacement = left + " " + replacement
+		}
+	}
+	if right != "" {
+		if strings.HasPrefix(right, ")") {
+			replacement += right
+		} else {
+			replacement += " " + right
+		}
+	}
+	return replacement
+}
+
 func canonicalFontSettingsSpecified(value string, variation bool) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if lower == "normal" {
@@ -1558,6 +1643,9 @@ func validBackgroundRepeatList(value string) bool {
 }
 
 func canonicalBackgroundBoxList(value string, allowClip bool) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
 	layers := splitTopLevelComma(strings.ToLower(value))
 	out := make([]string, 0, len(layers))
 	for _, layer := range layers {
@@ -1817,6 +1905,9 @@ func isPositionOffsetToken(field string) bool {
 }
 
 func canonicalBackgroundPositionSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
 	layers := splitTopLevelComma(value)
 	out := make([]string, 0, len(layers))
 	for _, layer := range layers {
@@ -2049,7 +2140,18 @@ func splitTopLevelComma(value string) []string {
 	return out
 }
 
+func isWideKeywordValue(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
+}
+
 func canonicalBackgroundRepeat(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
 	layers := splitTopLevelComma(value)
 	out := make([]string, 0, len(layers))
 	for _, layer := range layers {
@@ -2230,6 +2332,9 @@ func canonicalBorderRadius(value string) string {
 }
 
 func canonicalBackgroundSizeSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
 	layers := splitTopLevelComma(value)
 	out := make([]string, 0, len(layers))
 	for _, layer := range layers {
@@ -2989,6 +3094,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-style") {
+		return canonicalSpecifiedFontStyle(value), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-language-override") {
 		return canonicalLanguageOverride(value), true

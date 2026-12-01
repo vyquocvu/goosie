@@ -2510,7 +2510,9 @@ func specialWideHandling(prop string) bool {
 		return true
 	}
 	switch prop {
-	case "border-width", "border-style", "border-color",
+	case "border-width", "border-style", "border-color", "border-radius",
+		"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+		"border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
 		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
 		"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
 		"border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
@@ -7014,6 +7016,26 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.BorderBottomColor = src.BorderBottomColor
 	case "border-left-color":
 		cs.BorderLeftColor = src.BorderLeftColor
+	case "border-radius":
+		cs.BorderRadius = src.BorderRadius
+		cs.BorderRadiusPct = src.BorderRadiusPct
+	case "border-top-left-radius":
+		cs.BorderRadius[0] = src.BorderRadius[0]
+		cs.BorderRadiusPct[0] = src.BorderRadiusPct[0]
+	case "border-top-right-radius":
+		cs.BorderRadius[1] = src.BorderRadius[1]
+		cs.BorderRadiusPct[1] = src.BorderRadiusPct[1]
+	case "border-bottom-right-radius":
+		cs.BorderRadius[2] = src.BorderRadius[2]
+		cs.BorderRadiusPct[2] = src.BorderRadiusPct[2]
+	case "border-bottom-left-radius":
+		cs.BorderRadius[3] = src.BorderRadius[3]
+		cs.BorderRadiusPct[3] = src.BorderRadiusPct[3]
+	case "box-shadow":
+		cs.BoxShadow = src.BoxShadow
+	case "border-image", "border-image-source", "border-image-slice", "border-image-width",
+		"border-image-outset", "border-image-repeat":
+		cs.BorderImage = src.BorderImage
 	case "border-collapse":
 		cs.BorderCollapse = src.BorderCollapse
 	case "border-spacing":
