@@ -1002,6 +1002,140 @@ func canonicalFontSynthesis(value string) string {
 	return strings.Join(fields, " ")
 }
 
+func canonicalFontVariantEastAsian(value string) string {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	order := func(field string) int {
+		switch field {
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			return 0
+		case "full-width", "proportional-width":
+			return 1
+		case "ruby":
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(fields, func(i, j int) bool { return order(fields[i]) < order(fields[j]) })
+	return strings.Join(fields, " ")
+}
+
+func validFontVariantAlternates(value string) bool {
+	if value == "normal" {
+		return true
+	}
+	fields := splitTopLevelSpaceTokens(value)
+	if len(fields) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, field := range fields {
+		if field == "historical-forms" {
+			if seen[field] {
+				return false
+			}
+			seen[field] = true
+			continue
+		}
+		open := strings.IndexByte(field, '(')
+		if open <= 0 || !strings.HasSuffix(field, ")") {
+			return false
+		}
+		name := field[:open]
+		args := field[open+1 : len(field)-1]
+		multi := name == "styleset" || name == "character-variant"
+		switch name {
+		case "stylistic", "ornaments", "annotation", "swash", "styleset", "character-variant":
+		default:
+			return false
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		if strings.TrimSpace(args) == "" {
+			return false
+		}
+		parts := strings.Split(args, ",")
+		if !multi && len(parts) != 1 {
+			return false
+		}
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" || strings.ContainsAny(part, " \t()") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validFontVariantNumeric(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 1 && fields[0] == "normal" {
+		return true
+	}
+	groups := map[int]int{}
+	groupOf := func(field string) int {
+		switch field {
+		case "lining-nums", "oldstyle-nums":
+			return 1
+		case "proportional-nums", "tabular-nums":
+			return 2
+		case "diagonal-fractions", "stacked-fractions":
+			return 3
+		case "ordinal":
+			return 4
+		case "slashed-zero":
+			return 5
+		}
+		return 0
+	}
+	for _, field := range fields {
+		group := groupOf(field)
+		if group == 0 {
+			return false
+		}
+		if groups[group] > 0 {
+			return false
+		}
+		groups[group] = 1
+	}
+	return len(fields) > 0
+}
+
+func validFontVariantEastAsian(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 1 && fields[0] == "normal" {
+		return true
+	}
+	variant, width, ruby := 0, 0, 0
+	for _, field := range fields {
+		switch field {
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			variant++
+			if variant > 1 {
+				return false
+			}
+		case "full-width", "proportional-width":
+			width++
+			if width > 1 {
+				return false
+			}
+		case "ruby":
+			ruby++
+			if ruby > 1 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return len(fields) > 0
+}
+
 func validBorderImageSlice(value string) bool {
 	_, _, ok := splitBorderImageSlice(value)
 	return ok
@@ -2721,6 +2855,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
 		return canonicalInsetValue(value), true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variant-east-asian") {
+		return canonicalFontVariantEastAsian(value), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "box-shadow") {
 		canonical, ok := canonicalBoxShadow(value)
 		if !ok {
@@ -3071,6 +3208,15 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		return false
+	}
+	if prop == "font-variant-alternates" {
+		return validFontVariantAlternates(normalized)
+	}
+	if prop == "font-variant-numeric" {
+		return validFontVariantNumeric(normalized)
+	}
+	if prop == "font-variant-east-asian" {
+		return validFontVariantEastAsian(normalized)
 	}
 	if prop == "table-layout" {
 		return normalized == "auto" || normalized == "fixed"
