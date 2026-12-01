@@ -2071,6 +2071,59 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if prop == "background-position" {
 		return validBackgroundPositionList(value)
 	}
+	if prop == "background-attachment" {
+		for _, part := range splitTopLevelComma(strings.ToLower(value)) {
+			switch strings.TrimSpace(part) {
+			case "scroll", "fixed", "local":
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "background-color" {
+		if _, ok := css.ParseColor(value); ok {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "currentcolor", "transparent":
+			return true
+		}
+		return false
+	}
+	if prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" || prop == "border-bottom-style" || prop == "border-left-style" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 1 && prop != "border-style" {
+		} else if prop != "border-style" {
+			return false
+		}
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "border-image-source" {
+		if len(splitTopLevelComma(value)) != 1 {
+			return false
+		}
+		lower := strings.ToLower(strings.TrimSpace(value))
+		switch {
+		case lower == "none":
+			return true
+		case strings.HasPrefix(lower, "url("), strings.HasPrefix(lower, "image("),
+			strings.HasPrefix(lower, "linear-gradient("), strings.HasPrefix(lower, "radial-gradient("),
+			strings.HasPrefix(lower, "conic-gradient("), strings.HasPrefix(lower, "light-dark("):
+			return true
+		}
+		return false
+	}
 	if handled, ok := validFontDeclaration(prop, value); handled {
 		return ok
 	}

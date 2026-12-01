@@ -254,7 +254,14 @@ func ParseBorderImageShorthand(value string) (source, slice, width, outset, repe
 		return "", "", "", "", "", false
 	}
 	repeat = strings.Join(repToks, " ")
-	toks := strings.Fields(parts[0])
+	toks := splitTopLevel(parts[0], ' ')
+	kept := toks[:0]
+	for _, tok := range toks {
+		if strings.TrimSpace(tok) != "" {
+			kept = append(kept, strings.TrimSpace(tok))
+		}
+	}
+	toks = kept
 	srcIdx := -1
 	for i, tok := range toks {
 		l := strings.ToLower(tok)
