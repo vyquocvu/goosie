@@ -576,6 +576,14 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 	if len(parsed.Rules) != 1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
+	for _, selector := range parsed.Rules[0].SelectorStrs {
+		if strings.HasPrefix(strings.TrimSpace(selector), "@") {
+			continue
+		}
+		if _, err := css.ParseSelectorList(selector); err != nil {
+			panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
+		}
+	}
 	if uint64(index) > uint64(len(view.parsed)) {
 		max := len(view.parsed)
 		panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': The index provided ("+strconv.FormatUint(uint64(index), 10)+") is larger than the maximum index ("+strconv.Itoa(max)+")."))

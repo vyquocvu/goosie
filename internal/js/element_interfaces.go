@@ -4486,6 +4486,10 @@ func (r *Runtime) showPicker(node *dom.Node, isSelect bool) {
 	if !isSelect && inputType(node) == "file" {
 		r.requestFilePicker(node)
 	}
+	if isSelect {
+		node.PickerOpen = true
+		r.notifyMutation()
+	}
 	r.SetTransientUserActivation(false)
 }
 

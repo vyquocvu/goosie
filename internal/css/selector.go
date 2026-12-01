@@ -66,6 +66,7 @@ type Condition struct {
 	Attr            string
 	Op              string
 	Pseudo          string
+	HasArg          bool
 	CaseInsensitive bool
 	compiled        *pseudoCompiled
 	scope           *dom.Node
@@ -501,6 +502,8 @@ func validPseudoClass(c Condition) bool {
 		return validForgivingSelectorList(c.Pseudo)
 	case "has":
 		return validSelectorList(c.Pseudo, true)
+	case "heading":
+		return validHeadingLevels(c.Pseudo, c.HasArg)
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
 		expr, of := splitNthOf(c.Pseudo)
 		if _, _, ok := parseNth(strings.TrimSpace(expr)); !ok {
@@ -512,6 +515,30 @@ func validPseudoClass(c Condition) bool {
 		return validSelectorList(strings.Join(of, ","), false)
 	}
 	return false
+}
+
+func validHeadingLevels(value string, hasArg bool) bool {
+	if strings.TrimSpace(value) == "" {
+		return !hasArg
+	}
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return false
+		}
+		if part[0] == '+' || part[0] == '-' {
+			part = part[1:]
+		}
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validPseudoElement(c Condition) bool {
@@ -753,7 +780,7 @@ func parseCondition(s string, i int) (Condition, int) {
 			if i < len(s) {
 				i++
 			}
-			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg}
+			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg, HasArg: true}
 			cond.precompile()
 			return cond, i
 		}
@@ -1231,6 +1258,8 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return matchesDirectionality(n, c.Pseudo)
 	case "state":
 		return n.CustomStates != nil && n.CustomStates[c.Pseudo]
+	case "heading":
+		return matchHeading(n, c.Pseudo)
 	case "visited":
 		return false
 	case "active":
@@ -1273,6 +1302,14 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return n.IsScopeRoot
 	case "popover-open":
 		return n.IsPopoverOpen
+	case "open":
+		switch strings.ToLower(n.Data) {
+		case "dialog", "details":
+			return n.HasAttribute("open")
+		case "select":
+			return n.PickerOpen
+		}
+		return false
 	case "modal":
 		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open")
 	case "checked":
@@ -1441,10 +1478,36 @@ func constraintControlInRange(n *dom.Node, outOfRange bool) bool {
 		return false
 	}
 	typ := strings.ToLower(n.GetAttribute("type"))
-	if !isConstraintControl(n) || isDisabled(n) || n.HasAttribute("readonly") || n.Data != "input" || !isRangeLimitedInputType(typ) || !n.RangeLimited {
+	if !isConstraintControl(n) || isDisabled(n) || n.HasAttribute("readonly") || n.Data != "input" || !isRangeLimitedInputType(typ) {
 		return false
 	}
-	out := n.RangeUnderflow || n.RangeOverflow
+	limited, out := false, false
+	if typ == "number" {
+		minAttr, hasMin := n.GetAttribute("min"), n.HasAttribute("min")
+		maxAttr, hasMax := n.GetAttribute("max"), n.HasAttribute("max")
+		value, valueErr := strconv.ParseFloat(strings.TrimSpace(n.InputControlValue()), 64)
+		if hasMin {
+			if minimum, minErr := strconv.ParseFloat(strings.TrimSpace(minAttr), 64); minErr == nil {
+				limited = true
+				if valueErr == nil && value < minimum {
+					out = true
+				}
+			}
+		}
+		if hasMax {
+			if maximum, maxErr := strconv.ParseFloat(strings.TrimSpace(maxAttr), 64); maxErr == nil {
+				limited = true
+				if valueErr == nil && value > maximum {
+					out = true
+				}
+			}
+		}
+	} else {
+		limited, out = n.RangeLimited, n.RangeUnderflow || n.RangeOverflow
+	}
+	if !limited {
+		return false
+	}
 	if outOfRange {
 		return out
 	}
@@ -1559,15 +1622,28 @@ func isDisabled(n *dom.Node) bool {
 		return true
 	}
 	for parent := n.Parent; parent != nil; parent = parent.Parent {
-		if n.Data == "option" && (parent.Data == "optgroup" || parent.Data == "select") && parent.HasAttribute("disabled") {
-			return true
+		switch n.Data {
+		case "option":
+			switch parent.Data {
+			case "optgroup", "select", "fieldset":
+				if parent.HasAttribute("disabled") || dom.IsDisabledByFieldset(parent) {
+					return true
+				}
+			}
+		case "optgroup":
+			switch parent.Data {
+			case "select", "fieldset":
+				if parent.HasAttribute("disabled") || dom.IsDisabledByFieldset(parent) {
+					return true
+				}
+			}
 		}
 	}
 	return false
 }
 
 func placeholderIsShown(n *dom.Node) bool {
-	if n == nil || !n.Element() || n.GetAttribute("placeholder") == "" {
+	if n == nil || !n.Element() || !n.HasAttribute("placeholder") {
 		return false
 	}
 	switch n.Data {
@@ -1755,6 +1831,37 @@ func matchNthParsed(expr string, of []Selector, n *dom.Node, ofType, fromEnd boo
 	}
 	d := i - b
 	return d%a == 0 && d/a >= 0
+}
+
+func matchHeading(n *dom.Node, levels string) bool {
+	if n == nil || !n.Element() || len(n.Data) != 2 || n.Data[0] != 'h' || n.Data[1] < '1' || n.Data[1] > '6' {
+		return false
+	}
+	level := int(n.Data[1] - '0')
+	if strings.TrimSpace(levels) == "" {
+		return true
+	}
+	for _, part := range strings.Split(levels, ",") {
+		value := 0
+		negative := false
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "-") {
+			negative = true
+			part = part[1:]
+		} else if strings.HasPrefix(part, "+") {
+			part = part[1:]
+		}
+		for i := 0; i < len(part); i++ {
+			value = value*10 + int(part[i]-'0')
+		}
+		if negative {
+			value = -value
+		}
+		if value == level {
+			return true
+		}
+	}
+	return false
 }
 
 func matchLang(arg string, n *dom.Node) bool {

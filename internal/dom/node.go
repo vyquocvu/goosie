@@ -73,6 +73,7 @@ type Node struct {
 	ReturnValue string
 
 	IsPopoverOpen bool
+	PickerOpen    bool
 
 	IsScopeRoot bool
 

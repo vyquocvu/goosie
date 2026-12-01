@@ -48,7 +48,35 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 			}
 		}
 	}
+	positioned := false
+	paintOrder := 0
+	styles := s.Styles
+	for parent := n; parent != nil; parent = parent.Parent {
+		cs := styles[parent.ID]
+		if cs == nil {
+			continue
+		}
+		if cs.Position != style.PositionStatic {
+			positioned = true
+		}
+		if paintOrder == 0 && cs.Order != 0 {
+			paintOrder = cs.Order
+		}
+		if parent.Parent != nil {
+			if ps := styles[parent.Parent.ID]; ps != nil && (ps.Display == style.DisplayFlex || ps.Display == style.DisplayInlineFlex) {
+				if paintOrder == 0 {
+					paintOrder = cs.Order
+				}
+				break
+			}
+		}
+		if parent.Data == "body" || parent.Data == "html" {
+			break
+		}
+	}
 	info := js.LayoutBoxInfo{
+		Positioned:    positioned,
+		PaintOrder:    paintOrder,
 		X:             float64(bx0),
 		Y:             float64(by0),
 		Width:         float64(bx1 - bx0),

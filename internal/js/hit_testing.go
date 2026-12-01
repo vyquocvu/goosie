@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"sort"
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -19,7 +20,11 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 	if provider == nil {
 		return newJSArray(r.vm, nil)
 	}
-	var hits []*dom.Node
+	type hit struct {
+		node  *dom.Node
+		order int
+	}
+	var hits []hit
 	var walk func(*dom.Node)
 	walk = func(n *dom.Node) {
 		if n == nil {
@@ -34,7 +39,11 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 		if n.Element() {
 			box, ok := provider(n)
 			if ok && box.Width > 0 && box.Height > 0 && x >= box.X && y >= box.Y && x < box.X+box.Width && y < box.Y+box.Height {
-				hits = append(hits, n)
+				key := box.PaintOrder
+				if box.Positioned {
+					key += 1 << 20
+				}
+				hits = append(hits, hit{node: n, order: key})
 			}
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
@@ -47,9 +56,10 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 		}
 	}
 	walk(&r.domDoc.Node)
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].order < hits[j].order })
 	values := make([]goja.Value, len(hits))
 	for i := range hits {
-		values[i] = r.wrapNode(hits[len(hits)-1-i])
+		values[i] = r.wrapNode(hits[len(hits)-1-i].node)
 	}
 	return newJSArray(r.vm, values)
 }

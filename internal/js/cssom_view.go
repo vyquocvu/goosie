@@ -16,6 +16,8 @@ type LayoutBoxInfo struct {
 	MarginTop, MarginRight, MarginBottom, MarginLeft     float64
 	ScrollWidth, ScrollHeight                            float64
 	ScrollContainer                                      bool
+	Positioned                                           bool
+	PaintOrder                                           int
 }
 
 type LayoutGeometryProvider func(node *dom.Node) (info LayoutBoxInfo, ok bool)
