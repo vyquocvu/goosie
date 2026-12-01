@@ -234,6 +234,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("box-shadow", boxShadowValue(cs.BoxShadow))
 	put("text-shadow", textShadowValue(cs.TextShadow))
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
+	put("caption-side", defaultKeyword(cs.CaptionSide, "top"))
+	put("empty-cells", defaultKeyword(cs.EmptyCells, "show"))
+	put("overlay", defaultKeyword(cs.Overlay, "none"))
 	if cs.BorderCollapse {
 		put("border-collapse", "collapse")
 	} else {

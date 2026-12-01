@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -444,6 +445,9 @@ type ComputedStyle struct {
 	AlignContent        string
 
 	TableLayout    string
+	CaptionSide    string
+	EmptyCells     string
+	Overlay        string
 	BorderCollapse bool
 	BorderSpacingH float32
 	BorderSpacingV float32
@@ -612,6 +616,9 @@ func DefaultStyle() ComputedStyle {
 		ContentRaw:             "normal",
 		BackgroundOrigin:       BgBoxPadding,
 		BackgroundClip:         BgBoxBorder,
+		CaptionSide:            "top",
+		EmptyCells:             "show",
+		Overlay:                "none",
 		ContainerType:          "normal",
 		ContainerName:          "",
 		ContentVisibility:      "visible",
@@ -2857,6 +2864,28 @@ func acceptedFirstLineSpacing(v css.Value) bool {
 	return false
 }
 
+func DeclarationChanges(prop, value string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	if prop == "" || value == "" {
+		return false
+	}
+	base := DefaultStyle()
+	test := DefaultStyle()
+	applyProperty(&test, prop, value, css.ParseValue(value), base.FontSize, &CustomFonts{})
+	return !computedStyleEqual(&base, &test)
+}
+
+func computedStyleEqual(a, b *ComputedStyle) bool {
+	left := *a
+	right := *b
+	left.Custom = nil
+	right.Custom = nil
+	left.Starting = nil
+	right.Starting = nil
+	return reflect.DeepEqual(left, right)
+}
+
 func applyProperty(cs *ComputedStyle, prop, value string, parsed css.Value, parentFontSize float32, fonts *CustomFonts) {
 	applyPropertySpecified(cs, prop, value, parsed, parentFontSize, fonts, false)
 }
@@ -4204,6 +4233,22 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 
 	case "table-layout":
 		cs.TableLayout = value
+	case "caption-side":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "top", "bottom", "block-start", "block-end", "inline-start", "inline-end":
+			cs.CaptionSide = v
+		}
+	case "empty-cells":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "show" || v == "hide" {
+			cs.EmptyCells = v
+		}
+	case "overlay":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "auto" || v == "none" {
+			cs.Overlay = v
+		}
 	case "border-collapse":
 		cs.BorderCollapse = value == "collapse"
 	case "border-spacing":

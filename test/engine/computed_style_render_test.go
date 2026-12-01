@@ -57,8 +57,8 @@ func TestGetComputedStyleReportsTheSessionsOwnResolve(t *testing.T) {
 		{"declared width survives as the used value", `getComputedStyle(document.getElementById("cascaded")).width`, "200px"},
 		{"used height from the line box", `getComputedStyle(document.getElementById("cascaded")).height`, "21.6px"},
 		{"zero margin is a length", `getComputedStyle(document.getElementById("cascaded")).marginTop`, "0px"},
-		{"inline beats cascade", `getComputedStyle(document.getElementById("cascaded")).color`, "#ee0000"},
-		{"inline beats cascade by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("color")`, "#ee0000"},
+		{"inline beats cascade", `getComputedStyle(document.getElementById("cascaded")).color`, "rgb(238, 0, 0)"},
+		{"inline beats cascade by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("color")`, "rgb(238, 0, 0)"},
 		{"unmodelled by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("transform")`, ""},
 		{"unmodelled as property", `typeof getComputedStyle(document.getElementById("cascaded")).transform`, "undefined"},
 		{"unknown name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("not-a-property")`, ""},
@@ -101,7 +101,7 @@ func TestGetComputedStyleForANodeTheSessionNeverResolved(t *testing.T) {
 		"block|16px|string|string",
 		"block",
 		"120px",
-		"#0f0",
+		"rgb(0, 255, 0)",
 		"string",
 	}, " / ")
 	if got != want {

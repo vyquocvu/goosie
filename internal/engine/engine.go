@@ -640,6 +640,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			s.runModuleScripts(runtime, root, documentURL, maxExternalScripts, time.Now().Add(ScriptFetchBudget))
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
+		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })
 		s.jsRT.SetPseudoStyleProvider(s.pseudoStyleValues)
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
 		s.cssomOverlay = s.jsRT.CSSOMOverlayProvider()

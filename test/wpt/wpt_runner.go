@@ -16,18 +16,23 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vyquocvu/goosie/internal/raster"
 )
 
 type Runner struct {
 	cfg     Config
 	server  *Server
 	support FeatureSupport
+	fonts   *raster.Fonts
 }
 
 func NewRunner(cfg Config) *Runner {
+	fonts, _ := raster.NewFonts()
 	return &Runner{
 		cfg:     cfg,
 		support: GoosieSupport(),
+		fonts:   fonts,
 	}
 }
 

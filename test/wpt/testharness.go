@@ -628,6 +628,9 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		engine.WithIFrameDocumentLoader(loadIFrame),
 		engine.WithIFrameFormSubmitter(submitIFrame),
 	}
+	if r.fonts != nil {
+		options = append(options, engine.WithMetrics(r.fonts))
+	}
 	if parsedDocument != nil {
 		options = append(options, engine.WithDocumentTree(parsedDocument))
 	}

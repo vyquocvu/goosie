@@ -12,7 +12,22 @@ import (
 
 type ComputedStyleFunc func(node *dom.Node) map[string]string
 
+type ComputedStyleAuthoritativeFunc func(node *dom.Node) bool
+
 type PseudoStyleFunc func(node *dom.Node, pseudo string) map[string]string
+
+func (r *Runtime) SetComputedStyleAuthoritative(fn ComputedStyleAuthoritativeFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.computedStyleAuthoritative = fn
+}
+
+func (r *Runtime) computedStyleAuthoritativeFor(node *dom.Node) bool {
+	r.mu.Lock()
+	fn := r.computedStyleAuthoritative
+	r.mu.Unlock()
+	return fn != nil && fn(node)
+}
 
 func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.mu.Lock()
@@ -56,14 +71,16 @@ func (r *Runtime) pseudoStyleProvider() PseudoStyleFunc {
 
 func (r *Runtime) computedValues(node *dom.Node) map[string]string {
 	out := map[string]string{}
+	resolved := false
 	if fn := r.computedStyleProvider(); fn != nil {
 		if got := fn(node); got != nil {
+			resolved = true
 			for k, v := range got {
 				out[k] = v
 			}
 		}
 	}
-	if node.Element() {
+	if node.Element() && !(resolved && r.computedStyleAuthoritativeFor(node)) {
 		for _, d := range parseInlineStyle(node.GetAttribute("style")) {
 			out[d.name] = d.value
 		}

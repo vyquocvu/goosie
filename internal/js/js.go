@@ -464,9 +464,10 @@ type Runtime struct {
 	mutBudget MutationBudget
 	subBudget SubresourceBudget
 
-	computedStyle ComputedStyleFunc
-	pseudoStyle   PseudoStyleFunc
-	linkedCSS     LinkedCSSFunc
+	computedStyle              ComputedStyleFunc
+	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
+	pseudoStyle                PseudoStyleFunc
+	linkedCSS                  LinkedCSSFunc
 
 	layoutGeometry LayoutGeometryProvider
 	offsetParent   OffsetParentProvider
