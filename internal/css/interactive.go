@@ -15,6 +15,7 @@ var (
 
 	focusVisibleState sync.Map
 	keyboardModality  atomic.Bool
+	keyboardByDoc     sync.Map
 
 	activeState sync.Map
 )
@@ -25,6 +26,13 @@ func init() {
 
 func SetKeyboardModality(modality bool) {
 	keyboardModality.Store(modality)
+}
+
+func SetKeyboardModalityFor(doc *dom.Document, modality bool) {
+	if doc == nil {
+		return
+	}
+	keyboardByDoc.Store(doc, modality)
 }
 
 func IsKeyboardModality() bool {
@@ -89,7 +97,13 @@ func IsFocusVisible(n *dom.Node) bool {
 	if ok && v.(bool) {
 		return true
 	}
-	if keyboardModality.Load() {
+	modality := keyboardModality.Load()
+	if n.Doc != nil {
+		if value, ok := keyboardByDoc.Load(n.Doc); ok {
+			modality = value.(bool)
+		}
+	}
+	if modality {
 		return true
 	}
 	if n.Element() && n.Data == "input" {

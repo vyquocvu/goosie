@@ -1564,6 +1564,7 @@ func (r *Runtime) SetKeyboardModality(modality bool) {
 	}
 	r.keyboardModality.Store(modality)
 	css.SetKeyboardModality(modality)
+	css.SetKeyboardModalityFor(r.domDoc, modality)
 }
 
 func (r *Runtime) KeyboardModality() bool {

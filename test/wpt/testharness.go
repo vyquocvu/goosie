@@ -1388,7 +1388,8 @@ const wptTestDriverInputShim = `(function () {
         }
       }
       const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
-      if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(false);
+      const clickableFocus = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary"].includes(element.localName);
+      if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(clickableFocus ? false : true);
       if (typeof targetWindow.__goosieGrantUserActivation === "function") targetWindow.__goosieGrantUserActivation();
       if (typeof targetWindow.__goosieTestDriverClick === "function") targetWindow.__goosieTestDriverClick(element);
       else element.click();
