@@ -1388,7 +1388,8 @@ func borderShorthandProperty(prop string) bool {
 
 func canonicalOpaqueColor(value string) string {
 	trimmed := strings.TrimSpace(value)
-	if !strings.HasPrefix(strings.ToLower(trimmed), "rgba(") && !strings.HasPrefix(trimmed, "#") {
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
 		return value
 	}
 	if color, ok := css.ParseColor(trimmed); ok {
@@ -2416,6 +2417,32 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		return false
+	}
+	if prop == "border-width" || prop == "border-top-width" || prop == "border-right-width" || prop == "border-bottom-width" || prop == "border-left-width" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		if len(fields) > 1 && prop != "border-width" {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "thin", "medium", "thick":
+				continue
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValueLength:
+				if parsed.Num < 0 {
+					return false
+				}
+			case css.ValueFunc:
+			default:
+				return false
+			}
+		}
+		return true
 	}
 	if prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" || prop == "border-bottom-style" || prop == "border-left-style" {
 		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
