@@ -2338,6 +2338,167 @@ func borderShorthandProperty(prop string) bool {
 	return false
 }
 
+func splitAlphaValue(value string) (string, string, bool) {
+	inner := strings.TrimPrefix(value, "alpha(")
+	inner = strings.TrimSuffix(inner, ")")
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				return strings.TrimSpace(inner[:i]), strings.TrimSpace(inner[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func validAlphaCalc(expr string) bool {
+	clean := strings.NewReplacer("calc(", "", "min(", "", "max(", "", "clamp(", "", "sign(", "", ")", "", "alpha", "").Replace(strings.ToLower(expr))
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if c >= 'a' && c <= 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalAlphaColor(value string) string {
+	if !strings.HasPrefix(value, "alpha(") {
+		return value
+	}
+	origin, alpha, ok := splitAlphaValue(value)
+	if !ok || !strings.HasPrefix(alpha, "calc(") || !strings.HasSuffix(alpha, ")") {
+		return value
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(alpha, "calc("), ")")
+	for _, op := range []string{" * ", " + "} {
+		if idx := strings.Index(inner, op); idx >= 0 {
+			left := strings.TrimSpace(inner[:idx])
+			right := strings.TrimSpace(inner[idx+len(op):])
+			leftHasLetter := hasASCILLetter(left)
+			rightHasLetter := hasASCILLetter(right)
+			if leftHasLetter && !rightHasLetter {
+				inner = right + op + left
+			}
+		}
+	}
+	return "alpha(" + origin + " / calc(" + inner + "))"
+}
+
+func hasASCILLetter(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 'a' && value[i] <= 'z' {
+			return true
+		}
+	}
+	return false
+}
+
+func isRelativeOpaqueAlpha(value string) bool {
+	if !strings.Contains(value, "from currentcolor") {
+		return false
+	}
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasSuffix(trimmed, "/ 1)") {
+		return false
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color("} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func validAlphaColor(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(trimmed, "alpha(") || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	inner := trimmed[len("alpha(") : len(trimmed)-1]
+	depth := 0
+	slash := -1
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				if slash >= 0 {
+					return false
+				}
+				slash = i
+			}
+		}
+	}
+	if slash < 0 {
+		return false
+	}
+	origin := strings.TrimSpace(inner[:slash])
+	alpha := strings.TrimSpace(inner[slash+1:])
+	if origin == "" || alpha == "" {
+		return false
+	}
+	if strings.Contains(alpha, " ") && !strings.HasPrefix(alpha, "calc(") && !strings.HasPrefix(alpha, "min(") && !strings.HasPrefix(alpha, "max(") && !strings.HasPrefix(alpha, "clamp(") {
+		return false
+	}
+	lowerOrigin := strings.ToLower(origin)
+	if strings.HasPrefix(lowerOrigin, "from ") {
+		lowerOrigin = strings.TrimSpace(lowerOrigin[len("from "):])
+	} else {
+		return false
+	}
+	if lowerOrigin == "" || lowerOrigin == "none" {
+		return false
+	}
+	originOK := false
+	if lowerOrigin == "currentcolor" {
+		originOK = true
+	} else if strings.HasPrefix(lowerOrigin, "alpha(") {
+		originOK = validAlphaColor(lowerOrigin)
+	} else if _, ok := css.ParseColor(lowerOrigin); ok {
+		originOK = true
+	} else {
+		for _, prefix := range []string{"color-mix(", "light-dark(", "contrast-color(", "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color(", "color-layers(", "palette-mix("} {
+			if strings.HasPrefix(lowerOrigin, prefix) {
+				originOK = true
+				break
+			}
+		}
+	}
+	if !originOK {
+		return false
+	}
+	if alpha == "none" || alpha == "alpha" {
+		return true
+	}
+	parsed := css.ParseValue(alpha)
+	switch parsed.Type {
+	case css.ValueNumber:
+		return parsed.Num >= 0 && parsed.Num <= 1
+	case css.ValuePercentage:
+		return parsed.Num >= 0 && parsed.Num <= 100
+	case css.ValueFunc:
+		if strings.HasPrefix(alpha, "calc(") || strings.HasPrefix(alpha, "min(") || strings.HasPrefix(alpha, "max(") || strings.HasPrefix(alpha, "clamp(") {
+			return validAlphaCalc(alpha)
+		}
+		return false
+	}
+	return false
+}
+
 func isSystemColor(value string) bool {
 	switch value {
 	case "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
@@ -3327,6 +3488,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isSystemColor(strings.ToLower(strings.TrimSpace(value))) {
 		return strings.ToLower(strings.TrimSpace(value)), true
 	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); validAlphaColor(lowerColor) || isRelativeOpaqueAlpha(lowerColor) {
+		return canonicalAlphaColor(lowerColor), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
 	}
@@ -3513,6 +3677,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		if isSystemColor(normalized) {
+			return true
+		}
+		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) {
 			return true
 		}
 		_, ok := css.ParseColor(value)

@@ -911,7 +911,11 @@ func validInlineStyleValue(name, value string) bool {
 		return true
 	}
 	if name == "color" || (strings.HasSuffix(name, "-color") && name != "border-color") {
-		if isInlineSystemColor(strings.ToLower(strings.TrimSpace(value))) {
+		lowerValue := strings.ToLower(strings.TrimSpace(value))
+		if isInlineSystemColor(lowerValue) {
+			return true
+		}
+		if strings.HasPrefix(lowerValue, "alpha(") || (strings.Contains(lowerValue, "from ") && strings.HasSuffix(lowerValue, ")")) {
 			return true
 		}
 		_, ok := css.ParseColor(value)
