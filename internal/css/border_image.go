@@ -37,7 +37,6 @@ type BorderImage struct {
 	HasRepeat bool
 	RepeatX   BorderImageRepeat
 	RepeatY   BorderImageRepeat
-	WidthRaw  string
 }
 
 func ParseBorderImageSource(value string) string {
@@ -110,11 +109,6 @@ func ParseBorderImageSlice(value string) (BorderImage, bool) {
 
 func ParseBorderImageWidth(value string) (BorderImage, bool) {
 	var bi BorderImage
-	if strings.Contains(value, "calc(") && strings.Contains(value, "%") {
-		bi.HasWidth = true
-		bi.WidthRaw = strings.TrimSpace(value)
-		return bi, true
-	}
 	toks := strings.Fields(value)
 	if len(toks) == 0 || len(toks) > 4 {
 		return bi, false

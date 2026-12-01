@@ -444,9 +444,6 @@ func borderImageSliceValue(bi css.BorderImage) string {
 }
 
 func borderImageWidthValue(bi css.BorderImage) string {
-	if bi.WidthRaw != "" {
-		return bi.WidthRaw
-	}
 	if !bi.HasWidth {
 		return "1"
 	}
