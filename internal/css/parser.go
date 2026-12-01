@@ -1165,12 +1165,28 @@ func (p *parser) parseRule() (Rule, []Rule) {
 		p.pos++
 	}
 
+	selectorValid := true
 	for _, sel := range splitSelectors(selectorText) {
 		sel = strings.TrimSpace(sel)
-		if sel != "" {
+		if sel == "" {
+			continue
+		}
+		parsed, ok := parseSelector(sel)
+		if !ok {
+			if strings.Contains(strings.ToLower(sel), "::x-") {
+				selectorValid = false
+				break
+			}
 			rule.Selectors = append(rule.Selectors, ParseSelector(sel))
 			rule.SelectorStrs = append(rule.SelectorStrs, sel)
+			continue
 		}
+		rule.Selectors = append(rule.Selectors, parsed)
+		rule.SelectorStrs = append(rule.SelectorStrs, sel)
+	}
+	if !selectorValid {
+		rule.Selectors = nil
+		rule.SelectorStrs = nil
 	}
 
 	decls, nestedRules := p.parseBlockWithRules(declText, rule.SelectorStrs)
