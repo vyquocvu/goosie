@@ -586,6 +586,28 @@ func fontFeatureValueInt(value interface{}) (int, bool) {
 
 func cssRulesForCSSOM(text string) []css.Rule {
 	parsed := css.Parse(text)
+	if len(parsed.Rules) > 0 {
+		valid := parsed.Rules[:0]
+		for _, rule := range parsed.Rules {
+			ok := true
+			for _, sel := range rule.SelectorStrs {
+				trimmed := strings.TrimSpace(sel)
+				if strings.HasPrefix(trimmed, "@") {
+					continue
+				}
+				if strings.Contains(strings.ToLower(trimmed), ":nth-") {
+					if _, err := css.ParseSelectorList(sel); err != nil {
+						ok = false
+						break
+					}
+				}
+			}
+			if ok {
+				valid = append(valid, rule)
+			}
+		}
+		parsed.Rules = valid
+	}
 	if len(parsed.Rules) == 0 {
 		rules := make([]css.Rule, 0, len(parsed.FontFaces)+len(parsed.FontFeatureValues))
 		for _, face := range parsed.FontFaces {
@@ -960,9 +982,63 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part)))
+		parts[i] = canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part))))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func canonicalizeNth(selector string) string {
+	names := []string{"nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type"}
+	var out []byte
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if ch != ':' || i+1 >= len(selector) || selector[i+1] == ':' {
+			out = append(out, ch)
+			continue
+		}
+		matched := ""
+		for _, name := range names {
+			if len(selector) >= i+1+len(name) && strings.EqualFold(selector[i+1:i+1+len(name)], name) {
+				matched = name
+				break
+			}
+		}
+		if matched == "" {
+			out = append(out, ch)
+			continue
+		}
+		open := i + 1 + len(matched)
+		if open >= len(selector) || selector[open] != '(' {
+			out = append(out, ch)
+			continue
+		}
+		depth := 0
+		end := -1
+		for j := open; j < len(selector); j++ {
+			if selector[j] == '(' {
+				depth++
+			} else if selector[j] == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			out = append(out, ch)
+			continue
+		}
+		inner := selector[open+1 : end]
+		if canonical, ok := css.CanonicalNth(strings.TrimSpace(inner)); ok {
+			out = append(out, []byte(":"+matched+"("+canonical+")")...)
+			i = end
+			continue
+		}
+		out = append(out, selector[i:end+1]...)
+		i = end
+	}
+	return string(out)
 }
 
 func canonicalSelectorAtoms(selector string) string {
