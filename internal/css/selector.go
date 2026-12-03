@@ -297,6 +297,7 @@ func parseSelector(s string) (Selector, bool) {
 
 	var parts []SelectorPart
 	var current SelectorPart
+	lastPseudoElement := ""
 	i := 0
 	ok := true
 
@@ -319,7 +320,7 @@ func parseSelector(s string) (Selector, bool) {
 		if i < len(s) {
 			switch s[i] {
 			case '>', '+', '~':
-				if len(current.Conditions) == 0 {
+				if len(current.Conditions) == 0 || lastPseudoElement != "" {
 					ok = false
 				}
 				combinator = s[i]
@@ -338,6 +339,7 @@ func parseSelector(s string) (Selector, bool) {
 		if combinator != 0 && len(current.Conditions) > 0 {
 			parts = append(parts, current)
 			current = SelectorPart{Combinator: combinator}
+			lastPseudoElement = ""
 		}
 
 		condStart := i
@@ -349,6 +351,14 @@ func parseSelector(s string) (Selector, bool) {
 		i = newI
 		if !validCondition(cond, s[condStart:newI]) {
 			ok = false
+		}
+		if lastPseudoElement != "" && cond.Type == CondPseudoClass {
+			if lastPseudoElement == "slotted" || cond.Value == "state" && lastPseudoElement != "part" {
+				ok = false
+			}
+		}
+		if cond.Type == CondPseudoElement {
+			lastPseudoElement = strings.ToLower(cond.Value)
 		}
 		current.Conditions = append(current.Conditions, cond)
 	}
@@ -585,6 +595,19 @@ func validPseudoClass(c Condition) bool {
 		return validIdent(strings.TrimSpace(c.Pseudo))
 	case "state":
 		return validIdent(strings.TrimSpace(c.Pseudo))
+	case "has-slotted":
+		if !c.HasArg {
+			return true
+		}
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return false
+		}
+		arg := strings.TrimSpace(c.Pseudo)
+		if hasTopLevelChildCombinator(arg) {
+			return false
+		}
+		_, ok := parseSelector(arg)
+		return ok
 	case "not":
 		return validSelectorList(c.Pseudo, false)
 	case "is", "where":
@@ -630,6 +653,46 @@ func validHeadingLevels(value string, hasArg bool) bool {
 	return true
 }
 
+func hasTopLevelChildCombinator(value string) bool {
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '>':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validPseudoElement(c Condition) bool {
 	switch strings.ToLower(c.Value) {
 	case "before", "after", "first-line", "first-letter", "marker",
@@ -637,7 +700,13 @@ func validPseudoElement(c Condition) bool {
 		"grammar-error", "spelling-error", "target-text", "view-transition",
 		"selection":
 		return c.Pseudo == ""
-	case "part", "slotted", "highlight":
+	case "slotted":
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return false
+		}
+		sel, ok := parseSelector(strings.TrimSpace(c.Pseudo))
+		return ok && len(sel.Parts) == 1
+	case "part", "highlight":
 		return strings.TrimSpace(c.Pseudo) != ""
 	}
 	return false
