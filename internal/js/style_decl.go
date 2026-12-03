@@ -848,8 +848,8 @@ func (r *Runtime) setInlineStyleText(node *dom.Node, value string) {
 	before, had := node.GetAttribute("style"), node.HasAttribute("style")
 	if value == "" {
 		if had {
-			node.RemoveAttribute("style")
-			r.notifyCustomElementAttributeChanged(node, "style", before, true, "", false, "")
+			node.SetAttribute("style", "")
+			r.notifyCustomElementAttributeChanged(node, "style", before, true, "", true, "")
 			r.notifyMutation()
 		}
 		return
