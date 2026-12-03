@@ -187,7 +187,9 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {
-			b.paintBoxBackground(obj, paint)
+			if !solidTextClip(computed) {
+				b.paintBoxBackground(obj, paint)
+			}
 			b.paintInsetBoxShadow(obj, paint)
 		}
 	}
@@ -203,6 +205,12 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	if computed.Display == style.DisplayListItem {
 		b.paintMarker(obj, ordinal)
 	}
+}
+
+func solidTextClip(s *style.ComputedStyle) bool {
+	return s != nil && s.BackgroundClip == style.BgBoxText && s.BackgroundColor.A > 0 &&
+		strings.TrimSpace(s.BackgroundImageRaw) == "" &&
+		s.BackgroundGradient.Empty() && s.BackgroundRadialGradient.Empty()
 }
 
 func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) {

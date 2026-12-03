@@ -4,6 +4,7 @@ import (
 	"math"
 	"unicode/utf16"
 
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -43,7 +44,30 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 	if len(s.TextShadow) > 0 {
 		b.paintTextShadow(text, rect, s, opacity, order, levels)
 	}
-	b.appendRunOrdered(text, rect, s, convertColor(s.Color), opacity, order, levels)
+	color := s.Color
+	if solidTextClip(s) {
+		color = compositeOverBackground(color, s.BackgroundColor)
+	}
+	b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
+}
+
+func compositeOverBackground(fg, bg css.Color) css.Color {
+	fa := float64(fg.A) / 255
+	ba := float64(bg.A) / 255
+	outA := fa + ba*(1-fa)
+	if outA <= 0 {
+		return css.Color{}
+	}
+	mix := func(f, b uint8) uint8 {
+		v := (float64(f)*fa + float64(b)*ba*(1-fa)) / outA
+		if v < 0 {
+			v = 0
+		} else if v > 255 {
+			v = 255
+		}
+		return uint8(v + 0.5)
+	}
+	return css.Color{R: mix(fg.R, bg.R), G: mix(fg.G, bg.G), B: mix(fg.B, bg.B), A: uint8(outA*255 + 0.5)}
 }
 
 func (b *Builder) composingEditableText(obj *layout.Object) bool {
