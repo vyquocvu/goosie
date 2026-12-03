@@ -47,6 +47,17 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 	color := s.Color
 	if solidTextClip(s) {
 		color = compositeOverBackground(color, s.BackgroundColor)
+	} else {
+		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
+			parent := b.arena.Get(pid)
+			if parent == nil || parent.Style == nil {
+				break
+			}
+			if solidTextClip(parent.Style) {
+				color = compositeOverBackground(color, parent.Style.BackgroundColor)
+				break
+			}
+		}
 	}
 	b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
 }
