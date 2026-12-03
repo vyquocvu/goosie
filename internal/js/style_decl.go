@@ -286,6 +286,9 @@ func collapseInlineBox(values []string) string {
 }
 
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "border-spacing" || name == "borderSpacing" {
+		return canonicalInlineBorderSpacing(inlineProperty(node, "border-spacing").value), true
+	}
 	if name == "list-style" {
 		typ := inlineProperty(node, "list-style-type").value
 		position := inlineProperty(node, "list-style-position").value
@@ -1597,4 +1600,29 @@ func (s *ruleStyleDeclaration) Keys() []string {
 		keys[i] = strconv.Itoa(i)
 	}
 	return keys
+}
+
+func canonicalInlineBorderSpacing(value string) string {
+	if value == "" {
+		return ""
+	}
+	fields := strings.Fields(value)
+	for i, field := range fields {
+		lower := strings.ToLower(field)
+		if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(field, ")") {
+			continue
+		}
+		inner := field[len("calc(") : len(field)-1]
+		idx := strings.Index(inner, " + ")
+		if idx < 0 {
+			continue
+		}
+		left := strings.TrimSpace(inner[:idx])
+		right := strings.TrimSpace(inner[idx+3:])
+		if !strings.Contains(strings.ToLower(left), "px") || strings.Contains(strings.ToLower(right), "px") {
+			continue
+		}
+		fields[i] = "calc(" + right + " + " + left + ")"
+	}
+	return strings.Join(fields, " ")
 }

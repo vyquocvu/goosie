@@ -4586,10 +4586,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "border-spacing":
 		parts := splitTopLevelSpace(value)
 		if len(parts) > 0 {
-			h := resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize)
+			h := resolveBorderSpacingLength(parts[0], cs.FontSize)
 			v := h
 			if len(parts) > 1 {
-				v = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize)
+				v = resolveBorderSpacingLength(parts[1], cs.FontSize)
 			}
 			if h < 0 {
 				h = 0
@@ -7442,4 +7442,19 @@ func propertyInherits(prop string) bool {
 		return true
 	}
 	return false
+}
+
+func resolveBorderSpacingLength(token string, fontSize float32) float32 {
+	parsed := css.ParseValue(token)
+	if parsed.Type == css.ValueFunc {
+		if v, ok := css.EvalCalc(token, fontSize, 0, 0); ok && v > 0 {
+			return v
+		}
+		return 0
+	}
+	v := resolveLengthEm(parsed, 0, fontSize)
+	if v < 0 {
+		return 0
+	}
+	return v
 }

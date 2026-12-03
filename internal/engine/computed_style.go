@@ -4645,6 +4645,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if lowerColor := strings.ToLower(strings.TrimSpace(value)); isRelativeCurrentColor(lowerColor) || (strings.HasPrefix(lowerColor, "color-mix(") && strings.Contains(lowerColor, "currentcolor")) {
 		return lowerColor, true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-spacing") || strings.EqualFold(strings.TrimSpace(prop), "borderspacing") {
+		return canonicalBorderSpacingSpecified(value), true
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
 		return canonicalPositionSpecified(value), true
 	}
@@ -5113,6 +5116,12 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return false
 		}
 		for _, field := range fields {
+			if strings.HasPrefix(strings.ToLower(field), "calc(") {
+				if _, ok := css.EvalCalc(field, 16, 0, 0); !ok {
+					return false
+				}
+				continue
+			}
 			parsed := css.ParseValue(field)
 			if parsed.Type != css.ValueLength || parsed.Num < 0 {
 				return false
@@ -5685,4 +5694,36 @@ func fontStyleKeyword(f style.FontStyle) string {
 		return "oblique"
 	}
 	return ""
+}
+
+func canonicalBorderSpacingSpecified(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	for i, field := range fields {
+		fields[i] = canonicalBorderSpacingToken(field)
+	}
+	return strings.Join(fields, " ")
+}
+
+func canonicalBorderSpacingToken(field string) string {
+	lower := strings.ToLower(field)
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(field, ")") {
+		return field
+	}
+	inner := field[len("calc(") : len(field)-1]
+	for _, op := range []string{" + ", " - "} {
+		idx := strings.Index(inner, op)
+		if idx < 0 {
+			continue
+		}
+		left := strings.TrimSpace(inner[:idx])
+		right := strings.TrimSpace(inner[idx+len(op):])
+		if !strings.Contains(strings.ToLower(left), "px") || strings.Contains(strings.ToLower(right), "px") {
+			return field
+		}
+		if op == " - " {
+			right = "-" + right
+		}
+		return "calc(" + right + " + " + left + ")"
+	}
+	return field
 }
