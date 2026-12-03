@@ -357,6 +357,9 @@ func parseSelector(s string) (Selector, bool) {
 				ok = false
 			}
 		}
+		if lastPseudoElement != "" && strings.HasPrefix(lastPseudoElement, "-webkit-") && cond.Type == CondPseudoElement {
+			ok = false
+		}
 		if cond.Type == CondPseudoElement {
 			lastPseudoElement = strings.ToLower(cond.Value)
 		}
@@ -709,6 +712,9 @@ func validPseudoElement(c Condition) bool {
 	case "part", "highlight":
 		return strings.TrimSpace(c.Pseudo) != ""
 	}
+	if strings.HasPrefix(strings.ToLower(c.Value), "-webkit-") && len(c.Value) > len("-webkit-") && c.Pseudo == "" {
+		return true
+	}
 	return false
 }
 
@@ -899,7 +905,14 @@ func parseCondition(s string, i int) (Condition, int) {
 		if i < len(s) && s[i] == ':' {
 			i++
 			start := i
-			for i < len(s) && isIdentChar(s[i]) {
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if !isIdentChar(s[i]) {
+					break
+				}
 				i++
 			}
 			name := s[start:i]

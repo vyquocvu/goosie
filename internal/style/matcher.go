@@ -2,6 +2,7 @@ package style
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -62,6 +63,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 		}
 		for i := range sheet.Rules {
 			rule := &sheet.Rules[i]
+			if !validWebKitRuleSelectors(rule) {
+				continue
+			}
 			layerOrder := 0
 			if rule.Layer != "" {
 				if order, ok := layerMap[rule.Layer]; ok {
@@ -92,6 +96,18 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 		}
 	}
 	return ix
+}
+
+func validWebKitRuleSelectors(rule *css.Rule) bool {
+	for _, raw := range rule.SelectorStrs {
+		if !strings.Contains(strings.ToLower(raw), "::-webkit") {
+			continue
+		}
+		if _, err := css.ParseSelectorList(raw); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func selectorHasPart(sel css.Selector) bool {

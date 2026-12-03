@@ -595,7 +595,7 @@ func cssRulesForCSSOM(text string) []css.Rule {
 				if strings.HasPrefix(trimmed, "@") {
 					continue
 				}
-				if strings.Contains(strings.ToLower(trimmed), ":nth-") {
+				if strings.Contains(strings.ToLower(trimmed), ":nth-") || strings.Contains(strings.ToLower(trimmed), "::-webkit") {
 					if _, err := css.ParseSelectorList(sel); err != nil {
 						ok = false
 						break
@@ -982,7 +982,7 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part))))
+		parts[i] = normalizeWebkitPseudoElements(canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part)))))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -1039,6 +1039,31 @@ func canonicalizeNth(selector string) string {
 		i = end
 	}
 	return string(out)
+}
+
+func normalizeWebkitPseudoElements(selector string) string {
+	lower := strings.ToLower(selector)
+	idx := strings.Index(lower, "::-webkit-")
+	for idx >= 0 {
+		start := idx + len("::-")
+		end := start
+		for end < len(selector) {
+			if selector[end] == '\\' && end+1 < len(selector) {
+				end += 2
+				continue
+			}
+			if !isIdentByte(selector[end]) {
+				break
+			}
+			end++
+		}
+		selector = selector[:start] + strings.ToLower(selector[start:end]) + selector[end:]
+		idx = strings.Index(strings.ToLower(selector[end:]), "::-webkit-")
+		if idx >= 0 {
+			idx += end
+		}
+	}
+	return selector
 }
 
 func canonicalSelectorAtoms(selector string) string {
