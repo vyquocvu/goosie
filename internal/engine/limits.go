@@ -200,6 +200,7 @@ func (b *cssBudget) check(src string, inline bool) error {
 				return geometryRefusal(geometryBranchNonFinite, property, t.Value, t.Unit, n, t.NumVal)
 			}
 			if t.Type != css.TokenNumber && !isBorderRadiusProperty(property) &&
+				!(property == "" && strings.EqualFold(t.Unit, "n")) &&
 				(math.Abs(n) > MaxGeometry || math.Abs(t.NumVal) > MaxGeometry) {
 				return geometryRefusal(geometryBranchMagnitude, property, t.Value, t.Unit, n, t.NumVal)
 			}
