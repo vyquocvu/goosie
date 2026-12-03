@@ -122,6 +122,9 @@ func simpleSelectorShape(raw string, sels []css.Selector) (kind byte, val string
 		}
 		return 'T', c.Value, true
 	case css.CondClass:
+		if c.ClassPrefix {
+			return 0, "", false
+		}
 		return '.', c.Value, true
 	case css.CondID:
 		return '#', c.Value, true

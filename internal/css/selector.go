@@ -28,6 +28,9 @@ func formatSel(sel Selector) string {
 			case CondClass:
 				b.WriteByte('.')
 				b.WriteString(cond.Value)
+				if cond.ClassPrefix {
+					b.WriteByte('*')
+				}
 			case CondPseudoClass:
 				b.WriteByte(':')
 				b.WriteString(cond.Pseudo)
@@ -69,6 +72,7 @@ type Condition struct {
 	Pseudo          string
 	HasArg          bool
 	CaseInsensitive bool
+	ClassPrefix     bool
 	compiled        *pseudoCompiled
 	scope           *dom.Node
 }
@@ -367,6 +371,12 @@ func validCondition(c Condition, raw string) bool {
 		return validIdent(c.Value)
 	case CondID, CondClass:
 		if len(raw) < 2 {
+			return false
+		}
+		if c.Type == CondClass && strings.HasSuffix(raw, "-*") {
+			return validIdent(raw[1 : len(raw)-1])
+		}
+		if c.Type == CondClass && strings.HasSuffix(raw, "*") {
 			return false
 		}
 		return validIdent(raw[1:])
@@ -762,6 +772,16 @@ func parseCondition(s string, i int) (Condition, int) {
 	case '.':
 		i++
 		value, end, _ := consumeCSSIdent(s, i)
+		if end < len(s) && s[end] == '*' {
+			start := end
+			for end < len(s) && s[end] == '*' {
+				end++
+			}
+			if strings.HasSuffix(value, "-") && end-start == 1 {
+				return Condition{Type: CondClass, Value: value, ClassPrefix: true}, end
+			}
+			return Condition{Type: CondClass, Value: value + s[start:end]}, end
+		}
 		return Condition{Type: CondClass, Value: value}, end
 
 	case '[':
@@ -1176,6 +1196,16 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case CondClass:
 		quirks := n.Doc != nil && n.Doc.QuirksMode
 		for _, cls := range n.ClassList() {
+			if c.ClassPrefix {
+				value := cls
+				if quirks {
+					value = strings.ToLower(value)
+				}
+				if len(value) > len(c.Value) && strings.HasPrefix(value, c.Value) && value[len(c.Value)] != '-' {
+					return true
+				}
+				continue
+			}
 			if cls == c.Value || quirks && strings.EqualFold(cls, c.Value) {
 				return true
 			}
