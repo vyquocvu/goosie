@@ -108,8 +108,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	percent := tableColumnPercents(a, id, cells, colCount)
 	if autoWidth {
-		percent := tableColumnPercents(a, id, cells, colCount)
 		percentSum := float32(0)
 		for _, p := range percent {
 			percentSum += p
@@ -145,7 +145,38 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if available < 0 {
 		available = 0
 	}
-	colW := distributeColumns(colMin, colMax, available, colFixed)
+	var colW []float32
+	fixedAssign := false
+	if !autoWidth && s.TableLayout == "fixed" {
+		for i := range colMin {
+			if percent[i] <= 0 && colMax[i] > 0 {
+				fixedAssign = true
+				break
+			}
+		}
+	}
+	if fixedAssign {
+		colW = make([]float32, colCount)
+		fixedSum := float32(0)
+		for i := range colW {
+			if percent[i] > 0 {
+				colW[i] = percent[i] * available
+			} else {
+				colW[i] = colMax[i]
+				fixedSum += colMax[i]
+			}
+		}
+		excess := available - sumOf(colW)
+		if excess > 0 && fixedSum > 0 {
+			for i := range colW {
+				if percent[i] <= 0 {
+					colW[i] += excess * colMax[i] / fixedSum
+				}
+			}
+		}
+	} else {
+		colW = distributeColumns(colMin, colMax, available, colFixed)
+	}
 	if collapsed := collapsedTableColumns(a, id, colCount); len(collapsed) > 0 {
 		changed := false
 		for i := range colW {
