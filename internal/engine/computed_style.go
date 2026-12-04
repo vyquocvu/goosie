@@ -4073,6 +4073,14 @@ func trimFixedNumber(value string) string {
 
 func evaluateUnitlessSetting(value string) string {
 	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(value, ")") {
+		inner := evalFontWidthSign(value[len("calc(") : len(value)-1])
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		if v, ok := css.EvalCalc("calc("+inner+")", 16, 0, 0); ok {
+			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
+		}
+	}
 	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "ch", "ex", "cm", "mm", "in", "pt", "pc"} {
 		if strings.Contains(lower, unit) {
 			return value
@@ -4547,6 +4555,14 @@ func validFontSettingList(value string, requireValue bool) bool {
 			}
 		} else if rest != "on" && rest != "off" {
 			if strings.HasPrefix(rest, "calc(") || strings.HasPrefix(rest, "min(") || strings.HasPrefix(rest, "max(") || strings.HasPrefix(rest, "clamp(") {
+				if requireValue {
+					lowerRest := strings.ToLower(rest)
+					for _, unit := range []string{"px", "%", "em", "rem", "vw", "vh", "cqw", "cqh", "cqi", "cqb"} {
+						if strings.Contains(lowerRest, unit) {
+							return false
+						}
+					}
+				}
 				continue
 			}
 			if _, err := strconv.ParseFloat(rest, 64); err != nil {
