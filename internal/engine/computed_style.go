@@ -5497,7 +5497,7 @@ func cssColor(c css.Color) string {
 	if c.A == 255 {
 		return "rgb(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ")"
 	}
-	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + formatCSSNumber(float64(c.A)/255) + ")"
+	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + formatAlphaByte(c.A) + ")"
 }
 
 func displayKeyword(d style.Display) string {
@@ -5835,4 +5835,18 @@ func evalFontWidthSign(expr string) string {
 		}
 		expr = expr[:idx] + sign + expr[end:]
 	}
+}
+
+func formatAlphaByte(alpha uint8) string {
+	for digits := 1; digits <= 6; digits++ {
+		text := strconv.FormatFloat(float64(alpha)/255, 'f', digits, 64)
+		v, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			continue
+		}
+		if int(math.Round(v*255)) == int(alpha) {
+			return strings.TrimRight(strings.TrimRight(text, "0"), ".")
+		}
+	}
+	return formatCSSNumber(float64(alpha) / 255)
 }
