@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,6 +53,9 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		return nil
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
+		values["font-stretch"] = canonicalFontWidthComputed(cs.FontStretch)
+	}
 	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
 		values["position"] = "absolute"
 	}
@@ -455,7 +459,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-synthesis-style", fontInitial(cs.FontSynthesisStyle, "auto"))
 	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
 	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
-	put("font-width", fontInitial(cs.FontWidth, "100%"))
+	put("font-width", canonicalFontWidthComputed(cs.FontWidth))
+	_ = cs.FontStretchSpecified
 	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
 	put("math-style", defaultKeyword(cs.MathStyle, "normal"))
 	put("font-language-override", canonicalLanguageOverride(fontInitial(cs.FontLanguageOverride, "normal")))
@@ -4426,6 +4431,9 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 		}
 		return true, false
 	case "font-stretch", "font-width":
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true, true
+		}
 		switch normalized {
 		case "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
 			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
@@ -4587,6 +4595,11 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	case "flex-basis":
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-width") || strings.EqualFold(strings.TrimSpace(prop), "font-stretch") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "calc(") {
+			return strings.TrimSpace(value), true
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
@@ -5726,4 +5739,84 @@ func canonicalBorderSpacingToken(field string) string {
 		return "calc(" + right + " + " + left + ")"
 	}
 	return field
+}
+
+var fontWidthCQW = regexp.MustCompile(`\d+(?:\.\d+)?cqw`)
+
+func canonicalFontWidthComputed(value string) string {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return "100%"
+	}
+	switch strings.ToLower(raw) {
+	case "ultra-condensed":
+		return "50%"
+	case "extra-condensed":
+		return "62.5%"
+	case "condensed":
+		return "75%"
+	case "semi-condensed":
+		return "87.5%"
+	case "normal":
+		return "100%"
+	case "semi-expanded":
+		return "112.5%"
+	case "expanded":
+		return "125%"
+	case "extra-expanded":
+		return "150%"
+	case "ultra-expanded":
+		return "200%"
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "calc(") && strings.HasSuffix(raw, ")") {
+		inner := fontWidthCQW.ReplaceAllString(raw[5:len(raw)-1], "0px")
+		inner = evalFontWidthSign(inner)
+		inner = strings.ReplaceAll(inner, "%", "")
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		if v, ok := css.EvalCalc("calc("+inner+")", 16, 0, 0); ok {
+			if v < 0 {
+				v = 0
+			}
+			return strconv.FormatFloat(float64(v), 'f', -1, 32) + "%"
+		}
+	}
+	return fontInitial(raw, "100%")
+}
+
+func evalFontWidthSign(expr string) string {
+	for {
+		lower := strings.ToLower(expr)
+		idx := strings.Index(lower, "sign(")
+		if idx < 0 {
+			return expr
+		}
+		depth := 1
+		end := idx + 5
+		for end < len(expr) && depth > 0 {
+			if expr[end] == '(' {
+				depth++
+			} else if expr[end] == ')' {
+				depth--
+			}
+			end++
+		}
+		if depth != 0 {
+			return expr
+		}
+		inner := strings.ReplaceAll(expr[idx+5:end-1], "%", "")
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		value, err := strconv.ParseFloat(inner, 64)
+		if err != nil {
+			return expr
+		}
+		sign := "1"
+		if value < 0 {
+			sign = "-1"
+		} else if value == 0 {
+			sign = "0"
+		}
+		expr = expr[:idx] + sign + expr[end:]
+	}
 }

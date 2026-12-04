@@ -429,6 +429,7 @@ type ComputedStyle struct {
 	FontSynthesisPosition  string
 	FontStretch            string
 	FontWidth              string
+	FontStretchSpecified   bool
 	FontLanguageOverride   string
 	MathStyle              string
 
@@ -4435,6 +4436,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		case "font-stretch":
 			cs.FontStretch = strings.ToLower(v)
 			cs.FontWidth = strings.ToLower(v)
+			cs.FontStretchSpecified = true
 		case "font-width":
 			cs.FontWidth = strings.ToLower(v)
 			cs.FontStretch = strings.ToLower(v)
@@ -7417,6 +7419,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FontSynthesisPosition = src.FontSynthesisPosition
 	case "font-stretch", "font-width":
 		cs.FontStretch, cs.FontWidth = src.FontStretch, src.FontWidth
+		cs.FontStretchSpecified = src.FontStretchSpecified
 	case "font-language-override":
 		cs.FontLanguageOverride = src.FontLanguageOverride
 	case "math-style":
