@@ -643,7 +643,7 @@ var namedColors = map[string]Color{
 	"orchid":               {218, 112, 214, 255},
 	"palegoldenrod":        {238, 232, 170, 255},
 	"palegreen":            {152, 251, 152, 255},
-	"paleturquoise":        {178, 234, 238, 255},
+	"paleturquoise":        {175, 238, 238, 255},
 	"palevioletred":        {219, 112, 147, 255},
 	"papayawhip":           {255, 239, 213, 255},
 	"peachpuff":            {255, 218, 185, 255},
