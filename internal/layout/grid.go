@@ -436,10 +436,10 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 			name:    k.Style.GridArea,
 			colSpan: k.Style.GridColumnSpan,
 			rowSpan: k.Style.GridRowSpan,
-			mLeft:   flexMarginLeft(k.Style),
-			mRight:  flexMarginRight(k.Style),
-			mTop:    flexMarginTop(k.Style),
-			mBottom: flexMarginBottom(k.Style),
+			mLeft:   flexMarginLeft(a, k.Style, obj.W),
+			mRight:  flexMarginRight(a, k.Style, obj.W),
+			mTop:    flexMarginTop(a, k.Style, obj.W),
+			mBottom: flexMarginBottom(a, k.Style, obj.W),
 			justify: justify,
 			align:   align,
 		}
@@ -1026,7 +1026,7 @@ func gridItemMaxContentW(a *Arena, id ObjectID) float32 {
 		contentW = 0
 	}
 	clearInlineLaidOut(a, id)
-	mLeft, mRight := it.Style.MarginLeft, it.Style.MarginRight
+	mLeft, mRight := marginPctLen(a, it.Style.MarginLeft, -1), marginPctLen(a, it.Style.MarginRight, -1)
 	if it.Style.MarginLeftAuto {
 		mLeft = 0
 	}

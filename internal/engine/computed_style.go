@@ -237,10 +237,10 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		}
 	}
 
-	put("margin-top", px(cs.MarginTop))
-	put("margin-right", px(cs.MarginRight))
-	put("margin-bottom", px(cs.MarginBottom))
-	put("margin-left", px(cs.MarginLeft))
+	put("margin-top", marginComputedValue(cs.MarginTop, cs.MarginTopAuto))
+	put("margin-right", marginComputedValue(cs.MarginRight, cs.MarginRightAuto))
+	put("margin-bottom", marginComputedValue(cs.MarginBottom, cs.MarginBottomAuto))
+	put("margin-left", marginComputedValue(cs.MarginLeft, cs.MarginLeftAuto))
 	put("padding-top", px(cs.PaddingTop))
 	put("padding-right", px(cs.PaddingRight))
 	put("padding-bottom", px(cs.PaddingBottom))
@@ -5995,6 +5995,16 @@ func (s *Session) cssomCSSLinker(deadline time.Time) CSSLinker {
 		}
 		return s.linker(base, href)
 	}
+}
+
+func marginComputedValue(v float32, auto bool) string {
+	if auto {
+		return "auto"
+	}
+	if v < -9000 {
+		return formatCSSNumber(float64(-10000-v)) + "%"
+	}
+	return px(v)
 }
 
 func px(v float32) string {

@@ -1100,7 +1100,7 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 		subMin, subMax := measureInlineContent(a, kid)
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
-				flexMargin(k.Style.MarginLeft) + flexMargin(k.Style.MarginRight)
+				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
 			if own := declaredOuterW(k.Style); own >= 0 {
 				if own > subMax {
 					subMax = own

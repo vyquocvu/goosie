@@ -735,7 +735,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	lineOpen := false
 	for i := range items {
 		m := a.Get(items[i].id).Style
-		outer := items[i].basis + flexMarginLeft(m) + flexMarginRight(m)
+		outer := items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 		if lineOpen {
 			if used+gap+outer > contentW && wrap != style.FlexNowrap {
 				lineCount++
@@ -760,7 +760,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			m := a.Get(items[i].id).Style
 			lineBasis += items[i].basis
-			lineMargins += flexMarginLeft(m) + flexMarginRight(m)
+			lineMargins += flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 			growSum += items[i].grow
 			shrinkWeight += items[i].basis * m.FlexShrink
 			count++
@@ -871,7 +871,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				continue
 			}
 			it := a.Get(items[i].id)
-			h := flexMarginTop(it.Style) + flexMarginBottom(it.Style) + it.BorderH()
+			h := flexMarginTop(a, it.Style, contentW) + flexMarginBottom(a, it.Style, contentW) + it.BorderH()
 			if h > lineCross[l] {
 				lineCross[l] = h
 			}
@@ -931,7 +931,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		remaining := contentW - gap*float32(len(line)-1)
 		for _, i := range line {
 			m := a.Get(items[i].id).Style
-			remaining -= items[i].basis + flexMarginLeft(m) + flexMarginRight(m)
+			remaining -= items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 		}
 		if remaining < 0 {
 			remaining = 0
@@ -941,8 +941,8 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		cursor := contentX + lead
 		for _, i := range line {
 			it := a.Get(items[i].id)
-			mTop := flexMarginTop(it.Style)
-			finalX := cursor + flexMarginLeft(it.Style)
+			mTop := flexMarginTop(a, it.Style, contentW)
+			finalX := cursor + flexMarginLeft(a, it.Style, contentW)
 			prevX, prevY := it.X, it.Y
 			if it.Style.Height < 0 {
 				align := it.Style.AlignSelf
@@ -953,7 +953,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					align = "stretch"
 				}
 				if normalizeAxis(align) == "stretch" {
-					pb := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom + mTop + flexMarginBottom(it.Style)
+					pb := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom + mTop + flexMarginBottom(a, it.Style, contentW)
 					h := lineCross[l] - pb
 					if h < 0 {
 						h = 0
@@ -1056,14 +1056,14 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it = a.Get(items[i].id)
 				}
 			}
-			cursor += flexMarginLeft(it.Style) + items[i].basis + flexMarginRight(it.Style) + trackGap
+			cursor += flexMarginLeft(a, it.Style, contentW) + items[i].basis + flexMarginRight(a, it.Style, contentW) + trackGap
 		}
 
 		cross := lineCross[l]
 		for _, i := range line {
 			it := a.Get(items[i].id)
-			mTop := flexMarginTop(it.Style)
-			mBottom := flexMarginBottom(it.Style)
+			mTop := flexMarginTop(a, it.Style, contentW)
+			mBottom := flexMarginBottom(a, it.Style, contentW)
 			align := it.Style.AlignSelf
 			if align == "" {
 				align = alignItems
@@ -1123,7 +1123,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					continue
 				}
 				it := a.Get(items[i].id)
-				targetBottom := contentBottom - flexMarginBottom(it.Style)
+				targetBottom := contentBottom - flexMarginBottom(a, it.Style, contentW)
 				if dy := targetBottom - (it.Y + it.H); dy != 0 {
 					shiftSubtree(a, items[i].id, 0, dy)
 				}
@@ -1141,7 +1141,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			if lineCross[last]-it.H >= 1 {
 				continue
 			}
-			targetBottom := contentBottom - flexMarginBottom(it.Style)
+			targetBottom := contentBottom - flexMarginBottom(a, it.Style, contentW)
 			if dy := targetBottom - (it.Y + it.H); dy != 0 {
 				shiftSubtree(a, items[i].id, 0, dy)
 			}
@@ -1167,7 +1167,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			continue
 		}
 		it := a.Get(items[rightmost].id)
-		targetX := contentX + contentW - flexMarginRight(it.Style)
+		targetX := contentX + contentW - flexMarginRight(a, it.Style, contentW)
 		if dx := targetX - (it.X + it.W); dx != 0 {
 			shiftSubtree(a, items[rightmost].id, dx, 0)
 		}
@@ -1237,6 +1237,17 @@ func isCollapsedFlexText(k *Object) bool {
 	return k != nil && k.Node == nil && k.FirstKid == 0 && k.Style != nil && k.Style.Display == style.DisplayInline
 }
 
+func marginPctLen(a *Arena, val, base float32) float32 {
+	if val < -9000 {
+		b := pctBase(a, base)
+		if b < 0 {
+			return 0
+		}
+		return (-10000 - val) * b / 100
+	}
+	return val
+}
+
 func flexMargin(v float32) float32 {
 	if v == style.MarginAuto {
 		return 0
@@ -1244,32 +1255,32 @@ func flexMargin(v float32) float32 {
 	return v
 }
 
-func flexMarginTop(s *style.ComputedStyle) float32 {
+func flexMarginTop(a *Arena, s *style.ComputedStyle, base float32) float32 {
 	if s.MarginTopAuto {
 		return 0
 	}
-	return s.MarginTop
+	return marginPctLen(a, s.MarginTop, base)
 }
 
-func flexMarginBottom(s *style.ComputedStyle) float32 {
+func flexMarginBottom(a *Arena, s *style.ComputedStyle, base float32) float32 {
 	if s.MarginBottomAuto {
 		return 0
 	}
-	return s.MarginBottom
+	return marginPctLen(a, s.MarginBottom, base)
 }
 
-func flexMarginLeft(s *style.ComputedStyle) float32 {
+func flexMarginLeft(a *Arena, s *style.ComputedStyle, base float32) float32 {
 	if s.MarginLeftAuto {
 		return 0
 	}
-	return s.MarginLeft
+	return marginPctLen(a, s.MarginLeft, base)
 }
 
-func flexMarginRight(s *style.ComputedStyle) float32 {
+func flexMarginRight(a *Arena, s *style.ComputedStyle, base float32) float32 {
 	if s.MarginRightAuto {
 		return 0
 	}
-	return s.MarginRight
+	return marginPctLen(a, s.MarginRight, base)
 }
 
 func distributeFlex(justify string, reverse bool, remaining, gap float32, n int) (lead, trackGap float32) {
@@ -1358,10 +1369,10 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		it := item{
 			id:         kid,
 			grow:       s.FlexGrow,
-			mTop:       flexMarginTop(s),
-			mBottom:    flexMarginBottom(s),
-			mLeft:      flexMarginLeft(s),
-			mRight:     flexMarginRight(s),
+			mTop:       flexMarginTop(a, s, contentW),
+			mBottom:    flexMarginBottom(a, s, contentW),
+			mLeft:      flexMarginLeft(a, s, contentW),
+			mRight:     flexMarginRight(a, s, contentW),
 			autoTop:    s.MarginTop == style.MarginAuto,
 			autoBottom: s.MarginBottom == style.MarginAuto,
 			order:      s.Order,
@@ -1482,8 +1493,8 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				if lineOf[i] != l {
 					continue
 				}
-				if w, ok := probeCrossW(a, items[i].id, contentX, contentY, contentW); ok && w > lineCross[l] {
-					lineCross[l] = w
+				if items[i].crossW > lineCross[l] {
+					lineCross[l] = items[i].crossW
 				}
 			}
 			if lineCross[l] <= 0 {
@@ -1628,7 +1639,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			if align == "" {
 				align = alignItems
 			}
-			if lineCross[l] > items[i].crossW {
+			{
 				targetX := lineOriginX + items[i].mLeft
 				switch normalizeAxis(align) {
 				case "center":
@@ -1666,7 +1677,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					continue
 				}
 				it := a.Get(items[i].id)
-				targetRight := contentRight - flexMarginRight(it.Style)
+				targetRight := contentRight - flexMarginRight(a, it.Style, contentW)
 				if dx := targetRight - (it.X + it.W); dx != 0 {
 					shiftSubtree(a, items[i].id, dx, 0)
 				}
@@ -1693,7 +1704,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			continue
 		}
 		it := a.Get(items[bottommost].id)
-		targetY := contentY + contentH - flexMarginBottom(it.Style)
+		targetY := contentY + contentH - flexMarginBottom(a, it.Style, contentW)
 		if dy := targetY - (it.Y + it.H); dy != 0 {
 			shiftSubtree(a, items[bottommost].id, 0, dy)
 		}
@@ -2022,8 +2033,8 @@ func intrinsicHorizontalEdges(a *Arena, obj *Object) (lead, trail float32) {
 		return 0, 0
 	}
 	borders := s.UsedBorderWidths()
-	lead = flexMarginLeft(s) + borders[3] + pctLen(a, s.PaddingLeft, a.ViewportW)
-	trail = flexMarginRight(s) + borders[1] + pctLen(a, s.PaddingRight, a.ViewportW)
+	lead = flexMarginLeft(a, s, a.ViewportW) + borders[3] + pctLen(a, s.PaddingLeft, a.ViewportW)
+	trail = flexMarginRight(a, s, a.ViewportW) + borders[1] + pctLen(a, s.PaddingRight, a.ViewportW)
 	return lead, trail
 }
 
@@ -2755,15 +2766,15 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 	if leftAuto {
 		obj.MarginLeft = 0
 	} else {
-		obj.MarginLeft = s.MarginLeft
+		obj.MarginLeft = marginPctLen(a, s.MarginLeft, containingW)
 	}
 	if rightAuto {
 		obj.MarginRight = 0
 	} else {
-		obj.MarginRight = s.MarginRight
+		obj.MarginRight = marginPctLen(a, s.MarginRight, containingW)
 	}
-	obj.MarginTop = flexMarginTop(s)
-	obj.MarginBottom = flexMarginBottom(s)
+	obj.MarginTop = flexMarginTop(a, s, containingW)
+	obj.MarginBottom = flexMarginBottom(a, s, containingW)
 
 	if explicitW >= 0 {
 		obj.W = explicitW

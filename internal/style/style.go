@@ -3551,16 +3551,16 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.MarginLeftAuto = lAuto
 	case "margin-top":
 		cs.MarginTopAuto = valueIsAuto(parsed)
-		cs.MarginTop = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginTop = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-right":
 		cs.MarginRightAuto = valueIsAuto(parsed)
-		cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-bottom":
 		cs.MarginBottomAuto = valueIsAuto(parsed)
-		cs.MarginBottom = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginBottom = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-left":
 		cs.MarginLeftAuto = valueIsAuto(parsed)
-		cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 
 	case "padding":
 		if kw, ok := cssWideKeywordValue(parsed); ok {
@@ -3589,7 +3589,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.PaddingLeft = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 
 	case "margin-block":
-		a, b := logicalPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
+		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginTop, cs.MarginBottom = a, b
 		parts := splitTopLevelSpace(value)
 		if len(parts) == 1 {
@@ -3598,7 +3598,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.MarginTopAuto, cs.MarginBottomAuto = strIsAuto(parts[0]), strIsAuto(parts[1])
 		}
 	case "margin-inline":
-		a, b := logicalPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
+		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginLeft, cs.MarginRight = a, b
 		parts := splitTopLevelSpace(value)
 		if len(parts) == 1 {
@@ -3608,25 +3608,25 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "margin-block-start":
 		cs.MarginTopAuto = valueIsAuto(parsed)
-		cs.MarginTop = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginTop = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-block-end":
 		cs.MarginBottomAuto = valueIsAuto(parsed)
-		cs.MarginBottom = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginBottom = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-inline-start":
 		if cs.Direction == "rtl" {
 			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		} else {
 			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		}
 	case "margin-inline-end":
 		if cs.Direction == "rtl" {
 			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		} else {
 			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		}
 	case "padding-block":
 		a, b := logicalPair(value, 0, cs.FontSize, cs.rootFontSize)
@@ -4928,6 +4928,25 @@ func insetCalcString(parsed css.Value, value string) string {
 		return strings.TrimSpace(value)
 	}
 	return ""
+}
+
+func resolveMarginLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float32) float32 {
+	if v.Type == css.ValuePercentage {
+		return -10000 - float32(v.Num)
+	}
+	return resolveLengthEm(v, auto, fontSize, rootFontSize...)
+}
+
+func logicalMarginPair(v string, auto, fontSize float32, rootFontSize ...float32) (float32, float32) {
+	parts := splitTopLevelSpace(v)
+	if len(parts) == 0 {
+		return auto, auto
+	}
+	a := resolveMarginLengthEm(css.ParseValue(parts[0]), auto, fontSize, rootFontSize...)
+	if len(parts) < 2 {
+		return a, a
+	}
+	return a, resolveMarginLengthEm(css.ParseValue(parts[1]), auto, fontSize, rootFontSize...)
 }
 
 func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float32) float32 {
@@ -6303,25 +6322,25 @@ func parseMarginShorthand(v string, fontSize float32, rootFontSize ...float32) (
 	switch len(parts) {
 	case 1:
 		auto := strIsAuto(parts[0])
-		val := resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		val := resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
 		return val, val, val, val, auto, auto, auto, auto
 	case 2:
-		tb := resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		rl := resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		tb := resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		rl := resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
 		tbAuto := strIsAuto(parts[0])
 		rlAuto := strIsAuto(parts[1])
 		return tb, rl, tb, rl, tbAuto, rlAuto, tbAuto, rlAuto
 	case 3:
-		top = resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		rl := resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
-		bottom = resolveLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
+		top = resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		rl := resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		bottom = resolveMarginLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
 		rlAuto := strIsAuto(parts[1])
 		return top, rl, bottom, rl, strIsAuto(parts[0]), rlAuto, strIsAuto(parts[2]), rlAuto
 	case 4:
-		top = resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		right = resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
-		bottom = resolveLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
-		left = resolveLengthEm(css.ParseValue(parts[3]), MarginAuto, fontSize, rootFontSize...)
+		top = resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		right = resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		bottom = resolveMarginLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
+		left = resolveMarginLengthEm(css.ParseValue(parts[3]), MarginAuto, fontSize, rootFontSize...)
 		return top, right, bottom, left, strIsAuto(parts[0]), strIsAuto(parts[1]), strIsAuto(parts[2]), strIsAuto(parts[3])
 	}
 	return

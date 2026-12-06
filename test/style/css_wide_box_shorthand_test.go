@@ -250,7 +250,7 @@ func TestCSSWideBoxShorthandsKeepSourceOrderWithLonghandsLikeChromium(t *testing
 
 func TestCSSWideMarginInheritPreservesPercentagesAndAutoLikeChromium(t *testing.T) {
 	styles := cssWideBoxStyles(t)
-	inherited := cssWideMargin{-7, style.MarginAuto, -9, -13, false, true}
+	inherited := cssWideMargin{-10005, style.MarginAuto, -10007, -10011, false, true}
 	initial := cssWideMargin{}
 	for _, c := range []struct {
 		id   string
