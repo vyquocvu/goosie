@@ -1694,7 +1694,7 @@ func isMathFunctionValue(value string) bool {
 		return false
 	}
 	name := s[:open]
-	for _, known := range []string{"calc", "min", "max", "clamp", "sign", "abs", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "sibling-index", "sibling-count"} {
+	for _, known := range []string{"sign", "abs", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "sibling-index", "sibling-count"} {
 		if name == known {
 			return true
 		}

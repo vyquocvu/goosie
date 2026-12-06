@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/frame"
@@ -88,17 +89,27 @@ func (s *Session) Paint(scale float32) *paint.List {
 }
 
 func (s *Session) BackgroundColor() frame.Color {
+	white := frame.RGB(255, 255, 255)
 	if s.Doc != nil {
+		rootContained := false
 		if s.Doc.HTML != nil {
-			if st, ok := s.Styles[s.Doc.HTML.ID]; ok && st.BackgroundColor.A > 0 && st.Display != style.DisplayNone {
-				return frame.RGBA(st.BackgroundColor.R, st.BackgroundColor.G, st.BackgroundColor.B, st.BackgroundColor.A)
+			if st, ok := s.Styles[s.Doc.HTML.ID]; ok {
+				if st.Display == style.DisplayNone {
+					return white
+				}
+				rootContained = strings.Contains(st.Contain, "paint")
+				if st.BackgroundColor.A > 0 {
+					return frame.RGBA(st.BackgroundColor.R, st.BackgroundColor.G, st.BackgroundColor.B, st.BackgroundColor.A)
+				}
 			}
 		}
-		if s.Doc.Body != nil {
-			if st, ok := s.Styles[s.Doc.Body.ID]; ok && st.BackgroundColor.A > 0 && st.Display != style.DisplayNone {
+		if s.Doc.Body != nil && !rootContained {
+			if st, ok := s.Styles[s.Doc.Body.ID]; ok && st.BackgroundColor.A > 0 &&
+				st.Display != style.DisplayNone && st.Display != style.DisplayContents &&
+				!strings.Contains(st.Contain, "paint") {
 				return frame.RGBA(st.BackgroundColor.R, st.BackgroundColor.G, st.BackgroundColor.B, st.BackgroundColor.A)
 			}
 		}
 	}
-	return frame.RGB(255, 255, 255)
+	return white
 }

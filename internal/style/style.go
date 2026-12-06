@@ -236,6 +236,7 @@ type ComputedStyle struct {
 	isDark      bool
 
 	ContentVisibility      string
+	Contain                string
 	ContainIntrinsicWidth  float32
 	ContainIntrinsicHeight float32
 	AnchorName             string
@@ -3396,6 +3397,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "counter-increment":
 		cs.CounterIncrement = ParseCounterDecls(value, 1)
 		cs.CounterIncrementRaw = strings.TrimSpace(value)
+	case "contain":
+		cs.Contain = strings.ToLower(strings.TrimSpace(value))
 	case "opacity":
 		if v, percent, ok := css.EvalOpacity(value); ok {
 			if percent {
