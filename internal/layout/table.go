@@ -876,7 +876,16 @@ func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
 					index++
 				}
 			case style.DisplayTableColumnGroup:
+				before := index
 				walk(kid, inherited || k.Style.Visibility == "collapse")
+				if index == before {
+					collapsedHere := inherited || k.Style.Visibility == "collapse"
+					span := tableSpan(a, kid, "span")
+					for i := 0; i < span && index < colCount; i++ {
+						collapsed[index] = collapsedHere
+						index++
+					}
+				}
 			}
 		}
 	}
