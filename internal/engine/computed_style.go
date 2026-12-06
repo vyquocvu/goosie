@@ -191,7 +191,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("line-height", "normal")
 	}
 	if cs.ColorRaw != "" {
-		if canon, canonOK := css.CanonicalComputedColor(cs.ColorRaw); canonOK {
+		if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(cs.ColorRaw, cs.Color)); canonOK {
 			put("color", canon)
 		} else {
 			put("color", cssColor(cs.Color))
@@ -3380,7 +3380,7 @@ func splitAlphaValue(value string) (string, string, bool) {
 }
 
 func validAlphaCalc(expr string) bool {
-	clean := strings.NewReplacer("calc(", "", "min(", "", "max(", "", "clamp(", "", "sign(", "", ")", "", "alpha", "").Replace(strings.ToLower(expr))
+	clean := strings.NewReplacer("calc(", "", "min(", "", "max(", "", "clamp(", "", "sign(", "", "sibling-index(", "", "sibling-count(", "", ")", "", "alpha", "").Replace(strings.ToLower(expr))
 	for i := 0; i < len(clean); i++ {
 		c := clean[i]
 		if c >= 'a' && c <= 'z' {
@@ -3395,8 +3395,21 @@ func canonicalAlphaColor(value string) string {
 		return value
 	}
 	origin, alpha, ok := splitAlphaValue(value)
-	if !ok || !strings.HasPrefix(alpha, "calc(") || !strings.HasSuffix(alpha, ")") {
+	if !ok {
 		return value
+	}
+	if strings.HasPrefix(strings.ToLower(origin), "from ") {
+		innerOrigin := strings.TrimSpace(origin[len("from "):])
+		lowerInner := strings.ToLower(innerOrigin)
+		if strings.HasPrefix(lowerInner, "alpha(") {
+			innerOrigin = canonicalAlphaColor(innerOrigin)
+		} else if !strings.Contains(lowerInner, "from ") {
+			innerOrigin = canonicalOpaqueColor(innerOrigin)
+		}
+		origin = "from " + innerOrigin
+	}
+	if !strings.HasPrefix(alpha, "calc(") || !strings.HasSuffix(alpha, ")") {
+		return "alpha(" + origin + " / " + alpha + ")"
 	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(alpha, "calc("), ")")
 	for _, op := range []string{" * ", " + "} {
@@ -3486,8 +3499,15 @@ func validContrastColor(value string) bool {
 	return looksColorValue(args[0])
 }
 
+func resolveCurrentColorToken(raw string, current css.Color) string {
+	if !strings.Contains(strings.ToLower(raw), "currentcolor") {
+		return raw
+	}
+	return strings.Replace(strings.ToLower(strings.TrimSpace(raw)), "currentcolor", cssColor(current), 1)
+}
+
 func computedColorFunction(raw string, current css.Color) string {
-	if canon, canonOK := css.CanonicalComputedColor(raw); canonOK {
+	if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(raw, current)); canonOK {
 		return canon
 	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
@@ -3988,9 +4008,9 @@ func validAlphaColor(value string) bool {
 	parsed := css.ParseValue(alpha)
 	switch parsed.Type {
 	case css.ValueNumber:
-		return parsed.Num >= 0 && parsed.Num <= 1
+		return true
 	case css.ValuePercentage:
-		return parsed.Num >= 0 && parsed.Num <= 100
+		return true
 	case css.ValueFunc:
 		if strings.HasPrefix(alpha, "calc(") || strings.HasPrefix(alpha, "min(") || strings.HasPrefix(alpha, "max(") || strings.HasPrefix(alpha, "clamp(") {
 			return validAlphaCalc(alpha)
@@ -4101,6 +4121,9 @@ func canonicalOpaqueColor(value string) string {
 	if strings.Contains(lower, "var(") {
 		return value
 	}
+	if strings.Contains(lower, "from ") {
+		return value
+	}
 	if strings.HasPrefix(lower, "hwb(") {
 		if strings.Contains(lower, "sign(") {
 			return canonicalHWBSignCalc(trimmed)
@@ -4116,8 +4139,10 @@ func canonicalOpaqueColor(value string) string {
 	if hasContextDependentCalc(trimmed) {
 		return value
 	}
-	if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
-		return canon
+	if !strings.HasPrefix(lower, "alpha(") {
+		if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
+			return canon
+		}
 	}
 	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
 		return value

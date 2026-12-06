@@ -241,6 +241,9 @@ func ParseColorWithScheme(s, colorScheme string) (Color, bool) {
 		}
 		return parseColorFunc(body)
 	}
+	if body, ok := colorFunctionArgs(s, "alpha"); ok {
+		return parseAlphaColorFunc(body, colorScheme)
+	}
 	if body, ok := colorFunctionArgs(s, "color-mix"); ok {
 		return parseColorMix(body)
 	}
@@ -361,7 +364,7 @@ func splitColorFields(s string) []string {
 
 func isColorFuncToken(token string) bool {
 	lower := strings.ToLower(strings.TrimSpace(token))
-	for _, name := range []string{"calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp("} {
+	for _, name := range []string{"calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp(", "sibling-index(", "sibling-count("} {
 		if strings.HasPrefix(lower, name) {
 			return true
 		}

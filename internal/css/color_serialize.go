@@ -18,6 +18,8 @@ func formatColorNumber(v float64) string {
 	}
 	if r := math.Round(v); math.Abs(v-r) < 5e-6 {
 		v = r
+	} else if v6 := math.Round(v*1e6) / 1e6; math.Abs(v-v6) < 1e-6 {
+		v = v6
 	} else {
 		v = math.Round(v*1e8) / 1e8
 	}
@@ -160,6 +162,137 @@ func hasDepth0Comma(s string) bool {
 	return false
 }
 
+func replaceAlphaKeyword(token string, originAlpha float64) string {
+	lower := strings.ToLower(token)
+	var b strings.Builder
+	isWord := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+	}
+	for i := 0; i < len(token); {
+		if i+5 <= len(token) && lower[i:i+5] == "alpha" &&
+			(i == 0 || !isWord(lower[i-1])) &&
+			(i+5 == len(token) || !isWord(lower[i+5])) {
+			b.WriteString(formatColorNumber(originAlpha))
+			i += 5
+			continue
+		}
+		b.WriteByte(token[i])
+		i++
+	}
+	return b.String()
+}
+
+func validAlphaFractionToken(token string) bool {
+	trimmed := strings.TrimSpace(token)
+	if trimmed == "" || len(splitColorFields(trimmed)) != 1 {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "none" || lower == "alpha" {
+		return true
+	}
+	if isColorFuncToken(trimmed) {
+		if _, ok := evalColorFuncToken(replaceAlphaKeyword(trimmed, 0)); ok {
+			return true
+		}
+		return strings.Contains(trimmed, "/") || strings.Contains(lower, "nan")
+	}
+	num := strings.TrimSuffix(trimmed, "%")
+	_, err := strconv.ParseFloat(num, 64)
+	return err == nil
+}
+
+func evalAlphaFraction(token string, originAlpha float64) (float64, bool) {
+	token = strings.TrimSpace(token)
+	if !validAlphaFractionToken(token) {
+		return 0, false
+	}
+	if strings.EqualFold(token, "none") {
+		return 0, true
+	}
+	if strings.EqualFold(token, "alpha") {
+		return originAlpha, true
+	}
+	substituted := replaceAlphaKeyword(token, originAlpha)
+	v, ok := evalNumericToken(substituted)
+	if !ok {
+		return 0, false
+	}
+	if tokenIsPercent(substituted) && !strings.Contains(strings.ToLower(token), "alpha") {
+		v = v / 100
+	}
+	return v, true
+}
+
+func clampAlphaFraction(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	if v < 0 || math.IsInf(v, -1) {
+		return 0
+	}
+	if v > 1 || math.IsInf(v, 1) {
+		return 1
+	}
+	return v
+}
+
+func originAlphaFraction(originStr string, originAlphaByte uint8) float64 {
+	lower := strings.ToLower(strings.TrimSpace(originStr))
+	if !strings.HasPrefix(lower, "alpha(") {
+		return float64(originAlphaByte) / 255
+	}
+	body := strings.TrimSpace(originStr[len("alpha(") : len(originStr)-1])
+	main, alphaToken, hasAlpha := splitColorAlpha(body)
+	if !hasAlpha {
+		return float64(originAlphaByte) / 255
+	}
+	innerOrigin := strings.TrimSpace(main)
+	if len(innerOrigin) < 5 || !strings.EqualFold(innerOrigin[:5], "from ") {
+		return float64(originAlphaByte) / 255
+	}
+	innerOrigin = strings.TrimSpace(innerOrigin[5:])
+	innerColor, ok := ParseColor(innerOrigin)
+	if !ok {
+		return float64(originAlphaByte) / 255
+	}
+	innerFrac := originAlphaFraction(innerOrigin, innerColor.A)
+	if strings.EqualFold(strings.TrimSpace(alphaToken), "none") {
+		return 0
+	}
+	frac, ok := evalAlphaFraction(alphaToken, innerFrac)
+	if !ok {
+		return float64(originAlphaByte) / 255
+	}
+	return clampAlphaFraction(frac)
+}
+
+func parseAlphaColorFunc(body, colorScheme string) (Color, bool) {
+	main, alphaToken, hasAlpha := splitColorAlpha(body)
+	if !hasAlpha {
+		return Color{}, false
+	}
+	originStr := strings.TrimSpace(main)
+	if len(originStr) < 5 || !strings.EqualFold(originStr[:5], "from ") {
+		return Color{}, false
+	}
+	originStr = strings.TrimSpace(originStr[5:])
+	origin, ok := ParseColorWithScheme(originStr, colorScheme)
+	if !ok {
+		return Color{}, false
+	}
+	if strings.EqualFold(strings.TrimSpace(alphaToken), "none") {
+		origin.A = 0
+		return origin, true
+	}
+	frac, ok := evalAlphaFraction(alphaToken, float64(origin.A)/255)
+	if !ok {
+		return Color{}, false
+	}
+	origin.A = clampByte(clampAlphaFraction(frac)*255 + 1e-4)
+	return origin, true
+}
+
 func CanonicalComputedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
@@ -169,7 +302,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 	}
 	name := lower[:open]
 	body := trimmed[open+1 : len(trimmed)-1]
-	if strings.Contains(strings.ToLower(body), "from ") {
+	if name != "alpha" && strings.Contains(strings.ToLower(body), "from ") {
 		return "", false
 	}
 	main, alpha, hasAlpha := splitColorAlpha(body)
@@ -242,6 +375,42 @@ func CanonicalComputedColor(value string) (string, bool) {
 		return "", false
 	}
 	switch name {
+	case "alpha":
+		main, alphaToken, hasAlpha := splitColorAlpha(body)
+		if !hasAlpha {
+			return "", false
+		}
+		originStr := strings.TrimSpace(main)
+		if len(originStr) < 5 || !strings.EqualFold(originStr[:5], "from ") {
+			return "", false
+		}
+		originStr = strings.TrimSpace(originStr[5:])
+		originColor, ok := ParseColor(originStr)
+		if !ok {
+			return "", false
+		}
+		alphaSuffix := ""
+		if strings.EqualFold(strings.TrimSpace(alphaToken), "none") {
+			alphaSuffix = " / none"
+		} else {
+			frac, ok := evalAlphaFraction(alphaToken, originAlphaFraction(originStr, originColor.A))
+			if !ok {
+				return "", false
+			}
+			frac = clampAlphaFraction(frac)
+			if frac != 1 {
+				alphaSuffix = " / " + formatColorNumber(frac)
+			}
+		}
+		base := ""
+		if canonOrigin, canonOK := CanonicalComputedColor(originStr); canonOK && strings.HasPrefix(canonOrigin, "color(") {
+			inner := canonOrigin[len("color(") : len(canonOrigin)-1]
+			mainPart, _, _ := splitColorAlpha(inner)
+			base = "color(" + mainPart
+		} else {
+			base = "color(srgb " + formatColorNumber(float64(originColor.R)/255) + " " + formatColorNumber(float64(originColor.G)/255) + " " + formatColorNumber(float64(originColor.B)/255)
+		}
+		return base + alphaSuffix + ")", true
 	case "lab":
 		if len(fields) != 3 {
 			return "", false
