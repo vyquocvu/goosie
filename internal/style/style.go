@@ -2527,7 +2527,11 @@ func specialWideHandling(prop string) bool {
 		"border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
 		return false
 	}
-	return strings.HasPrefix(prop, "border")
+	switch prop {
+	case "border", "border-top", "border-right", "border-bottom", "border-left":
+		return true
+	}
+	return false
 }
 
 func applyWideKeyword(cs, parent *ComputedStyle, prop, keyword string) {
@@ -2745,6 +2749,9 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.TextShadow = parent.TextShadow
 	cs.VerticalAlign = parent.VerticalAlign
 	cs.CaptionSide = parent.CaptionSide
+	cs.BorderCollapse = parent.BorderCollapse
+	cs.BorderSpacingH = parent.BorderSpacingH
+	cs.BorderSpacingV = parent.BorderSpacingV
 	cs.ListStyleType = parent.ListStyleType
 	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
 	cs.ListStylePosition = parent.ListStylePosition
