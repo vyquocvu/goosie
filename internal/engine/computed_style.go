@@ -1644,7 +1644,7 @@ func swapSignMultiplication(expr string) string {
 	}
 	after := strings.TrimSpace(strings.TrimPrefix(trimmed, "*"))
 	factorEnd := 0
-	for factorEnd < len(after) && (after[factorEnd] == '.' || after[factorEnd] == '-' || after[factorEnd] == '+' || after[factorEnd] >= '0' && after[factorEnd] <= '9') {
+	for factorEnd < len(after) && (after[factorEnd] == '.' || after[factorEnd] == '-' || after[factorEnd] == '+' || after[factorEnd] == '%' || after[factorEnd] >= '0' && after[factorEnd] <= '9') {
 		factorEnd++
 	}
 	for factorEnd < len(after) && after[factorEnd] >= 'a' && after[factorEnd] <= 'z' {
@@ -3864,9 +3864,88 @@ func isSystemColor(value string) bool {
 	return false
 }
 
+func canonicalHWBSignCalc(value string) string {
+	inner := strings.TrimSpace(value[len("hwb(") : len(value)-1])
+	fields := splitTopLevelSpaceTokens(inner)
+	alphaIdx := -1
+	for i, field := range fields {
+		if field == "/" {
+			alphaIdx = i
+		}
+	}
+	limit := len(fields)
+	if alphaIdx >= 0 {
+		limit = alphaIdx
+	}
+	for i := 0; i < limit; i++ {
+		field := fields[i]
+		lowerField := strings.ToLower(field)
+		if strings.HasPrefix(lowerField, "calc(") && strings.HasSuffix(field, ")") {
+			fields[i] = "calc(" + swapSignMultiplication(field[len("calc("):len(field)-1]) + ")"
+			continue
+		}
+		if i == 1 || i == 2 {
+			fields[i] = strings.TrimSuffix(field, "%")
+		} else if i == 0 {
+			fields[i] = strings.TrimSuffix(field, "deg")
+		}
+	}
+	if alphaIdx >= 0 && alphaIdx+1 < len(fields) {
+		alpha := fields[alphaIdx+1]
+		lowerAlpha := strings.ToLower(alpha)
+		if strings.HasPrefix(lowerAlpha, "calc(") && strings.HasSuffix(alpha, ")") {
+			fields[alphaIdx+1] = "calc(" + swapSignMultiplication(alpha[len("calc("):len(alpha)-1]) + ")"
+		} else if strings.HasSuffix(alpha, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(alpha, "%"), 64); err == nil {
+				fields[alphaIdx+1] = strconv.FormatFloat(n/100, 'f', -1, 64)
+			}
+		}
+	}
+	return "hwb(" + strings.Join(fields, " ") + ")"
+}
+
+func canonicalHWBWithNone(value string) string {
+	inner := strings.TrimSpace(value[len("hwb(") : len(value)-1])
+	singleQuote := strings.ToLower(inner)
+	alphaIdx := -1
+	fields := splitTopLevelSpaceTokens(inner)
+	for i, field := range fields {
+		if field == "/" {
+			alphaIdx = i
+		}
+	}
+	_ = singleQuote
+	limit := len(fields)
+	if alphaIdx >= 0 {
+		limit = alphaIdx
+	}
+	for i := 1; i < limit && i < 3; i++ {
+		token := fields[i]
+		if token == "none" || strings.HasSuffix(token, "%") {
+			continue
+		}
+		if parsed := css.ParseValue(token); parsed.Type == css.ValueNumber {
+			fields[i] = token + "%"
+		}
+	}
+	return "hwb(" + strings.Join(fields, " ") + ")"
+}
+
 func canonicalOpaqueColor(value string) string {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "hwb(") {
+		if strings.Contains(lower, "sign(") {
+			return canonicalHWBSignCalc(trimmed)
+		}
+		if strings.Contains(lower, "none") {
+			return canonicalHWBWithNone(trimmed)
+		}
+		if color, ok := css.ParseColor(trimmed); ok {
+			return cssColor(color)
+		}
+		return value
+	}
 	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
 		return value
 	}

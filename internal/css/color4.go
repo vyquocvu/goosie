@@ -186,17 +186,16 @@ func clip01(v float64) float64 {
 }
 
 func hwbToRGB(hueDeg, w, b float64) (uint8, uint8, uint8) {
-	rr, gg, bb := hslToRGB(hueDeg, 1, 0.5)
-	r, g, bl := float64(rr)/255, float64(gg)/255, float64(bb)/255
+	r, g, bl := hslToRGBFloat(hueDeg, 1, 0.5)
 	if w+b >= 1 {
 		gray := w / (w + b)
-		v := uint8(gray*255 + 0.5)
+		v := clampByte(gray*255 + 1e-9)
 		return v, v, v
 	}
 	r = r*(1-w-b) + w
 	g = g*(1-w-b) + w
 	bl = bl*(1-w-b) + w
-	return clampByte(r * 255), clampByte(g * 255), clampByte(bl * 255)
+	return clampByte(r*255 + 1e-9), clampByte(g*255 + 1e-9), clampByte(bl*255 + 1e-9)
 }
 
 func labToSRGB(l, a, b float64) (float64, float64, float64) {
