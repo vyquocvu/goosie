@@ -3397,11 +3397,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.CounterIncrement = ParseCounterDecls(value, 1)
 		cs.CounterIncrementRaw = strings.TrimSpace(value)
 	case "opacity":
-		switch parsed.Type {
-		case css.ValueNumber:
-			cs.Opacity = clampOpacity(parsed.Num)
-		case css.ValuePercentage:
-			cs.Opacity = clampOpacity(parsed.Num / 100)
+		if v, percent, ok := css.EvalOpacity(value); ok {
+			if percent {
+				v /= 100
+			}
+			cs.Opacity = clampOpacity(v)
 		}
 	case "z-index":
 		if value == "auto" {

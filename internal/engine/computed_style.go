@@ -4679,6 +4679,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if lowerColor := strings.ToLower(strings.TrimSpace(value)); isRelativeCurrentColor(lowerColor) || (strings.HasPrefix(lowerColor, "color-mix(") && strings.Contains(lowerColor, "currentcolor")) {
 		return lowerColor, true
 	}
+	if strings.EqualFold(strings.TrimSpace(prop), "opacity") {
+		return css.CanonicalOpacity(value)
+	}
 	if strings.EqualFold(strings.TrimSpace(prop), "border-spacing") || strings.EqualFold(strings.TrimSpace(prop), "borderspacing") {
 		return canonicalBorderSpacingSpecified(value), true
 	}
@@ -4902,6 +4905,10 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	if normalized == "inherit" || normalized == "initial" || normalized == "unset" ||
 		normalized == "revert" || normalized == "revert-layer" {
 		return true
+	}
+	if prop == "opacity" {
+		_, ok := css.CanonicalOpacity(value)
+		return ok
 	}
 	if prop == "border-color" {
 		_, ok := style.CanonicalBorderColorList(value)
