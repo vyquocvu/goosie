@@ -906,6 +906,11 @@ func splitBorderImageSlice(value string) (numbers []string, fill bool, ok bool) 
 				return nil, false, false
 			}
 			numbers = append(numbers, token)
+		case css.ValueFunc:
+			if !strings.HasPrefix(strings.ToLower(token), "calc(") {
+				return nil, false, false
+			}
+			numbers = append(numbers, token)
 		default:
 			return nil, false, false
 		}
@@ -4876,6 +4881,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		}
 		if strings.Contains(normalized, "contrast-color(") {
 			return true
+		}
+		if strings.HasPrefix(normalized, "hwb(") && strings.Contains(normalized, ",") {
+			return false
 		}
 		if (strings.HasPrefix(normalized, "rgb(") || strings.HasPrefix(normalized, "rgba(")) && !strings.Contains(normalized, "from ") {
 			if legacyRGBMixedUnits(normalized) {

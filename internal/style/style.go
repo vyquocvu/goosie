@@ -2860,7 +2860,7 @@ func resolveSignLengthExpression(token string, fontSize float32) (float32, bool)
 	if condEnd < 0 {
 		return 0, false
 	}
-	cond := token[condStart : condStart+condEnd]
+	cond := strings.ReplaceAll(token[condStart:condStart+condEnd], "cqw", "px")
 	rest := token[condStart+condEnd+1:]
 	star := strings.Index(rest, "*")
 	if star < 0 {
