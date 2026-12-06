@@ -1772,30 +1772,85 @@ func canonicalFontSettingsSpecified(value string, variation bool) string {
 	return strings.Join(out, ", ")
 }
 
+var fontVariantTokens = map[string]bool{
+	"all-small-caps": true, "petite-caps": true, "titling-caps": true, "unicase": true,
+	"lining-nums": true, "oldstyle-nums": true, "proportional-nums": true,
+	"tabular-nums": true, "diagonal-fractions": true, "stacked-fractions": true,
+	"ordinal": true, "slashed-zero": true, "common-ligatures": true,
+	"no-common-ligatures": true, "discretionary-ligatures": true,
+	"no-discretionary-ligatures": true, "historical-ligatures": true,
+	"no-historical-ligatures": true, "contextual": true, "no-contextual": true,
+	"full-width": true, "full-size-kana": true,
+}
+
 func validFontShorthand(value string) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	switch lower {
 	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
 		return true
 	}
-	fields := splitTopLevelSpaceTokens(value)
+	rawFields := splitTopLevelSpaceTokens(value)
+	fields := make([]string, 0, len(rawFields))
+	for _, raw := range rawFields {
+		fields = append(fields, strings.Split(raw, "/")...)
+	}
+	styles, weights, stretches, variants, sizes := 0, 0, 0, 0, 0
+	normals := 0
 	for i, field := range fields {
 		token := strings.ToLower(field)
+		if token == "/" {
+			continue
+		}
+		if fontVariantTokens[token] {
+			return false
+		}
 		switch token {
+		case "normal":
+			normals++
+			continue
+		case "italic", "oblique":
+			styles++
+			continue
+		case "small-caps":
+			variants++
+			continue
+		case "bold", "bolder", "lighter":
+			weights++
+			continue
+		case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+			stretches++
+			continue
 		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger":
-			return len(fields) > i+1
+			sizes++
+			if sizes > 1 || i+1 >= len(fields) {
+				return false
+			}
+			continue
 		}
 		parsed := css.ParseValue(field)
 		switch parsed.Type {
 		case css.ValueLength, css.ValuePercentage:
-			return len(fields) > i+1
+			sizes++
+			if sizes > 1 || i+1 >= len(fields) {
+				return false
+			}
 		case css.ValueFunc:
 			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
-				return len(fields) > i+1
+				sizes++
+				if sizes > 1 || i+1 >= len(fields) {
+					return false
+				}
 			}
 		}
 	}
-	return false
+	if styles > 1 || weights > 1 || stretches > 1 || variants > 1 || normals > 4 || sizes != 1 {
+		return false
+	}
+	if styles+weights+stretches+variants+normals > 4 {
+		return false
+	}
+	return true
 }
 
 func validFontLanguageOverride(value string) bool {
