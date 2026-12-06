@@ -190,7 +190,15 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else {
 		put("line-height", "normal")
 	}
-	put("color", cssColor(cs.Color))
+	if cs.ColorRaw != "" {
+		if canon, canonOK := css.CanonicalComputedColor(cs.ColorRaw); canonOK {
+			put("color", canon)
+		} else {
+			put("color", cssColor(cs.Color))
+		}
+	} else {
+		put("color", cssColor(cs.Color))
+	}
 	if cs.BackgroundColorRaw != "" {
 		put("background-color", computedColorFunction(cs.BackgroundColorRaw, cs.Color))
 	} else {
@@ -3479,6 +3487,9 @@ func validContrastColor(value string) bool {
 }
 
 func computedColorFunction(raw string, current css.Color) string {
+	if canon, canonOK := css.CanonicalComputedColor(raw); canonOK {
+		return canon
+	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	if strings.HasPrefix(lower, "rgb(from currentcolor") {
 		return colorSRGBString(current)
@@ -3931,6 +3942,19 @@ func canonicalHWBWithNone(value string) string {
 	return "hwb(" + strings.Join(fields, " ") + ")"
 }
 
+func hasContextDependentCalc(value string) bool {
+	lower := strings.ToLower(value)
+	if !strings.Contains(lower, "calc(") && !strings.Contains(lower, "sign(") && !strings.Contains(lower, "min(") && !strings.Contains(lower, "max(") && !strings.Contains(lower, "clamp(") {
+		return false
+	}
+	for _, unit := range []string{"em", "rem", "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "dvw", "dvh", "dvmin", "dvmax", "lvw", "lvh", "lvmin", "lvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "ch", "ex"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
 func canonicalOpaqueColor(value string) string {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
@@ -3945,6 +3969,11 @@ func canonicalOpaqueColor(value string) string {
 			return cssColor(color)
 		}
 		return value
+	}
+	if !hasContextDependentCalc(trimmed) {
+		if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
+			return canon
+		}
 	}
 	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
 		return value

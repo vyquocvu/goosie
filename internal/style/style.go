@@ -345,6 +345,7 @@ type ComputedStyle struct {
 	HasTop, HasRight, HasBottom, HasLeft     bool
 
 	Color                                  css.Color
+	ColorRaw                               string
 	BackgroundColor                        css.Color
 	BackgroundColorRaw                     string
 	BackgroundGradient                     Gradient
@@ -2719,6 +2720,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.inheritedPadding = readPaddingGroup(parent)
 	cs.inheritedInset = readInsetGroup(parent)
 	cs.Color = parent.Color
+	cs.ColorRaw = parent.ColorRaw
 	cs.FontSize = parent.FontSize
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
@@ -4072,6 +4074,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "color":
 		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
 			cs.Color = c
+			cs.ColorRaw = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "accent-color":
 		v := strings.TrimSpace(strings.ToLower(value))
@@ -4087,6 +4090,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			break
 		}
 		if strings.HasPrefix(lowerValue, "color(") {
+			cs.BackgroundColorRaw = lowerValue
+			cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
+			break
+		}
+		if _, canonOK := css.CanonicalComputedColor(value); canonOK {
 			cs.BackgroundColorRaw = lowerValue
 			cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
 			break
@@ -7162,6 +7170,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	switch prop {
 	case "color":
 		cs.Color = src.Color
+		cs.ColorRaw = src.ColorRaw
 	case "visibility":
 		cs.Visibility = src.Visibility
 	case "text-shadow":
