@@ -3527,6 +3527,144 @@ func legacyRGBMixedUnits(value string) bool {
 	return percent > 0 && number > 0
 }
 
+func legacyColorNumber(token string, allowPercent, allowAngle bool) bool {
+	token = strings.TrimSpace(token)
+	if token == "" || token == "none" {
+		return false
+	}
+	if strings.HasSuffix(token, "%") {
+		if !allowPercent {
+			return false
+		}
+		_, err := strconv.ParseFloat(token[:len(token)-1], 64)
+		return err == nil
+	}
+	for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+		if strings.HasSuffix(token, unit) {
+			if !allowAngle {
+				return false
+			}
+			_, err := strconv.ParseFloat(token[:len(token)-len(unit)], 64)
+			return err == nil
+		}
+	}
+	_, err := strconv.ParseFloat(token, 64)
+	return err == nil
+}
+
+func invalidLegacyColorSyntax(value string) bool {
+	trimmed := strings.TrimSpace(strings.ToLower(value))
+	open := strings.IndexByte(trimmed, '(')
+	if open < 0 || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	name := trimmed[:open]
+	inner := trimmed[open+1 : len(trimmed)-1]
+	switch name {
+	case "rgb", "rgba":
+		return invalidLegacyRGB(inner, name == "rgba")
+	case "hsl", "hsla":
+		return invalidLegacyHSL(inner, name == "hsla")
+	case "lab", "oklab", "lch", "oklch":
+		return invalidLabFamily(inner, name)
+	}
+	return false
+}
+
+func splitLegacyColorArgs(inner string) ([]string, bool) {
+	if strings.Contains(inner, "/") || strings.Contains(inner, "(") {
+		return nil, false
+	}
+	parts := strings.Split(inner, ",")
+	for _, part := range parts {
+		if len(strings.Fields(part)) != 1 {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func invalidLegacyRGB(inner string, alphaAllowed bool) bool {
+	if !strings.Contains(inner, ",") {
+		return false
+	}
+	parts, ok := splitLegacyColorArgs(inner)
+	if !ok {
+		return true
+	}
+	if len(parts) != 3 && !(alphaAllowed && len(parts) == 4) {
+		return true
+	}
+	percent := strings.HasSuffix(parts[0], "%")
+	for i, part := range parts {
+		if i < 3 {
+			if !legacyColorNumber(part, true, false) || strings.HasSuffix(part, "%") != percent {
+				return true
+			}
+		} else if !legacyColorNumber(part, true, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidLegacyHSL(inner string, alphaAllowed bool) bool {
+	if !strings.Contains(inner, ",") {
+		return false
+	}
+	parts, ok := splitLegacyColorArgs(inner)
+	if !ok {
+		return true
+	}
+	if len(parts) != 3 && !(alphaAllowed && len(parts) == 4) {
+		return true
+	}
+	if !legacyColorNumber(parts[0], false, true) {
+		return true
+	}
+	for i, part := range parts[1:] {
+		if i < 2 {
+			if !legacyColorNumber(part, true, false) || !strings.HasSuffix(part, "%") {
+				return true
+			}
+		} else if !legacyColorNumber(part, true, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidLabFamily(inner string, name string) bool {
+	fields := strings.Fields(inner)
+	if len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		if strings.Contains(field, "/") {
+			return false
+		}
+	}
+	if len(fields) == 4 {
+		return true
+	}
+	if len(fields) != 3 {
+		return false
+	}
+	limit := 3
+	if name == "lch" || name == "oklch" {
+		limit = 2
+	}
+	for i := 1; i < limit; i++ {
+		token := strings.ToLower(fields[i])
+		for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+			if strings.HasSuffix(token, unit) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isRelativeOpaqueAlpha(value string) bool {
 	if !strings.Contains(value, "from currentcolor") {
 		return false
@@ -4886,6 +5024,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		if strings.HasPrefix(normalized, "hwb(") && strings.Contains(normalized, ",") {
+			return false
+		}
+		if invalidLegacyColorSyntax(normalized) {
 			return false
 		}
 		if (strings.HasPrefix(normalized, "rgb(") || strings.HasPrefix(normalized, "rgba(")) && !strings.Contains(normalized, "from ") {
