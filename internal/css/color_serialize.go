@@ -339,8 +339,8 @@ func CanonicalComputedColor(value string) (string, bool) {
 			return "", false
 		}
 		h, ok1 := hue(fields[0])
-		s, ok2 := clamped(fields[1], 0, 100, 1)
-		l, ok3 := clamped(fields[2], 0, 100, 1)
+		s, ok2 := clamped(fields[1], 0, 100, 100)
+		l, ok3 := clamped(fields[2], 0, 100, 100)
 		if !ok1 || !ok2 || !ok3 {
 			return "", false
 		}

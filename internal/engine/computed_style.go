@@ -3852,7 +3852,7 @@ func invalidLegacyHSL(inner string, alphaAllowed bool) bool {
 	if !ok {
 		return true
 	}
-	if len(parts) != 3 && !(alphaAllowed && len(parts) == 4) {
+	if len(parts) != 3 && len(parts) != 4 {
 		return true
 	}
 	if !legacyColorNumber(parts[0], false, true) {

@@ -603,42 +603,14 @@ func unhex(c byte) uint8 {
 }
 
 func hslToRGB(h, s, l float64) (uint8, uint8, uint8) {
-	h = h / 360.0
-	if h < 0 {
-		h = 0
-	}
-	if h > 1 {
-		h = 1
-	}
-
-	var r, g, b float64
-	if s == 0 {
-		r = l
-		g = l
-		b = l
-	} else {
-		var q float64
-		if l < 0.5 {
-			q = l * (1 + s)
-		} else {
-			q = l + s - l*s
-		}
-		p := 2*l - q
-		r = hueToRGB(p, q, h+1.0/3.0)
-		g = hueToRGB(p, q, h)
-		b = hueToRGB(p, q, h-1.0/3.0)
-	}
-
-	return clampByte(r * 255), clampByte(g * 255), clampByte(b * 255)
+	r, g, b := hslToRGBFloat(h, s, l)
+	return clampByte(r*255 + 1e-4), clampByte(g*255 + 1e-4), clampByte(b*255 + 1e-4)
 }
 
 func hslToRGBFloat(h, s, l float64) (float64, float64, float64) {
-	h = h / 360.0
+	h = math.Mod(h, 360) / 360.0
 	if h < 0 {
-		h = 0
-	}
-	if h > 1 {
-		h = 1
+		h += 1
 	}
 	var r, g, b float64
 	if s == 0 {
