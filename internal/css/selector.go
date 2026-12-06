@@ -98,6 +98,9 @@ func (c *Condition) precompile() {
 	case "is", "where":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
+			if strings.Contains(strings.ToLower(selStr), ":has(") {
+				continue
+			}
 			if sel, ok := parseSelector(selStr); ok && !hasPseudoElement(sel) {
 				sels = append(sels, sel)
 			}
@@ -736,7 +739,64 @@ func PseudoElementName(token string) (string, bool) {
 	return name, true
 }
 
+func selectorHasNestedHas(s string) bool {
+	lower := strings.ToLower(s)
+	depth := 0
+	for i := 0; i+5 <= len(lower); i++ {
+		switch lower[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if depth == 0 && strings.HasPrefix(lower[i:], ":has(") {
+			return true
+		}
+	}
+	return false
+}
+
+func forgivingSelectorUsed(s string) bool {
+	lower := strings.ToLower(s)
+	for _, name := range []string{":is(", ":where("} {
+		for idx := strings.Index(lower, name); idx >= 0; {
+			start := idx + len(name)
+			depth := 1
+			end := start
+			for end < len(s) && depth > 0 {
+				if s[end] == '(' {
+					depth++
+				} else if s[end] == ')' {
+					depth--
+				}
+				end++
+			}
+			if depth != 0 {
+				return true
+			}
+			for _, alt := range strings.Split(s[start:end-1], ",") {
+				trimmed := strings.TrimSpace(alt)
+				if strings.Contains(strings.ToLower(trimmed), ":has(") {
+					return true
+				}
+				if _, ok := parseSelector(trimmed); !ok {
+					return true
+				}
+			}
+			lower = lower[end:]
+			s = s[end:]
+			idx = strings.Index(lower, name)
+		}
+	}
+	return false
+}
+
 func validSelectorList(s string, relative bool) bool {
+	if relative && selectorHasNestedHas(s) {
+		return false
+	}
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
 		return false

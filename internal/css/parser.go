@@ -820,6 +820,9 @@ func SupportsSelector(text string) bool {
 	if text == "" {
 		return false
 	}
+	if forgivingSelectorUsed(text) {
+		return false
+	}
 	selectors, err := ParseSelectorList(text)
 	return err == nil && len(selectors) > 0
 }
