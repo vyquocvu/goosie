@@ -449,8 +449,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-variant-emoji", fontInitial(cs.FontVariantEmoji, "normal"))
 	put("font-variant-numeric", fontInitial(cs.FontVariantNumeric, "normal"))
 	put("font-variant", fontVariantValue(cs))
-	put("font-feature-settings", fontSettingsValue(cs.FontFeatureSettings))
-	put("font-variation-settings", fontSettingsValue(cs.FontVariationSettings))
+	put("font-feature-settings", fontSettingsValue(cs.FontFeatureSettings, false))
+	put("font-variation-settings", fontSettingsValue(cs.FontVariationSettings, true))
 	put("font-kerning", fontInitial(cs.FontKerning, "auto"))
 	put("font-optical-sizing", fontInitial(cs.FontOpticalSizing, "auto"))
 	put("font-size-adjust", fontInitial(cs.FontSizeAdjust, "none"))
@@ -1687,6 +1687,31 @@ func escapeFontTag(tag string) string {
 	return b.String()
 }
 
+func isMathFunctionValue(value string) bool {
+	s := strings.ToLower(strings.TrimSpace(value))
+	open := strings.IndexByte(s, '(')
+	if open < 1 || !strings.HasSuffix(s, ")") {
+		return false
+	}
+	name := s[:open]
+	for _, known := range []string{"calc", "min", "max", "clamp", "sign", "abs", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "sibling-index", "sibling-count"} {
+		if name == known {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRelativeUnit(value string) bool {
+	lower := strings.ToLower(value)
+	for _, unit := range []string{"em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "%"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
 func canonicalFontSettingsSpecified(value string, variation bool) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if lower == "normal" {
@@ -1715,6 +1740,13 @@ func canonicalFontSettingsSpecified(value string, variation bool) string {
 		if variation {
 			if n, err := strconv.ParseFloat(rest, 64); err == nil {
 				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
+			} else if isMathFunctionValue(rest) && !hasRelativeUnit(rest) && !strings.Contains(strings.ToLower(rest), "sibling-") {
+				parsed := css.ParseValue(rest)
+				if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
+					canonicalTag += " calc(" + strconv.FormatFloat(float64(v), 'f', -1, 32) + ")"
+				} else {
+					canonicalTag += " " + rest
+				}
 			} else {
 				canonicalTag += " " + rest
 			}
@@ -4224,22 +4256,21 @@ func evaluateUnitlessSetting(value string) string {
 			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
 		}
 	}
+	parsed := css.ParseValue(value)
+	if parsed.Type == css.ValueFunc {
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
+			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
+		}
+	}
 	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "ch", "ex", "cm", "mm", "in", "pt", "pc"} {
 		if strings.Contains(lower, unit) {
 			return value
 		}
 	}
-	parsed := css.ParseValue(value)
-	if parsed.Type != css.ValueFunc {
-		return value
-	}
-	if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
-		return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
-	}
 	return value
 }
 
-func fontSettingsValue(value string) string {
+func fontSettingsValue(value string, variation bool) string {
 	value = strings.TrimSpace(value)
 	if value == "" || value == "initial" || value == "unset" || value == "inherit" || strings.EqualFold(value, "normal") {
 		return "normal"
@@ -4298,7 +4329,7 @@ func fontSettingsValue(value string) string {
 		} else if item.value == "off" {
 			item.value = "0"
 		}
-		if item.value != "" && item.value != "1" {
+		if item.value != "" && (variation || item.value != "1") {
 			text += " " + evaluateUnitlessSetting(item.value)
 		}
 		parts = append(parts, text)
@@ -4697,6 +4728,9 @@ func validFontSettingList(value string, requireValue bool) bool {
 				return false
 			}
 		} else if rest != "on" && rest != "off" {
+			if isMathFunctionValue(rest) {
+				continue
+			}
 			if strings.HasPrefix(rest, "calc(") || strings.HasPrefix(rest, "min(") || strings.HasPrefix(rest, "max(") || strings.HasPrefix(rest, "clamp(") {
 				if requireValue {
 					lowerRest := strings.ToLower(rest)
@@ -4758,7 +4792,7 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-width") || strings.EqualFold(strings.TrimSpace(prop), "font-stretch") {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "calc(") {
-			return strings.TrimSpace(value), true
+			return canonicalFontWidthSpecified(strings.TrimSpace(value)), true
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
@@ -5911,6 +5945,23 @@ func canonicalBorderSpacingToken(field string) string {
 		return "calc(" + right + " + " + left + ")"
 	}
 	return field
+}
+
+var calcPlainSum = regexp.MustCompile(`^calc\(\s*(-?[\d.]+)(%|px|em|rem)?\s*\+\s*(-?[\d.]+)(%|px|em|rem)?\s*\)$`)
+var calcFunctionProduct = regexp.MustCompile(`^calc\((.+?) \+ \(([a-z-]+\([^()]*\)) \* ([^()]+)\)\)$`)
+
+func canonicalFontWidthSpecified(value string) string {
+	if m := calcPlainSum.FindStringSubmatch(value); m != nil {
+		left, err1 := strconv.ParseFloat(m[1], 64)
+		right, err2 := strconv.ParseFloat(m[3], 64)
+		if err1 == nil && err2 == nil && m[2] == m[4] {
+			return "calc(" + strconv.FormatFloat(left+right, 'f', -1, 64) + m[2] + ")"
+		}
+	}
+	if m := calcFunctionProduct.FindStringSubmatch(value); m != nil {
+		return "calc(" + m[1] + " + (" + m[3] + " * " + m[2] + "))"
+	}
+	return value
 }
 
 var fontWidthCQW = regexp.MustCompile(`\d+(?:\.\d+)?cqw`)
