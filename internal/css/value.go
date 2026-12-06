@@ -175,6 +175,9 @@ func ParseColorWithScheme(s, colorScheme string) (Color, bool) {
 		s = stripComments(s)
 	}
 	s = strings.TrimSpace(s)
+	if strings.Contains(s, "\\") {
+		s = DecodeEscapes(s)
+	}
 	lower := strings.ToLower(s)
 	if system, ok := parseSystemColor(lower, colorScheme); ok {
 		return system, true

@@ -85,14 +85,12 @@ func parseColor4Channel(s string, percentScale float64) float64 {
 }
 
 func parseColorFunc(body string) (Color, bool) {
-	alpha := ""
-	hasAlpha := false
-	if i := strings.IndexByte(body, '/'); i >= 0 {
-		alpha, hasAlpha = strings.TrimSpace(body[i+1:]), true
-		body = body[:i]
+	main, alpha, hasAlpha := splitColorAlpha(body)
+	if hasDepth0Comma(main) {
+		return Color{}, false
 	}
-	parts := strings.Fields(body)
-	if hasAlpha && len(strings.Fields(alpha)) != 1 {
+	parts := splitColorFields(main)
+	if hasAlpha && len(splitColorFields(alpha)) != 1 {
 		return Color{}, false
 	}
 	if hasAlpha && !validAlphaToken(alpha) {
@@ -105,6 +103,18 @@ func parseColorFunc(body string) (Color, bool) {
 	a := alphaComponent(alpha, hasAlpha)
 	num := func(s string) (float64, bool) {
 		s = strings.TrimSpace(s)
+		if strings.EqualFold(s, "none") {
+			return 0, true
+		}
+		if v, ok := evalColorFuncToken(s); ok {
+			if tokenIsPercent(s) {
+				return v / 100, true
+			}
+			return v, true
+		}
+		if isColorFuncToken(s) {
+			return 0, true
+		}
 		if strings.HasSuffix(s, "%") {
 			f, ok := parseFloat64(strings.TrimSuffix(s, "%"))
 			if !ok {

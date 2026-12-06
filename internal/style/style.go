@@ -4072,6 +4072,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "color-scheme":
 		cs.ColorScheme = strings.ToLower(strings.TrimSpace(value))
 	case "color":
+		if _, canonOK := css.CanonicalComputedColor(value); canonOK {
+			cs.ColorRaw = strings.ToLower(strings.TrimSpace(value))
+		}
 		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
 			cs.Color = c
 			cs.ColorRaw = strings.ToLower(strings.TrimSpace(value))

@@ -16,7 +16,7 @@ func formatColorNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "calc(-infinity)"
 	}
-	if r := math.Round(v); math.Abs(v-r) < 1e-4 {
+	if r := math.Round(v); math.Abs(v-r) < 5e-6 {
 		v = r
 	} else {
 		v = math.Round(v*1e8) / 1e8
@@ -141,6 +141,25 @@ func formatAlphaSuffix(alpha string, hasAlpha bool) (string, bool) {
 	return " / " + formatColorNumber(v), true
 }
 
+func hasDepth0Comma(s string) bool {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func CanonicalComputedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
@@ -154,6 +173,9 @@ func CanonicalComputedColor(value string) (string, bool) {
 		return "", false
 	}
 	main, alpha, hasAlpha := splitColorAlpha(body)
+	if hasDepth0Comma(main) {
+		return "", false
+	}
 	fields := splitColorFields(main)
 	isNone := func(token string) bool {
 		return strings.EqualFold(strings.TrimSpace(token), "none")
@@ -348,7 +370,11 @@ func CanonicalComputedColor(value string) (string, bool) {
 			}
 			parts[i] = formatColorNumber(v)
 		}
-		return "color(" + strings.ToLower(fields[0]) + " " + parts[0] + " " + parts[1] + " " + parts[2] + suffix + ")", true
+		space := strings.ToLower(fields[0])
+		if space == "xyz" {
+			space = "xyz-d65"
+		}
+		return "color(" + space + " " + parts[0] + " " + parts[1] + " " + parts[2] + suffix + ")", true
 	}
 	return "", false
 }

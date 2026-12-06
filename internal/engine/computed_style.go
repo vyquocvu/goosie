@@ -3616,6 +3616,10 @@ func legacyRGBMixedUnits(value string) bool {
 	percent, number := 0, 0
 	for _, arg := range args[:3] {
 		arg = strings.TrimSpace(arg)
+		lowerArg := strings.ToLower(arg)
+		if strings.HasPrefix(lowerArg, "calc(") || strings.HasPrefix(lowerArg, "min(") || strings.HasPrefix(lowerArg, "max(") || strings.HasPrefix(lowerArg, "clamp(") || strings.HasPrefix(lowerArg, "var(") {
+			continue
+		}
 		if strings.HasSuffix(arg, "%") {
 			percent++
 		} else {
@@ -3629,6 +3633,10 @@ func legacyColorNumber(token string, allowPercent, allowAngle bool) bool {
 	token = strings.TrimSpace(token)
 	if token == "" || token == "none" {
 		return false
+	}
+	lowerToken := strings.ToLower(token)
+	if strings.HasPrefix(lowerToken, "calc(") || strings.HasPrefix(lowerToken, "min(") || strings.HasPrefix(lowerToken, "max(") || strings.HasPrefix(lowerToken, "clamp(") {
+		return !legacyCalcTypeInvalid(token)
 	}
 	if strings.HasSuffix(token, "%") {
 		if !allowPercent {
@@ -3650,8 +3658,112 @@ func legacyColorNumber(token string, allowPercent, allowAngle bool) bool {
 	return err == nil
 }
 
+func operandHasUnit(s string) bool {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+			if depth == 1 {
+				continue
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			if depth == 0 {
+				continue
+			}
+		}
+		if depth == 0 {
+			b.WriteByte(s[i])
+		}
+	}
+	flat := b.String()
+	for _, unit := range []string{"deg", "grad", "rad", "turn", "px", "em", "rem", "vw", "vh", "%"} {
+		if strings.Contains(flat, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func legacyCalcTypeInvalid(token string) bool {
+	inner := token
+	if strings.HasPrefix(strings.ToLower(inner), "calc(") && strings.HasSuffix(inner, ")") {
+		inner = inner[len("calc(") : len(inner)-1]
+	}
+	isBinary := func(idx int) bool {
+		for j := idx - 1; j >= 0; j-- {
+			c := inner[j]
+			if c == ' ' || c == '\t' {
+				continue
+			}
+			return c != '(' && c != '*' && c != '/' && c != '+' && c != '-' && c != ','
+		}
+		return false
+	}
+	depth := 0
+	lastBoundary := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '+', '-':
+			if depth == 0 && i > 0 && isBinary(i) {
+				lastBoundary = i + 1
+			}
+		case '*', '/':
+			if depth != 0 {
+				continue
+			}
+			left := inner[lastBoundary:i]
+			rightEnd := len(inner)
+			d2 := 0
+			for j := i + 1; j < len(inner); j++ {
+				switch inner[j] {
+				case '(':
+					d2++
+				case ')':
+					if d2 > 0 {
+						d2--
+					}
+				case '+', '-':
+					if d2 == 0 && isBinary(j) {
+						rightEnd = j
+					}
+				case '*', '/':
+					if d2 == 0 {
+						rightEnd = j
+					}
+				}
+				if rightEnd != len(inner) {
+					break
+				}
+			}
+			right := inner[i+1 : rightEnd]
+			if inner[i] == '*' {
+				if operandHasUnit(left) && operandHasUnit(right) {
+					return true
+				}
+			} else {
+				if operandHasUnit(right) {
+					return true
+				}
+			}
+			lastBoundary = i + 1
+		}
+	}
+	return false
+}
+
 func invalidLegacyColorSyntax(value string) bool {
-	trimmed := strings.TrimSpace(strings.ToLower(value))
+	trimmed := strings.TrimSpace(strings.ToLower(css.StripComments(value)))
 	open := strings.IndexByte(trimmed, '(')
 	if open < 0 || !strings.HasSuffix(trimmed, ")") {
 		return false
@@ -3670,12 +3782,24 @@ func invalidLegacyColorSyntax(value string) bool {
 }
 
 func splitLegacyColorArgs(inner string) ([]string, bool) {
-	if strings.Contains(inner, "/") || strings.Contains(inner, "(") {
-		return nil, false
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				return nil, false
+			}
+		}
 	}
-	parts := strings.Split(inner, ",")
+	parts := splitTopLevelComma(inner)
 	for _, part := range parts {
-		if len(strings.Fields(part)) != 1 {
+		if len(splitTopLevelSpaceTokens(strings.TrimSpace(part))) != 1 {
 			return nil, false
 		}
 	}
@@ -3690,13 +3814,27 @@ func invalidLegacyRGB(inner string, alphaAllowed bool) bool {
 	if !ok {
 		return true
 	}
-	if len(parts) != 3 && !(alphaAllowed && len(parts) == 4) {
+	if len(parts) != 3 && len(parts) != 4 {
 		return true
 	}
-	percent := strings.HasSuffix(parts[0], "%")
+	percentSet := false
+	percent := false
 	for i, part := range parts {
+		trimmedPart := strings.TrimSpace(part)
+		lowerPart := strings.ToLower(trimmedPart)
+		isFunc := strings.HasPrefix(lowerPart, "calc(") || strings.HasPrefix(lowerPart, "min(") || strings.HasPrefix(lowerPart, "max(") || strings.HasPrefix(lowerPart, "clamp(")
 		if i < 3 {
-			if !legacyColorNumber(part, true, false) || strings.HasSuffix(part, "%") != percent {
+			if !legacyColorNumber(part, true, false) {
+				return true
+			}
+			if isFunc {
+				continue
+			}
+			isPercent := strings.HasSuffix(trimmedPart, "%")
+			if !percentSet {
+				percent = isPercent
+				percentSet = true
+			} else if isPercent != percent {
 				return true
 			}
 		} else if !legacyColorNumber(part, true, false) {
@@ -3722,7 +3860,9 @@ func invalidLegacyHSL(inner string, alphaAllowed bool) bool {
 	}
 	for i, part := range parts[1:] {
 		if i < 2 {
-			if !legacyColorNumber(part, true, false) || !strings.HasSuffix(part, "%") {
+			lowerPart := strings.ToLower(strings.TrimSpace(part))
+			isFunc := strings.HasPrefix(lowerPart, "calc(") || strings.HasPrefix(lowerPart, "min(") || strings.HasPrefix(lowerPart, "max(") || strings.HasPrefix(lowerPart, "clamp(")
+			if !legacyColorNumber(part, true, false) || (!isFunc && !strings.HasSuffix(strings.TrimSpace(part), "%")) {
 				return true
 			}
 		} else if !legacyColorNumber(part, true, false) {
@@ -3958,6 +4098,9 @@ func hasContextDependentCalc(value string) bool {
 func canonicalOpaqueColor(value string) string {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "var(") {
+		return value
+	}
 	if strings.HasPrefix(lower, "hwb(") {
 		if strings.Contains(lower, "sign(") {
 			return canonicalHWBSignCalc(trimmed)
@@ -3970,10 +4113,11 @@ func canonicalOpaqueColor(value string) string {
 		}
 		return value
 	}
-	if !hasContextDependentCalc(trimmed) {
-		if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
-			return canon
-		}
+	if hasContextDependentCalc(trimmed) {
+		return value
+	}
+	if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
+		return canon
 	}
 	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
 		return value
