@@ -321,7 +321,7 @@ func TestInlineStyleLosesToImportantAndBeatsRules(t *testing.T) {
 }
 
 func TestInheritedTextAlignFlowsThroughTable(t *testing.T) {
-	fromParent := styleFor(t, `<html><body><table><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
+	fromParent := styleFor(t, `<!doctype html><html><body><table><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
 		`body { text-align: center }`, "table")
 	if fromParent.TextAlign != style.TextAlignCenter {
 		t.Errorf("inherited centre: table TextAlign = %v, want center (Chromium keeps the inherited value and centres cell content)", fromParent.TextAlign)
@@ -331,7 +331,7 @@ func TestInheritedTextAlignFlowsThroughTable(t *testing.T) {
 	if own.TextAlign != style.TextAlignCenter {
 		t.Errorf("own declaration: table TextAlign = %v, want center", own.TextAlign)
 	}
-	viaInline := styleFor(t, `<html><body><table style="text-align: center"><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
+	viaInline := styleFor(t, `<!doctype html><html><body><table style="text-align: center"><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
 		"", "table")
 	if viaInline.TextAlign != style.TextAlignCenter {
 		t.Errorf("style attribute: table TextAlign = %v, want center; an inline declaration is the table's own", viaInline.TextAlign)
@@ -548,5 +548,18 @@ func TestUsedBorderWidthsZeroesStylelessSides(t *testing.T) {
 		`div { border: solid red 100px; }`, "div")
 	if got := s2.UsedBorderWidths(); got != [4]float32{100, 100, 100, 100} {
 		t.Errorf("used = %v, want 100s (solid style)", got)
+	}
+}
+
+func TestQuirksModeTableResetsInheritedTextAlign(t *testing.T) {
+	fromParent := styleFor(t, `<html><body><table><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
+		`body { text-align: center }`, "table")
+	if fromParent.TextAlign != style.TextAlignStart {
+		t.Errorf("quirks table TextAlign = %v, want start (Chromium resets inherited alignment on tables in quirks mode)", fromParent.TextAlign)
+	}
+	own := styleFor(t, `<html><body><table style="text-align: center"><tbody><tr><td>x</td></tr></tbody></table></body></html>`,
+		"", "table")
+	if own.TextAlign != style.TextAlignCenter {
+		t.Errorf("quirks table with its own declaration TextAlign = %v, want center", own.TextAlign)
 	}
 }

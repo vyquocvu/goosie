@@ -78,6 +78,7 @@ const (
 	flagRowPlaced
 	flagAnonymous
 	flagMinHeightClamped
+	flagFlexSized
 )
 
 func (o *Object) IsImageInput() bool {

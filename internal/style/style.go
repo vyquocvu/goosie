@@ -1814,6 +1814,10 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 		}
 	}
 
+	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" && !declaresTextAlign(normal, important) {
+		cs.TextAlign = TextAlignStart
+	}
+
 	if parent != nil && cs.Position != PositionAbsolute && cs.Position != PositionFixed {
 		switch parent.Display {
 		case DisplayFlex, DisplayInlineFlex, DisplayGrid, DisplayInlineGrid:
@@ -1857,6 +1861,20 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 	}
 
 	return &cs
+}
+
+func declaresTextAlign(normal, important []cascadeEntry) bool {
+	for _, e := range normal {
+		if e.decl.Property == "text-align" {
+			return true
+		}
+	}
+	for _, e := range important {
+		if e.decl.Property == "text-align" {
+			return true
+		}
+	}
+	return false
 }
 
 func isShadowDescendant(host, n *dom.Node) bool {

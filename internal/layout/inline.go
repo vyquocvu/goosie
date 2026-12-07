@@ -370,10 +370,19 @@ func resolveInlineEdges(a *Arena, id ObjectID, containingW float32) {
 		obj.PaddingRight = pctLen(a, obj.Style.PaddingRight, cw)
 		obj.PaddingBottom = pctLen(a, obj.Style.PaddingBottom, cw)
 		obj.PaddingLeft = pctLen(a, obj.Style.PaddingLeft, cw)
+		obj.MarginLeft = inlineEdgeLen(a, obj.Style.MarginLeft, cw)
+		obj.MarginRight = inlineEdgeLen(a, obj.Style.MarginRight, cw)
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		resolveInlineEdges(a, kid, cw)
 	}
+}
+
+func inlineEdgeLen(a *Arena, margin float32, containingW float32) float32 {
+	if margin <= 0 {
+		return 0
+	}
+	return pctLen(a, margin, containingW)
 }
 
 func inlineFragmentGenerator(a *Arena, frag *Object) (ObjectID, bool) {
@@ -527,6 +536,7 @@ func inlineInto(a *Arena, id ObjectID) {
 	bc.startLine(obj.Y+obj.PaddingTop+obj.BorderTop, strut)
 	var lines []lineBox
 	var current lineBox
+	edges := &inlineEdges{}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Node == nil || k.Style == nil || k.Style.Display == style.DisplayNone ||
@@ -534,7 +544,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			continue
 		}
 		if k.Node.Text() {
-			collectInline(a, kid, &lines, &current, bc)
+			collectInline(a, kid, &lines, &current, bc, edges)
 			continue
 		}
 		if isBlock(k) {
@@ -588,9 +598,10 @@ func inlineInto(a *Arena, id ObjectID) {
 			bc.startLine(bc.yTop, strut)
 			continue
 		}
-		collectInline(a, kid, &lines, &current, bc)
+		collectInline(a, kid, &lines, &current, bc, edges)
 	}
 	if len(current.runs) > 0 {
+		current.w += edges.left + edges.right
 		trimTrailingSpaces(a, &current)
 		if len(current.runs) > 0 {
 			lines = append(lines, current)
@@ -676,7 +687,7 @@ func inlineInto(a *Arena, id ObjectID) {
 				wordW += runObj.Style.WordSpacing
 			}
 			if runObj.X == 0 && runObj.Y == 0 {
-				runObj.X = x
+				runObj.X = x + run.lead
 				d := demandForRun(demands, line.runs, run.obj)
 				baseY := y + fr.atomicTop(d.box) + d.half
 				if isRubyAnnotation(runObj, a) {
@@ -693,7 +704,7 @@ func inlineInto(a *Arena, id ObjectID) {
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
 			}
-			x += wordW
+			x += run.lead + wordW
 			if justifyExtra > 0 && isSpaceWord(run.text) {
 				x += justifyExtra
 			}
@@ -721,7 +732,7 @@ func computeJustifyExtra(line lineBox, contentW float32, a *Arena) float32 {
 	return (contentW - line.w) / float32(spaceCount)
 }
 
-func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox, bc *breakCtx) {
+func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox, bc *breakCtx, edges *inlineEdges) {
 	k := a.Get(nodeID)
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
 		return
@@ -817,7 +828,16 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 			if word == " " && len(current.runs) == 0 {
 				continue
 			}
-			if !nowrap && current.w+wordW > bc.avail && current.w > 0 {
+			lead := float32(0)
+			if word != " " && edges != nil {
+				lead = edges.left + edges.right
+				edges.left, edges.right = 0, 0
+			}
+			if !nowrap && current.w+lead+wordW > bc.avail && current.w > 0 {
+				if edges != nil {
+					current.w += edges.right
+					edges.right = 0
+				}
 				trimTrailingSpaces(a, current)
 				if len(current.runs) > 0 {
 					*lines = append(*lines, *current)
@@ -829,6 +849,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				wordStyle = k.Style
 				metrics = baseMetrics
 				wordW = metrics.measure(word, a, tabSpaces)
+				if edges != nil {
+					lead = edges.left + edges.right
+					edges.left, edges.right = 0, 0
+				}
 			}
 			wordID, wordObj := a.Alloc()
 			nodeCopy := *k.Node
@@ -854,9 +878,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				contentH: metrics.contentH,
 				obj:      wordID,
 				slot:     metrics.slot,
-				w:        wordW,
+				w:        lead + wordW,
+				lead:     lead,
 			})
-			current.w += wordW
+			current.w += lead + wordW
 			current.h = maxF(current.h, metrics.lineH)
 		}
 		if lastWordID != 0 {
@@ -886,9 +911,21 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		return
 	}
 	k = a.Get(nodeID)
-	for child := k.FirstKid; child != 0; child = a.Get(child).NextSibling {
-		collectInline(a, child, lines, current, bc)
+	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display == style.DisplayInline
+	if inlineEdgesHere {
+		edges.left += k.MarginLeft + k.PaddingLeft + k.BorderLeft
 	}
+	for child := k.FirstKid; child != 0; child = a.Get(child).NextSibling {
+		collectInline(a, child, lines, current, bc, edges)
+	}
+	if inlineEdgesHere {
+		k = a.Get(nodeID)
+		edges.right += k.MarginRight + k.PaddingRight + k.BorderRight
+	}
+}
+
+type inlineEdges struct {
+	left, right float32
 }
 
 type lineBox struct {
@@ -1011,6 +1048,7 @@ type textRun struct {
 	obj      ObjectID
 	slot     frame.FontSlot
 	w        float32
+	lead     float32
 	atomic   bool
 	srcX     float32
 	srcY     float32
@@ -1409,7 +1447,9 @@ func atomicInlineReplaced(a *Arena, id ObjectID, lines *[]lineBox, current *line
 	if !ok {
 		return
 	}
-	k.W = w
+	if k.flags&flagFlexSized == 0 {
+		k.W = w
+	}
 	k.H = h
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight

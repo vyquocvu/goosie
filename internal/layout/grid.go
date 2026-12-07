@@ -9,13 +9,14 @@ import (
 )
 
 type gridTrack struct {
-	min        float32
-	max        float32
-	fr         float32
-	content    bool
-	fill       bool
-	autoRepeat bool
-	fit        bool
+	min         float32
+	max         float32
+	fr          float32
+	content     bool
+	fill        bool
+	autoRepeat  bool
+	fit         bool
+	stretchAuto bool
 }
 
 type gridArea struct {
@@ -807,12 +808,16 @@ func parseGridTrack(tok string, fontSize, inlineSize, viewportW, viewportH float
 			lo := parseGridTrack(strings.TrimSpace(parts[0]), fontSize, inlineSize, viewportW, viewportH)
 			hi := parseGridTrack(strings.TrimSpace(parts[1]), fontSize, inlineSize, viewportW, viewportH)
 			t := gridTrack{min: lo.min, max: -1}
-			if hi.fr > 0 {
+			switch {
+			case hi.fr > 0:
 				t.fr = hi.fr
-			} else if hi.min >= 0 {
+			case hi.min >= 0:
 				t.max = hi.min
 				t.content = true
 				t.fill = !hi.content
+			case hi.stretchAuto:
+				t.content = true
+				t.stretchAuto = true
 			}
 			return t
 		}
@@ -822,6 +827,9 @@ func parseGridTrack(tok string, fontSize, inlineSize, viewportW, viewportH float
 		if maxLen, ok := gridLen(inner, fontSize, inlineSize, viewportW, viewportH); ok {
 			return gridTrack{min: -1, max: maxLen, content: true}
 		}
+	}
+	if tok == "auto" {
+		return gridTrack{min: -1, max: -1, stretchAuto: true}
 	}
 	if tok == "min-content" || tok == "max-content" {
 		return gridTrack{min: -1, max: -1, content: true}
@@ -1097,19 +1105,60 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 		room = 0
 	}
 	if used > room {
-		shrinkable := float32(0)
-		for i, t := range tracks {
-			if t.fr <= 0 && t.min < 0 && sizes[i] > 0 {
-				shrinkable += sizes[i]
-			}
-		}
-		if shrinkable > room {
+		excess := used - room
+		frozen := make([]bool, n)
+		for excess > 0.01 {
+			slack := float32(0)
 			for i, t := range tracks {
-				if t.fr <= 0 && t.min < 0 && sizes[i] > 0 {
-					sizes[i] *= room / shrinkable
+				if frozen[i] || t.fr > 0 {
+					continue
+				}
+				floor := t.min
+				if floor < 0 {
+					floor = 0
+				}
+				if sizes[i] > floor {
+					slack += sizes[i] - floor
 				}
 			}
-			used = room
+			if slack <= 0.01 {
+				break
+			}
+			want := excess
+			if want > slack {
+				want = slack
+			}
+			removed := float32(0)
+			for i, t := range tracks {
+				if frozen[i] || t.fr > 0 {
+					continue
+				}
+				floor := t.min
+				if floor < 0 {
+					floor = 0
+				}
+				avail := sizes[i] - floor
+				if avail <= 0 {
+					continue
+				}
+				share := want * avail / slack
+				if share > avail {
+					share = avail
+				}
+				sizes[i] -= share
+				removed += share
+				if sizes[i] <= floor+0.01 {
+					frozen[i] = true
+				}
+			}
+			if removed <= 0.01 {
+				break
+			}
+			excess -= removed
+		}
+		used = 0
+		for _, s := range sizes {
+			used += s
 		}
 	}
 	leftover := room - used
@@ -1195,18 +1244,22 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 	if stretch && leftover > 0 {
 		auto := 0
 		for _, t := range tracks {
-			if t.fr <= 0 && !t.content && t.min < 0 {
+			if stretchesAuto(t) {
 				auto++
 			}
 		}
 		if auto > 0 {
 			for i, t := range tracks {
-				if t.fr <= 0 && !t.content && t.min < 0 {
+				if stretchesAuto(t) {
 					sizes[i] += leftover / float32(auto)
 				}
 			}
 		}
 	}
+}
+
+func stretchesAuto(t gridTrack) bool {
+	return t.fr <= 0 && (t.stretchAuto || (!t.content && t.min < 0))
 }
 
 func axisPacking(mode string, avail, gap float32, n int, sizes []float32) (lead, trackGap float32) {

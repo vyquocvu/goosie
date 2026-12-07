@@ -119,6 +119,8 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	obj := a.Get(id)
 	parentH := definiteH(a, obj.Parent)
 	childH := parentH
+	if id == 54 || id == 67 || id == 71 {
+	}
 	var replacedH float32
 	if obj.Style != nil {
 		if resolve {
@@ -131,7 +133,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 			return 0
 		}
 		if w, h, ok := replacedSize(a, obj, containingW); ok {
-			if resolveBoxWidth(a, obj.Style, containingW) < 0 {
+			if obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 				obj.W = w
 			}
 			replacedH = h
@@ -350,7 +352,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					}
 					continue
 				}
-				if k.Style.Display == style.DisplayInlineBlock {
+				if atomicInlineLevel(k.Style) {
 					if hasInlineRuns {
 						closeRow()
 						continue
@@ -610,6 +612,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			continue
 		}
 		k.DefiniteH = -1
+		k.flags &^= flagFlexSized
 		items = append(items, item{id: kid, obj: k, grow: k.Style.FlexGrow, order: k.Style.Order})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].order < items[j].order })
@@ -618,6 +621,8 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		return 0
 	}
 	for i := range items {
+		if id == 54 {
+		}
 		s := items[i].obj.Style
 		basis := float32(-1)
 		switch {
@@ -673,6 +678,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	obj = a.Get(id)
 	contentH := obj.H
 	alignItems := obj.Style.AlignItems
+	crossBase := float32(-1)
+	if flexDefiniteCross(a, obj, contentH) {
+		crossBase = contentH
+	}
 
 	for i := range items {
 		if items[i].basis >= 0 {
@@ -969,6 +978,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					w = 0
 				}
 				it.W = w
+				it.flags |= flagFlexSized
 			}
 			it.X = finalX
 			it.Y = lineY[l] + mTop
@@ -1019,20 +1029,20 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it.Y = lineY[l] + mTop
 				} else if items[i].blockKids {
 					clearInlineLaidOut(a, items[i].id)
-					blockIntoMeasure(a, items[i].id, containW, pctW)
+					blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
 					it = a.Get(items[i].id)
 				} else {
 					prevW := it.W
 					if hasBlockChild(a, items[i].id) {
 						clearInlineLaidOut(a, items[i].id)
-						blockIntoMeasure(a, items[i].id, containW, pctW)
+						blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
 						it = a.Get(items[i].id)
 					} else {
-						blockIntoMeasure(a, items[i].id, containW, pctW)
+						blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
 						it = a.Get(items[i].id)
 						if it.W != prevW {
 							clearInlineLaidOut(a, items[i].id)
-							blockIntoMeasure(a, items[i].id, containW, pctW)
+							blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
 							it = a.Get(items[i].id)
 						} else {
 							shiftInlineContent(a, items[i].id, finalX-prevX, lineY[l]+mTop-prevY)
@@ -3247,6 +3257,13 @@ func blockIntoMeasureHV(a *Arena, id ObjectID, measureW, pctW, pctH float32) flo
 
 func blockIntoSizedMeasure(a *Arena, id ObjectID, measureW, pctW float32) float32 {
 	state := setPctBase(a, pctW, -1)
+	h := blockIntoSized(a, id, measureW)
+	restorePctBase(a, state)
+	return h
+}
+
+func blockIntoSizedMeasureHV(a *Arena, id ObjectID, measureW, pctW, pctH float32) float32 {
+	state := setPctBase(a, pctW, pctH)
 	h := blockIntoSized(a, id, measureW)
 	restorePctBase(a, state)
 	return h
