@@ -404,17 +404,6 @@ func (tb *treeBuilder) allowNode(parent *Node) bool {
 		tb.err = fmt.Errorf("HTML node limit exceeded (%d)", tb.limits.Nodes)
 		return false
 	}
-	if parent == tb.current() || parent == &tb.doc.Node {
-		depth := 1
-		if parent != &tb.doc.Node {
-			depth = len(tb.openStack) + 1
-		}
-		if depth > tb.limits.Depth {
-			tb.err = fmt.Errorf("HTML tree depth limit exceeded (%d)", tb.limits.Depth)
-			return false
-		}
-		return true
-	}
 	depth := 0
 	for p := parent; p != nil; p = p.Parent {
 		depth++
@@ -839,6 +828,25 @@ func (tb *treeBuilder) fosterInsertionLocation() (*Node, *Node) {
 			return parent, nil
 		}
 		return table, nil
+	}
+	for i, elem := range tb.openStack {
+		if !isTableElement(elem) {
+			continue
+		}
+		if elem.Parent != nil {
+			if elem.Parent.IsHTMLTemplate() {
+				return elem.Parent.TemplateContent(), nil
+			}
+			return elem.Parent, elem
+		}
+		if i > 0 {
+			parent := tb.openStack[i-1]
+			if parent.IsHTMLTemplate() {
+				return parent.TemplateContent(), nil
+			}
+			return parent, nil
+		}
+		return elem, nil
 	}
 	return &tb.doc.Node, nil
 }

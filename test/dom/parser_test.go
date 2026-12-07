@@ -385,3 +385,35 @@ func TestTemplateInsertionModeDropsHeadBodyAndFramesetWrappers(t *testing.T) {
 		t.Fatalf("template content did not retain parsed paragraph: %#v", children)
 	}
 }
+
+func TestStrayTableRowFormattingElementsStayInTreeWithinDepthLimit(t *testing.T) {
+	for _, html := range []string{
+		"<tr>" + strings.Repeat("<A>", 20) + "0",
+		"<table><tr>" + strings.Repeat("<a>", 20) + "0",
+	} {
+		assertParse(t, html)
+	}
+	html := "<tr>" + strings.Repeat("<A>", 20) + "0"
+	doc, err := dom.ParseBounded(html, tightLimits)
+	if err != nil {
+		t.Fatalf("tight parse: %v", err)
+	}
+	if stats := measure(doc); stats.exceeds(tightLimits) {
+		t.Fatalf("tight parse built %s under limits %v", stats, tightLimits)
+	}
+	if doc.Body == nil {
+		t.Fatal("tight parse has no body")
+	}
+	first := doc.Body.FirstChild
+	if first == nil || !first.Element() || first.Data != "a" {
+		t.Fatalf("body first child = %#v, want fostered <a> before <tbody>", first)
+	}
+	if got := first.TextContent(); got != "0" {
+		t.Fatalf("fostered <a> text = %q, want %q", got, "0")
+	}
+	deep := "<tr>" + strings.Repeat("<a>", 30) + "0"
+	assertParse(t, deep)
+	if _, err := dom.ParseBounded(deep, tightLimits); err == nil || !strings.Contains(err.Error(), "depth limit") {
+		t.Fatalf("deep stray parse err = %v, want the tight depth limit", err)
+	}
+}
