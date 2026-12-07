@@ -17,7 +17,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T3 Scripting | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: WPT scripting **98.1%** (359/366), `T3-G1`/`T3-G2` (pilot 8/8)/`T3-G4` xanh. Report: [`standards/reports/T3/20261207T032737Z.json`](standards/reports/T3/20261207T032737Z.json). Triage: [`standards/triage/T3.md`](standards/triage/T3.md). |
 | T4 Điều hướng / mạng | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: `T4-G1` (258 test PASS, 0 SKIP) và `T4-G2` (91 journey/E2E PASS) xanh lặp 2 lần liên tiếp, không flake. Report: [`standards/reports/T4/20261207T033154Z.json`](standards/reports/T4/20261207T033154Z.json). |
 | T5 Paint / render | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: parity **131/131** fixture, trung bình **96.84%**, **2** known gap (3 band), Chromium 131.0.6778.33 / Playwright 1.49.1 trên darwin/arm64. Report: [`standards/reports/T5/20261207T033438Z.json`](standards/reports/T5/20261207T033438Z.json). |
-| T6 Tương tác / AX | `unmeasured` | Gate local, chưa chạy. |
+| T6 Tương tác / AX | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: `T6-G1` 287 test PASS, đủ 7 fixture interaction parity (`01`–`07`) khớp reference Chromium 153.0.8010.12, AX role/name/value/href xanh, 5 journey form/find/tab PASS lặp 2 lần. Report: [`standards/reports/T6/20261207T033703Z.json`](standards/reports/T6/20261207T033703Z.json). |
 | T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
 | T8 Phát hành | `unmeasured` | Chưa có ký CUA native; không thể đóng khi T0–T7 chưa đóng. |
 
@@ -91,10 +91,11 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 Điều kiện đóng: `docs/standards/checklists/T5.md`.
 
-### Bước 6 — Đóng T6
+### Bước 6 — Đóng T6 ✅ (2026-12-07)
 
-- Event/form/focus, 7 fixture tương tác so với Chromium 153, AX role/name/value/href, journey form/find/tab.
-- Gate local, không cần mạng.
+- Đã đóng bằng gate: `python3 scripts/standards-gate.py run T6` exit 0, `T6: closed`, 4/4 gate passed, `skipped_external: []`. Code commit `13f28493`; report [`standards/reports/T6/20261207T033703Z.json`](standards/reports/T6/20261207T033703Z.json).
+- Tuyên bố được phép: Thứ tự event, trạng thái form và accessibility tree khớp reference Chromium 153 trên **7** fixture tương tác và các journey form/find/tab tại commit code `13f28493`. Không tuyên bố "accessible", đạt WCAG, hay hoạt động như Chrome trên mọi bàn phím; không suy native CUA từ headless.
+- `reference-meta.json` khớp pin `testdata/oracle-pins.json` (Playwright 1.63.0 / Chromium 153.0.8010.12), reference không sửa tay; mỗi fixture so cả thứ tự event lẫn trạng thái cuối. Journey `T6-G4` chạy lặp 2 lần cùng xanh.
 
 Điều kiện đóng: `docs/standards/checklists/T6.md`.
 
