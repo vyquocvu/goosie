@@ -130,6 +130,54 @@ func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (c
 	return icb, a.RootScrollX
 }
 
+func subtreeMarginBox(a *Arena, root ObjectID) (float32, float32, float32, float32, bool) {
+	var x0, y0, x1, y1 float32
+	found := false
+	stack := []ObjectID{}
+	if parent := a.Get(root); parent != nil {
+		stack = append(stack, parent.FirstKid)
+	}
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if id == 0 {
+			continue
+		}
+		o := a.Get(id)
+		if o == nil {
+			continue
+		}
+		if o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
+			continue
+		}
+		ox0, oy0, ox1, oy1 := o.BorderRect()
+		ox0 -= o.MarginLeft
+		oy0 -= o.MarginTop
+		ox1 += o.MarginRight
+		oy1 += o.MarginBottom
+		if !found {
+			x0, y0, x1, y1 = ox0, oy0, ox1, oy1
+			found = true
+		} else {
+			if ox0 < x0 {
+				x0 = ox0
+			}
+			if oy0 < y0 {
+				y0 = oy0
+			}
+			if ox1 > x1 {
+				x1 = ox1
+			}
+			if oy1 > y1 {
+				y1 = oy1
+			}
+		}
+		stack = append(stack, o.FirstKid)
+		stack = append(stack, o.NextSibling)
+	}
+	return x0, y0, x1, y1, found
+}
+
 func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float32, float32) {
 	s := obj.Style
 	parentObj := a.Get(obj.Parent)
@@ -157,6 +205,16 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 				dy += topDy
 			}
 		}
+		if hasParent && axisScrollContainer(parentObj.Style, true) {
+			if _, ey0, _, ey1, found := subtreeMarginBox(a, obj.Parent); found {
+				if ey1 > py1 {
+					py1 = ey1
+				}
+				if ey0 < py0 {
+					py0 = ey0
+				}
+			}
+		}
 		if hasParent {
 			maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
 			if dy > maxDy {
@@ -182,6 +240,16 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 			leftDx := pb.x0 + scrollX + inset - (obj.X + dx)
 			if leftDx > 0 {
 				dx += leftDx
+			}
+		}
+		if hasParent && axisScrollContainer(parentObj.Style, false) {
+			if ex0, _, ex1, _, found := subtreeMarginBox(a, obj.Parent); found {
+				if ex1 > px1 {
+					px1 = ex1
+				}
+				if ex0 < px0 {
+					px0 = ex0
+				}
 			}
 		}
 		if hasParent {
