@@ -293,6 +293,397 @@ func parseAlphaColorFunc(body, colorScheme string) (Color, bool) {
 	return origin, true
 }
 
+func swapSignProductCalc(token string) string {
+	lower := strings.ToLower(token)
+	for _, fname := range []string{"sign(", "sibling-index(", "sibling-count("} {
+		idx := strings.Index(lower, fname)
+		if idx < 0 {
+			continue
+		}
+		depth := 0
+		end := idx + len(fname) - 1
+		for end < len(token) {
+			if token[end] == '(' {
+				depth++
+			} else if token[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		if depth != 0 || end > len(token) {
+			continue
+		}
+		rest := token[end:]
+		trimmed := strings.TrimLeft(rest, " ")
+		if !strings.HasPrefix(trimmed, "*") {
+			continue
+		}
+		after := strings.TrimSpace(strings.TrimPrefix(trimmed, "*"))
+		factorEnd := 0
+		for factorEnd < len(after) && (after[factorEnd] == '.' || after[factorEnd] == '-' || after[factorEnd] == '+' || after[factorEnd] == '%' || after[factorEnd] >= '0' && after[factorEnd] <= '9') {
+			factorEnd++
+		}
+		for factorEnd < len(after) && after[factorEnd] >= 'a' && after[factorEnd] <= 'z' {
+			factorEnd++
+		}
+		if factorEnd == 0 {
+			continue
+		}
+		factor := strings.TrimSpace(after[:factorEnd])
+		tail := strings.TrimSpace(after[factorEnd:])
+		left := strings.TrimSpace(token[:idx])
+		right := strings.TrimSpace(tail)
+		replacement := factor + " * " + token[idx:end]
+		if left != "" {
+			if strings.HasSuffix(left, "(") {
+				replacement = left + replacement
+			} else {
+				replacement = left + " " + replacement
+			}
+		}
+		if right != "" {
+			if strings.HasPrefix(right, ")") {
+				replacement += right
+			} else {
+				replacement += " " + right
+			}
+		}
+		return replacement
+	}
+	return token
+}
+
+func hasContextCalcUnit(token string) bool {
+	lower := strings.ToLower(token)
+	if strings.Contains(lower, "sibling-") {
+		return true
+	}
+	for _, unit := range []string{"em", "rem", "vw", "vh", "vmin", "vmax", "svw", "svh", "dvw", "dvh", "lvw", "lvh", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "ch", "ex"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalSpecifiedCalcToken(token string) string {
+	if hasContextCalcUnit(token) {
+		return swapSignProductCalc(token)
+	}
+	v, ok := evalColorFuncToken(token)
+	if !ok {
+		if strings.Contains(token, "/") {
+			return "calc(NaN)"
+		}
+		return token
+	}
+	if math.IsNaN(v) {
+		return "calc(NaN)"
+	}
+	if math.IsInf(v, 1) {
+		return "calc(infinity)"
+	}
+	if math.IsInf(v, -1) {
+		return "calc(-infinity)"
+	}
+	suffix := ""
+	if strings.Contains(token, "%") {
+		suffix = "%"
+	}
+	lowerToken := strings.ToLower(token)
+	if strings.Contains(lowerToken, "deg") && !strings.Contains(lowerToken, "rad") {
+		v = v * 180 / math.Pi
+		suffix = "deg"
+	} else if strings.Contains(lowerToken, "turn") || strings.Contains(lowerToken, "grad") {
+		v = v * 180 / math.Pi
+		suffix = "deg"
+	} else if strings.Contains(lowerToken, "rad") {
+		suffix = "rad"
+	}
+	return "calc(" + formatColorNumber(v) + suffix + ")"
+}
+
+func CanonicalSpecifiedColor(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	lower := strings.ToLower(trimmed)
+	open := strings.IndexByte(lower, '(')
+	if open < 1 || !strings.HasSuffix(lower, ")") {
+		return "", false
+	}
+	name := lower[:open]
+	body := trimmed[open+1 : len(trimmed)-1]
+	if name == "alpha" || name == "hwb" {
+		return "", false
+	}
+	if strings.Contains(strings.ToLower(body), "from ") {
+		return "", false
+	}
+	main, alpha, hasAlpha := splitColorAlpha(body)
+	legacyCommas := hasDepth0Comma(main)
+	isLegacyRGBHSL := name == "rgb" || name == "rgba" || name == "hsl" || name == "hsla"
+	if legacyCommas && !isLegacyRGBHSL {
+		return "", false
+	}
+	fields := splitColorFields(main)
+	if legacyCommas && !hasAlpha && len(fields) == 4 {
+		alpha = fields[3]
+		hasAlpha = true
+		fields = fields[:3]
+	}
+	isNone := func(token string) bool {
+		return strings.EqualFold(strings.TrimSpace(token), "none")
+	}
+	anyFunc := hasAlpha && isColorFuncToken(alpha)
+	for _, f := range fields {
+		if isColorFuncToken(f) {
+			anyFunc = true
+		}
+	}
+	if isLegacyRGBHSL {
+		if !anyFunc {
+			return "", false
+		}
+		anyContext := hasAlpha && isColorFuncToken(alpha) && hasContextCalcUnit(alpha)
+		for _, f := range fields {
+			if isColorFuncToken(f) && hasContextCalcUnit(f) {
+				anyContext = true
+			}
+		}
+		if !anyContext {
+			return "", false
+		}
+	}
+	specAlpha := func() (string, bool) {
+		if !hasAlpha {
+			return "", true
+		}
+		token := strings.TrimSpace(alpha)
+		if strings.EqualFold(token, "none") {
+			return " / none", true
+		}
+		if isColorFuncToken(token) {
+			return " / " + canonicalSpecifiedCalcToken(token), true
+		}
+		v, ok := evalNumericToken(token)
+		if !ok {
+			return "", false
+		}
+		if tokenIsPercent(token) {
+			v = v / 100
+		}
+		v = clampAlphaFraction(v)
+		if v == 1 {
+			return "", true
+		}
+		return " / " + formatColorNumber(v), true
+	}
+	suffix, ok := specAlpha()
+	if !ok {
+		return "", false
+	}
+	plain := func(token string, percentScale, min, max float64, clamp bool) (string, bool) {
+		if isNone(token) {
+			return "none", true
+		}
+		v, ok := evalNumericToken(token)
+		if !ok {
+			return "", false
+		}
+		if tokenIsPercent(token) {
+			v = v * percentScale / 100
+		}
+		if clamp {
+			if math.IsNaN(v) {
+				v = 0
+			}
+			if v < min {
+				v = min
+			}
+			if v > max {
+				v = max
+			}
+		}
+		return formatColorNumber(v), true
+	}
+	spec := func(token string, percentScale, min, max float64, clamp bool) (string, bool) {
+		if isColorFuncToken(token) {
+			return canonicalSpecifiedCalcToken(token), true
+		}
+		return plain(token, percentScale, min, max, clamp)
+	}
+	specHue := func(token string) (string, bool) {
+		if isNone(token) {
+			return "none", true
+		}
+		if isColorFuncToken(token) {
+			return canonicalSpecifiedCalcToken(token), true
+		}
+		v, ok := colorHueDegrees(token)
+		if !ok {
+			return "", false
+		}
+		return formatColorNumber(v), true
+	}
+	switch name {
+	case "lab":
+		if len(fields) != 3 {
+			return "", false
+		}
+		l, ok1 := spec(fields[0], 100, 0, 100, true)
+		a, ok2 := spec(fields[1], 125, 0, 0, false)
+		b, ok3 := spec(fields[2], 125, 0, 0, false)
+		if !ok1 || !ok2 || !ok3 {
+			return "", false
+		}
+		return "lab(" + l + " " + a + " " + b + suffix + ")", true
+	case "lch":
+		if len(fields) != 3 {
+			return "", false
+		}
+		l, ok1 := spec(fields[0], 100, 0, 100, true)
+		c, ok2 := spec(fields[1], 150, 0, math.MaxFloat64, true)
+		h, ok3 := specHue(fields[2])
+		if !ok1 || !ok2 || !ok3 {
+			return "", false
+		}
+		return "lch(" + l + " " + c + " " + h + suffix + ")", true
+	case "oklab":
+		if len(fields) != 3 {
+			return "", false
+		}
+		l, ok1 := spec(fields[0], 1, 0, 1, true)
+		a, ok2 := spec(fields[1], 0.4, 0, 0, false)
+		b, ok3 := spec(fields[2], 0.4, 0, 0, false)
+		if !ok1 || !ok2 || !ok3 {
+			return "", false
+		}
+		return "oklab(" + l + " " + a + " " + b + suffix + ")", true
+	case "oklch":
+		if len(fields) != 3 {
+			return "", false
+		}
+		l, ok1 := spec(fields[0], 1, 0, 1, true)
+		c, ok2 := spec(fields[1], 0.4, 0, math.MaxFloat64, true)
+		h, ok3 := specHue(fields[2])
+		if !ok1 || !ok2 || !ok3 {
+			return "", false
+		}
+		return "oklch(" + l + " " + c + " " + h + suffix + ")", true
+	case "rgb", "rgba":
+		if len(fields) != 3 {
+			return "", false
+		}
+		parts := make([]string, 3)
+		for i, f := range fields {
+			if isColorFuncToken(f) {
+				parts[i] = canonicalSpecifiedCalcToken(f)
+				continue
+			}
+			if isNone(f) {
+				parts[i] = "none"
+				continue
+			}
+			v, ok := evalNumericToken(f)
+			if !ok {
+				return "", false
+			}
+			if tokenIsPercent(f) {
+				if math.IsNaN(v) {
+					v = 0
+				}
+				v = v * 255 / 100
+				if v < 0 {
+					v = 0
+				}
+				if v > 255 {
+					v = 255
+				}
+				parts[i] = formatColorNumber(v)
+			} else {
+				if math.IsNaN(v) {
+					v = 0
+				}
+				if v < 0 {
+					v = 0
+				}
+				if v > 255 {
+					v = 255
+				}
+				parts[i] = formatColorNumber(v)
+			}
+		}
+		return "rgb(" + parts[0] + " " + parts[1] + " " + parts[2] + suffix + ")", true
+	case "hsl", "hsla":
+		if len(fields) != 3 {
+			return "", false
+		}
+		h, ok1 := specHue(fields[0])
+		if !ok1 {
+			return "", false
+		}
+		parts := make([]string, 2)
+		for i, f := range fields[1:] {
+			if isColorFuncToken(f) {
+				parts[i] = canonicalSpecifiedCalcToken(f)
+				continue
+			}
+			if isNone(f) {
+				parts[i] = "none"
+				continue
+			}
+			v, ok := evalNumericToken(f)
+			if !ok {
+				return "", false
+			}
+			if math.IsNaN(v) {
+				v = 0
+			}
+			if v < 0 {
+				v = 0
+			}
+			if tokenIsPercent(f) {
+				parts[i] = formatColorNumber(v)
+			} else {
+				parts[i] = formatColorNumber(v)
+			}
+		}
+		return "hsl(" + h + " " + parts[0] + " " + parts[1] + suffix + ")", true
+	case "color":
+		if len(fields) != 4 {
+			return "", false
+		}
+		parts := make([]string, 3)
+		for i, f := range fields[1:] {
+			if isColorFuncToken(f) {
+				parts[i] = canonicalSpecifiedCalcToken(f)
+				continue
+			}
+			if isNone(f) {
+				parts[i] = "none"
+				continue
+			}
+			v, ok := evalNumericToken(f)
+			if !ok {
+				return "", false
+			}
+			if tokenIsPercent(f) {
+				v = v / 100
+			}
+			parts[i] = formatColorNumber(v)
+		}
+		space := strings.ToLower(fields[0])
+		if space == "xyz" {
+			space = "xyz-d65"
+		}
+		return "color(" + space + " " + parts[0] + " " + parts[1] + " " + parts[2] + suffix + ")", true
+	}
+	return "", false
+}
+
 func CanonicalComputedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	lower := strings.ToLower(trimmed)

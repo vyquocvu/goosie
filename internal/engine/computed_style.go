@@ -4136,6 +4136,11 @@ func canonicalOpaqueColor(value string) string {
 		}
 		return value
 	}
+	if !strings.HasPrefix(lower, "alpha(") {
+		if canon, canonOK := css.CanonicalSpecifiedColor(trimmed); canonOK {
+			return canon
+		}
+	}
 	if hasContextDependentCalc(trimmed) {
 		return value
 	}
