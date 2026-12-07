@@ -15,7 +15,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T1 Tiếp nhận tài liệu | `regressed` | WPT đầy đủ 74.9% (575/768), dưới floor 85%. Triage: [`standards/triage/T1.md`](standards/triage/T1.md). |
 | T2 Cascade / layout | `closed` | Đóng 2026-12-07 trên code commit `faa79a3e`: WPT CSS **85.29%** (3675/4309), parity 131/131 fixture, trung bình 96.84%, 2 known gap. Report: [`standards/reports/T2/20261207T030325Z.json`](standards/reports/T2/20261207T030325Z.json). |
 | T3 Scripting | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: WPT scripting **98.1%** (359/366), `T3-G1`/`T3-G2` (pilot 8/8)/`T3-G4` xanh. Report: [`standards/reports/T3/20261207T032737Z.json`](standards/reports/T3/20261207T032737Z.json). Triage: [`standards/triage/T3.md`](standards/triage/T3.md). |
-| T4 Điều hướng / mạng | `unmeasured` | Gate local, chưa chạy. |
+| T4 Điều hướng / mạng | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: `T4-G1` (258 test PASS, 0 SKIP) và `T4-G2` (91 journey/E2E PASS) xanh lặp 2 lần liên tiếp, không flake. Report: [`standards/reports/T4/20261207T033154Z.json`](standards/reports/T4/20261207T033154Z.json). |
 | T5 Paint / render | `unmeasured` | Cần `make parity`. |
 | T6 Tương tác / AX | `unmeasured` | Gate local, chưa chạy. |
 | T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
@@ -75,10 +75,11 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 Điều kiện đóng: `docs/standards/checklists/T3.md`.
 
-### Bước 4 — Đóng T4
+### Bước 4 — Đóng T4 ✅ (2026-12-07)
 
-- Gate local: suite mạng/lịch sử/tab/session/download và journey headless.
-- Chạy lặp hai lần để phát hiện flake. Live-URL sweep không được dùng làm bằng chứng đóng tầng.
+- Đã đóng bằng gate: `python3 scripts/standards-gate.py run T4` exit 0, `T4: closed`, 2/2 gate passed, `skipped_external: []`. Code commit `13f28493`; report [`standards/reports/T4/20261207T033154Z.json`](standards/reports/T4/20261207T033154Z.json).
+- Tuyên bố được phép: Điều hướng, lịch sử, cookie và phiên hoạt động đúng trên **91** journey headless và bộ test mạng đối kháng (258 test ở `T4-G1`) tại commit code `13f28493`. Không tuyên bố duyệt web ổn định mọi trang, HTTP đầy đủ hay cache đúng.
+- `T4-G1` và `T4-G2` chạy lặp 2 lần liên tiếp cùng xanh, 0 flake, 0 `--- SKIP` mới; `go vet -all ./...` và `go test -count=1 ./internal/archtest/` xanh. Live-URL sweep không được dùng làm bằng chứng đóng tầng.
 
 Điều kiện đóng: `docs/standards/checklists/T4.md`.
 

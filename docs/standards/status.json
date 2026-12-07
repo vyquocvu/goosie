@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-07T03:28:55Z",
+  "updated": "2026-12-07T03:32:06Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -195,7 +195,28 @@
       "closed_at": "2026-12-07T03:28:55Z"
     },
     "T4": {
-      "state": "unmeasured"
+      "state": "closed",
+      "commit": "13f284935f1fe386fa8afc4904488ad18436fdc0",
+      "head": "a9c74d3c88609bc6a1a28dd1d3f6314f8870d933",
+      "dirty": false,
+      "metadata_dirty": false,
+      "updated": "2026-12-07T03:32:06Z",
+      "report": "docs/standards/reports/T4/20261207T033154Z.json",
+      "report_sha256": "50a2202e12302f4a467dc841562d5fc2ccc08e78da0c4ee0e9fef6cbadc69e8e",
+      "policy": {},
+      "gates": [
+        {
+          "id": "T4-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T4-G2",
+          "state": "passed",
+          "exit": 0
+        }
+      ],
+      "closed_at": "2026-12-07T03:32:06Z"
     },
     "T5": {
       "state": "unmeasured"
