@@ -417,3 +417,18 @@ func TestStrayTableRowFormattingElementsStayInTreeWithinDepthLimit(t *testing.T)
 		t.Fatalf("deep stray parse err = %v, want the tight depth limit", err)
 	}
 }
+
+func TestAdoptionAgencyShallowingAfterTextInsertionExceedsTightDepthTransiently(t *testing.T) {
+	html := strings.Repeat("<A>", 19) + "<A0><A><p>0</A></A"
+	assertParse(t, html)
+	doc, err := dom.ParseBounded(html, looseLimits)
+	if err != nil {
+		t.Fatalf("loose parse: %v", err)
+	}
+	if stats := measure(doc); stats.exceeds(tightLimits) {
+		t.Fatalf("loose parse built %s beyond the tight limits %v", stats, tightLimits)
+	}
+	if _, err := dom.ParseBounded(html, tightLimits); err == nil || !strings.Contains(err.Error(), "HTML tree depth limit exceeded") {
+		t.Fatalf("tight parse err = %v, want the tight depth limit", err)
+	}
+}
