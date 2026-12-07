@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-07T03:32:06Z",
+  "updated": "2026-12-07T03:36:10Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -219,7 +219,42 @@
       "closed_at": "2026-12-07T03:32:06Z"
     },
     "T5": {
-      "state": "unmeasured"
+      "state": "closed",
+      "commit": "13f284935f1fe386fa8afc4904488ad18436fdc0",
+      "head": "e9b24844904f93f28e42d4ace51d03d46aec0b44",
+      "dirty": false,
+      "metadata_dirty": false,
+      "updated": "2026-12-07T03:36:10Z",
+      "report": "docs/standards/reports/T5/20261207T033438Z.json",
+      "report_sha256": "f3d344ecf60653e95911739cb603b9e0c399abb70fc093b7ed49828d435abe08",
+      "policy": {
+        "testdata/parity.py": {
+          "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+          "values": {
+            "parity_channel_tolerance": 30.0,
+            "parity_pass_at": 90.0,
+            "parity_corpus_floor": 127.0
+          }
+        }
+      },
+      "gates": [
+        {
+          "id": "T5-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T5-G2",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T5-G3",
+          "state": "passed",
+          "exit": 0
+        }
+      ],
+      "closed_at": "2026-12-07T03:36:10Z"
     },
     "T6": {
       "state": "unmeasured"
