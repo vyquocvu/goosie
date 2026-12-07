@@ -356,6 +356,11 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 			scrollY := b.scrollOffset(obj, "scrollTop")
 			scrollDX = int32(-scrollX * float64(b.scale))
 			scrollDY = int32(-scrollY * float64(b.scale))
+		} else if obj.Parent == 0 || (obj.Node != nil && obj.Node.Element() && obj.Node.Data == "html") {
+			scrollX := b.scrollOffset(obj, "scrollLeft")
+			scrollY := b.scrollOffset(obj, "scrollTop")
+			scrollDX = int32(-scrollX * float64(b.scale))
+			scrollDY = int32(-scrollY * float64(b.scale))
 		}
 	}
 	cmdStart := b.list.Len()

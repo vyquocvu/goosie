@@ -46,6 +46,16 @@ func (r *Runtime) WindowScrollY() float64 {
 	return y
 }
 
+func (r *Runtime) WindowScrollX() float64 {
+	if r == nil {
+		return 0
+	}
+	r.scrollMu.Lock()
+	x := r.windowScrollX
+	r.scrollMu.Unlock()
+	return x
+}
+
 func (r *Runtime) SetWindowScrollX(x float64) {
 	if r == nil {
 		return
@@ -418,6 +428,17 @@ func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value floa
 
 func (r *Runtime) ElementScrollOffset(node *dom.Node, prop string) float64 {
 	if r == nil || node == nil {
+		return 0
+	}
+	if r.isDocumentScrollingElement(node) {
+		r.scrollMu.Lock()
+		defer r.scrollMu.Unlock()
+		if prop == "scrollTop" {
+			return r.windowScrollY
+		}
+		if prop == "scrollLeft" {
+			return r.windowScrollX
+		}
 		return 0
 	}
 	r.scrollMu.Lock()

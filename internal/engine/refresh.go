@@ -7,6 +7,20 @@ import (
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
+func (s *Session) applyScrollInfo(a *layout.Arena) {
+	if a == nil || s.jsRT == nil {
+		return
+	}
+	a.RootScrollX = float32(s.jsRT.WindowScrollX())
+	a.RootScrollY = float32(s.jsRT.WindowScrollY())
+	a.ScrollProvider = func(obj *layout.Object, prop string) float64 {
+		if obj == nil || obj.Node == nil {
+			return 0
+		}
+		return s.jsRT.ElementScrollOffset(obj.Node, prop)
+	}
+}
+
 func (s *Session) applyImplicitPopoverAnchors(a *layout.Arena) {
 	if a == nil {
 		return
@@ -49,6 +63,7 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		layout.Block(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 		layout.Inline(s.Arena, layout.ObjectID(1))
 		s.applyImplicitPopoverAnchors(s.Arena)
+		s.applyScrollInfo(s.Arena)
 		layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 		s.layoutDirty.Store(false)
 		return true
@@ -70,6 +85,7 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		layout.Block(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 		layout.Inline(s.Arena, layout.ObjectID(1))
 		s.applyImplicitPopoverAnchors(s.Arena)
+		s.applyScrollInfo(s.Arena)
 		layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 		s.layoutDirty.Store(false)
 		return true
@@ -103,6 +119,7 @@ func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW floa
 	layout.Block(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 	layout.Inline(s.Arena, layout.ObjectID(1))
 	s.applyImplicitPopoverAnchors(s.Arena)
+	s.applyScrollInfo(s.Arena)
 	layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 	s.layoutDirty.Store(false)
 }

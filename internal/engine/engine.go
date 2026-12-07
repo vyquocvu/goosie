@@ -1507,6 +1507,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	layout.Inline(candidate, layout.ObjectID(1))
 	s.applyImplicitPopoverAnchors(candidate)
+	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), viewportW, s.viewportH)
 	if err := validateArena(candidate); err != nil {
 		return err

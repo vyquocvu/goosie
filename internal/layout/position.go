@@ -54,44 +54,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 			shiftSubtree(a, id, dx, dy)
 			obj = a.Get(id)
 		case style.PositionSticky:
-			rel := containingBlock{cb.x0, cb.y0, cb.w, cb.h}
-			parentObj := a.Get(obj.Parent)
-			if parentObj != nil && parentObj.Style != nil {
-				x0, y0, x1, y1 := parentObj.ContentRect()
-				rel = containingBlock{x0, y0, x1 - x0, y1 - y0}
-			}
-			dx := float32(0)
-			if s.HasLeft {
-				dx = pctLen(a, s.Left, rel.w)
-			} else if s.HasRight {
-				dx = -pctLen(a, s.Right, rel.w)
-			}
-			dy := float32(0)
-			if s.HasTop {
-				dy = icb.y0 + pctLenV(a, s.Top, rel.h) - obj.Y
-				if dy < 0 {
-					dy = 0
-				}
-			} else if s.HasBottom {
-				dy = icb.y0 + icb.h - pctLenV(a, s.Bottom, rel.h) - (obj.Y + obj.H)
-				if dy > 0 {
-					dy = 0
-				}
-			}
-			if parentObj != nil && parentObj.Style != nil {
-				_, py0, _, py1 := parentObj.ContentRect()
-				if dy > 0 && obj.Y+obj.H+dy > py1 {
-					dy = py1 - (obj.Y + obj.H)
-					if dy < 0 {
-						dy = 0
-					}
-				} else if dy < 0 && obj.Y+dy < py0 {
-					dy = py0 - obj.Y
-					if dy > 0 {
-						dy = 0
-					}
-				}
-			}
+			dx, dy := stickyShift(a, id, obj, icb)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)
 				obj = a.Get(id)
@@ -124,6 +87,126 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes, obj)
 	}
+}
+
+func axisScrollContainer(s *style.ComputedStyle, vertical bool) bool {
+	if s == nil {
+		return false
+	}
+	if vertical {
+		return s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowScroll
+	}
+	return s.OverflowX == style.OverflowAuto || s.OverflowX == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowScroll
+}
+
+func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (containingBlock, float32) {
+	for pid := a.Get(id).Parent; pid != 0; pid = a.Get(pid).Parent {
+		p := a.Get(pid)
+		if p.Style == nil || !axisScrollContainer(p.Style, vertical) {
+			continue
+		}
+		pb := containingBlock{
+			x0: p.X + p.BorderLeft,
+			y0: p.Y + p.BorderTop,
+			w:  p.W + p.PaddingLeft + p.PaddingRight,
+			h:  p.H + p.PaddingTop + p.PaddingBottom,
+		}
+		var scroll float32
+		if a.ScrollProvider != nil {
+			if vertical {
+				scroll = float32(a.ScrollProvider(p, "scrollTop"))
+			} else {
+				scroll = float32(a.ScrollProvider(p, "scrollLeft"))
+			}
+		}
+		return pb, scroll
+	}
+	if vertical {
+		return icb, a.RootScrollY
+	}
+	return icb, a.RootScrollX
+}
+
+func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float32, float32) {
+	s := obj.Style
+	parentObj := a.Get(obj.Parent)
+	hasParent := parentObj != nil && parentObj.Style != nil
+	var px0, py0, px1, py1 float32
+	if hasParent {
+		px0, py0, px1, py1 = parentObj.ContentRect()
+	}
+	bw := obj.BorderW()
+	bh := obj.BorderH()
+	var dx, dy float32
+	if s.HasTop || s.HasBottom {
+		pb, scrollY := scrollportFor(a, id, true, icb)
+		if s.HasTop {
+			inset := pctLenV(a, s.Top, pb.h)
+			dy = pb.y0 + scrollY + inset + obj.MarginTop - obj.Y
+			if dy < 0 {
+				dy = 0
+			}
+			if hasParent {
+				maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
+				if dy > maxDy {
+					dy = maxDy
+				}
+				if dy < 0 {
+					dy = 0
+				}
+			}
+		} else if s.HasBottom {
+			inset := pctLenV(a, s.Bottom, pb.h)
+			dy = pb.y0 + pb.h - inset - scrollY - (obj.Y + bh + obj.MarginBottom)
+			if dy > 0 {
+				dy = 0
+			}
+			if hasParent {
+				minDy := py0 - (obj.Y - obj.MarginTop)
+				if dy < minDy {
+					dy = minDy
+				}
+				if dy > 0 {
+					dy = 0
+				}
+			}
+		}
+	}
+	if s.HasLeft || s.HasRight {
+		pb, scrollX := scrollportFor(a, id, false, icb)
+		if s.HasLeft {
+			inset := pctLen(a, s.Left, pb.w)
+			dx = pb.x0 + scrollX + inset + obj.MarginLeft - obj.X
+			if dx < 0 {
+				dx = 0
+			}
+			if hasParent {
+				maxDx := px1 - (obj.X + bw + obj.MarginRight)
+				if dx > maxDx {
+					dx = maxDx
+				}
+				if dx < 0 {
+					dx = 0
+				}
+			}
+		} else if s.HasRight {
+			inset := pctLen(a, s.Right, pb.w)
+			dx = pb.x0 + pb.w - inset - scrollX - (obj.X + bw + obj.MarginRight)
+			if dx > 0 {
+				dx = 0
+			}
+			if hasParent {
+				minDx := px0 - (obj.X - obj.MarginLeft)
+				if dx < minDx {
+					dx = minDx
+				}
+				if dx > 0 {
+					dx = 0
+				}
+			}
+		}
+	}
+	return dx, dy
 }
 
 func verticalChild(s *style.ComputedStyle) bool {

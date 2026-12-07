@@ -246,6 +246,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	layout.Block(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	layout.Inline(candidate, layout.ObjectID(1))
 	s.applyImplicitPopoverAnchors(candidate)
+	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	s.Arena = candidate
 	s.workCounts.layoutBuilds.Add(1)

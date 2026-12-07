@@ -153,6 +153,12 @@ type Arena struct {
 
 	ViewportW float32
 
+	ScrollProvider func(obj *Object, prop string) float64
+
+	RootScrollX float32
+
+	RootScrollY float32
+
 	MeasurePctSet bool
 	MeasurePctW   float32
 	MeasurePctH   float32
