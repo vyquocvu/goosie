@@ -14,7 +14,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `15201764`, 2026-11-28 18:44 (292s). Fuzz bắt một panic CSS đã sửa. |
 | T1 Tiếp nhận tài liệu | `regressed` | WPT đầy đủ 74.9% (575/768), dưới floor 85%. Triage: [`standards/triage/T1.md`](standards/triage/T1.md). |
 | T2 Cascade / layout | `closed` | Đóng 2026-12-07 trên code commit `faa79a3e`: WPT CSS **85.29%** (3675/4309), parity 131/131 fixture, trung bình 96.84%, 2 known gap. Report: [`standards/reports/T2/20261207T030325Z.json`](standards/reports/T2/20261207T030325Z.json). |
-| T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
+| T3 Scripting | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: WPT scripting **98.1%** (359/366), `T3-G1`/`T3-G2` (pilot 8/8)/`T3-G4` xanh. Report: [`standards/reports/T3/20261207T032737Z.json`](standards/reports/T3/20261207T032737Z.json). Triage: [`standards/triage/T3.md`](standards/triage/T3.md). |
 | T4 Điều hướng / mạng | `unmeasured` | Gate local, chưa chạy. |
 | T5 Paint / render | `unmeasured` | Cần `make parity`. |
 | T6 Tương tác / AX | `unmeasured` | Gate local, chưa chạy. |
@@ -66,10 +66,12 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 Điều kiện đóng: `docs/standards/checklists/T2.md`.
 
-### Bước 3 — Đóng T3
+### Bước 3 — Đóng T3 ✅ (2026-12-07)
 
-- WPT scripting subset (`custom-elements`, `webmessaging`, `FileAPI`, `global-attributes`).
-- Lỗi ES semantics thuộc goja được ghi taxonomy riêng, không tính là lỗi binding.
+- Đã đóng bằng gate: `python3 scripts/standards-gate.py run T3` exit 0, `T3: closed`, 4/4 gate passed, `skipped_external: []`. Code commit `13f28493`; report [`standards/reports/T3/20261207T032737Z.json`](standards/reports/T3/20261207T032737Z.json).
+- Tuyên bố được phép: Scripts chạy trên goja qua binding DOM của Goosie không lỗi trên fixture đã công bố; WPT scripting subset đạt **98.1%** (359/366) tại WPT commit `11ae8c1…`, goja `v0.0.0-20260926152631-39ec2650adc9` là runtime được dùng. Không tuyên bố tuân thủ ECMAScript, chạy mọi thư viện JS hay hỗ trợ Web Workers.
+- Đã sửa: `getElementsByName` indexed access, inline `border-width`/`border-style`/`border-color` giữ một declaration (không expand 4 longhand, không nhân bản `attributeChanged` reaction), `-webkit-filter` alias sang `filter`, và đối tượng `HTMLSubmitButtonBehavior` tối thiểu với validate trong `attachInternals`.
+- Còn lại ghi taxonomy ở [`standards/triage/T3.md`](standards/triage/T3.md): activation của submit behavior (click/implicit submission/`:default`/override), AX role/focus mặc định, `window.open` host proxy chưa có `document`, `WeakRef` thuộc ES semantics của goja, timeout GC của file held-strongly, và mã hoá multipart ISO-2022-JP. Lỗi ES semantics thuộc goja được ghi taxonomy riêng, không tính là lỗi binding.
 
 Điều kiện đóng: `docs/standards/checklists/T3.md`.
 
