@@ -2109,6 +2109,31 @@ func matchHeading(n *dom.Node, levels string) bool {
 		return false
 	}
 	level := int(local[1] - '0')
+	offset := 0
+	var chain []*dom.Node
+	for anc := n; anc != nil; anc = anc.Parent {
+		if anc.Element() {
+			chain = append(chain, anc)
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		anc := chain[i]
+		if anc.HasAttribute("headingreset") {
+			offset = 0
+		}
+		if v := strings.TrimSpace(anc.GetAttribute("headingoffset")); v != "" {
+			if iv, err := strconv.Atoi(v); err == nil {
+				offset += iv
+			}
+		}
+	}
+	level += offset
+	if level < 1 {
+		level = 1
+	}
+	if level > 6 {
+		level = 6
+	}
 	if strings.TrimSpace(levels) == "" {
 		return true
 	}

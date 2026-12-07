@@ -2917,6 +2917,8 @@ func documentSetInnerHTML(r *Runtime, nid int, html string, forceHTMLFragment ..
 
 func (r *Runtime) installHTMLElementAccessors() {
 	p := r.htmlElementProto
+	r.installLongReflection(p, "headingOffset", "headingoffset", 0)
+	r.installBoolReflection(p, "headingReset", "headingreset")
 	datasetProto := r.vm.NewObject()
 	r.defineConstructor("DOMStringMap", datasetProto)
 	_ = r.vm.Set("__datasetProto__", datasetProto)
