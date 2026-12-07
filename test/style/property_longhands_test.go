@@ -251,7 +251,7 @@ func TestCornerRadiusIncludingElliptical(t *testing.T) {
 
 	s = styleFor(t, `<html><body><div class="y">y</div></body></html>`,
 		`.y { border-bottom-right-radius: 50% }`, "div")
-	if got := s.BorderRadius[2][0]; got != -52 {
+	if got := s.BorderRadius[2][0]; got != -10050 {
 		t.Errorf("bottom-right radius = %v, want -52 (the 50%% sentinel encoding), not a dropped or literal 50", got)
 	}
 }

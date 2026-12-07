@@ -37,7 +37,7 @@ func TestFlexShorthandTwoPartBasis(t *testing.T) {
 		t.Errorf("flex: 0 10px = (%v, %v, %v), want (0, 1, 10)", grow, shrink, basis)
 	}
 	grow, shrink, basis = flexOf(t, "0 30%")
-	if grow != 0 || shrink != 1 || basis != -32 {
+	if grow != 0 || shrink != 1 || basis != -10030 {
 		t.Errorf("flex: 0 30%% = (%v, %v, %v), want (0, 1, -32%% sentinel)", grow, shrink, basis)
 	}
 	grow, shrink, basis = flexOf(t, "2 3")

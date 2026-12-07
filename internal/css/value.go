@@ -878,7 +878,7 @@ func (v Value) ToLength() float32 {
 	case ValueNumber:
 		return float32(v.Num)
 	case ValuePercentage:
-		return -2 - float32(v.Num)
+		return -10000 - float32(v.Num)
 	}
 	return 0
 }
@@ -963,7 +963,7 @@ func (v Value) ToLengthWithFullContext(em, rem, vw, vh float32) float32 {
 	case ValueNumber:
 		return float32(v.Num)
 	case ValuePercentage:
-		return -2 - float32(v.Num)
+		return -10000 - float32(v.Num)
 	}
 	return 0
 }

@@ -94,7 +94,7 @@ func definiteH(a *Arena, id ObjectID) float32 {
 		if ph < 0 {
 			return -1
 		}
-		h = (-2 - h) * ph / 100
+		h = (-10000 - h) * ph / 100
 	default:
 		return -1
 	}
@@ -629,7 +629,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			basis = s.Width
 		case resolveBoxWidth(a, s, contentW) >= 0:
 			basis = resolveBoxWidth(a, s, contentW)
-			items[i].pct = -2 - s.Width
+			items[i].pct = -10000 - s.Width
 		}
 		if basis < 0 {
 			items[i].basis = -1
@@ -3029,7 +3029,7 @@ func startsNewFC(a *Arena, obj *Object) bool {
 	return false
 }
 
-func edgeDeclared(v float32) bool { return v > 0 || v <= -2 }
+func edgeDeclared(v float32) bool { return v > 0 || v <= -9000 }
 
 func collapsesThroughTop(a *Arena, obj *Object) bool {
 	if obj.Style == nil {
@@ -3257,7 +3257,7 @@ func resolvePct(val, containingW float32) float32 {
 		if containingW < 0 {
 			return -1
 		}
-		pct := -2 - val
+		pct := -10000 - val
 		return pct * containingW / 100
 	}
 	return val
@@ -3342,7 +3342,7 @@ func resolveBoxMaxHeight(a *Arena, s *style.ComputedStyle, containingH float32) 
 }
 
 func isPctLength(val float32) bool {
-	return val <= -2 && val >= -102
+	return val <= -9000
 }
 
 func clearanceFloor(s *style.ComputedStyle, floatBottomL, floatBottomR float32) float32 {

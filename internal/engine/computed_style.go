@@ -295,7 +295,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 			continue
 		}
 		if inset.pct {
-			put(inset.name, formatCSSNumber(float64(-2-inset.v))+"%")
+			put(inset.name, formatCSSNumber(float64(-10000-inset.v))+"%")
 			continue
 		}
 		put(inset.name, px(inset.v))
@@ -4347,7 +4347,7 @@ func insetComputedValue(has, pct bool, calc string, v float32) string {
 		return calc
 	}
 	if pct {
-		return formatCSSNumber(float64(-2-v)) + "%"
+		return formatCSSNumber(float64(-10000-v)) + "%"
 	}
 	return px(v)
 }
@@ -4457,8 +4457,8 @@ func borderCornerRadius(cs *style.ComputedStyle, corner int) string {
 func radiusComponent(cs *style.ComputedStyle, corner, axis int) string {
 	v := cs.BorderRadius[corner][axis]
 	if cs.BorderRadiusPct[corner][axis] {
-		if v < -2 {
-			v = -2 - v
+		if v <= -9000 {
+			v = -10000 - v
 		}
 		return formatCSSNumber(float64(v)) + "%"
 	}

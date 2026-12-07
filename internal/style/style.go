@@ -1076,8 +1076,8 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 		if cs.Width >= 0 {
 			return cs.Width
 		}
-		if cs.Width < -2 {
-			pct := -2 - cs.Width
+		if cs.Width <= -9000 {
+			pct := -10000 - cs.Width
 			base := getContainingBlockWidth(p, result, vp)
 			return pct * base / 100
 		}
@@ -1103,8 +1103,8 @@ func getContainingBlockHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle,
 		if cs.Height >= 0 {
 			return cs.Height
 		}
-		if cs.Height < -2 {
-			pct := -2 - cs.Height
+		if cs.Height <= -9000 {
+			pct := -10000 - cs.Height
 			base := getContainingBlockHeight(p, result, vp)
 			return pct * base / 100
 		}
@@ -1119,8 +1119,8 @@ func getContainerDimensions(n *dom.Node, cs *ComputedStyle, result map[dom.NodeI
 	var w, h float32
 	if cs.Width >= 0 {
 		w = cs.Width
-	} else if cs.Width < -2 {
-		pct := -2 - cs.Width
+	} else if cs.Width <= -9000 {
+		pct := -10000 - cs.Width
 		baseW := getContainingBlockWidth(n, result, vp)
 		w = pct * baseW / 100
 	} else {
@@ -1135,8 +1135,8 @@ func getContainerDimensions(n *dom.Node, cs *ComputedStyle, result map[dom.NodeI
 
 	if cs.Height >= 0 {
 		h = cs.Height
-	} else if cs.Height < -2 {
-		pct := -2 - cs.Height
+	} else if cs.Height <= -9000 {
+		pct := -10000 - cs.Height
 		baseH := getContainingBlockHeight(n, result, vp)
 		h = pct * baseH / 100
 	} else {

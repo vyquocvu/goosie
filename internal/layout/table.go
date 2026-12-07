@@ -780,7 +780,7 @@ func tableColumnPercents(a *Arena, id ObjectID, cells []tableCell, colCount int)
 			case style.DisplayTableColumn:
 				p := float32(0)
 				if isPctLength(k.Style.Width) {
-					p = float32(-2-k.Style.Width) / 100
+					p = float32(-10000-k.Style.Width) / 100
 				}
 				span := tableSpan(a, kid, "span")
 				for i := 0; i < span && index < colCount; i++ {
@@ -804,7 +804,7 @@ func tableColumnPercents(a *Arena, id ObjectID, cells []tableCell, colCount int)
 		if s == nil || !isPctLength(s.Width) {
 			continue
 		}
-		p := float32(-2-s.Width) / 100
+		p := float32(-10000-s.Width) / 100
 		if p > percent[c.col] {
 			percent[c.col] = p
 		}
