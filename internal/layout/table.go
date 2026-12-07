@@ -96,7 +96,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		return obj.H
 	}
 
-	gaps := spacingH * float32(colCount+1)
+	visibleCols := colCount
+	for _, collapsedCol := range collapsedTableColumns(a, id, colCount) {
+		if collapsedCol {
+			visibleCols--
+		}
+	}
+	gaps := spacingH * float32(visibleCols+1)
 	available := contentW - gaps
 	if s.BorderCollapse {
 		available = contentW
@@ -177,10 +183,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	} else {
 		colW = distributeColumns(colMin, colMax, available, colFixed)
 	}
-	if collapsed := collapsedTableColumns(a, id, colCount); len(collapsed) > 0 {
+	collapsedCols := collapsedTableColumns(a, id, colCount)
+	if len(collapsedCols) > 0 {
 		changed := false
 		for i := range colW {
-			if i < len(collapsed) && collapsed[i] {
+			if i < len(collapsedCols) && collapsedCols[i] {
 				colW[i] = 0
 				changed = true
 			}
@@ -233,7 +240,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	for i := range colX {
 		colX[i] = x
-		x += colW[i] + spacingH
+		x += colW[i]
+		if i >= len(collapsedCols) || !collapsedCols[i] {
+			x += spacingH
+		}
 	}
 
 	type rowBox struct{ y, h float32 }
@@ -278,7 +288,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				rowObj.H = 0
 			}
 			placed[ri] = rowBox{rowY, 0}
-			cursor = rowY + spacingV
+			cursor = rowY
 			continue
 		}
 		if rs := rowObj.Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
@@ -458,7 +468,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		row := a.Get(rows[i].id)
 		row.Y = rowY
 		row.H = rowHeights[i]
-		rowY += rowHeights[i] + spacingV
+		rowY += rowHeights[i]
+		if !collapsedRows[i] {
+			rowY += spacingV
+		}
 	}
 	if len(rows) > 0 {
 		cursor = rowY
@@ -974,10 +987,17 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 	if maxW > 0 {
 		maxW += chrome
 	}
-	if w := cellSpecifiedWidth(a, s, containingW); w > maxW {
-		maxW = w
+	widthChrome := chrome
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		widthChrome = 0
+	}
+	if w := cellSpecifiedWidth(a, s, containingW); w >= 0 {
+		if w += widthChrome; w > maxW {
+			maxW = w
+		}
 	}
 	if maxWidth := resolveBoxMaxWidth(a, s, containingW); maxWidth >= 0 {
+		maxWidth += widthChrome
 		if maxW > maxWidth {
 			maxW = maxWidth
 		}
@@ -986,6 +1006,7 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 		}
 	}
 	if minWidth := resolveBoxMinWidth(a, s, containingW); minWidth > 0 {
+		minWidth += widthChrome
 		if minW < minWidth {
 			minW = minWidth
 		}
