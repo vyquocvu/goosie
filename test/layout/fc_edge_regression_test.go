@@ -92,3 +92,18 @@ func TestGridContentTrackShrinksToAvailableWidth(t *testing.T) {
 		t.Errorf("grid item W = %v, want 150", g2.W)
 	}
 }
+
+func TestFlexInputGrowsBesideBlockLevelButton(t *testing.T) {
+	arena := session(t, `<html><body style="margin:0"><form id="f" style="display:flex;width:300px"><input id="q" style="flex:1"><input name="m" hidden><button id="b" style="display:flex;width:40px">x</button></form></body></html>`, 800)
+	f := findByID(arena, "f")
+	q := findByID(arena, "q")
+	b := findByID(arena, "b")
+	if f == nil || q == nil || b == nil {
+		t.Fatal("missing flex items")
+	}
+	qOuter := q.W + q.PaddingLeft + q.PaddingRight + q.BorderLeft + q.BorderRight
+	bOuter := b.W + b.PaddingLeft + b.PaddingRight + b.BorderLeft + b.BorderRight
+	if !almostEqual(qOuter+bOuter, f.W) {
+		t.Errorf("input outer %v + button outer %v = %v, want form width %v", qOuter, bOuter, qOuter+bOuter, f.W)
+	}
+}

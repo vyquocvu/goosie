@@ -573,7 +573,17 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	s.MaskSize = ""
 	s.MaskPosition = ""
 	s.BorderImage = css.BorderImage{}
+	resetAnonymousItemStyle(&s)
 	return &s
+}
+
+func resetAnonymousItemStyle(s *ComputedStyle) {
+	s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 1, -1
+	s.FlexBasisRaw = ""
+	s.Order = 0
+	s.AlignSelf = ""
+	s.GridColumnSpan, s.GridRowSpan = 0, 0
+	s.GridColumn, s.GridRow = "", ""
 }
 
 func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
@@ -608,6 +618,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.BackgroundRadialGradient = RadialGradient{}
 	s.BoxShadow = nil
 	s.BorderImage = css.BorderImage{}
+	resetAnonymousItemStyle(&s)
 	return &s
 }
 
@@ -7491,6 +7502,20 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FontLanguageOverride = src.FontLanguageOverride
 	case "math-style":
 		cs.MathStyle = src.MathStyle
+	case "width", "inline-size":
+		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
+		cs.WidthAnchor = src.WidthAnchor
+	case "height", "block-size":
+		cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
+		cs.HeightAnchor = src.HeightAnchor
+	case "min-width", "min-inline-size":
+		cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+	case "min-height", "min-block-size":
+		cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+	case "max-width", "max-inline-size":
+		cs.MaxWidth, cs.MaxWidthCalc = src.MaxWidth, src.MaxWidthCalc
+	case "max-height", "max-block-size":
+		cs.MaxHeight, cs.MaxHeightCalc = src.MaxHeight, src.MaxHeightCalc
 	}
 }
 

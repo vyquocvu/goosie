@@ -602,7 +602,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			continue
 		}
-		if isCollapsedFlexText(k) {
+		if isCollapsedFlexText(k) || anonymousOnlyWhitespace(a, kid) {
 			continue
 		}
 		if isOutOfFlow(k.Style) {
@@ -945,13 +945,38 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if remaining < 0 {
 			remaining = 0
 		}
+		autoMargins := 0
+		for _, i := range line {
+			m := a.Get(items[i].id).Style
+			if m.MarginLeftAuto {
+				autoMargins++
+			}
+			if m.MarginRightAuto {
+				autoMargins++
+			}
+		}
+		autoShare := float32(0)
+		if autoMargins > 0 {
+			autoShare = remaining / float32(autoMargins)
+		}
 		lead, trackGap := distributeFlex(justify, reverse, remaining, gap, len(line))
+		if autoMargins > 0 {
+			lead = 0
+		}
 
 		cursor := contentX + lead
 		for _, i := range line {
 			it := a.Get(items[i].id)
 			mTop := flexMarginTop(a, it.Style, contentW)
-			finalX := cursor + flexMarginLeft(a, it.Style, contentW)
+			mLeft := flexMarginLeft(a, it.Style, contentW)
+			mRight := flexMarginRight(a, it.Style, contentW)
+			if it.Style.MarginLeftAuto {
+				mLeft = autoShare
+			}
+			if it.Style.MarginRightAuto {
+				mRight = autoShare
+			}
+			finalX := cursor + mLeft
 			prevX, prevY := it.X, it.Y
 			if it.Style.Height < 0 {
 				align := it.Style.AlignSelf
@@ -1066,7 +1091,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it = a.Get(items[i].id)
 				}
 			}
-			cursor += flexMarginLeft(a, it.Style, contentW) + items[i].basis + flexMarginRight(a, it.Style, contentW) + trackGap
+			cursor += mLeft + items[i].basis + mRight + trackGap
 		}
 
 		cross := lineCross[l]
@@ -1247,6 +1272,35 @@ func isCollapsedFlexText(k *Object) bool {
 	return k != nil && k.Node == nil && k.FirstKid == 0 && k.Style != nil && k.Style.Display == style.DisplayInline
 }
 
+func anonymousOnlyWhitespace(a *Arena, id ObjectID) bool {
+	k := a.Get(id)
+	if k.flags&flagAnonymous == 0 {
+		return false
+	}
+	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		c := a.Get(kid)
+		if c.Style != nil && c.Style.Display == style.DisplayNone {
+			continue
+		}
+		if c.Node != nil && c.Node.Text() {
+			if strings.TrimSpace(c.Node.DataContent) != "" {
+				return false
+			}
+			continue
+		}
+		if c.Node != nil && c.Node.Element() {
+			if c.Style != nil && isOutOfFlow(c.Style) {
+				continue
+			}
+			return false
+		}
+		if !anonymousOnlyWhitespace(a, kid) {
+			return false
+		}
+	}
+	return true
+}
+
 func marginPctLen(a *Arena, val, base float32) float32 {
 	if val < -9000 {
 		b := pctBase(a, base)
@@ -1366,7 +1420,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			continue
 		}
-		if isCollapsedFlexText(k) {
+		if isCollapsedFlexText(k) || anonymousOnlyWhitespace(a, kid) {
 			continue
 		}
 		if isOutOfFlow(k.Style) {
@@ -1717,6 +1771,26 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		targetY := contentY + contentH - flexMarginBottom(a, it.Style, contentW)
 		if dy := targetY - (it.Y + it.H); dy != 0 {
 			shiftSubtree(a, items[bottommost].id, 0, dy)
+		}
+	}
+	for i := range items {
+		it := a.Get(items[i].id)
+		if it.Style == nil || (!it.Style.MarginLeftAuto && !it.Style.MarginRightAuto) {
+			continue
+		}
+		boxW := it.W + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+		targetX := it.X
+		switch {
+		case it.Style.MarginLeftAuto && it.Style.MarginRightAuto:
+			targetX = contentX + (contentW-boxW)/2
+		case it.Style.MarginLeftAuto:
+			targetX = contentX + contentW - boxW - items[i].mRight
+		}
+		if targetX < contentX {
+			targetX = contentX
+		}
+		if dx := targetX - it.X; dx != 0 {
+			shiftSubtree(a, items[i].id, dx, 0)
 		}
 	}
 	return maxBottom
