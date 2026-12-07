@@ -360,6 +360,15 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if end <= c.row {
 			continue
 		}
+		spanHasCollapsed := false
+		for r := c.row; r < end; r++ {
+			if collapsedRows[r] {
+				spanHasCollapsed = true
+			}
+		}
+		if spanHasCollapsed {
+			continue
+		}
 		cell := a.Get(c.id)
 		need := cell.MarginTop + cell.BorderH() + cell.MarginBottom
 		have := spacingV * float32(end-c.row-1)
@@ -508,7 +517,16 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cell := a.Get(c.id)
 		inner := box - cell.MarginTop - cell.MarginBottom - cell.PaddingTop - cell.PaddingBottom -
 			cell.BorderTop - cell.BorderBottom
-		if inner <= cell.H {
+		if inner < 0 {
+			inner = 0
+		}
+		spanHasCollapsed := false
+		for r := c.row; r < last; r++ {
+			if collapsedRows[r] {
+				spanHasCollapsed = true
+			}
+		}
+		if inner <= cell.H && !spanHasCollapsed {
 			continue
 		}
 		grow := inner - cell.H
