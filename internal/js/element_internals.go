@@ -8,6 +8,10 @@ import (
 	"github.com/vyquocvu/goosie/internal/dom"
 )
 
+type submitBehaviorState struct {
+	host *dom.Node
+}
+
 type elementInternalsState struct {
 	node              *dom.Node
 	formAssociated    bool
@@ -22,6 +26,7 @@ type elementInternalsState struct {
 	ariaValues        map[string]goja.Value
 	states            *goja.Object
 	shadowRoot        goja.Value
+	behaviors         goja.Value
 }
 
 func (s *elementInternalsState) setARIAValue(name string, value goja.Value) {
@@ -48,6 +53,7 @@ func (r *Runtime) setupElementInternals() {
 		}
 	}
 	prototype := constructor.Get("prototype").(*goja.Object)
+	r.setupSubmitBehavior()
 	r.setupCustomStateSet()
 	if r.htmlElementProto == nil {
 		return
@@ -74,8 +80,15 @@ func (r *Runtime) setupElementInternals() {
 		if _, exists := r.elementInternals[node]; exists {
 			panic(r.domError("NotSupportedError", "ElementInternals has already been attached to this element."))
 		}
+		behaviorValues, behaviorStates := r.parseAttachBehaviors(call, node)
 		state := r.newElementInternals(node, prototype)
 		r.elementInternals[node] = state
+		for _, behaviorState := range behaviorStates {
+			behaviorState.host = node
+		}
+		if len(behaviorValues) > 0 {
+			state.behaviors = r.frozenBehaviorArray(behaviorValues)
+		}
 		return state.object
 	})
 	_ = prototype.Set("checkValidity", func(call goja.FunctionCall) goja.Value {
@@ -197,6 +210,149 @@ func (r *Runtime) setupElementInternals() {
 		}
 		return state.states
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("behaviors", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if state.behaviors == nil {
+			state.behaviors = r.frozenBehaviorArray(nil)
+		}
+		return state.behaviors
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+}
+
+func (r *Runtime) setupSubmitBehavior() {
+	constructor, ok := r.vm.Get("HTMLSubmitButtonBehavior").(*goja.Object)
+	if !ok || constructor == nil {
+		var ctorObject *goja.Object
+		ctor := func(call goja.ConstructorCall) *goja.Object {
+			if call.NewTarget != nil && call.NewTarget != ctorObject {
+				panic(r.vm.NewTypeError("HTMLSubmitButtonBehavior cannot be subclassed"))
+			}
+			obj := r.vm.NewObject()
+			_ = obj.SetPrototype(ctorObject.Get("prototype").(*goja.Object))
+			_ = obj.Set("disabled", false)
+			_ = obj.Set("formAction", "")
+			_ = obj.Set("formEnctype", "")
+			_ = obj.Set("formMethod", "")
+			_ = obj.Set("formNoValidate", false)
+			_ = obj.Set("formTarget", "")
+			_ = obj.Set("name", "")
+			_ = obj.Set("value", "")
+			if r.submitBehaviors == nil {
+				r.submitBehaviors = make(map[*goja.Object]*submitBehaviorState)
+			}
+			r.submitBehaviors[obj] = &submitBehaviorState{}
+			return obj
+		}
+		ctorObject = r.vm.ToValue(ctor).(*goja.Object)
+		_ = ctorObject.Get("prototype").(*goja.Object).Set("constructor", ctorObject)
+		_ = ctorObject.Set("name", "HTMLSubmitButtonBehavior")
+		_ = r.vm.Set("HTMLSubmitButtonBehavior", ctorObject)
+		if win, ok := r.vm.Get("window").(*goja.Object); ok && win != nil {
+			_ = win.Set("HTMLSubmitButtonBehavior", ctorObject)
+		}
+		constructor = ctorObject
+	}
+	prototype := constructor.Get("prototype").(*goja.Object)
+	_ = prototype.DefineAccessorProperty("form", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.submitBehaviorFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if state.host == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(r.customFormOwner(state.host))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = prototype.DefineAccessorProperty("labels", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.submitBehaviorFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		host := state.host
+		return r.newLiveNodeListMatching(func() []*dom.Node {
+			var labelNodes []*dom.Node
+			if host == nil || host.Doc == nil {
+				return labelNodes
+			}
+			host.Doc.Node.Walk(func(candidate *dom.Node) bool {
+				if candidate.Element() && candidate.Data == "label" && r.labelControl(candidate) == host {
+					labelNodes = append(labelNodes, candidate)
+				}
+				return true
+			})
+			return labelNodes
+		})
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) submitBehaviorFor(value goja.Value) *submitBehaviorState {
+	obj, ok := value.(*goja.Object)
+	if !ok || obj == nil {
+		return nil
+	}
+	return r.submitBehaviors[obj]
+}
+
+func (r *Runtime) frozenBehaviorArray(values []goja.Value) goja.Value {
+	items := make([]interface{}, len(values))
+	for i, value := range values {
+		items[i] = value
+	}
+	result := r.vm.NewArray(items...)
+	if freeze, ok := goja.AssertFunction(r.vm.Get("Object").(*goja.Object).Get("freeze")); ok {
+		_, _ = freeze(r.vm.Get("Object"), result)
+	}
+	return result
+}
+
+func (r *Runtime) parseAttachBehaviors(call goja.FunctionCall, node *dom.Node) ([]goja.Value, []*submitBehaviorState) {
+	if len(call.Arguments) == 0 {
+		return nil, nil
+	}
+	options := call.Argument(0)
+	if goja.IsUndefined(options) || goja.IsNull(options) {
+		return nil, nil
+	}
+	optionsObject, ok := options.(*goja.Object)
+	if !ok {
+		panic(r.vm.NewTypeError("The behaviors option is not an object"))
+	}
+	behaviors := optionsObject.Get("behaviors")
+	if goja.IsUndefined(behaviors) {
+		return nil, nil
+	}
+	array, ok := behaviors.(*goja.Object)
+	if !ok {
+		panic(r.vm.NewTypeError("The behaviors option is not an array"))
+	}
+	length := array.Get("length").ToInteger()
+	var values []goja.Value
+	var states []*submitBehaviorState
+	seen := make(map[*goja.Object]bool)
+	for i := int64(0); i < length; i++ {
+		item := array.Get(strconv.FormatInt(i, 10))
+		itemObject, ok := item.(*goja.Object)
+		state := r.submitBehaviorFor(item)
+		if !ok || state == nil {
+			panic(r.vm.NewTypeError("The behaviors option contains a value that is not a behavior"))
+		}
+		if seen[itemObject] {
+			panic(r.vm.NewTypeError("The behaviors option contains a duplicate behavior"))
+		}
+		seen[itemObject] = true
+		if len(states) > 0 {
+			panic(r.vm.NewTypeError("The behaviors option contains multiple behaviors of the same type"))
+		}
+		if state.host != nil && state.host != node {
+			panic(r.vm.NewTypeError("The behavior is already attached to another element"))
+		}
+		values = append(values, item)
+		states = append(states, state)
+	}
+	return values, states
 }
 
 func (r *Runtime) setupCustomStateSet() {

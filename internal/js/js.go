@@ -453,6 +453,7 @@ type Runtime struct {
 	customElementConstructionRegistry          *CustomElementRegistry
 	execCommandTypingStyles                    map[*dom.Document]map[string]execCommandTypingStyle
 	elementInternals                           map[*dom.Node]*elementInternalsState
+	submitBehaviors                            map[*goja.Object]*submitBehaviorState
 	promiseProto                               *goja.Object
 
 	nodeWrappers         map[int]*goja.Object

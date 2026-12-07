@@ -245,6 +245,9 @@ func expandListStyleInlineShorthand(value string) ([]string, []string, bool) {
 }
 
 func expandInlineShorthand(name, value string) ([]string, []string, bool) {
+	if name == "border-width" || name == "border-style" || name == "border-color" {
+		return nil, nil, false
+	}
 	if name == "flex" {
 		return expandFlexInlineShorthand(value)
 	}
@@ -672,6 +675,41 @@ func derivedFlexValue(node *dom.Node, name string) (string, bool) {
 	return wrap, true
 }
 
+func borderSidePartIndex(name string) (string, string, int, bool) {
+	for side, index := range map[string]int{"top": 0, "right": 1, "bottom": 2, "left": 3} {
+		for _, part := range []string{"width", "style", "color"} {
+			if name == "border-"+side+"-"+part {
+				return side, part, index, true
+			}
+		}
+	}
+	return "", "", 0, false
+}
+
+func borderGroupTokens(value string) ([]string, bool) {
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 1:
+		return []string{tokens[0], tokens[0], tokens[0], tokens[0]}, true
+	case 2:
+		return []string{tokens[0], tokens[1], tokens[0], tokens[1]}, true
+	case 3:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[1]}, true
+	case 4:
+		return tokens, true
+	}
+	return nil, false
+}
+
+func updateBorderGroupValue(value string, index int, token string) (string, bool) {
+	values, ok := borderGroupTokens(value)
+	if !ok || index < 0 || index >= len(values) {
+		return "", false
+	}
+	values[index] = token
+	return collapseInlineBox(values), true
+}
+
 func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 	if inlineProperty(node, name).value != "" {
 		return "", false
@@ -687,6 +725,13 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 				source = inlineProperty(node, "border").value
 			}
 			if source == "" {
+				if _, part, index, ok := borderSidePartIndex(name); ok {
+					if groupValue := inlineProperty(node, "border-"+part).value; groupValue != "" {
+						if values, ok := borderGroupTokens(groupValue); ok {
+							return values[index], true
+						}
+					}
+				}
 				return "", false
 			}
 			width, style, color := borderShorthandTokens(source)
@@ -1076,6 +1121,49 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 		}
 		return
 	}
+	if longhands, ok := inlineShorthandLonghands[name]; ok && value != "" {
+		for _, longhand := range longhands {
+			s.replaceProperty(longhand, "", "", true)
+			if side, _, _, ok := borderSidePartIndex(longhand); ok {
+				s.replaceProperty("border-"+side, "", "", true)
+			}
+		}
+		if name == "border-color" {
+			if tokens, ok := borderGroupTokens(value); ok {
+				for i, token := range tokens {
+					if canonical, ok := s.runtime.canonicalCSSOMDeclaration("border-top-color", token); ok {
+						tokens[i] = canonical
+					}
+				}
+				s.replaceProperty(name, collapseInlineBox(tokens), priority, false)
+				return
+			}
+		}
+	}
+	if _, part, index, ok := borderSidePartIndex(name); ok && value == "" {
+		group := "border-" + part
+		groupDecl := inlineProperty(s.node, group)
+		if groupDecl.value != "" {
+			if values, ok := borderGroupTokens(groupDecl.value); ok {
+				s.replaceProperty(group, "", "", true)
+				for i, longhand := range inlineShorthandLonghands[group] {
+					if i != index {
+						s.replaceProperty(longhand, values[i], groupDecl.priority, false)
+					}
+				}
+				return
+			}
+		}
+	}
+	if _, part, index, ok := borderSidePartIndex(name); ok && value != "" {
+		group := "border-" + part
+		if groupValue := inlineProperty(s.node, group).value; groupValue != "" {
+			if updated, ok := updateBorderGroupValue(groupValue, index, value); ok {
+				s.replaceProperty(group, updated, priority, false)
+				return
+			}
+		}
+	}
 	if corner, ok := radiusCornerIndex(name); ok {
 		if shorthand := inlineProperty(s.node, "border-radius").value; shorthand != "" {
 			if updated, ok := updateRadiusCorner(shorthand, corner, value); ok {
@@ -1270,6 +1358,9 @@ func normalizeInlineProperty(name string) string {
 	}
 	if lower == "-webkit-border-radius" {
 		return "border-radius"
+	}
+	if lower == "-webkit-filter" || lower == "webkit-filter" {
+		return "filter"
 	}
 	for _, corner := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
 		if lower == "-webkit-border-"+corner+"-radius" {

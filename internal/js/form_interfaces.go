@@ -37,10 +37,10 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 	_ = r.documentProto.Set("getElementsByName", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		documentNode := r.getNode(call.This)
 		if documentNode == nil || documentNode.Type != dom.NodeDocument || documentNode.Doc == nil || len(call.Arguments) == 0 {
-			return r.newLiveCollectionMatching(func() []*dom.Node { return nil }, r.ensureCollectionProto())
+			return r.newLiveNodeListMatching(func() []*dom.Node { return nil })
 		}
 		name := call.Argument(0).String()
-		return r.newLiveCollectionMatching(func() []*dom.Node {
+		return r.newLiveNodeListMatching(func() []*dom.Node {
 			var nodes []*dom.Node
 			documentNode.Doc.Node.Walk(func(node *dom.Node) bool {
 				if node.Element() && node.GetAttribute("name") == name {
@@ -49,7 +49,7 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 				return true
 			})
 			return nodes
-		}, r.ensureCollectionProto())
+		})
 	}))
 
 	_ = r.documentProto.DefineAccessorProperty("forms", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
