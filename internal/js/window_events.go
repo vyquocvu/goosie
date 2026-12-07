@@ -2,6 +2,7 @@ package js
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -618,6 +619,14 @@ func (r *Runtime) FireDocumentLoad() bool {
 		doc := &r.domDoc.Node
 		r.dispatchWithWindowStep(doc, dom.NewTrustedEvent("load", false, false))
 		r.dispatchWithWindowStep(doc, dom.NewPageTransitionEvent("pageshow", true, true, false))
+		if el := documentElementOf(r.domDoc); el != nil {
+			for _, token := range strings.Fields(el.GetAttribute("class")) {
+				if token == "reftest-wait" {
+					r.dispatchWithWindowStep(el, dom.NewTrustedEvent("TestRendered", true, false))
+					break
+				}
+			}
+		}
 		return goja.Undefined(), nil
 	})
 	return mutated || r.mutationStamp() != before

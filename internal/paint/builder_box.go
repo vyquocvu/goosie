@@ -348,9 +348,9 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 	var scrollDX, scrollDY int32
 	if b.scrollOffset != nil && obj.Style != nil {
 		s := obj.Style
-		isScrollContainer := s.Overflow == style.OverflowScroll || s.Overflow == style.OverflowAuto ||
-			s.OverflowX == style.OverflowScroll || s.OverflowX == style.OverflowAuto ||
-			s.OverflowY == style.OverflowScroll || s.OverflowY == style.OverflowAuto
+		isScrollContainer := s.Overflow == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowHidden ||
+			s.OverflowX == style.OverflowScroll || s.OverflowX == style.OverflowAuto || s.OverflowX == style.OverflowHidden ||
+			s.OverflowY == style.OverflowScroll || s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowHidden
 		if isScrollContainer {
 			scrollX := b.scrollOffset(obj, "scrollLeft")
 			scrollY := b.scrollOffset(obj, "scrollTop")

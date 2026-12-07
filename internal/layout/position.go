@@ -93,10 +93,13 @@ func axisScrollContainer(s *style.ComputedStyle, vertical bool) bool {
 	if s == nil {
 		return false
 	}
-	if vertical {
-		return s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowScroll
+	isContainer := func(o style.Overflow) bool {
+		return o == style.OverflowAuto || o == style.OverflowScroll || o == style.OverflowHidden
 	}
-	return s.OverflowX == style.OverflowAuto || s.OverflowX == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowScroll
+	if vertical {
+		return isContainer(s.OverflowY) || isContainer(s.Overflow)
+	}
+	return isContainer(s.OverflowX) || isContainer(s.Overflow)
 }
 
 func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (containingBlock, float32) {
@@ -142,7 +145,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 		pb, scrollY := scrollportFor(a, id, true, icb)
 		if s.HasTop {
 			inset := pctLenV(a, s.Top, pb.h)
-			dy = pb.y0 + scrollY + inset + obj.MarginTop - obj.Y
+			dy = pb.y0 + scrollY + inset - obj.Y
 			if dy < 0 {
 				dy = 0
 			}
@@ -157,7 +160,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 			}
 		} else if s.HasBottom {
 			inset := pctLenV(a, s.Bottom, pb.h)
-			dy = pb.y0 + pb.h - inset - scrollY - (obj.Y + bh + obj.MarginBottom)
+			dy = pb.y0 + pb.h - inset + scrollY - (obj.Y + bh)
 			if dy > 0 {
 				dy = 0
 			}
@@ -176,7 +179,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 		pb, scrollX := scrollportFor(a, id, false, icb)
 		if s.HasLeft {
 			inset := pctLen(a, s.Left, pb.w)
-			dx = pb.x0 + scrollX + inset + obj.MarginLeft - obj.X
+			dx = pb.x0 + scrollX + inset - obj.X
 			if dx < 0 {
 				dx = 0
 			}
@@ -191,7 +194,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 			}
 		} else if s.HasRight {
 			inset := pctLen(a, s.Right, pb.w)
-			dx = pb.x0 + pb.w - inset - scrollX - (obj.X + bw + obj.MarginRight)
+			dx = pb.x0 + pb.w - inset + scrollX - (obj.X + bw)
 			if dx > 0 {
 				dx = 0
 			}

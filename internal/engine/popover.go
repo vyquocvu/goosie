@@ -240,9 +240,9 @@ func (s *Session) ancestorScrollOffset(obj *layout.Object) (float32, float32) {
 			continue
 		}
 		ps := p.Style
-		isScrollContainer := ps.Overflow == style.OverflowScroll || ps.Overflow == style.OverflowAuto ||
-			ps.OverflowX == style.OverflowScroll || ps.OverflowX == style.OverflowAuto ||
-			ps.OverflowY == style.OverflowScroll || ps.OverflowY == style.OverflowAuto
+		isScrollContainer := ps.Overflow == style.OverflowScroll || ps.Overflow == style.OverflowAuto || ps.Overflow == style.OverflowHidden ||
+			ps.OverflowX == style.OverflowScroll || ps.OverflowX == style.OverflowAuto || ps.OverflowX == style.OverflowHidden ||
+			ps.OverflowY == style.OverflowScroll || ps.OverflowY == style.OverflowAuto || ps.OverflowY == style.OverflowHidden
 		if !isScrollContainer {
 			continue
 		}

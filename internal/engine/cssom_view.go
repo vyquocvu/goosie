@@ -226,7 +226,11 @@ func descendantFragmentBounds(arena *layout.Arena, root *dom.Node) (x0, y0, x1, 
 }
 
 func (s *Session) refreshLayoutForCSSOMRead() {
-	if s == nil || !s.layoutDirty.Load() {
+	if s == nil {
+		return
+	}
+	_ = s.flushCSSOMStyles(false)
+	if !s.layoutDirty.Load() {
 		return
 	}
 	s.opMu.Lock()

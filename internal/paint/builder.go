@@ -16,6 +16,8 @@ type Builder struct {
 	listbox        *ListBox
 	inspect        *InspectHighlight
 	scrollOffset   func(obj *layout.Object, prop string) float64
+	rootScrollX    float32
+	rootScrollY    float32
 	groupHeadStack []int32
 	zBase          string
 }
@@ -58,6 +60,11 @@ func (b *Builder) SetFind(marks []FindMark) {
 
 func (b *Builder) SetScrollOffsetProvider(fn func(obj *layout.Object, prop string) float64) {
 	b.scrollOffset = fn
+}
+
+func (b *Builder) SetRootScroll(x, y float64) {
+	b.rootScrollX = float32(x)
+	b.rootScrollY = float32(y)
 }
 
 func (b *Builder) Build(root layout.ObjectID) {

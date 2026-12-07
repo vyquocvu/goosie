@@ -162,9 +162,9 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if style == nil {
 			continue
 		}
-		isScrollContainer := style["overflow"] == "scroll" || style["overflow"] == "auto" ||
-			style["overflow-x"] == "scroll" || style["overflow-x"] == "auto" ||
-			style["overflow-y"] == "scroll" || style["overflow-y"] == "auto"
+		isScrollContainer := style["overflow"] == "scroll" || style["overflow"] == "auto" || style["overflow"] == "hidden" ||
+			style["overflow-x"] == "scroll" || style["overflow-x"] == "auto" || style["overflow-x"] == "hidden" ||
+			style["overflow-y"] == "scroll" || style["overflow-y"] == "auto" || style["overflow-y"] == "hidden"
 		if !isScrollContainer {
 			continue
 		}
@@ -422,6 +422,11 @@ func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value floa
 	r.scrollPositions[key] = value
 	if changed {
 		r.queueScrollTarget(node)
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			state.revision++
+			state.mu.Unlock()
+		}
 	}
 	r.scrollMu.Unlock()
 }
