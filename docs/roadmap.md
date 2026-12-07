@@ -19,7 +19,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T5 Paint / render | `closed` | Đóng lại 2026-12-07 trên code commit `5c343557`: parity **131/131** fixture, trung bình **96.84%**, **2** known gap (3 band), Chromium 131.0.6778.33 / Playwright 1.49.1 trên darwin/arm64. Report: [`standards/reports/T5/20261207T045539Z.json`](standards/reports/T5/20261207T045539Z.json). |
 | T6 Tương tác / AX | `closed` | Đóng lại 2026-12-07 trên code commit `5c343557`: 4/4 gate passed, interaction parity khớp reference Chromium 153.0.8010.12, AX role/name/value/href xanh, journey form/find/tab xanh. Report: [`standards/reports/T6/20261207T045721Z.json`](standards/reports/T6/20261207T045721Z.json). |
 | T7 Input không tin cậy | `closed` | Đóng lại 2026-12-07 trên code commit `5c343557`: 5/5 gate passed, `skipped_external: []`, fuzz soak 300s × 4 entry point không panic. Lần soak trên `b3b27d84` bắt oracle depth: text chèn vào `<p>` ở depth transient 25 rồi adoption agency chuyển `<p>` lên 21 (cây cuối 24) — đã sửa oracle tại `5c343557`, parser giữ nguyên enforce theo thời điểm chèn. Report: [`standards/reports/T7/20261207T050352Z.json`](standards/reports/T7/20261207T050352Z.json). |
-| T8 Phát hành | `unmeasured` | T0–T7 đã `closed` trên cùng `5c343557` và `plan T8 --strict-commits` exit 0; còn thiếu ký CUA native `T8-G5` của người thật. Không đóng T8 khi chưa có chữ ký đó. |
+| T8 Phát hành | `unmeasured` | T0–T7 đã `closed` trên cùng `5c343557` và `plan T8 --strict-commits` exit 0; 5 gate tự động đã xác minh trực tiếp (Bước 8); còn thiếu ký CUA native `T8-G5` của người thật. Không đóng T8 khi chưa có chữ ký đó. |
 
 T0–T7 đóng ngày 2026-12-07 trên cùng code commit `5c3435571d63fb887816298a6b696d9e6cce4c39` theo `status.json`. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
@@ -110,8 +110,13 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 ### Bước 8 — Đóng T8 (phát hành)
 
 - Điều kiện vào đã đủ trên code commit `5c343557` (2026-12-07): T0–T7 đều `closed` trên cùng commit, `python3 scripts/standards-gate.py check` exit 0, `python3 scripts/standards-gate.py plan T8 --strict-commits` exit 0, `docs/qa-open-defects.json` không có P0 mở.
-- 5 gate tự động `T8-G1`–`T8-G4`, `T8-G6` được chạy xác minh trực tiếp và ghi kết quả ngay dưới đây; không chạy `run T8 --strict-commits` khi chưa có `T8-G5`.
-- Ký native macOS CUA bằng file trong `docs/standards/evidence/` trên đúng commit code (`T8-G5`, manual). `Approved-by` phải là người thật; agent không tự ký và không tạo file thay. Nếu không có display thì T8 dừng ở `unmeasured`/`provisional`; không waiver.
+- 5 gate tự động đã được chạy xác minh trực tiếp trên `5c343557` ngày 2026-12-07 (không qua `run T8`, để T8 không bị đánh dấu `regressed` vì thiếu gate manual):
+  - `T8-G1` PASS: `scripts/release-gate.sh -out artifacts/standards/T8/release-gate` exit 0, `status=pass`, `failed=0`, `no_verdict=0` (4 lệnh: full suite, vet, archtest, gate suite).
+  - `T8-G2` PASS: `go test -count=1 ./test/qc/` ok.
+  - `T8-G3` PASS: `go test -count=1 -run '^TestE2E|^TestJourney' ./cmd/goosie` ok 2 lần liên tiếp, 0 flake.
+  - `T8-G4` PASS: `go test -count=1 -run TestGate ./test/gate/` ok; `make parity` exit 0, 131/131 fixture, trung bình 96.84%, 2 known gap — không hồi quy so với T5.
+  - `T8-G6` PASS trên artifact đo thật: lệnh trống `scripts/v2-gate-check.sh` exit 2 đúng thiết kế (script yêu cầu artifact gate), sau đó đã tạo artifact bằng `go run ./cmd/goosie -gate -frames 600 -out artifacts/standards/T8/gate.json` (backend darwin native, 600 frames) và chạy `scripts/v2-gate-check.sh artifacts/standards/T8/gate.json` exit 0 — `mean_ms` 1.478 (budget 16), `p99_ms` 2.168 (budget 33), `style_passes`/`layout_passes` 0, `startup_ms` 147.789 (reported), tile 744.000/749.000 MiB (reported, không gated). Số đo trên host darwin/arm64 hiện tại, không phải host nightly chuyên dụng; các ngưỡng đều đạt với biên lớn.
+- Ký native macOS CUA bằng file trong `docs/standards/evidence/` trên đúng commit code (`T8-G5`, manual) — **chưa làm**: file `docs/standards/evidence/T8-native-cua.md` chưa tồn tại và phải do người thật ký (`Approved-by` là người thật; agent không tự ký và không tạo file thay). Nếu không có display thì T8 dừng ở `unmeasured`/`provisional`; không waiver. Sau khi người thật ký trên đúng `5c343557`, mới chạy `python3 scripts/standards-gate.py run T8 --strict-commits` để đóng T8.
 - Nightly pacing trên host tĩnh (`T8-G6`).
 - Mọi tầng T0–T7 phải cùng `commit` code; T8 chỉ đóng bằng `run T8 --strict-commits` sau khi người thật ký `T8-G5` trên đúng commit đó.
 
