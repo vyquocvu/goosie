@@ -1,6 +1,6 @@
 # Goosie — Roadmap theo tầng chuẩn
 
-- Cập nhật: 2026-11-28
+- Cập nhật: 2026-12-07
 - Thẩm quyền trạng thái: [`standards/status.json`](standards/status.json) (đúc bởi `scripts/standards-gate.py`)
 - Thẩm quyền chuẩn và cổng: [`standards/README.md`](standards/README.md)
 - Checklist thực thi từng tầng: [`standards/checklists/`](standards/checklists/)
@@ -13,7 +13,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | --- | --- | --- |
 | T0 Nền tảng kỹ thuật | `closed` | 5/5 gate pass trên commit `15201764`, 2026-11-28 18:44 (292s). Fuzz bắt một panic CSS đã sửa. |
 | T1 Tiếp nhận tài liệu | `regressed` | WPT đầy đủ 74.9% (575/768), dưới floor 85%. Triage: [`standards/triage/T1.md`](standards/triage/T1.md). |
-| T2 Cascade / layout | `unmeasured` | Cần WPT CSS + `make parity`. |
+| T2 Cascade / layout | `closed` | Đóng 2026-12-07 trên code commit `faa79a3e`: WPT CSS **85.29%** (3675/4309), parity 131/131 fixture, trung bình 96.84%, 2 known gap. Report: [`standards/reports/T2/20261207T030325Z.json`](standards/reports/T2/20261207T030325Z.json). |
 | T3 Scripting | `unmeasured` | Cần WPT scripting subset. |
 | T4 Điều hướng / mạng | `unmeasured` | Gate local, chưa chạy. |
 | T5 Paint / render | `unmeasured` | Cần `make parity`. |
@@ -21,7 +21,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
 | T8 Phát hành | `unmeasured` | Chưa có ký CUA native; không thể đóng khi T0–T7 chưa đóng. |
 
-T0 đã đóng; T1–T8 chưa được tuyên bố đạt. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
+T0 đã đóng trước đó; T2 đóng ngày 2026-12-07 theo `status.json`. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
 Số liệu đếm trực tiếp từ repo ngày 2026-11-28:
 
@@ -58,11 +58,11 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 Điều kiện đóng: `docs/standards/checklists/T1.md`.
 
-### Bước 2 — Đóng T2
+### Bước 2 — Đóng T2 ✅ (2026-12-07)
 
-- WPT CSS subset (8 directory) và `make parity`.
-- Giải quyết hoặc phân loại `GOOSIE-SCROLLRANGE-001`: nếu nó là lỗi layout thật dưới fold thì phải sửa trước khi đóng T2.
-- Không nới dung sai 1px, không thêm fixture vào known gap để qua cổng.
+- Đã đóng bằng gate: `python3 scripts/standards-gate.py run T2` exit 0, `T2: closed`, 4/4 gate passed, `skipped_external: []`. Code commit `faa79a3e`; report [`standards/reports/T2/20261207T030325Z.json`](standards/reports/T2/20261207T030325Z.json).
+- Tuyên bố được phép: Cascade và layout đúng trên 9 fixture hình học (sai lệch ≤ 1px so Chromium) và đạt **85.29%** WPT CSS trong allowlist tại commit `11ae8c1…`; render corpus đạt fence 30/channel + 90% pixel trên 131 fixture (trung bình **96.84%**, **2** known gap), Chromium 131.0.6778.33 / Playwright 1.49.1.
+- Không nới dung sai 1px, không thêm fixture vào known gap để qua cổng. `GOOSIE-SCROLLRANGE-001` vẫn là defect mở theo dõi, không thuộc cổng T2-G1..G4.
 
 Điều kiện đóng: `docs/standards/checklists/T2.md`.
 

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-30T20:52:45Z",
+  "updated": "2026-12-07T03:09:05Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -103,7 +103,54 @@
       "closed_at": "2026-11-30T20:52:45Z"
     },
     "T2": {
-      "state": "unmeasured"
+      "state": "closed",
+      "commit": "faa79a3e6085f22314c60fcfa33a2f623a80950a",
+      "head": "6d81d0c1acab5c60d4ccfba4f9d0d8b38c95c245",
+      "dirty": false,
+      "metadata_dirty": true,
+      "updated": "2026-12-07T03:09:05Z",
+      "report": "docs/standards/reports/T2/20261207T030325Z.json",
+      "report_sha256": "058d42fd37ae74201b3fed0b139376566035e9cccde057e3cf72194c23b937db",
+      "policy": {
+        "testdata/wpt-config.json": {
+          "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
+          "values": {
+            "wpt_min_pass_rate": 85.0,
+            "wpt_per_test_threshold": 95.0
+          }
+        },
+        "testdata/parity.py": {
+          "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+          "values": {
+            "parity_channel_tolerance": 30.0,
+            "parity_pass_at": 90.0,
+            "parity_corpus_floor": 127.0
+          }
+        }
+      },
+      "gates": [
+        {
+          "id": "T2-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T2-G2",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T2-G3",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T2-G4",
+          "state": "passed",
+          "exit": 0
+        }
+      ],
+      "closed_at": "2026-12-07T03:09:05Z"
     },
     "T3": {
       "state": "unmeasured"
