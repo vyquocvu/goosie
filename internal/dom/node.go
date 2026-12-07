@@ -1825,6 +1825,7 @@ type Document struct {
 	DocType                  *Node
 	QuirksMode               bool
 	LimitedQuirksMode        bool
+	TargetID                 string
 	DesignMode               bool
 	IsXML                    bool
 	IsDOMParserDocument      bool

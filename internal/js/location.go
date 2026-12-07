@@ -138,4 +138,18 @@ func (r *Runtime) setLocation(raw string) {
 	}
 	r.locRaw = raw
 	r.locURL = parsed
+	r.mu.Unlock()
+	fragmentChanged := false
+	if r.domDoc != nil {
+		fragment := ""
+		if parsed != nil {
+			fragment = parsed.Fragment
+		}
+		if r.domDoc.TargetID != fragment {
+			r.domDoc.TargetID = fragment
+			fragmentChanged = true
+		}
+	}
+	_ = fragmentChanged
+	r.mu.Lock()
 }

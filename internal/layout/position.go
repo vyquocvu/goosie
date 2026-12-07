@@ -296,7 +296,7 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 		}
 	} else {
 		switch rawJustify {
-		case "top", "start":
+		case "top", "start", "left", "right":
 			mainLead = 0
 		case "bottom", "end":
 			mainLead = mainFree

@@ -1496,6 +1496,14 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 			return n == c.scope
 		}
 		return n.IsScopeRoot
+	case "target":
+		if n.Doc == nil || n.Doc.TargetID == "" {
+			return false
+		}
+		if n.GetAttribute("id") == n.Doc.TargetID {
+			return true
+		}
+		return strings.EqualFold(n.Data, "a") && n.GetAttribute("name") == n.Doc.TargetID
 	case "popover-open":
 		return n.IsPopoverOpen
 	case "open":

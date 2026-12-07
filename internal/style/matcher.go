@@ -145,9 +145,15 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 	switch {
 	case id != "":
 		ix.byID[id] = append(ix.byID[id], e)
+		if lower := strings.ToLower(id); lower != id {
+			ix.byID[lower] = append(ix.byID[lower], e)
+		}
 	case len(classes) > 0:
 		for _, cls := range classes {
 			ix.byClass[cls] = append(ix.byClass[cls], e)
+			if lower := strings.ToLower(cls); lower != cls {
+				ix.byClass[lower] = append(ix.byClass[lower], e)
+			}
 		}
 	case tag != "":
 		ix.byTag[tag] = append(ix.byTag[tag], e)
@@ -171,9 +177,15 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	}
 	if id := n.GetAttribute("id"); id != "" {
 		collect(ix.byID[id])
+		if n.Doc != nil && n.Doc.QuirksMode {
+			collect(ix.byID[strings.ToLower(id)])
+		}
 	}
 	for _, cls := range n.ClassList() {
 		collect(ix.byClass[cls])
+		if n.Doc != nil && n.Doc.QuirksMode {
+			collect(ix.byClass[strings.ToLower(cls)])
+		}
 	}
 	collect(ix.byTag[n.Data])
 	collect(ix.unkeyed)
