@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-07T03:37:12Z",
+  "updated": "2026-12-07T04:07:04Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -291,7 +291,43 @@
       "closed_at": "2026-12-07T03:37:12Z"
     },
     "T7": {
-      "state": "unmeasured"
+      "state": "closed",
+      "commit": "00d1d966d096ea8141e031b88ca7038b71b63ea8",
+      "head": "00d1d966d096ea8141e031b88ca7038b71b63ea8",
+      "dirty": false,
+      "metadata_dirty": true,
+      "updated": "2026-12-07T04:07:04Z",
+      "report": "docs/standards/reports/T7/20261207T034630Z.json",
+      "report_sha256": "ffb940c7bc58fa83d8fc13d24db6ad9243c4e590baf8d79af5e61a6fd862560f",
+      "policy": {},
+      "gates": [
+        {
+          "id": "T7-G1",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T7-G2",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T7-G3",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T7-G4",
+          "state": "passed",
+          "exit": 0
+        },
+        {
+          "id": "T7-G5",
+          "state": "passed",
+          "exit": 0
+        }
+      ],
+      "closed_at": "2026-12-07T04:07:04Z"
     },
     "T8": {
       "state": "unmeasured"

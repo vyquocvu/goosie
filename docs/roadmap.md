@@ -18,7 +18,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T4 Điều hướng / mạng | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: `T4-G1` (258 test PASS, 0 SKIP) và `T4-G2` (91 journey/E2E PASS) xanh lặp 2 lần liên tiếp, không flake. Report: [`standards/reports/T4/20261207T033154Z.json`](standards/reports/T4/20261207T033154Z.json). |
 | T5 Paint / render | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: parity **131/131** fixture, trung bình **96.84%**, **2** known gap (3 band), Chromium 131.0.6778.33 / Playwright 1.49.1 trên darwin/arm64. Report: [`standards/reports/T5/20261207T033438Z.json`](standards/reports/T5/20261207T033438Z.json). |
 | T6 Tương tác / AX | `closed` | Đóng 2026-12-07 trên code commit `13f28493`: `T6-G1` 287 test PASS, đủ 7 fixture interaction parity (`01`–`07`) khớp reference Chromium 153.0.8010.12, AX role/name/value/href xanh, 5 journey form/find/tab PASS lặp 2 lần. Report: [`standards/reports/T6/20261207T033703Z.json`](standards/reports/T6/20261207T033703Z.json). |
-| T7 Input không tin cậy | `unmeasured` | Fuzz soak 300s chưa chạy lần nào. |
+| T7 Input không tin cậy | `closed` | Đóng 2026-12-07 trên code commit `00d1d966`: 5/5 gate passed, `skipped_external: []`, fuzz soak 300s × 4 entry point không panic. Lần soak đầu bắt lỗi depth khi foster phần tử định dạng sau `<tr>` lạc, đã sửa tại `00d1d966`. Report: [`standards/reports/T7/20261207T034630Z.json`](standards/reports/T7/20261207T034630Z.json). |
 | T8 Phát hành | `unmeasured` | Chưa có ký CUA native; không thể đóng khi T0–T7 chưa đóng. |
 
 T0 đã đóng trước đó; T2 đóng ngày 2026-12-07 theo `status.json`. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
@@ -99,10 +99,12 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 Điều kiện đóng: `docs/standards/checklists/T6.md`.
 
-### Bước 7 — Đóng T7
+### Bước 7 — Đóng T7 ✅ (2026-12-07)
 
-- Ma trận 10 nhóm input không tin cậy, address guard, download/image probe, CSP/iframe.
-- Fuzz soak 300s × 4 entry point. Đây là gate external và chưa từng chạy; không được dùng fuzz 20s của T0 để thay thế.
+- Đã đóng bằng gate: `python3 scripts/standards-gate.py run T7` exit 0 (không `--skip-external`), `T7: closed`, 5/5 gate passed, `skipped_external: []`, `dirty: false`. Code commit `00d1d966`; report [`standards/reports/T7/20261207T034630Z.json`](standards/reports/T7/20261207T034630Z.json). `python3 scripts/standards-gate.py check` exit 0; `go vet -all ./...` và `go test -count=1 ./internal/archtest/` xanh.
+- Tuyên bố được phép: Input vượt cap bị từ chối trước cấp phát; redirect, địa chỉ private, cookie, tên tệp tải xuống và decode ảnh nằm trong policy đã đo; fuzz 4 entry point × 300s không panic tại commit `00d1d966`. Không tuyên bố "an toàn", "chống được mọi tấn công", "CSP đầy đủ" hay "sandbox".
+- Fuzz soak lần đầu (report `20261207T033816Z`, `T7: regressed`) bắt lỗi oracle ở `FuzzParseDocument`: `<tr>` lạc rồi 20 thẻ `<A>` bị từ chối depth 24 dù cây loose chỉ sâu 4, vì `allowNode` tính depth theo `len(openStack)` và phần tử foster đầu tiên bị push vào stack mà không vào cây khi không có `<table>` mở. Đã sửa tại `00d1d966` (đếm depth theo chuỗi parent thật; foster khi không có table dùng phần tử table-section mặc định ngoài cùng làm surrogate), thêm regression test `TestStrayTableRowFormattingElementsStayInTreeWithinDepthLimit` và corpus `test/dom/testdata/fuzz/FuzzParseDocument/f9ebaf9e38216a73`; không nới cap, không giảm `-fuzztime`. Chạy lại đủ 300s × 4 target: `FuzzParseDocument` 9.623.660 execs, `FuzzParseStylesheet` 37.172.034, `FuzzResolveCascade` 3.016.631, `FuzzInteractionSequence` 1.855.166 — không panic, không treo.
+- Defect: `docs/qa-open-defects.json` không có P0 mở. Các P1 mở liên quan mạng/input/script-image (`GOOSIE-HISTORY-001`, `GOOSIE-IMAGE-001`, `GOOSIE-CSSOMTASK-001`, `GOOSIE-IOEXPORT-001`, `GOOSIE-LAZYIMG-001`, `GOOSIE-PUMP-001`, `GOOSIE-IMGLOAD-001`, `GOOSIE-FETCH-ABORT-001`) được đánh giá là không nằm trong phạm vi cổng `T7-G1`–`T7-G5` (đầy đủ chức năng của image/fetch/observers và hồ sơ history, không phải admission, address guard, redirect, cookie, download path, decode probe hay CSP/iframe), được ghi trong commit đóng T7.
 
 Điều kiện đóng: `docs/standards/checklists/T7.md`.
 
