@@ -109,10 +109,10 @@ func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (c
 			continue
 		}
 		pb := containingBlock{
-			x0: p.X + p.BorderLeft,
-			y0: p.Y + p.BorderTop,
-			w:  p.W + p.PaddingLeft + p.PaddingRight,
-			h:  p.H + p.PaddingTop + p.PaddingBottom,
+			x0: p.X + p.BorderLeft + p.PaddingLeft,
+			y0: p.Y + p.BorderTop + p.PaddingTop,
+			w:  p.W,
+			h:  p.H,
 		}
 		var scroll float32
 		if a.ScrollProvider != nil {
@@ -143,69 +143,55 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 	var dx, dy float32
 	if s.HasTop || s.HasBottom {
 		pb, scrollY := scrollportFor(a, id, true, icb)
-		if s.HasTop {
-			inset := pctLenV(a, s.Top, pb.h)
-			dy = pb.y0 + scrollY + inset - obj.Y
-			if dy < 0 {
-				dy = 0
-			}
-			if hasParent {
-				maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
-				if dy > maxDy {
-					dy = maxDy
-				}
-				if dy < 0 {
-					dy = 0
-				}
-			}
-		} else if s.HasBottom {
+		if s.HasBottom {
 			inset := pctLenV(a, s.Bottom, pb.h)
 			dy = pb.y0 + pb.h - inset + scrollY - (obj.Y + bh)
 			if dy > 0 {
 				dy = 0
 			}
-			if hasParent {
-				minDy := py0 - (obj.Y - obj.MarginTop)
-				if dy < minDy {
-					dy = minDy
-				}
-				if dy > 0 {
-					dy = 0
-				}
+		}
+		if s.HasTop {
+			inset := pctLenV(a, s.Top, pb.h)
+			topDy := pb.y0 + scrollY + inset - (obj.Y + dy)
+			if topDy > 0 {
+				dy += topDy
+			}
+		}
+		if hasParent {
+			maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
+			if dy > maxDy {
+				dy = maxDy
+			}
+			minDy := py0 - (obj.Y - obj.MarginTop)
+			if dy < minDy {
+				dy = minDy
 			}
 		}
 	}
 	if s.HasLeft || s.HasRight {
 		pb, scrollX := scrollportFor(a, id, false, icb)
-		if s.HasLeft {
-			inset := pctLen(a, s.Left, pb.w)
-			dx = pb.x0 + scrollX + inset - obj.X
-			if dx < 0 {
-				dx = 0
-			}
-			if hasParent {
-				maxDx := px1 - (obj.X + bw + obj.MarginRight)
-				if dx > maxDx {
-					dx = maxDx
-				}
-				if dx < 0 {
-					dx = 0
-				}
-			}
-		} else if s.HasRight {
+		if s.HasRight {
 			inset := pctLen(a, s.Right, pb.w)
 			dx = pb.x0 + pb.w - inset + scrollX - (obj.X + bw)
 			if dx > 0 {
 				dx = 0
 			}
-			if hasParent {
-				minDx := px0 - (obj.X - obj.MarginLeft)
-				if dx < minDx {
-					dx = minDx
-				}
-				if dx > 0 {
-					dx = 0
-				}
+		}
+		if s.HasLeft {
+			inset := pctLen(a, s.Left, pb.w)
+			leftDx := pb.x0 + scrollX + inset - (obj.X + dx)
+			if leftDx > 0 {
+				dx += leftDx
+			}
+		}
+		if hasParent {
+			maxDx := px1 - (obj.X + bw + obj.MarginRight)
+			if dx > maxDx {
+				dx = maxDx
+			}
+			minDx := px0 - (obj.X - obj.MarginLeft)
+			if dx < minDx {
+				dx = minDx
 			}
 		}
 	}

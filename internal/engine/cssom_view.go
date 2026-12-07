@@ -110,7 +110,14 @@ func documentScrollableOverflow(arena *layout.Arena, root *layout.Object) (float
 
 func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document bool) (float64, float64) {
 	contentX, contentY, contentX1, contentY1 := root.ContentRect()
+	if !document {
+		contentX -= root.PaddingLeft
+		contentY -= root.PaddingTop
+		contentX1 += root.PaddingRight
+		contentY1 += root.PaddingBottom
+	}
 	extentX, extentY := contentX1-contentX, contentY1-contentY
+	padBoxW, padBoxH := extentX, extentY
 	var walk func(layout.ObjectID)
 	walk = func(id layout.ObjectID) {
 		for child := id; child != 0; {
@@ -147,7 +154,16 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 	if extentY < 0 {
 		extentY = 0
 	}
-	return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
+	if document {
+		return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
+	}
+	if extentX > padBoxW {
+		extentX += root.PaddingRight
+	}
+	if extentY > padBoxH {
+		extentY += root.PaddingBottom
+	}
+	return math.Ceil(float64(extentX)), math.Ceil(float64(extentY))
 }
 
 func scrollableTrailingMargins(obj *layout.Object) (right, bottom float32) {
