@@ -409,12 +409,11 @@ func canonicalSpecifiedCalcToken(token string) string {
 
 func CanonicalSpecifiedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
-	lower := strings.ToLower(trimmed)
-	open := strings.IndexByte(lower, '(')
-	if open < 1 || !strings.HasSuffix(lower, ")") {
+	open := strings.IndexByte(trimmed, '(')
+	if open < 1 || !strings.HasSuffix(trimmed, ")") {
 		return "", false
 	}
-	name := lower[:open]
+	name := strings.ToLower(trimmed[:open])
 	body := trimmed[open+1 : len(trimmed)-1]
 	if name == "alpha" || name == "hwb" {
 		return "", false
@@ -686,12 +685,11 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 
 func CanonicalComputedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
-	lower := strings.ToLower(trimmed)
-	open := strings.IndexByte(lower, '(')
-	if open < 1 || !strings.HasSuffix(lower, ")") {
+	open := strings.IndexByte(trimmed, '(')
+	if open < 1 || !strings.HasSuffix(trimmed, ")") {
 		return "", false
 	}
-	name := lower[:open]
+	name := strings.ToLower(trimmed[:open])
 	body := trimmed[open+1 : len(trimmed)-1]
 	if name != "alpha" && strings.Contains(strings.ToLower(body), "from ") {
 		return "", false
