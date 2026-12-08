@@ -4550,6 +4550,24 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if len(parts) > 1 {
 			cs.JustifySelf = parts[1]
 		}
+	case "place-content":
+		parts := splitTopLevelSpace(value)
+		if len(parts) > 0 && validAlignKeyword(parts[0]) {
+			cs.AlignContent = strings.ToLower(strings.TrimSpace(parts[0]))
+			cs.JustifyContent = cs.AlignContent
+		}
+		if len(parts) > 1 && validAlignKeyword(parts[1]) {
+			cs.JustifyContent = strings.ToLower(strings.TrimSpace(parts[1]))
+		}
+	case "place-items":
+		parts := splitTopLevelSpace(value)
+		if len(parts) > 0 && validAlignKeyword(parts[0]) {
+			cs.AlignItems = strings.ToLower(strings.TrimSpace(parts[0]))
+			cs.JustifyItems = cs.AlignItems
+		}
+		if len(parts) > 1 && validAlignKeyword(parts[1]) {
+			cs.JustifyItems = strings.ToLower(strings.TrimSpace(parts[1]))
+		}
 	case "flex-grow":
 		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
 			cs.FlexGrow = float32(parsed.Num)
@@ -7322,6 +7340,12 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.JustifyItems = src.JustifyItems
 	case "justify-self":
 		cs.JustifySelf = src.JustifySelf
+	case "place-content":
+		cs.AlignContent, cs.JustifyContent = src.AlignContent, src.JustifyContent
+	case "place-items":
+		cs.AlignItems, cs.JustifyItems = src.AlignItems, src.JustifyItems
+	case "place-self":
+		cs.AlignSelf, cs.JustifySelf = src.AlignSelf, src.JustifySelf
 	case "flex-direction":
 		cs.FlexDirection = src.FlexDirection
 	case "flex-wrap":

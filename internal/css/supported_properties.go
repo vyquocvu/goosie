@@ -288,6 +288,8 @@ var supportedProperties = map[string]bool{
 	"padding-right":                      true,
 	"padding-top":                        true,
 	"painted":                            true,
+	"place-content":                      true,
+	"place-items":                        true,
 	"place-self":                         true,
 	"plaintext":                          true,
 	"pointer-events":                     true,
