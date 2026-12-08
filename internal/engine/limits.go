@@ -435,7 +435,7 @@ func validateArena(a *layout.Arena) error {
 			return fmt.Errorf("object %d: %w", i, err)
 		}
 		if !safeGeometry(o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
-			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline) ||
+			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, o.LastBaseline) ||
 			!safeGeometry(o.ContentRect()) || !safeGeometry(o.BorderRect()) {
 			return fmt.Errorf("layout object %d geometry must be finite with absolute value <= %d CSS pixels", i, MaxGeometry)
 		}

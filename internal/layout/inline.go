@@ -510,6 +510,7 @@ func inlineInto(a *Arena, id ObjectID) {
 		return
 	}
 	obj.flags |= flagInlineLaidOut
+	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
 	strut := float32(0)
 	var sm strutMetrics
@@ -633,6 +634,12 @@ func inlineInto(a *Arena, id ObjectID) {
 		demands := runDemands(a, line.runs, sm)
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
+		if li == 0 {
+			obj.Baseline = y + fr.base - obj.Y
+			obj.flags |= flagHasBaseline
+		}
+		obj.LastBaseline = y + fr.base - obj.Y
+		obj.flags |= flagHasLastBaseline
 		if len(line.runs) == 0 && line.emptyH > line.h {
 			line.h = line.emptyH
 		}

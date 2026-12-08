@@ -68,8 +68,9 @@ type Object struct {
 	floatSeedTop               float32
 	floatSeedHas               bool
 
-	Baseline float32
-	flags    uint8
+	Baseline     float32
+	LastBaseline float32
+	flags        uint8
 }
 
 const (
@@ -79,6 +80,8 @@ const (
 	flagAnonymous
 	flagMinHeightClamped
 	flagFlexSized
+	flagHasBaseline
+	flagHasLastBaseline
 )
 
 func (o *Object) IsImageInput() bool {
