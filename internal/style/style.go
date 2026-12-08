@@ -756,7 +756,7 @@ ul, ol { display: block; margin-top: 1em; margin-bottom: 1em; padding-left: 40px
 ul { list-style-type: disc; }
 ol { list-style-type: decimal; }
 li { display: list-item; }
-a { color: #0000ee; text-decoration: underline; }
+a { color: light-dark(#0000ee, #9ecbff); text-decoration: underline; }
 table { display: table; border-collapse: separate; border-spacing: 2px; }
 thead { display: table-header-group; }
 tbody { display: table-row-group; }
@@ -969,6 +969,10 @@ func (cs *ComputedStyle) scheme() string {
 		return "dark"
 	}
 	return "light"
+}
+
+func (cs *ComputedStyle) UsedColorScheme() string {
+	return cs.scheme()
 }
 
 func inViewport(d css.Declaration, vp Viewport) css.Declaration {

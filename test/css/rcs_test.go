@@ -99,3 +99,22 @@ func TestLightDark_Function(t *testing.T) {
 		t.Fatalf("expected white for light scheme light-dark, got %+v", cLight)
 	}
 }
+
+func TestSystemColorsFollowColorScheme(t *testing.T) {
+	for _, name := range []string{"LinkText", "VisitedText"} {
+		light, ok := css.ParseColorWithScheme(name, "light")
+		if !ok {
+			t.Fatalf("%s is not a supported system color in light scheme", name)
+		}
+		dark, ok := css.ParseColorWithScheme(name, "dark")
+		if !ok {
+			t.Fatalf("%s is not a supported system color in dark scheme", name)
+		}
+		if light == dark {
+			t.Errorf("%s resolves to %+v in both schemes, want scheme-dependent values", name, light)
+		}
+		if light.A != 255 || dark.A != 255 {
+			t.Errorf("%s must be opaque, got light %+v dark %+v", name, light, dark)
+		}
+	}
+}

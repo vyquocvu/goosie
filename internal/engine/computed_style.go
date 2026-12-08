@@ -408,7 +408,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("outline-color", cssColor(cs.OutlineColor))
 	put("outline-offset", px(cs.OutlineOffset))
 	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
-	put("border-image-source", borderImageSourceValue(cs.BorderImage, cs.Color, cs.FontSize, cs.LineHeight))
+	put("border-image-source", borderImageSourceValue(cs.BorderImage, cs.Color, cs.FontSize, cs.LineHeight, cs.UsedColorScheme()))
 	put("border-image-slice", borderImageSliceValue(cs.BorderImage))
 	put("border-image-width", borderImageWidthValue(cs.BorderImage))
 	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
@@ -443,7 +443,14 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("letter-spacing", spacingValue(cs.LetterSpacing))
 	put("word-spacing", spacingValue(cs.WordSpacing))
 	put("vertical-align", defaultKeyword(cs.VerticalAlign, "baseline"))
-	put("content", defaultKeyword(cs.ContentRaw, "normal"))
+	content := defaultKeyword(cs.ContentRaw, "normal")
+	if strings.Contains(strings.ToLower(content), "light-dark(") {
+		content = resolveLightDark(content, cs.UsedColorScheme())
+		if strings.HasPrefix(strings.ToLower(content), "url(") {
+			content = canonicalBackgroundImageURLs(content)
+		}
+	}
+	put("content", content)
 	put("will-change", defaultKeyword(cs.WillChange, "auto"))
 	put("counter-reset", counterRawValue(cs.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(cs.CounterSetRaw, 0, cs.CounterSet))
@@ -593,9 +600,9 @@ func bgRepeatKeyword(r style.BgRepeat) string {
 	return "repeat"
 }
 
-func borderImageSourceValue(bi css.BorderImage, color css.Color, fontSize, lineHeight float32) string {
+func borderImageSourceValue(bi css.BorderImage, color css.Color, fontSize, lineHeight float32, colorScheme string) string {
 	if strings.TrimSpace(bi.SourceRaw) != "" {
-		return canonicalGradientLayer(bi.SourceRaw, color, fontSize, lineHeight)
+		return canonicalBackgroundImageSpecifiedValue(bi.SourceRaw, color, fontSize, lineHeight, colorScheme)
 	}
 	if bi.Source == "" {
 		return "none"
@@ -707,10 +714,10 @@ func backgroundImageValue(cs *style.ComputedStyle) string {
 		lineHeight = cs.LineHeight
 	}
 	if cs.BackgroundImageRaw != "" {
-		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImageRaw, cs.Color, cs.FontSize, lineHeight)
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImageRaw, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
 	}
 	if cs.BackgroundImage != "" {
-		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImage, cs.Color, cs.FontSize, lineHeight)
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImage, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
 	}
 	return "none"
 }
@@ -748,10 +755,10 @@ func listStyleImageValue(cs *style.ComputedStyle) string {
 	if cs.LineHeight > 0 && cs.LineHeight != cs.FontSize {
 		lineHeight = cs.LineHeight
 	}
-	return canonicalBackgroundImageSpecifiedValue(cs.ListStyleImage, cs.Color, cs.FontSize, lineHeight)
+	return canonicalBackgroundImageSpecifiedValue(cs.ListStyleImage, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
 }
 
-func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontSize, lineHeight float32) string {
+func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontSize, lineHeight float32, colorScheme string) string {
 	if isWideKeywordValue(value) {
 		return value
 	}
@@ -759,8 +766,10 @@ func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontS
 	out := make([]string, 0, len(layers))
 	for _, layer := range layers {
 		trimmed := strings.TrimSpace(layer)
+		hadLightDark := strings.Contains(strings.ToLower(trimmed), "light-dark(")
+		trimmed = resolveLightDark(trimmed, colorScheme)
 		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "light-dark(") && canonicalLightDarkNone(trimmed) {
+		if hadLightDark && lower == "none" {
 			out = append(out, "image(rgba(0, 0, 0, 0))")
 			continue
 		}
@@ -773,14 +782,58 @@ func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontS
 	return strings.Join(out, ", ")
 }
 
-func canonicalLightDarkNone(value string) bool {
-	lower := strings.ToLower(strings.TrimSpace(value))
-	if !strings.HasPrefix(lower, "light-dark(") || !strings.HasSuffix(lower, ")") {
-		return false
+func resolveLightDark(value, colorScheme string) string {
+	lower := strings.ToLower(value)
+	start := strings.Index(lower, "light-dark(")
+	if start < 0 {
+		return value
 	}
-	inner := lower[len("light-dark(") : len(lower)-1]
-	parts := splitTopLevelComma(inner)
-	return len(parts) == 2 && strings.TrimSpace(parts[0]) == "none" && strings.TrimSpace(parts[1]) == "none"
+	open := start + len("light-dark")
+	close := matchingCloseParen(value, open)
+	if close < 0 {
+		return value
+	}
+	parts := splitTopLevelComma(value[open+1 : close])
+	if len(parts) != 2 {
+		return value
+	}
+	chosen := strings.TrimSpace(parts[0])
+	if colorScheme == "dark" {
+		chosen = strings.TrimSpace(parts[1])
+	}
+	chosen = resolveLightDark(chosen, colorScheme)
+	return resolveLightDark(value[:start]+chosen+value[close+1:], colorScheme)
+}
+
+func matchingCloseParen(value string, open int) int {
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := open; i < len(value); i++ {
+		ch := value[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func canonicalCrossFade(value string) string {
@@ -837,6 +890,10 @@ func canonicalBackgroundImageURLs(value string) string {
 		lower := strings.ToLower(layer)
 		if strings.HasPrefix(lower, "url(") && strings.HasSuffix(layer, ")") {
 			inner := strings.TrimSpace(layer[4 : len(layer)-1])
+			if len(inner) >= 2 && inner[0] == '\'' && inner[len(inner)-1] == '\'' {
+				body := strings.ReplaceAll(inner[1:len(inner)-1], `"`, `\"`)
+				inner = `"` + body + `"`
+			}
 			if inner != "" && inner[0] != '"' && inner[0] != '\'' {
 				inner = "\"" + inner + "\""
 			}
@@ -2415,18 +2472,70 @@ func validBackgroundImageList(value string) bool {
 		if layer == "none" {
 			continue
 		}
+		if strings.HasPrefix(layer, "light-dark(") {
+			if validLightDarkImage(layer) {
+				continue
+			}
+			return false
+		}
 		switch {
 		case strings.HasPrefix(layer, "url("), strings.HasPrefix(layer, "image("),
 			strings.HasPrefix(layer, "image-set("), strings.HasPrefix(layer, "cross-fade("),
 			strings.HasPrefix(layer, "linear-gradient("), strings.HasPrefix(layer, "radial-gradient("),
 			strings.HasPrefix(layer, "repeating-linear-gradient("), strings.HasPrefix(layer, "repeating-radial-gradient("),
-			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "repeating-conic-gradient("),
-			strings.HasPrefix(layer, "light-dark("):
+			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "repeating-conic-gradient("):
 			continue
 		}
 		return false
 	}
 	return true
+}
+
+func validLightDarkImage(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "light-dark(") || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	open := len("light-dark")
+	if matchingCloseParen(trimmed, open) != len(trimmed)-1 {
+		return false
+	}
+	parts := splitTopLevelComma(trimmed[open+1 : len(trimmed)-1])
+	if len(parts) != 2 {
+		return false
+	}
+	for _, part := range parts {
+		if !validImageToken(strings.TrimSpace(part)) {
+			return false
+		}
+	}
+	return true
+}
+
+func validImageToken(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "none" {
+		return true
+	}
+	if strings.HasPrefix(lower, "light-dark(") {
+		return validLightDarkImage(value)
+	}
+	open := strings.IndexByte(lower, '(')
+	if open < 0 || !strings.HasSuffix(lower, ")") {
+		return false
+	}
+	if matchingCloseParen(value, open) != len(strings.TrimSpace(value))-1 {
+		return false
+	}
+	name := lower[:open]
+	switch name {
+	case "url", "image", "image-set", "cross-fade",
+		"linear-gradient", "radial-gradient", "repeating-linear-gradient",
+		"repeating-radial-gradient", "conic-gradient", "repeating-conic-gradient":
+		return true
+	}
+	return false
 }
 
 func validBackgroundSizeList(value string) bool {
@@ -5619,6 +5728,8 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		switch {
 		case field == "none":
 			return true
+		case strings.HasPrefix(field, "light-dark("):
+			return validLightDarkImage(field)
 		case strings.HasPrefix(field, "url("), strings.HasPrefix(field, "image("),
 			strings.Contains(field, "gradient("):
 			return true
@@ -5733,11 +5844,13 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		switch {
 		case lower == "none":
 			return true
+		case strings.HasPrefix(lower, "light-dark("):
+			return validLightDarkImage(lower)
 		case strings.HasPrefix(lower, "url("), strings.HasPrefix(lower, "image("),
 			strings.HasPrefix(lower, "linear-gradient("), strings.HasPrefix(lower, "radial-gradient("),
 			strings.HasPrefix(lower, "repeating-linear-gradient("), strings.HasPrefix(lower, "repeating-radial-gradient("),
 			strings.HasPrefix(lower, "repeating-conic-gradient("),
-			strings.HasPrefix(lower, "conic-gradient("), strings.HasPrefix(lower, "light-dark("):
+			strings.HasPrefix(lower, "conic-gradient("):
 			return true
 		}
 		return false

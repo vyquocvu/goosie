@@ -288,7 +288,15 @@ func parseSystemColor(name, colorScheme string) (Color, bool) {
 		}
 		return Color{R: 109, G: 109, B: 109, A: 255}, true
 	case "linktext":
+		if dark {
+			return Color{R: 158, G: 195, B: 255, A: 255}, true
+		}
 		return Color{R: 0, G: 0, B: 238, A: 255}, true
+	case "visitedtext":
+		if dark {
+			return Color{R: 216, G: 180, B: 254, A: 255}, true
+		}
+		return Color{R: 85, G: 26, B: 139, A: 255}, true
 	case "activetext":
 		return Color{R: 238, G: 0, B: 0, A: 255}, true
 	case "mark":
