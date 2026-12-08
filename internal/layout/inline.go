@@ -795,7 +795,11 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 					words = splitCJKWords(words, bc.avail, fontSize, a.Metrics, slot, letterSpacing)
 				}
 				words = splitSoftBreaks(words, bc.avail, fontSize, a.Metrics, slot, letterSpacing)
-				words = splitOverlongWords(words, fontSize, a.Metrics, slot, letterSpacing)
+				limit := maxWordFragment
+				if k.Style.OverflowWrap == "break-word" || k.Style.OverflowWrap == "anywhere" {
+					limit = bc.contentW
+				}
+				words = splitOverlongWords(words, limit, fontSize, a.Metrics, slot, letterSpacing)
 			}
 		}
 		var firstWordID ObjectID
@@ -1504,7 +1508,7 @@ func strutSplit(asc, desc, lineH float32) (above, below float32) {
 
 const maxWordFragment = float32(1 << 16)
 
-func splitOverlongWords(words []string, fontSize float32, m Metrics, slot frame.FontSlot, letterSpacing float32) []string {
+func splitOverlongWords(words []string, maxW, fontSize float32, m Metrics, slot frame.FontSlot, letterSpacing float32) []string {
 	advance := func(r rune) float32 {
 		if m == nil {
 			return fontSize * 0.5
@@ -1512,17 +1516,17 @@ func splitOverlongWords(words []string, fontSize float32, m Metrics, slot frame.
 		return float32(int64(m.GlyphAdvanceFixed(int32(fontSize), r, slot))) / 64
 	}
 	bounded := func(word string) bool {
-		return word == " " || word == "\n" || measureWord(word, fontSize, m, slot, letterSpacing) <= maxWordFragment
+		return word == " " || word == "\n" || measureWord(word, fontSize, m, slot, letterSpacing) <= maxW
 	}
 	for _, word := range words {
 		if !bounded(word) {
-			return breakOverlongWords(words, bounded, advance, letterSpacing)
+			return breakOverlongWords(words, maxW, bounded, advance, letterSpacing)
 		}
 	}
 	return words
 }
 
-func breakOverlongWords(words []string, bounded func(string) bool, advance func(rune) float32, letterSpacing float32) []string {
+func breakOverlongWords(words []string, maxW float32, bounded func(string) bool, advance func(rune) float32, letterSpacing float32) []string {
 	out := make([]string, 0, len(words)+8)
 	for _, word := range words {
 		if bounded(word) {
@@ -1536,7 +1540,7 @@ func breakOverlongWords(words []string, bounded func(string) bool, advance func(
 			if count > 0 {
 				next += letterSpacing
 			}
-			if count > 0 && next > maxWordFragment {
+			if count > 0 && next > maxW {
 				out = append(out, string(runes[start:i]))
 				start, sum, count = i, advance(runes[i]), 1
 				continue

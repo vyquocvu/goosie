@@ -532,9 +532,10 @@ type ComputedStyle struct {
 	OverscrollBehaviorX string
 	OverscrollBehaviorY string
 
-	WordBreak string
-	Hyphens   string
-	TabSize   float32
+	WordBreak    string
+	OverflowWrap string
+	Hyphens      string
+	TabSize      float32
 
 	WritingMode        string
 	TextOrientation    string
@@ -687,6 +688,7 @@ func DefaultStyle() ComputedStyle {
 		OverscrollBehaviorX:    "auto",
 		OverscrollBehaviorY:    "auto",
 		WordBreak:              "normal",
+		OverflowWrap:           "normal",
 		Hyphens:                "manual",
 		TabSize:                8,
 		WritingMode:            "horizontal-tb",
@@ -2832,6 +2834,9 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	if parent.WordBreak != "" {
 		cs.WordBreak = parent.WordBreak
 	}
+	if parent.OverflowWrap != "" {
+		cs.OverflowWrap = parent.OverflowWrap
+	}
 	if parent.Hyphens != "" {
 		cs.Hyphens = parent.Hyphens
 	}
@@ -4385,6 +4390,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		switch v {
 		case "auto", "contain", "none":
 			cs.OverscrollBehaviorY = v
+		}
+
+	case "overflow-wrap", "word-wrap":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "normal", "break-word", "anywhere":
+			cs.OverflowWrap = v
+		case "initial", "unset":
+			cs.OverflowWrap = "normal"
 		}
 
 	case "word-break":
@@ -7346,6 +7360,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.AlignItems, cs.JustifyItems = src.AlignItems, src.JustifyItems
 	case "place-self":
 		cs.AlignSelf, cs.JustifySelf = src.AlignSelf, src.JustifySelf
+	case "overflow-wrap", "word-wrap":
+		cs.OverflowWrap = src.OverflowWrap
 	case "flex-direction":
 		cs.FlexDirection = src.FlexDirection
 	case "flex-wrap":
@@ -7560,7 +7576,7 @@ func propertyInherits(prop string) bool {
 		"font-language-override", "list-style", "list-style-type", "list-style-position",
 		"list-style-image", "border-collapse", "border-spacing", "caption-side", "empty-cells",
 		"word-spacing", "letter-spacing", "text-align", "text-indent", "text-transform",
-		"cursor", "quotes", "tab-size", "hyphens", "word-break", "writing-mode",
+		"cursor", "quotes", "tab-size", "hyphens", "word-break", "overflow-wrap", "word-wrap", "writing-mode",
 		"text-orientation", "pointer-events", "user-select", "accent-color":
 		return true
 	}
