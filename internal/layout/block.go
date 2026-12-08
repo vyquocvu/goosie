@@ -915,14 +915,14 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		crossUsed += h
 	}
 	if lineCount > 1 {
-		crossUsed += gap * float32(lineCount-1)
+		crossUsed += obj.Style.RowGap * float32(lineCount-1)
 	}
 	crossRemaining := contentH - crossUsed
 	if crossRemaining < 0 {
 		crossRemaining = 0
 	}
 	wrapReverse := wrap == style.FlexWrapReverse
-	crossLead, crossTrackGap := distributeFlex(obj.Style.AlignContent, wrapReverse, crossRemaining, gap, lineCount)
+	crossLead, crossTrackGap := distributeFlex(obj.Style.AlignContent, wrapReverse, crossRemaining, obj.Style.RowGap, lineCount)
 	lineY := make([]float32, lineCount)
 	{
 		y := contentY + crossLead
