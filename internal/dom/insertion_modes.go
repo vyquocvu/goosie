@@ -1377,7 +1377,7 @@ func (tb *treeBuilder) handleInBodyEndTag(tag string) bool {
 		}
 		return false
 
-	case "a", "b", "big", "code", "em", "font", "i", "s", "small",
+	case "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small",
 		"strike", "strong", "tt", "u":
 		tb.adoptionAgency(tag)
 		return false

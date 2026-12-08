@@ -736,7 +736,11 @@ style, script, title, meta, link, template, noscript { display: none; }
 [hidden] { display: none; }
 body { display: block; margin: 8px; }
 div { display: block; }
+hgroup { display: block; }
 center { display: block; text-align: center; }
+mark { background-color: #ffff00; color: #000000; }
+nobr { white-space: nowrap; }
+xmp, plaintext { display: block; font-family: monospace; white-space: pre; margin: 1em 0; }
 span { display: inline; }
 p { display: block; margin-top: 1em; margin-bottom: 1em; }
 h1 { display: block; font-size: 2em; font-weight: 700; margin-top: 0.67em; margin-bottom: 0.67em; }
