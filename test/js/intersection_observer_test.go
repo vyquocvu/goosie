@@ -107,6 +107,45 @@ func TestIntersectionObserverCheckReturns(t *testing.T) {
 }
 
 // qc:BR-234
+func TestIntersectionObserverEmptyTargetHasFullRatio(t *testing.T) {
+	out := runUnderWatchdog(t, "CheckIntersections on an empty sentinel", func() (string, error) {
+		doc := domtest.Parse(`<!DOCTYPE html><html><body><div id="sentinel"></div></body></html>`)
+		sentinel := doc.ElementByID("sentinel")
+		if sentinel == nil {
+			return "", fmt.Errorf("fixture did not parse #sentinel")
+		}
+		rt, err := js.New(js.Options{URL: "https://example.test/io", DOM: doc})
+		if err != nil {
+			return "", fmt.Errorf("js.New: %w", err)
+		}
+		if err := rt.Run(`
+			window.__log = [];
+			new IntersectionObserver(function (entries) {
+				for (const e of entries) window.__log.push([e.isIntersecting, e.intersectionRatio]);
+			}, {threshold: 1, rootMargin: "56px"}).observe(document.getElementById("sentinel"));
+		`, "io-empty.js"); err != nil {
+			return "", fmt.Errorf("Run: %w", err)
+		}
+		rt.SetViewportRect(0, 0, 200, 150)
+		rt.SetElementRect(int(sentinel.ID), 10, 10, 0, 0)
+		rt.CheckIntersections()
+		rt.Tick()
+		got, err := rt.Evaluate("JSON.stringify(window.__log)")
+		if err != nil {
+			return "", fmt.Errorf("Evaluate: %w", err)
+		}
+		if err := rt.Close(); err != nil {
+			return "", fmt.Errorf("Close: %w", err)
+		}
+		return got, nil
+	})
+	const want = `[[true,1]]`
+	if out != want {
+		t.Fatalf("empty target log = %s, want %s: a zero-area target inside the root is fully intersecting", out, want)
+	}
+}
+
+// qc:BR-234
 func TestIntersectionObserverDoesNotFireForOffscreenTarget(t *testing.T) {
 	out := runUnderWatchdog(t, "CheckIntersections on an off-screen target", func() (string, error) {
 		doc := domtest.Parse(ioPage)

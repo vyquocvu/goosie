@@ -504,8 +504,11 @@ func intersectClientRects(a, b [4]float64) ([4]float64, bool) {
 
 func clientIntersectionRatio(a, b [4]float64) float64 {
 	rect, intersects := intersectClientRects(a, b)
-	if !intersects || b[2] <= 0 || b[3] <= 0 {
+	if !intersects {
 		return 0
+	}
+	if b[2] <= 0 || b[3] <= 0 {
+		return 1
 	}
 	area := rect[2] * rect[3]
 	if area <= 0 {
