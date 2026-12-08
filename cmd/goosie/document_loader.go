@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net/url"
@@ -652,6 +653,9 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	}
 	documentText, documentEncoding, _ := resp.TextWithEncoding()
 	sessOpts = append(sessOpts, engine.WithDocumentEncoding(documentEncoding))
+	if textualDocument(contentType) {
+		documentText = textDocumentHTML(documentText)
+	}
 	sess, err := engine.NewSession(documentText, nil, float32(viewportW), sessOpts...)
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: build session: %w", err)
@@ -705,6 +709,28 @@ func responseHeaderValues(resp *net.Response, name string) []string {
 		}
 	}
 	return nil
+}
+
+func textualDocument(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	switch mediaType {
+	case "", "text/html", "application/xhtml+xml":
+		return false
+	case "application/json", "application/xml", "application/javascript",
+		"application/x-javascript", "application/ecmascript":
+		return true
+	}
+	if strings.HasPrefix(mediaType, "text/") {
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "+xml")
+}
+
+func textDocumentHTML(text string) string {
+	return "<!doctype html><html><head></head><body><pre>" + html.EscapeString(text) + "</pre></body></html>"
 }
 
 func makeTextDocument(text string) *dom.Document {

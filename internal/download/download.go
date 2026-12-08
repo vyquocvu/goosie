@@ -33,14 +33,21 @@ func ShouldDownload(contentType, disposition string) bool {
 	if i := strings.IndexAny(ct, ";,"); i >= 0 {
 		ct = strings.TrimSpace(ct[:i])
 	}
-	switch ct {
-	case "text/html", "application/xhtml+xml", "text/plain":
+	if ct == "" || ct == "text/html" || ct == "application/xhtml+xml" {
 		return false
-	case "":
-		return false
-	default:
-		return true
 	}
+	if strings.HasPrefix(ct, "text/") {
+		return false
+	}
+	switch ct {
+	case "application/json", "application/xml", "application/javascript",
+		"application/x-javascript", "application/ecmascript":
+		return false
+	}
+	if strings.HasSuffix(ct, "+json") || strings.HasSuffix(ct, "+xml") {
+		return false
+	}
+	return true
 }
 
 func FileName(disposition, rawURL string) string {
