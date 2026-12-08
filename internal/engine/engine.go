@@ -775,6 +775,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.jsRT.QueueExistingIFrames()
 	}
 	s.jsRT.RefreshDocumentTreeReferences()
+	s.jsRT.RefreshDocumentPatternMismatches()
 	s.jsNodeBudget = newDocNodeBudget(doc)
 	s.jsRT.SetMutationBudget(s.jsNodeBudget)
 	if !s.documentStartRan {

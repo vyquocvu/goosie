@@ -452,7 +452,11 @@ func (r *Runtime) newLiveFormControlsCollection(matches func() []*dom.Node) goja
 		}
 		return r.wrapNode(items[0])
 	}))
-	return r.vm.ToValue(proxy)
+	proxyValue := r.vm.ToValue(proxy)
+	if obj, ok := proxyValue.(*goja.Object); ok {
+		r.registerLiveCollection(obj, r.liveFns(target))
+	}
+	return proxyValue
 }
 
 func isCanonicalIndex(property string) bool {
@@ -496,7 +500,7 @@ func findNamedCollectionItems(nodes []*dom.Node, name string) []*dom.Node {
 
 func (r *Runtime) newLiveRadioNodeList(matches func() []*dom.Node) goja.Value {
 	target := r.newLiveCollectionMatching(matches, r.radioNodeListProto).(*goja.Object)
-	return r.vm.ToValue(r.vm.NewProxy(target, &goja.ProxyTrapConfig{
+	proxyValue := r.vm.ToValue(r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		Get: func(target *goja.Object, property string, _ goja.Value) goja.Value {
 			if isCanonicalIndex(property) {
 				index, _ := strconv.Atoi(property)
@@ -534,6 +538,10 @@ func (r *Runtime) newLiveRadioNodeList(matches func() []*dom.Node) goja.Value {
 			return r.vm.NewArray(keys...)
 		},
 	}))
+	if obj, ok := proxyValue.(*goja.Object); ok {
+		r.registerLiveCollection(obj, r.liveFns(target))
+	}
+	return proxyValue
 }
 
 func (r *Runtime) newLiveCollectionMatching(matches func() []*dom.Node, proto *goja.Object) goja.Value {

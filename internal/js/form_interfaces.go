@@ -1321,34 +1321,7 @@ func (r *Runtime) checkFormValidityWithReport(form *dom.Node, report bool) bool 
 			dispatchInvalid(control)
 			continue
 		}
-		if !control.HasAttribute("required") {
-			continue
-		}
-		wrapper, _ := r.wrapNode(control).(*goja.Object)
-		if wrapper == nil {
-			continue
-		}
-		typ := strings.ToLower(control.GetAttribute("type"))
-		if typ == "" {
-			typ = "text"
-		}
-		invalid := false
-		if control.Data == "select" {
-			invalid = dom.SelectValueMissing(control)
-		} else {
-			switch typ {
-			case "checkbox":
-				invalid = !wrapper.Get("checked").ToBoolean()
-			case "radio":
-				invalid = !r.radioGroupHasChecked(control)
-			default:
-				if typ != "button" && typ != "reset" && typ != "submit" && typ != "image" && typ != "hidden" {
-					value := wrapper.Get("value")
-					invalid = value == nil || goja.IsNull(value) || value.String() == ""
-				}
-			}
-		}
-		if invalid {
+		if r.formControlValueMissing(control) {
 			valid = false
 			dispatchInvalid(control)
 		}

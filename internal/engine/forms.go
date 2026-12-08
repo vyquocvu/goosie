@@ -39,8 +39,15 @@ func collectFormData(form, submitter *dom.Node, files FileSource) []FormData {
 		return nil
 	}
 	var data []FormData
-	collectFromNode(form, form, submitter, files, &data)
+	collectFromNode(formTreeRoot(form), form, submitter, files, &data)
 	return data
+}
+
+func formTreeRoot(form *dom.Node) *dom.Node {
+	if form.Doc != nil && form.IsConnected() {
+		return &form.Doc.Node
+	}
+	return form
 }
 
 func collectFromNode(n, form, submitter *dom.Node, files FileSource, data *[]FormData) {
@@ -96,7 +103,7 @@ func isSubmitButton(n, form *dom.Node) bool {
 }
 
 func isSubmitButtonInAnyState(n, form *dom.Node) bool {
-	if n == nil || !n.Element() || FindForm(n) != form {
+	if n == nil || !n.Element() || formForControl(n) != form {
 		return false
 	}
 	switch n.Data {
@@ -159,21 +166,23 @@ func validateForm(form *dom.Node, files FileSource) []*dom.Node {
 		if n == nil {
 			return
 		}
-		if n.Element() && (n.Data == "input" || n.Data == "textarea" || n.Data == "select") &&
-			!dom.IsFormControlDisabled(n) {
+		if n.Element() && isConstraintControl(n) && formForControl(n) == form && !isBarredFromConstraintValidation(n) {
 			controls = append(controls, n)
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)
 		}
 	}
-	walk(form)
+	walk(formTreeRoot(form))
 
 	invalidSet := make(map[*dom.Node]bool)
 	radioGroups := make(map[string][]*dom.Node)
 	for _, n := range controls {
 		if n.Data == "input" && strings.EqualFold(n.GetAttribute("type"), "radio") {
-			radioGroups[n.GetAttribute("name")] = append(radioGroups[n.GetAttribute("name")], n)
+			name := n.GetAttribute("name")
+			if name != "" {
+				radioGroups[name] = append(radioGroups[name], n)
+			}
 		}
 	}
 	for _, n := range controls {
@@ -185,6 +194,8 @@ func validateForm(form *dom.Node, files FileSource) []*dom.Node {
 		if n.HasAttribute("required") {
 			empty := value == ""
 			switch typ {
+			case "hidden", "button", "reset", "submit", "image":
+				empty = false
 			case "checkbox":
 				empty = !n.InputChecked()
 			case "radio":
@@ -224,6 +235,41 @@ func validateForm(form *dom.Node, files FileSource) []*dom.Node {
 		}
 	}
 	return invalid
+}
+
+func isConstraintControl(n *dom.Node) bool {
+	if n == nil || !n.Element() {
+		return false
+	}
+	switch n.Data {
+	case "input", "textarea", "select":
+		return true
+	}
+	return false
+}
+
+func isBarredFromConstraintValidation(n *dom.Node) bool {
+	if n == nil || dom.IsFormControlDisabled(n) {
+		return true
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Element() && p.Data == "datalist" {
+			return true
+		}
+	}
+	switch n.Data {
+	case "input":
+		if n.HasAttribute("readonly") {
+			return true
+		}
+		switch strings.ToLower(n.GetAttribute("type")) {
+		case "hidden", "button", "reset":
+			return true
+		}
+	case "textarea":
+		return n.HasAttribute("readonly")
+	}
+	return false
 }
 
 func constraintValidationMessage(n *dom.Node) string {
@@ -280,6 +326,9 @@ func isSuccessfulControl(n, form *dom.Node) bool {
 		return false
 	}
 	if dom.IsFormControlDisabled(n) {
+		return false
+	}
+	if formForControl(n) != form {
 		return false
 	}
 	if !n.HasAttribute("name") {
