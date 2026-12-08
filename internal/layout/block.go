@@ -458,9 +458,23 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); y+topMargin < f {
 					y = f - topMargin
 				}
-				k.X = contentX + k.MarginLeft + centerBlockChildLead(obj, k, contentW)
-				k.Y = contentY + y + topMargin
 				blockifiedInline := k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)
+				lead := float32(0)
+				avail := contentW
+				if startsNewFC(a, k) && !blockifiedInline && !isFlowFloat(k.Style) && !isOutOfFlow(k.Style) {
+					if intrs := collectFloatIntrusions(a, id); len(intrs) > 0 {
+						bc := breakCtx{contentW: contentW, x0: contentX, in: intrs}
+						h := k.BorderH()
+						if h <= 0 {
+							h = 1
+						}
+						if l, av := bc.spanAt(contentY+y+topMargin, h); av > 0 && (l > 0 || av < contentW) {
+							lead, avail = l, av
+						}
+					}
+				}
+				k.X = contentX + lead + k.MarginLeft + centerBlockChildLead(obj, k, avail)
+				k.Y = contentY + y + topMargin
 				if !startsNewFC(a, k) || blockifiedInline {
 					childTop := k.Y + k.BorderTop + k.PaddingTop - contentY
 					k.floatSeedL = floatBottomL - childTop
@@ -479,7 +493,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						}
 					}
 				}
-				blockInto(a, kid, contentW)
+				blockInto(a, kid, avail)
 				if !blockifiesChildren(a.Get(kid).Style) {
 					inlineInto(a, kid)
 				}
