@@ -3413,12 +3413,26 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "shape-margin":
 		cs.ShapeMargin = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 	case "clip":
-		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") && len(parsed.Parts) == 4 {
+		parts := parsed.Parts
+		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") {
+			inner := value
+			if i := strings.Index(inner, "("); i >= 0 && strings.HasSuffix(inner, ")") {
+				inner = inner[i+1 : len(inner)-1]
+			}
+			var split []css.Value
+			for _, f := range strings.Fields(strings.ReplaceAll(inner, ",", " ")) {
+				split = append(split, css.ParseValue(f))
+			}
+			if len(split) == 4 {
+				parts = split
+			}
+		}
+		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") && len(parts) == 4 {
 			cs.HasClip = true
-			cs.ClipTop = resolveLengthEm(parsed.Parts[0], 0, cs.FontSize)
-			cs.ClipRight = resolveLengthEm(parsed.Parts[1], 0, cs.FontSize)
-			cs.ClipBottom = resolveLengthEm(parsed.Parts[2], 0, cs.FontSize)
-			cs.ClipLeft = resolveLengthEm(parsed.Parts[3], 0, cs.FontSize)
+			cs.ClipTop = resolveLengthEm(parts[0], 0, cs.FontSize)
+			cs.ClipRight = resolveLengthEm(parts[1], 0, cs.FontSize)
+			cs.ClipBottom = resolveLengthEm(parts[2], 0, cs.FontSize)
+			cs.ClipLeft = resolveLengthEm(parts[3], 0, cs.FontSize)
 		} else if value == "auto" {
 			cs.HasClip = false
 		}
