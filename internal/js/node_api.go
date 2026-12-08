@@ -553,11 +553,25 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	wasConnected := parentConnected
+	wasModal := moved.IsModal
+	oldParent := moved.Parent
+	var removal childRemovalSnapshot
+	if oldParent != nil {
+		removal = childRemovalSnapshot{parent: oldParent, node: moved, previous: moved.PrevSibling, next: moved.NextSibling}
+		r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
+	}
 	if shadowRoot != nil {
 		shadowRoot.InsertBefore(moved, reference)
 	} else {
 		parent.InsertBefore(moved, reference)
 	}
+	if wasModal {
+		moved.IsModal = true
+	}
+	if oldParent != nil {
+		r.queueChildRemoval(oldParent, moved, removal.previous, removal.next)
+	}
+	r.queueInsertionMutation(parent, []*dom.Node{moved}, nil)
 	r.installWindowNamedProperties([]*dom.Node{moved})
 	r.markRadioGroupsDirtyForNodes([]*dom.Node{moved})
 	r.notifyMutation()
@@ -566,7 +580,7 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		walk = func(node *dom.Node) {
 			if node.Type == dom.NodeElement {
 				if def := r.customElementDefinition(node.Data); def != nil {
-					if def.lifecycleCallbacks["connectedMoveCallback"] != nil {
+					if hasLifecycleCallback(def, "connectedMoveCallback") {
 						r.invokeLifecycleCallback(node, "connectedMoveCallback")
 					} else {
 						r.invokeLifecycleCallback(node, "disconnectedCallback")

@@ -119,10 +119,18 @@ func (r *Runtime) setupProtoChain() {
 		if r.domDoc != nil {
 			r.domDoc.FullscreenElement = nil
 			r.notifyMutation()
+			r.queueFullscreenChange()
 		}
 		r.resolvePromise(p, goja.Undefined())
 		return p.obj
 	})
+	_ = r.documentProto.DefineAccessorProperty("fullscreenElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Doc == nil || node.Doc.FullscreenElement == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(node.Doc.FullscreenElement)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.documentProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("Failed to execute 'createEvent': 1 argument required"))
@@ -4915,4 +4923,13 @@ func (r *Runtime) domError(name, msg string) *goja.Object {
 	e := r.vm.NewTypeError(msg)
 	_ = e.Set("name", name)
 	return e
+}
+
+func (r *Runtime) queueFullscreenChange() {
+	r.queueMicrotask(func() error {
+		if r.domDoc != nil {
+			r.dispatchWithWindowStep(&r.domDoc.Node, dom.NewTrustedEvent("fullscreenchange", false, false))
+		}
+		return nil
+	})
 }

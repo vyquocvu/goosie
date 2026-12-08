@@ -1670,7 +1670,7 @@ func (r *Runtime) ParserElementAttributeChangedInDocument(node *dom.Node, attr d
 					r.installWindowNamedProperty(attr.Value)
 				}
 			case "name":
-				if node.Element() && node.Data == "iframe" && attr.Value != "" {
+				if attr.Value != "" && isWindowNamedElement(node) {
 					r.installWindowNamedProperty(attr.Value)
 				}
 			case "customelementregistry":

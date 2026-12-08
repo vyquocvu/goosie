@@ -296,6 +296,9 @@ func (r *Runtime) installRangeMethods(obj *goja.Object, ran *jsRange) {
 	_ = obj.Set("comparePoint", func(call goja.FunctionCall) goja.Value {
 		return r.jsRangeComparePoint(call, ran)
 	})
+	_ = obj.Set("intersectsNode", func(call goja.FunctionCall) goja.Value {
+		return r.jsRangeIntersectsNode(call, ran)
+	})
 	_ = obj.Set("toString", func(call goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(rangeToString(ran))
 	})
@@ -1215,6 +1218,30 @@ func (r *Runtime) jsRangeIsPointInRange(call goja.FunctionCall, ran *jsRange) go
 	r.validateRangePoint(node, offset, "isPointInRange")
 	point := rangeBoundary{container: node, offset: offset}
 	return r.vm.ToValue(compareBoundaryPoints(ran.start, point) <= 0 && compareBoundaryPoints(point, ran.end) <= 0)
+}
+
+func (r *Runtime) jsRangeIntersectsNode(call goja.FunctionCall, ran *jsRange) goja.Value {
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'intersectsNode': 1 argument required"))
+	}
+	node := r.getNode(call.Arguments[0])
+	if node == nil {
+		panic(r.vm.NewTypeError("Failed to execute 'intersectsNode': parameter 1 is not of type 'Node'"))
+	}
+	if nodeRoot(node) != nodeRoot(ran.start.container) {
+		return r.vm.ToValue(false)
+	}
+	if node == nodeRoot(node) {
+		return r.vm.ToValue(true)
+	}
+	parent := node.Parent
+	if parent == nil {
+		return r.vm.ToValue(false)
+	}
+	offset := childIndex(parent, node)
+	beforeEnd := compareBoundaryPoints(rangeBoundary{container: parent, offset: offset}, ran.end) < 0
+	afterStart := compareBoundaryPoints(rangeBoundary{container: parent, offset: offset + nodeChildCount(node)}, ran.start) > 0
+	return r.vm.ToValue(beforeEnd && afterStart)
 }
 
 func (r *Runtime) jsRangeComparePoint(call goja.FunctionCall, ran *jsRange) goja.Value {

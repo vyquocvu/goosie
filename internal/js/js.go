@@ -1936,6 +1936,7 @@ func (r *Runtime) setupDOM() {
 		}
 		r.domDoc.FullscreenElement = node
 		r.notifyMutation()
+		r.queueFullscreenChange()
 		r.resolvePromise(p, goja.Undefined())
 		return p.obj
 	})
