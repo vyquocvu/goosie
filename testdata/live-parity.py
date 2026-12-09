@@ -122,9 +122,14 @@ FATAL_RE = re.compile(r"goosie: goosie|build session|fatal|error|refus", re.I)
 # never read. See GOOSIE-LIVE-004; the fix is the name, the note and a
 # distribution section, not a new pass mark.
 TERMINAL_LABEL = "UNFLAGGED"
+CHROMIUM_FETCH_FAILED_LABEL = "CHROMIUM_FETCH_FAILED"
+GOOSIE_FETCH_FAILED_LABEL = "GOOSIE_FETCH_FAILED"
+REFUSED_BY_SOURCE_LABEL = "REFUSED_BY_SOURCE"
 LADDER = [
-    "FETCH_FAILED",          # reference browser could not load the page
-    "GOOSIE_TIMEOUT",        # Goosie ran past GOOSIE_TIMEOUT_S
+    CHROMIUM_FETCH_FAILED_LABEL,  # reference browser could not load the page
+    GOOSIE_FETCH_FAILED_LABEL,    # goosie fetch did not complete, no goosie PNG
+    REFUSED_BY_SOURCE_LABEL,      # source answered 4xx/5xx; goosie rendered the refusal body
+    "GOOSIE_TIMEOUT",             # Goosie ran past GOOSIE_TIMEOUT_S
     "ADMISSION_CAPPED",      # a document limit refused the page (rc 0 or 1)
     "GOOSIE_CRASH",          # nonzero exit that is not a refusal
     "GOOSIE_RENDER_MISSING",  # exit 0, no PNG
@@ -154,8 +159,9 @@ SCORED_LABELS = {
 # measurements as null rather than as an absent field.
 MEASURED_KEYS = ("pct_exact", "ink_goosie", "ink_chromium", "worst_iou",
                  "coverage", "n_blank_bands", "n_reference_bands",
-                 "goosie_shape", "chromium_shape")
-STABLE_ROW_KEYS = ("url", "label", "notes", "doc_height") + MEASURED_KEYS
+                 "goosie_shape", "chromium_shape", "http_status")
+STABLE_ROW_KEYS = ("url", "label", "notes", "doc_height",
+                   "terminal_warning") + MEASURED_KEYS
 # The heading of the report section that sorts the terminal-labelled pages by
 # pct_exact. Its wording is load-bearing: a reader must not mistake a decade
 # cut for a pass mark, so the heading itself says what the table is not.
@@ -166,12 +172,54 @@ DECADE_SECTION_TITLE = ("Terminal-labelled pages by pct_exact decade — "
 # must not be read as "the engine failed on N sites".
 REFUSAL_SECTION_TITLE = "Pages that are not engine measurements"
 REFUSAL_DIAG = re.compile(r"goosie: the source (?:refused|returned) .* with HTTP (\d{3})")
+FETCH_DIAG_RE = re.compile(r"goosie: (?:goosie: )?fetch ")
+TERMINAL_WARN_PCT_EXACT = 60.0
+TERMINAL_WARN_WORST_IOU = 0.2
+
+
+def refused_http_status(stderr: str) -> int | None:
+    # Status source: stderr line from reportRefusedDocument (document_loader.go),
+    # emitted only for status >= 400; the range guard keeps a stray 200 out.
+    m = REFUSAL_DIAG.search(stderr or "")
+    if not m:
+        return None
+    status = int(m.group(1))
+    return status if 400 <= status < 600 else None
 
 
 def refused_status(row: dict) -> int | None:
-    """The HTTP status behind a refusal row, or None when Goosie saw the page."""
-    m = REFUSAL_DIAG.search(row.get("goosie_diag") or "")
-    return int(m.group(1)) if m else None
+    """First-class http_status when present, else the legacy diag text."""
+    status = row.get("http_status")
+    if isinstance(status, int) and 400 <= status < 600:
+        return status
+    return refused_http_status(row.get("goosie_diag") or "")
+
+
+def goosie_fetch_did_not_complete(caps: dict, m: dict) -> bool:
+    no_goosie_shape = not caps.get("goosie_png") and not m.get("goosie_shape")
+    return no_goosie_shape and bool(FETCH_DIAG_RE.search(caps.get("goosie_stderr", "")))
+
+
+def preferred_fetch_failed_label(chromium_fetch_failed: bool,
+                                 goosie_fetch_failed: bool) -> str | None:
+    # Both fail: chromium wins -- no reference image, no engine attribution.
+    if chromium_fetch_failed:
+        return CHROMIUM_FETCH_FAILED_LABEL
+    if goosie_fetch_failed:
+        return GOOSIE_FETCH_FAILED_LABEL
+    return None
+
+
+def terminal_low_agreement_warning(pct_exact, worst_iou) -> str | None:
+    reasons = []
+    if pct_exact is not None and pct_exact < TERMINAL_WARN_PCT_EXACT:
+        reasons.append(f"pct_exact {pct_exact} < {TERMINAL_WARN_PCT_EXACT:g}")
+    if worst_iou is not None and worst_iou < TERMINAL_WARN_WORST_IOU:
+        reasons.append(f"worst_iou {worst_iou} < {TERMINAL_WARN_WORST_IOU:g}")
+    if not reasons:
+        return None
+    return ("warning, not a gate: " + "; ".join(reasons)
+            + " despite reaching the terminal rung")
 
 
 def load_corpus(path: Path) -> list[dict]:
@@ -238,11 +286,27 @@ def compare(goosie_png: Path, chromium_png: Path) -> dict:
 
 def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     """Assign exactly one label, following LADDER order."""
-    if caps.get("fetch_error"):
-        return "FETCH_FAILED", [caps["fetch_error"]]
+    stderr = caps.get("goosie_stderr", "")
+    chromium_fetch_failed = bool(caps.get("fetch_error"))
+    goosie_fetch_failed = goosie_fetch_did_not_complete(caps, m)
+    preferred_fetch_failed = preferred_fetch_failed_label(
+        chromium_fetch_failed, goosie_fetch_failed)
+    if preferred_fetch_failed == CHROMIUM_FETCH_FAILED_LABEL:
+        notes = [caps["fetch_error"]]
+        if goosie_fetch_failed:  # both failed: keep the goosie side in the notes
+            notes.append("goosie fetch also failed: " + _diag(stderr, FETCH_DIAG_RE))
+        return CHROMIUM_FETCH_FAILED_LABEL, notes
+    if preferred_fetch_failed == GOOSIE_FETCH_FAILED_LABEL:
+        return GOOSIE_FETCH_FAILED_LABEL, [f"rc={caps.get('goosie_rc')}",
+                                            _diag(stderr, FETCH_DIAG_RE)]
+    source_refused_status = refused_http_status(stderr)
+    if source_refused_status is not None:
+        return REFUSED_BY_SOURCE_LABEL, [
+            f"source answered HTTP {source_refused_status} to goosie; "
+            "the rendered refusal body is not the page",
+            _diag(stderr, REFUSAL_DIAG)]
     if caps.get("goosie_timed_out"):
         return "GOOSIE_TIMEOUT", [f"ran > {GOOSIE_TIMEOUT_S}s"]
-    stderr = caps.get("goosie_stderr", "")
     if CAP_RE.search(stderr):
         return "ADMISSION_CAPPED", [f"rc={caps.get('goosie_rc')}", _diag(stderr, CAP_RE)]
     if caps.get("goosie_rc") not in (0, None):
@@ -280,13 +344,18 @@ def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     # The terminal rung. It reports what the ladder did NOT test instead of
     # letting the reader assume it passed: pixel agreement and band position.
     # No threshold here, deliberately -- see GOOSIE-LIVE-004.
-    return TERMINAL_LABEL, [
+    notes = [
         "no rung above fired; this is not a claim that the render agrees",
         f"pct_exact {m['pct_exact']}% of pixels match within {parity.THRESHOLD}/channel, "
         f"worst_iou {m['worst_iou']} is the weakest reference-band overlap",
         f"coverage {m['coverage']} is ink mass (goosie/chromium), not position, "
         f"and {m['n_blank_bands']} of {m['n_reference_bands']} reference bands are empty",
     ]
+    low_agreement_warning = terminal_low_agreement_warning(
+        m["pct_exact"], m["worst_iou"])
+    if low_agreement_warning:
+        notes.append(low_agreement_warning)
+    return TERMINAL_LABEL, notes
 
 
 def measure_site(entry: dict, renderers, artifacts: Path, tag: str) -> dict:
@@ -327,6 +396,10 @@ def measure_site(entry: dict, renderers, artifacts: Path, tag: str) -> dict:
         "goosie_diag": diag,
         "structure_diag": gate_error,
         "maybe_partial": label == "NOT_SETTLED",
+        "http_status": refused_http_status(stderr),
+        "terminal_warning": (terminal_low_agreement_warning(
+            m.get("pct_exact"), m.get("worst_iou"))
+            if label == TERMINAL_LABEL else None),
     }
     row.update({k: v for k, v in m.items() if k != "blank_bands"})
     row["blank_bands"] = m.get("blank_bands", [])
@@ -589,7 +662,9 @@ def write_reports(rows: list[dict], counts: dict, scored: int, run_id: str,
         "thresholds": {"coverage_ok": LIVE_COVERAGE_OK, "min_ink": LIVE_MIN_INK,
                        "max_blank_bands": LIVE_MAX_BLANK_BANDS,
                        "pixel_threshold": parity.THRESHOLD,
-                       "min_scored": MIN_SCORED},
+                       "min_scored": MIN_SCORED,
+                       "terminal_warn_pct_exact_below": TERMINAL_WARN_PCT_EXACT,
+                       "terminal_warn_worst_iou_below": TERMINAL_WARN_WORST_IOU},
         "pages_in_corpus": len(rows),
         "pages_scored": scored,
         "floor_met": scored >= MIN_SCORED,
@@ -702,28 +777,35 @@ def render_markdown(payload: dict) -> str:
         if payload["counts"].get(label):
             lines.append(f"| `{label}` | {payload['counts'][label]} |")
     refused = [r for r in rows if refused_status(r)]
-    goosie_fetch_failed = [
+    goosie_fetch_rows = [
         r for r in rows
-        if (r.get("goosie_diag") or "").startswith("goosie: fetch ")
-        and not refused_status(r)
+        if r["label"] == GOOSIE_FETCH_FAILED_LABEL
+        or (FETCH_DIAG_RE.search(r.get("goosie_diag") or "")
+            and not refused_status(r))
     ]
-    if refused or goosie_fetch_failed:
+    chromium_fetch_rows = [
+        r for r in rows if r["label"] == CHROMIUM_FETCH_FAILED_LABEL
+    ]
+    if refused or goosie_fetch_rows or chromium_fetch_rows:
         lines += ["", f"## {REFUSAL_SECTION_TITLE}", "",
-                  "These rows are in the corpus, but their Goosie pixels are not a rendering "
-                  "of the site: the server answered with a 4xx (Goosie draws the refusal body) "
-                  "or the fetch did not complete. Chromium reached the real page, so the label "
-                  "says nothing about the engine's layout of that site — including the rows "
-                  "that happen to land on the terminal rung. They stay in the corpus and in "
-                  "the label table; dropping them would understate how much of the live "
-                  "corpus is currently unmeasurable.", "",
+                  "These rows are in the corpus, but they are not engine measurements: "
+                  "the source refused Goosie with a 4xx/5xx (Goosie draws the refusal "
+                  "body), a fetch did not complete on one side, or Chromium could not "
+                  "load the page. The label says nothing about the engine's layout of "
+                  "that site. They stay in the corpus and in the label table; dropping "
+                  "them would understate how much of the live corpus is unmeasurable.", "",
                   "| url | label | why |", "| --- | --- | --- |"]
         for r in refused:
             lines.append(f"| {r['url']} | `{r['label']}` | source answered HTTP "
                          f"{refused_status(r)}; Goosie rendered the refusal |")
-        for r in goosie_fetch_failed:
-            why = (r.get("goosie_diag") or "").splitlines()[0]
+        for r in goosie_fetch_rows:
+            why = (r.get("goosie_diag") or "goosie fetch did not complete")
             lines.append(f"| {r['url']} | `{r['label']}` | Goosie fetch did not complete: "
-                         f"`{why}` |")
+                         f"`{why.splitlines()[0]}` |")
+        for r in chromium_fetch_rows:
+            why = " ".join((r.get("fetch_error") or "Chromium fetch failed").split())
+            lines.append(f"| {r['url']} | `{r['label']}` | Chromium could not load the "
+                         f"page: `{why[:160]}` |")
     lines += ["", "## By category", "",
               f"| category | {TERMINAL_LABEL} | other labels |",
               "| --- | --- | --- |"]
@@ -754,11 +836,18 @@ def render_markdown(payload: dict) -> str:
         lines.append(f"| {d['decade']} | {d['pages']} | {d['lowest_url']} | "
                      f"{d['lowest_coverage']} | {d['lowest_worst_iou']} |")
     below_50 = sum(d["pages"] for d in decades[:5])
+    warned_terminal = sum(
+        1 for r in rows if r["label"] == TERMINAL_LABEL
+        and terminal_low_agreement_warning(r.get("pct_exact"), r.get("worst_iou")))
     lines += ["", f"{total_terminal} page(s) carry `{TERMINAL_LABEL}`; {below_50} of them "
                   "agree on fewer than 50% of their pixels. Neither number is a verdict — "
                   "cross-browser font rasterisation makes a low `pct_exact` normal, and the "
                   "spread between two renders of the same page (noise floor above) is what "
-                  "says how much of it is signal.", ""]
+                  "says how much of it is signal.",
+                  f"{warned_terminal} terminal page(s) carry a low-agreement warning "
+                  f"(`pct_exact` < {TERMINAL_WARN_PCT_EXACT:g} or `worst_iou` < "
+                  f"{TERMINAL_WARN_WORST_IOU:g}) in their row's `terminal_warning` field: "
+                  "a report warning, not a gate — it changes no label and no exit code.", ""]
     lines += ["## Per page", "",
               f"| url | label | coverage | blank bands | pct_exact | worst_iou | "
               "ink G/C | doc_height | s |",
@@ -770,7 +859,9 @@ def render_markdown(payload: dict) -> str:
         v = r.get(key)
         return "—" if v is None else str(v)
 
-    for r in sorted(rows, key=lambda x: (LADDER.index(x["label"]), x["url"])):
+    for r in sorted(rows, key=lambda x: (
+            LADDER.index(x["label"]) if x["label"] in LADDER else len(LADDER),
+            x["url"])):
         lines.append(
             f"| {r['url']} | `{r['label']}` | {cell(r, 'coverage')} | "
             f"{cell(r, 'n_blank_bands')} | {cell(r, 'pct_exact')} | {cell(r, 'worst_iou')} | "
@@ -936,14 +1027,39 @@ def selftest() -> int:
             #     name that does not claim one, with the ignored numbers beside
             #     it. 0.0% agreement, coverage 24.0, worst_iou 0.004.
             "solid_overlay": {"chromium": sparse, "goosie": overlay, "doc_height": 1024},
+            # 14. Source refused Goosie with HTTP 403: the blank refusal body
+            #     (doc_height 0) must not be read as the engine laying out nothing.
+            "refused": {"chromium": reference, "goosie": _synth([]),
+                        "doc_height": 0,
+                        "stderr": "goosie: the source refused https://refused.test/ "
+                                  "with HTTP 403; rendered 5581 bytes of that refusal, "
+                                  "not the page\n"},
+            # 15. Chromium cannot load the page, Goosie renders it fine.
+            "chromiumfail": {"fetch_error": "Error: net::ERR_CONNECTION_REFUSED",
+                             "goosie": reference.copy(), "doc_height": 8654},
+            # 16. Both sides fail to fetch: chromium label wins, goosie diag kept.
+            "bothfetchfail": {"fetch_error": "Error: net::ERR_NAME_NOT_RESOLVED",
+                              "rc": 1,
+                              "stderr": "goosie: fetch https://bothfetchfail.test/: "
+                                        "dial tcp: no such host\n"},
+            # 17. Only Goosie's fetch fails; Chromium produced the reference.
+            "goosiefetchfail": {"chromium": reference, "rc": 1,
+                                "stderr": "goosie: fetch https://goosiefetchfail.test/: "
+                                          "dial tcp: no such host\n",
+                                "doc_height": 1024},
         }
         want = {
             "blank": "BLANK_OUTPUT", "cropped": "DIMENSION_MISMATCH",
             "layout_empty": "LAYOUT_EMPTY", "missing": "GOOSIE_RENDER_MISSING",
             "crash": "GOOSIE_CRASH", "regions": "MISSING_REGIONS",
-            "clean": TERMINAL_LABEL, "dead": "FETCH_FAILED", "ref_empty": "REFERENCE_EMPTY",
+            "clean": TERMINAL_LABEL, "dead": CHROMIUM_FETCH_FAILED_LABEL,
+            "ref_empty": "REFERENCE_EMPTY",
             "slow": "NOT_SETTLED", "capped": "ADMISSION_CAPPED",
             "disagrees": "STRUCTURE_DISAGREES", "solid_overlay": TERMINAL_LABEL,
+            "refused": REFUSED_BY_SOURCE_LABEL,
+            "chromiumfail": CHROMIUM_FETCH_FAILED_LABEL,
+            "bothfetchfail": CHROMIUM_FETCH_FAILED_LABEL,
+            "goosiefetchfail": GOOSIE_FETCH_FAILED_LABEL,
         }
         names = list(want)
         sites = [{"url": f"https://{n}.test/", "category": "selftest", "expect": "static"}
@@ -985,6 +1101,41 @@ def selftest() -> int:
               by["disagrees"]["label"] == "STRUCTURE_DISAGREES"
               and "doc_height<=0" not in by["disagrees"]["notes"][0])
 
+        print("source refused and per-side fetch failures are not engine measurements")
+        check("HTTP 403 to goosie is REFUSED_BY_SOURCE, not blank or layout-empty, "
+              "with the status as a first-class row field and outside the scored set",
+              by["refused"]["label"] == REFUSED_BY_SOURCE_LABEL
+              and by["refused"]["http_status"] == 403
+              and by["refused"]["label"] not in SCORED_LABELS
+              and "HTTP 403" in " ".join(by["refused"]["notes"]),
+              json.dumps({k: by["refused"].get(k)
+                          for k in ("label", "http_status", "doc_height")}))
+        check("the status parser takes 5xx and rejects a stray 200 line",
+              refused_http_status("goosie: the source refused https://x.test/ with "
+                                  "HTTP 500; rendered 1 bytes of that refusal, not "
+                                  "the page") == 500
+              and refused_http_status("goosie: the source refused https://x.test/ "
+                                      "with HTTP 200; rendered 1 bytes") is None
+              and refused_http_status("goosie: run backend=headless\n") is None)
+        check("chromium-only fetch failure is CHROMIUM_FETCH_FAILED (no generic "
+              "FETCH_FAILED rung remains) and goosie's own numbers survive on the row",
+              by["chromiumfail"]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and "FETCH_FAILED" not in LADDER
+              and by["chromiumfail"]["doc_height"] == 8654
+              and "ERR_CONNECTION_REFUSED" in by["chromiumfail"]["notes"][0],
+              json.dumps(by["chromiumfail"].get("notes")))
+        check("both sides fail: chromium label wins (no reference, no engine "
+              "attribution) and the goosie fetch diag is kept in the notes",
+              by["bothfetchfail"]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and any("goosie fetch also failed" in n
+                      and "dial tcp" in n for n in by["bothfetchfail"]["notes"]),
+              json.dumps(by["bothfetchfail"].get("notes")))
+        check("goosie-only fetch failure is GOOSIE_FETCH_FAILED and names its diag",
+              by["goosiefetchfail"]["label"] == GOOSIE_FETCH_FAILED_LABEL
+              and "goosie: fetch" in by["goosiefetchfail"]["goosie_diag"]
+              and GOOSIE_FETCH_FAILED_LABEL not in SCORED_LABELS,
+              by["goosiefetchfail"]["goosie_diag"])
+
         print("terminal rung: a name, not a verdict (GOOSIE-LIVE-004)")
         goodness = {"OK", "PASS", "PASSED", "GOOD", "FINE", "CLEAN", "GREEN",
                     "SUCCESS", "TRUE", "WORKS"}
@@ -1006,6 +1157,20 @@ def selftest() -> int:
               f"pct_exact {disagreeing['pct_exact']}" in note
               and f"worst_iou {disagreeing['worst_iou']}" in note
               and "not a claim that the render agrees" in note, note)
+        check("a terminal page below the warning thresholds carries terminal_warning "
+              "naming both numbers, in the row field and in its notes",
+              disagreeing["terminal_warning"] is not None
+              and "pct_exact 0.0 < 60" in disagreeing["terminal_warning"]
+              and "worst_iou 0.004 < 0.2" in disagreeing["terminal_warning"]
+              and disagreeing["terminal_warning"] in note,
+              json.dumps(disagreeing.get("terminal_warning")))
+        check("a terminal page at full agreement carries no warning, and the warning "
+              "thresholds are report-only: the 0.0% page still exits 0 at the floor",
+              by["clean"]["terminal_warning"] is None
+              and terminal_low_agreement_warning(59.99, 1.0) is not None
+              and terminal_low_agreement_warning(60.0, 0.2) is None
+              and terminal_low_agreement_warning(None, None) is None,
+              json.dumps(by["clean"].get("terminal_warning")))
         decades = pct_exact_decades(rows)
         terminal_rows = [r for r in rows if r["label"] == TERMINAL_LABEL]
         check("the decades bucket every terminal page into ten equal-width spans and "
@@ -1148,38 +1313,56 @@ def selftest() -> int:
         # A 403 does not become a layout result by being labelled: sweep 13 had
         # seven LAYOUT_EMPTY rows that were all HTTP 401/403, and two UNFLAGGED
         # rows that were refusals too. The report must name them.
-        def _row(url: str, label: str, diag: str) -> dict:
+        def _row(url: str, label: str, diag: str, http_status=None,
+                 fetch_error: str = "") -> dict:
             return {"url": url, "label": label, "category": "selftest",
                     "goosie_diag": diag, "pct_exact": 99.0, "coverage": 1.0,
-                    "worst_iou": 0.9}
+                    "worst_iou": 0.9, "http_status": http_status,
+                    "fetch_error": fetch_error}
 
         refusal_md = render_markdown({
             "run_id": "2026-10-26T0900Z-00000000", "corpus": "selftest.json",
-            "build": dict(build), "pages_in_corpus": 3, "pages_scored": 3,
-            "floor_met": True, "counts": {"UNFLAGGED": 2, "FETCH_FAILED": 1},
+            "build": dict(build), "pages_in_corpus": 5, "pages_scored": 5,
+            "floor_met": True,
+            "counts": {REFUSED_BY_SOURCE_LABEL: 1, GOOSIE_FETCH_FAILED_LABEL: 1,
+                       CHROMIUM_FETCH_FAILED_LABEL: 1, "FETCH_FAILED": 1,
+                       TERMINAL_LABEL: 1},
             "thresholds": {"min_scored": 75},
             "noise_floor": {"sites": 0, "comparable": 0, "max_abs_delta_pct": 0,
                             "max_abs_delta_coverage": 0, "labels_that_flipped": 0},
             "rows": [
-                _row("https://refused.test/", "UNFLAGGED",
+                _row("https://refused.test/", REFUSED_BY_SOURCE_LABEL,
                      "goosie: the source refused https://refused.test/ with HTTP 403; "
-                     "rendered 12 bytes of that refusal, not the page"),
-                _row("https://nofetch.test/", "FETCH_FAILED",
+                     "rendered 12 bytes of that refusal, not the page", 403),
+                _row("https://nofetch.test/", GOOSIE_FETCH_FAILED_LABEL,
                      "goosie: fetch https://nofetch.test/: dial tcp: no such host"),
-                _row("https://clean.test/", "UNFLAGGED", ""),
+                _row("https://chromiumdown.test/", CHROMIUM_FETCH_FAILED_LABEL, "",
+                     None, "Error: net::ERR_CONNECTION_REFUSED"),
+                _row("https://legacy.test/", "FETCH_FAILED",
+                     "goosie: goosie: fetch https://legacy.test/: dial tcp: no such host"),
+                _row("https://clean.test/", TERMINAL_LABEL, ""),
             ],
         })
         start = refusal_md.find(f"## {REFUSAL_SECTION_TITLE}")
         section = refusal_md[start:refusal_md.find("## By category")] if start >= 0 else ""
-        check("a refusal is named as not-a-measurement even when its label is the "
-              "terminal rung, a failed fetch is named too, and clean rows stay out of "
-              "that section (they still belong to the per-page table)",
+        check("refused, goosie-fetch-failed, chromium-fetch-failed and legacy "
+              "FETCH_FAILED rows are named as not-a-measurement in that section, "
+              "and clean rows stay out of it (still in the per-page table)",
               bool(section)
               and "https://refused.test/" in section
               and "HTTP 403" in section
               and "https://nofetch.test/" in section
+              and "https://chromiumdown.test/" in section
+              and "ERR_CONNECTION_REFUSED" in section
+              and "https://legacy.test/" in section
               and "https://clean.test/" not in section,
               section or refusal_md[:400])
+        check("the warning thresholds travel in the JSON thresholds block so a "
+              "reader can see they are report warnings, not a moved gate",
+              a["thresholds"].get("terminal_warn_pct_exact_below") == 60.0
+              and a["thresholds"].get("terminal_warn_worst_iou_below") == 0.2
+              and a["thresholds"].get("min_scored") == MIN_SCORED,
+              json.dumps(a.get("thresholds")))
         # The checks above all read the literal fixture, so none of them could see
         # the two functions that fill it in. A real sweep did: `rev-parse --short=8`
         # without a revision prints nothing, and the report came out named
