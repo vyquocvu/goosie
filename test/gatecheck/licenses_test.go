@@ -224,7 +224,7 @@ func TestTargetResolutionFailsClosed(t *testing.T) {
 		pkgs []string
 	}{
 		{"unresolvable-package", []string{"./cmd/not-a-real-package-xyz"}},
-		{"zero-module-package", []string{"./internal/frame"}},
+		{"zero-module-package", []string{"./internal/ax"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			modules, err := linkedModules(root, target, tc.pkgs)
