@@ -421,6 +421,35 @@ func (e *Event) AsClipboard() *ClipboardEvent {
 	return clipboard
 }
 
+type ScrollSnapEvent struct {
+	Event
+	SnapTargetBlock  *Node
+	SnapTargetInline *Node
+}
+
+func NewScrollSnapEvent(typ string, bubbles, cancelable bool, block, inline *Node) *Event {
+	se := &ScrollSnapEvent{
+		Event:            *NewEvent(typ, bubbles, cancelable),
+		SnapTargetBlock:  block,
+		SnapTargetInline: inline,
+	}
+	e := &se.Event
+	e.interfaceName = "SnapEvent"
+	e.payload = se
+	return e
+}
+
+func NewTrustedScrollSnapEvent(typ string, bubbles bool, block, inline *Node) *Event {
+	e := NewScrollSnapEvent(typ, bubbles, false, block, inline)
+	e.isTrusted = true
+	return e
+}
+
+func (e *Event) AsScrollSnap() *ScrollSnapEvent {
+	se, _ := e.payload.(*ScrollSnapEvent)
+	return se
+}
+
 func NewMouseEvent(typ string, bubbles, cancelable bool, clientX, clientY, screenX, screenY int32, button int) *MouseEvent {
 	me := &MouseEvent{
 		Event: Event{

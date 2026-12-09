@@ -17,6 +17,19 @@ import (
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
+func (s *Session) staticComputedStyleValues(n *dom.Node) map[string]string {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return nil
+	}
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return nil
+	}
+	return styleValuesFrom(cs, 0, 0, false)
+}
+
 func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil {
 		return nil

@@ -35,6 +35,27 @@ func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.computedStyle = fn
 }
 
+func (r *Runtime) SetStaticComputedStyleProvider(fn ComputedStyleFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.staticComputedStyle = fn
+}
+
+func (r *Runtime) staticComputedStyleProvider() ComputedStyleFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.staticComputedStyle
+}
+
+func (r *Runtime) snapComputedValues(node *dom.Node) map[string]string {
+	if fn := r.staticComputedStyleProvider(); fn != nil {
+		if got := fn(node); got != nil {
+			return got
+		}
+	}
+	return r.computedValues(node)
+}
+
 func (r *Runtime) SetCSSOMDeclarationProvider(fn func(prop, value string) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

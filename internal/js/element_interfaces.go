@@ -79,7 +79,7 @@ var globalEventHandlerTypes = []string{
 	"mouseout", "mouseover", "mouseup", "paste", "pause", "play", "playing",
 	"pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout",
 	"pointerover", "pointerup", "progress",
-	"ratechange", "reset", "resize", "scroll", "scrollend", "securitypolicyviolation",
+	"ratechange", "reset", "resize", "scroll", "scrollend", "scrollsnapchange", "scrollsnapchanging", "securitypolicyviolation",
 	"seeked", "seeking", "select", "slotchange", "stalled", "submit", "suspend",
 	"timeupdate", "toggle", "touchcancel", "touchend", "touchmove", "touchstart",
 	"volumechange", "waiting", "webkitanimationend",

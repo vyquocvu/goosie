@@ -619,6 +619,59 @@ func (r *Runtime) installInputEventConstructors() {
 			_ = customCtor.Set("prototype", customProto)
 			_ = customProto.Set("constructor", customCtor)
 			_ = r.vm.Set("CustomEvent", customCtor)
+			snapProto := r.vm.NewObject()
+			_ = snapProto.SetPrototype(eventProto)
+			snapCtor := r.nameConstructor("SnapEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+				if len(call.Arguments) == 0 {
+					panic(r.vm.NewTypeError("Failed to construct 'SnapEvent': 1 argument required"))
+				}
+				typ := call.Arguments[0].String()
+				var init *goja.Object
+				bubbles, cancelable := false, false
+				if len(call.Arguments) > 1 {
+					init, bubbles, cancelable = readInit(call.Arguments[1])
+				}
+				obj := call.This
+				_ = obj.Set("type", typ)
+				_ = obj.Set("bubbles", bubbles)
+				_ = obj.Set("cancelable", cancelable)
+				_ = obj.Set("isTrusted", false)
+				_ = obj.Set("defaultPrevented", false)
+				_ = obj.Set("target", goja.Null())
+				_ = obj.Set("currentTarget", goja.Null())
+				_ = obj.Set("eventPhase", 0)
+				_ = obj.Set("__passiveListener", false)
+				_ = obj.Set("__dispatching", false)
+				_ = obj.Set("__initialized", true)
+				_ = obj.Set("__goosieEvent", true)
+				_ = obj.Set("__goosieEventInterface", "SnapEvent")
+				_ = obj.Set("timeStamp", r.eventTimestampNow())
+				for _, field := range []string{"snapTargetBlock", "snapTargetInline"} {
+					value := goja.Value(goja.Null())
+					if init != nil {
+						if got := init.Get(field); got != nil && !goja.IsUndefined(got) {
+							value = got
+						}
+					}
+					_ = obj.Set(field, value)
+				}
+				_ = obj.Set("preventDefault", func() {
+					if cancelable && !obj.Get("__passiveListener").ToBoolean() {
+						_ = obj.Set("defaultPrevented", true)
+					}
+				})
+				_ = obj.Set("stopPropagation", func() { _ = obj.Set("__propagationStopped", true) })
+				_ = obj.Set("stopImmediatePropagation", func() {
+					_ = obj.Set("__propagationStopped", true)
+					_ = obj.Set("__immediateStopped", true)
+				})
+				_ = obj.Set("composedPath", func() goja.Value { return r.vm.NewArray() })
+				_ = obj.Set("__composedPath", r.vm.NewArray())
+				return obj
+			})).(*goja.Object)
+			_ = snapCtor.Set("prototype", snapProto)
+			_ = snapProto.Set("constructor", snapCtor)
+			_ = r.vm.Set("SnapEvent", snapCtor)
 		}
 	}
 	_ = r.vm.Set("KeyboardEvent", constructor("KeyboardEvent", true))

@@ -489,6 +489,7 @@ type Runtime struct {
 	subBudget SubresourceBudget
 
 	computedStyle              ComputedStyleFunc
+	staticComputedStyle        ComputedStyleFunc
 	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
 	pseudoStyle                PseudoStyleFunc
 	linkedCSS                  LinkedCSSFunc
@@ -496,15 +497,19 @@ type Runtime struct {
 	layoutGeometry LayoutGeometryProvider
 	offsetParent   OffsetParentProvider
 
-	scrollMu        sync.Mutex
-	scrollPositions map[scrollKey]float64
-	windowScrollX   float64
-	windowScrollY   float64
-	scrollQueued    map[*dom.Node]bool
-	scrollQueue     []*dom.Node
-	scrollTurns     map[*dom.Node]*scrollTurn
-	scrollTurnOrder []*dom.Node
-	scrollAnims     map[*dom.Node]*scrollAnimation
+	scrollMu           sync.Mutex
+	scrollPositions    map[scrollKey]float64
+	windowScrollX      float64
+	windowScrollY      float64
+	scrollQueued       map[*dom.Node]bool
+	scrollQueue        []*dom.Node
+	scrollTurns        map[*dom.Node]*scrollTurn
+	scrollTurnOrder    []*dom.Node
+	scrollAnims        map[*dom.Node]*scrollAnimation
+	snapStates         map[*dom.Node]*snapTargetState
+	snapInitialDoc     *dom.Document
+	snapInitialPending []*dom.Node
+	snapInitialSwept   bool
 
 	dprMu            sync.Mutex
 	devicePixelRatio float64
@@ -4813,6 +4818,8 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		ports := eventPorts(object.Get("ports"), r.vm)
 		message := dom.NewMessageEvent(typ, bubbles, cancelable, data, readString("origin"), readString("lastEventId"), source, ports)
 		event = &message.Event
+	case "SnapEvent":
+		event = dom.NewScrollSnapEvent(typ, bubbles, cancelable, r.getNode(object.Get("snapTargetBlock")), r.getNode(object.Get("snapTargetInline")))
 	case "MouseEvent":
 		mouse := dom.NewMouseEvent(typ, bubbles, cancelable, readInt32("clientX"), readInt32("clientY"), readInt32("screenX"), readInt32("screenY"), readInt("button"))
 		mouse.AltKey = readBool("altKey", false)
@@ -5029,6 +5036,24 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 	if hashChange := e.AsHashChange(); hashChange != nil {
 		_ = obj.Set("oldURL", hashChange.OldURL)
 		_ = obj.Set("newURL", hashChange.NewURL)
+	}
+	if snapEvent := e.AsScrollSnap(); snapEvent != nil {
+		if snapEvent.SnapTargetBlock == nil {
+			_ = obj.Set("snapTargetBlock", goja.Null())
+			_ = obj.Set("snapTargetY", goja.Null())
+		} else {
+			block := r.wrapNode(snapEvent.SnapTargetBlock)
+			_ = obj.Set("snapTargetBlock", block)
+			_ = obj.Set("snapTargetY", block)
+		}
+		if snapEvent.SnapTargetInline == nil {
+			_ = obj.Set("snapTargetInline", goja.Null())
+			_ = obj.Set("snapTargetX", goja.Null())
+		} else {
+			inline := r.wrapNode(snapEvent.SnapTargetInline)
+			_ = obj.Set("snapTargetInline", inline)
+			_ = obj.Set("snapTargetX", inline)
+		}
 	}
 	if popState := e.AsPopState(); popState != nil {
 		if value, ok := popState.State.(goja.Value); ok {

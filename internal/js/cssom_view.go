@@ -537,6 +537,26 @@ type scrollTurn struct {
 	quiet int
 }
 
+type snapTargets struct {
+	block  *dom.Node
+	inline *dom.Node
+}
+
+type snapTargetState struct {
+	changing    snapTargets
+	hasChanging bool
+	changed     snapTargets
+	hasChanged  bool
+}
+
+type scrollSnapResult struct {
+	moved   bool
+	ready   bool
+	snap    bool
+	found   bool
+	targets snapTargets
+}
+
 type scrollAnimation struct {
 	startX  float64
 	startY  float64
@@ -746,6 +766,11 @@ func (r *Runtime) FlushScrollEvents() {
 		r.scrollMu.Unlock()
 		activeNow[node] = true
 		viewport := r.domDoc != nil && node == &r.domDoc.Node
+		if r.hasSnapState(node) {
+			if result := r.evaluateScrollSnap(node, false); result.ready {
+				r.noteSnapChanging(node, result.targets)
+			}
+		}
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
 	}
 	r.scrollMu.Lock()
@@ -779,8 +804,12 @@ func (r *Runtime) FlushScrollEvents() {
 			continue
 		}
 		viewport := r.domDoc != nil && node == &r.domDoc.Node
-		if r.applyScrollSnap(node) {
+		result := r.evaluateScrollSnap(node, true)
+		if result.moved {
 			r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
+		}
+		if result.ready && (result.snap || r.hasSnapState(node)) {
+			r.noteSnapChanged(node, result.targets)
 		}
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scrollend", viewport, false))
 	}
@@ -926,36 +955,45 @@ func (r *Runtime) setSnapOffset(scroller *dom.Node, viewport bool, prop string, 
 }
 
 func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
+	return r.evaluateScrollSnap(node, true).moved
+}
+
+func (r *Runtime) evaluateScrollSnap(node *dom.Node, apply bool) scrollSnapResult {
+	return r.evaluateScrollSnapWith(node, apply, r.computedValues)
+}
+
+func (r *Runtime) evaluateScrollSnapWith(node *dom.Node, apply bool, styleFn func(*dom.Node) map[string]string) scrollSnapResult {
 	if r == nil || node == nil {
-		return false
+		return scrollSnapResult{}
 	}
 	provider := r.layoutGeometryProvider()
 	if provider == nil {
-		return false
+		return scrollSnapResult{}
 	}
 	viewport := r.domDoc != nil && node == &r.domDoc.Node
 	scroller := node
 	if viewport {
 		scroller = r.documentScrollingElementNode()
 		if scroller == nil {
-			return false
+			return scrollSnapResult{}
 		}
 	} else if !node.Element() {
-		return false
+		return scrollSnapResult{}
 	}
-	style := r.computedValues(scroller)
+	style := styleFn(scroller)
 	axisX, axisY, strictness := scrollSnapAxes(style)
 	if strictness == "" || (!axisX && !axisY) {
-		return false
+		return scrollSnapResult{ready: true}
 	}
 	var originX, originY, clientW, clientH float64
 	var maxX, maxY float64
 	var boundedX, boundedY bool
+	ready := true
 	if viewport {
 		vw, vh := r.ViewportSize()
 		clientW, clientH = float64(vw), float64(vh)
 		if clientW <= 0 || clientH <= 0 {
-			return false
+			return scrollSnapResult{}
 		}
 		if info, ok := provider(scroller); ok {
 			originX = info.X + info.BorderLeft
@@ -970,11 +1008,16 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 					maxY, boundedY = m, true
 				}
 			}
+		} else {
+			ready = false
 		}
 	} else {
 		info, ok := provider(scroller)
-		if !ok || !info.ScrollContainer {
-			return false
+		if !ok {
+			return scrollSnapResult{}
+		}
+		if !info.ScrollContainer {
+			return scrollSnapResult{ready: true}
 		}
 		originX = info.X + info.BorderLeft
 		originY = info.Y + info.BorderTop
@@ -996,7 +1039,7 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 		axisY = false
 	}
 	if !axisX && !axisY {
-		return false
+		return scrollSnapResult{}
 	}
 	curX := r.ElementScrollOffset(scroller, "scrollLeft")
 	curY := r.ElementScrollOffset(scroller, "scrollTop")
@@ -1006,6 +1049,7 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
 	var bestX, bestXDist float64
 	var bestY, bestYDist float64
+	var bestXNode, bestYNode *dom.Node
 	var foundX, foundY bool
 	var walk func(parent *dom.Node)
 	walk = func(parent *dom.Node) {
@@ -1017,7 +1061,7 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 				walk(child)
 				continue
 			}
-			childStyle := r.computedValues(child)
+			childStyle := styleFn(child)
 			if strings.TrimSpace(strings.ToLower(childStyle["position"])) == "fixed" {
 				continue
 			}
@@ -1029,7 +1073,7 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 					if rel+info.Width > curX && rel < curX+clientW {
 						snap := clampSnapPosition(snapPositionForAlign(rel, info.Width, clientW, padLeft, padRight, inlineAlign), maxX, boundedX)
 						if dist := math.Abs(snap - curX); !foundX || dist < bestXDist {
-							bestX, bestXDist, foundX = snap, dist, true
+							bestX, bestXDist, foundX, bestXNode = snap, dist, true, child
 						}
 					}
 				}
@@ -1038,7 +1082,7 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 					if rel+info.Height > curY && rel < curY+clientH {
 						snap := clampSnapPosition(snapPositionForAlign(rel, info.Height, clientH, padTop, padBottom, blockAlign), maxY, boundedY)
 						if dist := math.Abs(snap - curY); !foundY || dist < bestYDist {
-							bestY, bestYDist, foundY = snap, dist, true
+							bestY, bestYDist, foundY, bestYNode = snap, dist, true, child
 						}
 					}
 				}
@@ -1051,22 +1095,226 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 		}
 	}
 	walk(node)
-	moved := false
+	result := scrollSnapResult{ready: ready, snap: true, found: foundX || foundY}
+	if axisY && foundY && (strictness != "proximity" || bestYDist <= clientH/3) {
+		result.targets.block = bestYNode
+	}
+	if axisX && foundX && (strictness != "proximity" || bestXDist <= clientW/3) {
+		result.targets.inline = bestXNode
+	}
+	if !apply {
+		return result
+	}
 	if axisX && foundX && math.Abs(bestX-curX) > 1e-9 {
 		if strictness != "proximity" || bestXDist <= clientW/3 {
 			if r.setSnapOffset(scroller, viewport, "scrollLeft", bestX) {
-				moved = true
+				result.moved = true
 			}
 		}
 	}
 	if axisY && foundY && math.Abs(bestY-curY) > 1e-9 {
 		if strictness != "proximity" || bestYDist <= clientH/3 {
 			if r.setSnapOffset(scroller, viewport, "scrollTop", bestY) {
-				moved = true
+				result.moved = true
 			}
 		}
 	}
+	return result
+}
+
+func (r *Runtime) hasSnapState(node *dom.Node) bool {
+	if r == nil || node == nil {
+		return false
+	}
+	r.scrollMu.Lock()
+	_, ok := r.snapStates[node]
+	r.scrollMu.Unlock()
+	return ok
+}
+
+func (r *Runtime) setSnapBaseline(node *dom.Node, targets snapTargets) {
+	if r == nil || node == nil {
+		return
+	}
+	r.scrollMu.Lock()
+	if r.snapStates == nil {
+		r.snapStates = make(map[*dom.Node]*snapTargetState)
+	}
+	r.snapStates[node] = &snapTargetState{
+		changing: targets, hasChanging: true,
+		changed: targets, hasChanged: true,
+	}
+	r.scrollMu.Unlock()
+}
+
+func (r *Runtime) fireSnapEvent(node *dom.Node, typ string, targets snapTargets) {
+	viewport := r.domDoc != nil && node == &r.domDoc.Node
+	r.dispatchWithWindowStep(node, dom.NewTrustedScrollSnapEvent(typ, viewport, targets.block, targets.inline))
+}
+
+func (r *Runtime) noteSnapChanging(node *dom.Node, targets snapTargets) {
+	r.scrollMu.Lock()
+	if r.snapStates == nil {
+		r.snapStates = make(map[*dom.Node]*snapTargetState)
+	}
+	state := r.snapStates[node]
+	if state == nil {
+		r.snapStates[node] = &snapTargetState{changing: targets, hasChanging: true}
+		r.scrollMu.Unlock()
+		return
+	}
+	if !state.hasChanging {
+		state.changing = targets
+		state.hasChanging = true
+		r.scrollMu.Unlock()
+		return
+	}
+	if state.changing == targets {
+		r.scrollMu.Unlock()
+		return
+	}
+	state.changing = targets
+	r.scrollMu.Unlock()
+	r.fireSnapEvent(node, "scrollsnapchanging", targets)
+}
+
+func (r *Runtime) noteSnapChanged(node *dom.Node, targets snapTargets) {
+	r.scrollMu.Lock()
+	if r.snapStates == nil {
+		r.snapStates = make(map[*dom.Node]*snapTargetState)
+	}
+	state := r.snapStates[node]
+	if state == nil {
+		r.snapStates[node] = &snapTargetState{
+			changing: targets, hasChanging: true,
+			changed: targets, hasChanged: true,
+		}
+		r.scrollMu.Unlock()
+		return
+	}
+	if !state.hasChanged {
+		state.changed = targets
+		state.hasChanged = true
+		if !state.hasChanging {
+			state.changing = targets
+			state.hasChanging = true
+		}
+		r.scrollMu.Unlock()
+		return
+	}
+	if state.changed == targets {
+		r.scrollMu.Unlock()
+		return
+	}
+	state.changed = targets
+	r.scrollMu.Unlock()
+	r.fireSnapEvent(node, "scrollsnapchange", targets)
+}
+
+func (r *Runtime) collectInitialSnapScrollers() []*dom.Node {
+	if r == nil || r.domDoc == nil {
+		return nil
+	}
+	var out []*dom.Node
+	scroller := r.documentScrollingElementNode()
+	seen := make(map[*dom.Node]bool)
+	if scroller != nil {
+		if _, _, strictness := scrollSnapAxes(r.snapComputedValues(scroller)); strictness != "" {
+			docNode := &r.domDoc.Node
+			out = append(out, docNode)
+			seen[docNode] = true
+		}
+	}
+	var walk func(parent *dom.Node)
+	walk = func(parent *dom.Node) {
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if child.Element() && child != scroller && !seen[child] {
+				if _, _, strictness := scrollSnapAxes(r.snapComputedValues(child)); strictness != "" {
+					out = append(out, child)
+					seen[child] = true
+				}
+			}
+			walk(child)
+		}
+	}
+	walk(&r.domDoc.Node)
+	return out
+}
+
+func (r *Runtime) ApplyInitialScrollSnaps() bool {
+	if r == nil {
+		return false
+	}
+	moved := r.applyInitialScrollSnaps()
+	r.eachIFrameChild(func(child *Runtime) bool {
+		if child.ApplyInitialScrollSnaps() {
+			moved = true
+		}
+		return false
+	})
 	return moved
+}
+
+func (r *Runtime) applyInitialScrollSnaps() bool {
+	if r == nil || r.domDoc == nil {
+		return false
+	}
+	r.scrollMu.Lock()
+	if r.snapInitialDoc != r.domDoc {
+		r.snapInitialDoc = r.domDoc
+		r.snapInitialSwept = false
+		r.snapInitialPending = nil
+		r.snapStates = nil
+	}
+	swept := r.snapInitialSwept
+	pending := append([]*dom.Node(nil), r.snapInitialPending...)
+	r.scrollMu.Unlock()
+	if !swept {
+		pending = r.collectInitialSnapScrollers()
+		r.scrollMu.Lock()
+		r.snapInitialPending = append([]*dom.Node(nil), pending...)
+		r.snapInitialSwept = true
+		r.scrollMu.Unlock()
+	}
+	if len(pending) == 0 {
+		return false
+	}
+	r.scrollMu.Lock()
+	queued := make(map[*dom.Node]bool, len(r.scrollQueued))
+	for node := range r.scrollQueued {
+		queued[node] = true
+	}
+	active := make(map[*dom.Node]bool, len(r.scrollTurns))
+	for node := range r.scrollTurns {
+		active[node] = true
+	}
+	r.scrollMu.Unlock()
+	remaining := make([]*dom.Node, 0, len(pending))
+	movedAny := false
+	for _, node := range pending {
+		if node == nil || !r.nodeConnectedToDocument(node) {
+			continue
+		}
+		if queued[node] || active[node] {
+			continue
+		}
+		result := r.evaluateScrollSnapWith(node, true, r.snapComputedValues)
+		if !result.ready {
+			remaining = append(remaining, node)
+			continue
+		}
+		r.setSnapBaseline(node, result.targets)
+		if result.moved {
+			movedAny = true
+			r.scrollMu.Lock()
+			r.queueScrollTarget(node)
+			r.scrollMu.Unlock()
+		}
+	}
+	r.scrollMu.Lock()
+	r.snapInitialPending = remaining
+	r.scrollMu.Unlock()
+	return movedAny
 }
 
 func (r *Runtime) nodeConnectedToDocument(node *dom.Node) bool {

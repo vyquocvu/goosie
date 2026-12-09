@@ -680,6 +680,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			s.runModuleScripts(runtime, root, documentURL, maxExternalScripts, time.Now().Add(ScriptFetchBudget))
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
+		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
 		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })
 		s.jsRT.SetPseudoStyleProvider(s.pseudoStyleValues)
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
@@ -3138,6 +3139,9 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		s.inv.Reset()
 	}
 	if !mutated && !layoutPending {
+		if s.jsRT.ApplyInitialScrollSnaps() {
+			return true
+		}
 		return canvasChanged
 	}
 	if atomic.LoadInt32(&s.deferredActive) > 0 {
@@ -3157,6 +3161,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	if layoutPending {
 		s.clearScriptImgsLayoutPending()
 	}
+	s.jsRT.ApplyInitialScrollSnaps()
 	return true
 }
 
