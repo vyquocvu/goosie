@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxModuleScripts    = 32
+	maxModuleScripts    = 128
 	maxModuleGraphDepth = 8
 	maxModuleGraphBytes = 2 << 20
 )
@@ -113,6 +113,8 @@ type moduleLinker struct {
 	registryRecords  int
 	resolved         []map[string]moduleExportRef
 	ambiguous        []map[string]bool
+	preparedRecords  int
+	preparedByURL    int
 	importMap        map[string]string
 	importMapScanned bool
 	loadStarted      bool
@@ -281,12 +283,14 @@ func newModuleLinker(s *Session, runtime *js.Runtime, documentURL string, deadli
 		return nil
 	}
 	return &moduleLinker{
-		session:      s,
-		runtime:      runtime,
-		documentURL:  documentURL,
-		deadline:     deadline,
-		byURL:        make(map[string]*moduleRecord),
-		registryName: "__goosie_modules_" + hex.EncodeToString(random[:]),
+		session:         s,
+		runtime:         runtime,
+		documentURL:     documentURL,
+		deadline:        deadline,
+		byURL:           make(map[string]*moduleRecord),
+		registryName:    "__goosie_modules_" + hex.EncodeToString(random[:]),
+		preparedRecords: -1,
+		preparedByURL:   -1,
 	}
 }
 
@@ -301,7 +305,7 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 		return nil, errors.New("module graph exceeds the 2 MiB admission limit")
 	}
 	if l.moduleCount >= maxModuleScripts {
-		return nil, errors.New("module graph exceeds the 32-module admission limit")
+		return nil, errors.New("module graph exceeds the 128-module admission limit")
 	}
 	tokens, err := lexModule(source)
 	if err != nil {
@@ -348,7 +352,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 		return existing, nil
 	}
 	if l.moduleCount >= maxModuleScripts {
-		return nil, errors.New("module graph exceeds the 32-module admission limit")
+		return nil, errors.New("module graph exceeds the 128-module admission limit")
 	}
 	var body []byte
 	var headers map[string]string
@@ -618,13 +622,27 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 }
 
 func (l *moduleLinker) prepare(record *moduleRecord) error {
+	if record.state == 2 && l.preparedRecords == len(l.records) && l.preparedByURL == len(l.byURL) && len(l.resolved) == len(l.records) {
+		if err := l.validateBindings(); err != nil {
+			l.preparedRecords = -1
+			l.preparedByURL = -1
+			return err
+		}
+		return nil
+	}
 	if err := l.loadGraph(record, record.depth); err != nil {
+		l.preparedRecords = -1
+		l.preparedByURL = -1
 		return err
 	}
 	l.resolveExports()
 	if err := l.validateBindings(); err != nil {
+		l.preparedRecords = -1
+		l.preparedByURL = -1
 		return err
 	}
+	l.preparedRecords = len(l.records)
+	l.preparedByURL = len(l.byURL)
 	return nil
 }
 

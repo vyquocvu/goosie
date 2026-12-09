@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,5 +116,192 @@ func TestModuleScriptSupportsNamedExportSyntax(t *testing.T) {
 	got, err := rt.Evaluate(`window.moduleAnswer`)
 	if err != nil || got != "42" {
 		t.Fatalf("named import result = %q, err = %v", got, err)
+	}
+}
+
+func moduleStarImports(prefix string, deps int) (string, string) {
+	var imports strings.Builder
+	aliases := make([]string, deps)
+	for i := 0; i < deps; i++ {
+		fmt.Fprintf(&imports, "import { v as a%d } from \"./%s%d.js\";\n", i, prefix, i)
+		aliases[i] = fmt.Sprintf("a%d", i)
+	}
+	return imports.String(), strings.Join(aliases, "+")
+}
+
+func moduleStarFetch(t *testing.T, prefix string, deps int, counts map[string]int) func(string, string) ([]byte, error) {
+	t.Helper()
+	base := "https://example.test/"
+	return func(_ string, target string) ([]byte, error) {
+		counts[target]++
+		text := strings.TrimSuffix(strings.TrimPrefix(target, base+prefix), ".js")
+		index, err := strconv.Atoi(text)
+		if err != nil || index < 0 || index >= deps {
+			t.Fatalf("unexpected star module fetch %q", target)
+			return nil, nil
+		}
+		return []byte(`export const v = 1;`), nil
+	}
+}
+
+func TestModuleGraphAdmissionAllows45And99Modules(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	for _, total := range []int{45, 99} {
+		deps := total - 1
+		counts := map[string]int{}
+		imports, sum := moduleStarImports("m", deps)
+		html := "<!doctype html><script type=\"module\">\n" + imports + "window.moduleTotal = " + sum + ";\n</script>"
+		rt, err := js.New(js.Options{URL: pageURL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := NewSession(html, nil, 320, WithJS(rt), WithScripts(pageURL, moduleStarFetch(t, "m", deps, counts)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		evalWindowString(t, rt, `window.moduleTotal`, strconv.Itoa(deps))
+		if s.ScriptErrorCount() != 0 {
+			t.Fatalf("total %d script errors = %v", total, s.ScriptErrors())
+		}
+		if len(counts) != deps {
+			t.Fatalf("total %d fetched %d modules, want %d", total, len(counts), deps)
+		}
+		for target, count := range counts {
+			if count != 1 {
+				t.Fatalf("total %d module %s fetched %d times, want 1", total, target, count)
+			}
+		}
+		s.Close()
+	}
+}
+
+func TestModuleGraphAdmissionRejects129thStaticModule(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	const deps = 128
+	counts := map[string]int{}
+	imports, sum := moduleStarImports("m", deps)
+	html := "<!doctype html><script type=\"module\">\n" + imports + "window.moduleTotal = " + sum + ";\n</script>"
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(html, nil, 320, WithJS(rt), WithScripts(pageURL, moduleStarFetch(t, "m", deps, counts)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	evalWindowString(t, rt, `typeof window.moduleTotal`, "undefined")
+	found := false
+	for _, scriptErr := range s.ScriptErrors() {
+		if strings.Contains(scriptErr.Message, "128-module admission limit") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("script errors = %v, want 128-module admission limit", s.ScriptErrors())
+	}
+	if got := counts["https://example.test/m127.js"]; got != 0 {
+		t.Fatalf("129th module fetched %d times, want 0", got)
+	}
+	if len(counts) != 127 {
+		t.Fatalf("fetched %d modules before rejection, want 127", len(counts))
+	}
+}
+
+func TestModuleGraphAdmissionRejects129thDynamicModule(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	const deps = 128
+	counts := map[string]int{}
+	bigImports, sum := moduleStarImports("d", deps)
+	big := bigImports + "export const total = " + sum + ";"
+	fetch := func(_ string, target string) ([]byte, error) {
+		counts[target]++
+		if target == "https://example.test/big.js" {
+			return []byte(big), nil
+		}
+		text := strings.TrimSuffix(strings.TrimPrefix(target, "https://example.test/d"), ".js")
+		index, err := strconv.Atoi(text)
+		if err != nil || index < 0 || index >= deps || strings.HasPrefix(target, "https://example.test/dyn") {
+			t.Fatalf("unexpected dynamic module fetch %q", target)
+			return nil, nil
+		}
+		return []byte(`export const v = 1;`), nil
+	}
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(`<!doctype html><script>
+window.afterImport = "continued";
+import("./big.js").then(function(){ window.dynOK = true; }, function(e){ window.dynErr = String(e); window.dynAlive = window.afterImport; });
+</script>`, nil, 320, WithJS(rt), WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	evalWindowString(t, rt, `window.afterImport`, "continued")
+	evalWindowString(t, rt, `typeof window.dynErr`, "undefined")
+	for i := 0; i < 100; i++ {
+		rt.Tick()
+		if got, evalErr := rt.Evaluate(`typeof window.dynErr`); evalErr == nil && got == "string" {
+			break
+		}
+	}
+	got, evalErr := rt.Evaluate(`window.dynErr`)
+	if evalErr != nil || !strings.Contains(got, "128-module admission limit") {
+		t.Fatalf("dynamic rejection = %q, err = %v; want 128-module admission limit", got, evalErr)
+	}
+	evalWindowString(t, rt, `typeof window.dynOK`, "undefined")
+	evalWindowString(t, rt, `window.dynAlive`, "continued")
+	if got := counts["https://example.test/d127.js"]; got != 0 {
+		t.Fatalf("129th module fetched %d times, want 0", got)
+	}
+	if counts["https://example.test/big.js"] != 1 || len(counts) != 128 {
+		t.Fatalf("fetched modules = %v, want big plus 127 deps", counts)
+	}
+}
+
+func TestModuleDynamicImportExecutesLoadedModuleAfterStaticFailure(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	counts := map[string]int{}
+	fetch := func(_ string, target string) ([]byte, error) {
+		counts[target]++
+		switch target {
+		case "https://example.test/a.js":
+			return []byte(`throw new Error("a-boom");`), nil
+		case "https://example.test/b.js":
+			return []byte(`import { v } from "./shared.js"; window.bRan = v; export const bv = v;`), nil
+		case "https://example.test/shared.js":
+			return []byte(`export const v = "shared-value";`), nil
+		}
+		t.Fatalf("unexpected module fetch %q", target)
+		return nil, nil
+	}
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(`<!doctype html><script>
+import("./b.js").then(function(m){ window.dynB = m.bv; });
+</script><script type="module">
+import "./a.js";
+import "./b.js";
+window.entryRan = true;
+</script>`, nil, 320, WithJS(rt), WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	evalWindowString(t, rt, `typeof window.entryRan`, "undefined")
+	evalWindowString(t, rt, `typeof window.bRan`, "undefined")
+	linker := s.moduleLinkers[rt]
+	if linker == nil || linker.preparedRecords != len(linker.records) || len(linker.records) != 4 {
+		t.Fatalf("linker prepared state = %#v, want prepared graph of 4 records", linker)
+	}
+	pumpModuleTicks(rt)
+	evalWindowString(t, rt, `window.bRan`, "shared-value")
+	evalWindowString(t, rt, `window.dynB`, "shared-value")
+	if counts["https://example.test/shared.js"] != 1 || counts["https://example.test/b.js"] != 1 {
+		t.Fatalf("module fetches = %v, want b and shared fetched once", counts)
 	}
 }
