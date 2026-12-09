@@ -267,3 +267,104 @@ window.validAfterInvalid = v;
 	defer s.Close()
 	evalWindowString(t, rt, `window.validAfterInvalid`, "valid-after-invalid")
 }
+
+func TestModuleNamespaceSpreadOfRenamedReExportShim(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(base, target string) ([]byte, error) {
+		switch target {
+		case "https://example.test/impl.js":
+			return []byte(`const implValue = "shimmed-value"; export { implValue as t };`), nil
+		case "https://example.test/shim.js":
+			return []byte(`export { t as default } from "./impl.js";`), nil
+		case "https://example.test/chain.js":
+			return []byte(`export { default as renamed } from "./shim.js";`), nil
+		}
+		t.Fatalf("unexpected module fetch base=%q url=%q", base, target)
+		return nil, nil
+	}
+	s, err := NewSession(`<!doctype html><script type="module">
+import * as routeMain from "./shim.js";
+import * as chained from "./chain.js";
+import def from "./shim.js";
+import { renamed } from "./chain.js";
+window.directDefault = def;
+window.directRenamed = renamed;
+const route1 = {...routeMain};
+const route2 = {...chained};
+window.spreadDefault = route1.default;
+window.spreadRenamed = route2.renamed;
+</script>`, nil, 320, WithJS(rt), WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ScriptErrorCount(); got != 0 {
+		t.Fatalf("script errors = %d, want 0: %v", got, s.ScriptErrors())
+	}
+	evalWindowString(t, rt, `window.directDefault`, "shimmed-value")
+	evalWindowString(t, rt, `window.directRenamed`, "shimmed-value")
+	evalWindowString(t, rt, `window.spreadDefault`, "shimmed-value")
+	evalWindowString(t, rt, `window.spreadRenamed`, "shimmed-value")
+}
+
+func TestModuleMissingExportStillLinkError(t *testing.T) {
+	const pageURL = "https://example.test/index.html"
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(base, target string) ([]byte, error) {
+		switch target {
+		case "https://example.test/impl.js":
+			return []byte(`export const t = "impl-value";`), nil
+		case "https://example.test/badshim.js":
+			return []byte(`export { nope as default } from "./impl.js";`), nil
+		}
+		t.Fatalf("unexpected module fetch base=%q url=%q", base, target)
+		return nil, nil
+	}
+	s, err := NewSession(`<!doctype html><script type="module">
+import { missing } from "./impl.js";
+window.missingValue = missing;
+</script>`, nil, 320, WithJS(rt), WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	evalWindowString(t, rt, `typeof window.missingValue`, "undefined")
+	foundMissing := false
+	for _, scriptErr := range s.ScriptErrors() {
+		if strings.Contains(scriptErr.Message, `module does not provide export "missing"`) {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("script errors = %v, want missing export link error", s.ScriptErrors())
+	}
+	rt2, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := NewSession(`<!doctype html><script type="module">
+import def from "./badshim.js";
+window.badDefault = def;
+</script>`, nil, 320, WithJS(rt2), WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	evalWindowString(t, rt2, `typeof window.badDefault`, "undefined")
+	foundReexport := false
+	for _, scriptErr := range s2.ScriptErrors() {
+		if strings.Contains(scriptErr.Message, `module does not provide re-export "nope"`) {
+			foundReexport = true
+		}
+	}
+	if !foundReexport {
+		t.Fatalf("script errors = %v, want missing re-export link error", s2.ScriptErrors())
+	}
+}

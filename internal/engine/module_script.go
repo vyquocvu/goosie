@@ -694,6 +694,11 @@ func (l *moduleLinker) resolveExports() {
 					ref = moduleExportRef{module: exp.targetID, name: "*", ns: true}
 				} else if exp.local == "" {
 					ref = moduleExportRef{module: exp.targetID, name: exp.imported}
+					if exp.targetID >= 0 && exp.targetID < len(l.resolved) {
+						if chased, ok := l.resolved[exp.targetID][exp.imported]; ok {
+							ref = chased
+						}
+					}
 				}
 				next[i][exp.name] = ref
 			}
@@ -993,7 +998,7 @@ func (l *moduleLinker) registrySource() (string, error) {
 	source.WriteString(strconv.Quote(l.registryName))
 	source.WriteString(",{configurable:true,value:(function(){var records=")
 	source.Write(encoded)
-	source.WriteString(`;var graph={extend:function(entries){Array.prototype.push.apply(records,entries);},ns:function(id){var rec=records[id];if(!rec.n){rec.n=Object.create(null);Object.keys(rec.e).forEach(function(name){Object.defineProperty(rec.n,name,{enumerable:true,get:function(){return graph.get(id,name);}});});Object.preventExtensions(rec.n);}return rec.n;},get:function(id,name){var rec=records[id];if(!rec.r){throw new ReferenceError("module binding accessed before initialization");}var ref=rec.e[name];if(!ref){throw new SyntaxError("module does not provide export "+name);}if(ref[2]){return graph.ns(ref[0]);}var target=records[ref[0]];if(!target.r){throw new ReferenceError("module binding accessed before initialization");}if(!Object.prototype.hasOwnProperty.call(target.v,name)){throw new SyntaxError("module does not provide export "+ref[1]);}return target.v[name];},imports:function(id){var rec=records[id],env=Object.create(null);Object.keys(rec.i).forEach(function(local){var ref=rec.i[local];Object.defineProperty(env,local,{enumerable:true,get:function(){if(ref[2]){return graph.ns(ref[0]);}return graph.get(ref[0],ref[1]);},set:function(){throw new TypeError("module imports are read-only");}});});return env;},set:function(id,value){var rec=records[id];rec.v=value;rec.r=true;}};return graph;})()});`)
+	source.WriteString(`;var graph={extend:function(entries){Array.prototype.push.apply(records,entries);},ns:function(id){var rec=records[id];if(!rec.n){rec.n=Object.create(null);Object.keys(rec.e).forEach(function(name){Object.defineProperty(rec.n,name,{enumerable:true,get:function(){return graph.get(id,name);}});});Object.preventExtensions(rec.n);}return rec.n;},get:function(id,name){var rec=records[id];if(!rec.r){throw new ReferenceError("module binding accessed before initialization");}var ref=rec.e[name];if(!ref){throw new SyntaxError("module does not provide export "+name);}if(ref[2]){return graph.ns(ref[0]);}var target=records[ref[0]];if(!target.r){throw new ReferenceError("module binding accessed before initialization");}if(!Object.prototype.hasOwnProperty.call(target.v,ref[1])){throw new SyntaxError("module does not provide export "+ref[1]);}return target.v[ref[1]];},imports:function(id){var rec=records[id],env=Object.create(null);Object.keys(rec.i).forEach(function(local){var ref=rec.i[local];Object.defineProperty(env,local,{enumerable:true,get:function(){if(ref[2]){return graph.ns(ref[0]);}return graph.get(ref[0],ref[1]);},set:function(){throw new TypeError("module imports are read-only");}});});return env;},set:function(id,value){var rec=records[id];rec.v=value;rec.r=true;}};return graph;})()});`)
 	return source.String(), nil
 }
 
