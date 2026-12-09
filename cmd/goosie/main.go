@@ -688,6 +688,10 @@ func (f *framePath) openWindow() error {
 			cw.onReaderMode = func() { f.toggleReaderMode() }
 			cw.bookmarks = f.bookmarks
 			cw.onContextMenu = f.handleContextMenu
+			cw.onRightPress = f.rightPress
+			cw.onRightRelease = f.rightRelease
+			cw.onMiddlePress = f.middlePress
+			cw.onMiddleRelease = f.middleRelease
 			cw.onContextMenuAction = f.handleContextMenuAction
 			cw.onTabMenuAction = f.handleTabContextMenuAction
 			cw.onPrintPDF = f.printActiveTabToPDF

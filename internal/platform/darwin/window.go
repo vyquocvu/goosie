@@ -131,6 +131,7 @@ func translate(ce C.GoosieEvent) (surface.Event, bool) {
 			ev.Button = button(ce.button)
 		case C.GOOSIE_POINTER_RELEASE:
 			ev.Action = surface.PointerRelease
+			ev.Button = button(ce.button)
 		case C.GOOSIE_POINTER_MOTION:
 			ev.Action = surface.PointerMotion
 		default:

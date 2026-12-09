@@ -127,6 +127,9 @@ type Session struct {
 	rangePointerNode       *dom.Node
 	rangePointerMoved      bool
 	press                  pressSequence
+	pressRight             pressSequence
+	pressMiddle            pressSequence
+	auxPress               *auxPressSequence
 	pressFocusChanged      bool
 
 	pendingFilePicker *dom.Node
@@ -1909,20 +1912,24 @@ const (
 )
 
 func (s *Session) nextPressCount(target *dom.Node, x, y float32) int {
+	return nextCountIn(&s.press, target, x, y)
+}
+
+func nextCountIn(seq *pressSequence, target *dom.Node, x, y float32) int {
 	now := time.Now()
-	repeated := s.press.node == target && target != nil &&
-		now.Sub(s.press.at) <= multiPressInterval &&
-		abs32(x-s.press.x) <= multiPressSlop && abs32(y-s.press.y) <= multiPressSlop
+	repeated := seq.node == target && target != nil &&
+		now.Sub(seq.at) <= multiPressInterval &&
+		abs32(x-seq.x) <= multiPressSlop && abs32(y-seq.y) <= multiPressSlop
 	if repeated {
-		s.press.count++
+		seq.count++
 	} else {
-		s.press.count = 1
+		seq.count = 1
 	}
-	s.press.node = target
-	s.press.at = now
-	s.press.x = x
-	s.press.y = y
-	return s.press.count
+	seq.node = target
+	seq.at = now
+	seq.x = x
+	seq.y = y
+	return seq.count
 }
 
 func abs32(v float32) float32 {
@@ -1989,6 +1996,161 @@ func (s *Session) dispatchPointerSequence(target *dom.Node, x, y float32, disabl
 		dom.DispatchEvent(lost, dom.NewTrustedPointerEvent("lostpointercapture", cx, cy, -1))
 	}
 	return activeCapture
+}
+
+type auxPressSequence struct {
+	node     *dom.Node
+	button   int
+	count    int
+	disabled bool
+}
+
+func auxButtonBits(button int) int {
+	if button == 1 {
+		return 4
+	}
+	return 2
+}
+
+func (s *Session) hitElementAt(x, y float32) *dom.Node {
+	n := s.nodeAt(x, y)
+	for n != nil && !n.Element() {
+		n = n.Parent
+	}
+	return n
+}
+
+func commonAncestorNode(a, b *dom.Node) *dom.Node {
+	if a == nil || b == nil {
+		return nil
+	}
+	ancestors := make(map[*dom.Node]bool)
+	for n := a; n != nil; n = n.Parent {
+		ancestors[n] = true
+	}
+	for n := b; n != nil; n = n.Parent {
+		if ancestors[n] {
+			return n
+		}
+	}
+	return nil
+}
+
+func (s *Session) RightPressAt(x, y float32) bool {
+	s.opMu.Lock()
+	s.pressFocusChanged = false
+	s.opMu.Unlock()
+	if s.Doc == nil {
+		return false
+	}
+	target := s.hitElementAt(x, y)
+	if target == nil {
+		s.auxPress = nil
+		return false
+	}
+	count := nextCountIn(&s.pressRight, target, x, y)
+	return s.dispatchAuxPress(target, x, y, 2, count, disabledFormControlAt(target) != nil)
+}
+
+func (s *Session) RightReleaseAt(x, y float32) bool {
+	_, completed := s.dispatchAuxRelease(x, y, 2)
+	return completed
+}
+
+func (s *Session) MiddlePressAt(x, y float32) bool {
+	s.opMu.Lock()
+	s.pressFocusChanged = false
+	s.opMu.Unlock()
+	if s.Doc == nil {
+		return false
+	}
+	target := s.hitElementAt(x, y)
+	if target == nil {
+		s.auxPress = nil
+		return false
+	}
+	count := nextCountIn(&s.pressMiddle, target, x, y)
+	s.dispatchAuxPress(target, x, y, 1, count, disabledFormControlAt(target) != nil)
+	return true
+}
+
+func (s *Session) MiddleReleaseAt(x, y float32) (auxclickPrevented, completed bool) {
+	return s.dispatchAuxRelease(x, y, 1)
+}
+
+func (s *Session) dispatchAuxPress(target *dom.Node, x, y float32, button, count int, disabled bool) bool {
+	if s.auxPress != nil {
+		s.Doc.EndPointerPress()
+		s.auxPress = nil
+	}
+	cx, cy := int32(x), int32(y)
+	s.keyboardFocusModality = false
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(false)
+	}
+	bits := auxButtonBits(button)
+	s.Doc.BeginPointerPress()
+	down := dom.NewTrustedPointerEvent("pointerdown", cx, cy, button)
+	if pointer := down.AsPointer(); pointer != nil {
+		pointer.Buttons = bits
+	}
+	dom.DispatchEvent(target, down)
+	if !disabled {
+		mouseDown := dom.NewTrustedMouseEvent("mousedown", cx, cy, button, bits, count)
+		if dom.DispatchEvent(target, mouseDown) {
+			if s.FocusControl(x, y) {
+				s.opMu.Lock()
+				s.pressFocusChanged = true
+				s.opMu.Unlock()
+			}
+		}
+		if captured := s.Doc.PromotePointerCapture(); captured != nil {
+			dom.DispatchEvent(captured, dom.NewTrustedPointerEvent("gotpointercapture", cx, cy, -1))
+		}
+	}
+	s.auxPress = &auxPressSequence{node: target, button: button, count: count, disabled: disabled}
+	if button != 2 {
+		return false
+	}
+	menu := dom.NewTrustedPointerEvent("contextmenu", cx, cy, button)
+	if pointer := menu.AsPointer(); pointer != nil {
+		pointer.Buttons = bits
+	}
+	return !dom.DispatchEvent(target, menu)
+}
+
+func (s *Session) dispatchAuxRelease(x, y float32, button int) (auxclickPrevented, completed bool) {
+	pending := s.auxPress
+	if pending == nil || pending.button != button || s.Doc == nil {
+		return false, false
+	}
+	s.auxPress = nil
+	cx, cy := int32(x), int32(y)
+	upTarget := pending.node
+	auxTarget := pending.node
+	if captured := s.Doc.CapturedPointerNode(); captured != nil {
+		upTarget = captured
+		auxTarget = captured
+	} else if releaseTarget := s.hitElementAt(x, y); releaseTarget != nil {
+		upTarget = releaseTarget
+		if ancestor := commonAncestorNode(pending.node, releaseTarget); ancestor != nil {
+			auxTarget = ancestor
+		}
+	}
+	dom.DispatchEvent(upTarget, dom.NewTrustedPointerEvent("pointerup", cx, cy, button))
+	if !pending.disabled {
+		dom.DispatchEvent(upTarget, dom.NewTrustedMouseEvent("mouseup", cx, cy, button, 0, pending.count))
+	}
+	lost := s.Doc.TakeLostPointerCapture()
+	s.Doc.EndPointerPress()
+	if lost != nil {
+		dom.DispatchEvent(lost, dom.NewTrustedPointerEvent("lostpointercapture", cx, cy, -1))
+	}
+	aux := dom.NewTrustedPointerEvent("auxclick", cx, cy, button)
+	if pointer := aux.AsPointer(); pointer != nil {
+		pointer.Detail = pending.count
+	}
+	return !dom.DispatchEvent(auxTarget, aux), true
 }
 
 func (s *Session) toggleDetailsWithoutRuntime(n *dom.Node) {

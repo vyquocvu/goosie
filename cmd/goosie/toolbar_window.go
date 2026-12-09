@@ -69,6 +69,10 @@ type chromeWindow struct {
 	contextMenu             *ContextMenu
 	mainMenu                *ContextMenu
 	onContextMenu           func(contentX, contentY, winX, winY int32)
+	onRightPress            func(contentX, contentY int32) bool
+	onRightRelease          func(contentX, contentY int32) bool
+	onMiddlePress           func(contentX, contentY int32) bool
+	onMiddleRelease         func(contentX, contentY int32) bool
 	onContextMenuAction     func(action, data string)
 	onTabMenuAction         func(action, data string)
 	onPrintPDF              func()
@@ -612,7 +616,7 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 		}
 		return true
 	case surface.EvPointer:
-		if ev.Action == surface.PointerRelease && ev.Button == surface.ButtonLeft && cw.onContentActive != nil {
+		if ev.Action == surface.PointerRelease && ev.Button != surface.ButtonNone && cw.onContentActive != nil {
 			if cw.onContentActive(0, 0, false) && cw.onActiveStyle != nil {
 				cw.onActiveStyle()
 			}
@@ -666,14 +670,48 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 			}
 		}
 
-		if ev.Action == surface.PointerPress && ev.Button == surface.ButtonRight {
-			if ev.Pos.Y >= cw.chromeHeight() {
-				contentX := ev.Pos.X
-				contentY := ev.Pos.Y - cw.chromeHeight()
-				if cw.onContextMenu != nil {
-					cw.onContextMenu(contentX, contentY, ev.Pos.X, ev.Pos.Y)
-					return true
+		if ev.Pos.Y >= cw.chromeHeight() {
+			contentX := ev.Pos.X
+			contentY := ev.Pos.Y - cw.chromeHeight()
+			switch {
+			case ev.Action == surface.PointerPress && ev.Button == surface.ButtonRight:
+				activeChanged := false
+				if cw.onContentActive != nil {
+					activeChanged = cw.onContentActive(contentX, contentY, true)
 				}
+				prevented := false
+				if cw.onRightPress != nil {
+					prevented = cw.onRightPress(contentX, contentY)
+				}
+				if !prevented && cw.onContextMenu != nil {
+					cw.onContextMenu(contentX, contentY, ev.Pos.X, ev.Pos.Y)
+				}
+				if activeChanged && cw.onActiveStyle != nil {
+					cw.onActiveStyle()
+				}
+				return true
+			case ev.Action == surface.PointerRelease && ev.Button == surface.ButtonRight:
+				if cw.onRightRelease != nil {
+					cw.onRightRelease(contentX, contentY)
+				}
+				return true
+			case ev.Action == surface.PointerPress && ev.Button == surface.ButtonMiddle:
+				activeChanged := false
+				if cw.onContentActive != nil {
+					activeChanged = cw.onContentActive(contentX, contentY, true)
+				}
+				if cw.onMiddlePress != nil {
+					cw.onMiddlePress(contentX, contentY)
+				}
+				if activeChanged && cw.onActiveStyle != nil {
+					cw.onActiveStyle()
+				}
+				return true
+			case ev.Action == surface.PointerRelease && ev.Button == surface.ButtonMiddle:
+				if cw.onMiddleRelease != nil {
+					cw.onMiddleRelease(contentX, contentY)
+				}
+				return true
 			}
 		}
 

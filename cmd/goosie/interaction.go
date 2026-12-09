@@ -69,6 +69,80 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 	return true
 }
 
+func (f *framePath) afterAuxPress(tab *tabs.Tab) {
+	sess := tab.Session()
+	if sess == nil || !sess.PressFocusChanged() {
+		return
+	}
+	f.setWindowIME(sess.FocusedEditable())
+	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible")) {
+		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
+			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
+		}
+	}
+	f.repaintTab(tab, frame.Rect{})
+}
+
+func (f *framePath) rightPress(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	prevented := tab.Session().RightPressAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	f.afterAuxPress(tab)
+	return prevented
+}
+
+func (f *framePath) rightRelease(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	tab.Session().RightReleaseAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	return true
+}
+
+func (f *framePath) middlePress(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	tab.Session().MiddlePressAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	f.afterAuxPress(tab)
+	return true
+}
+
+func (f *framePath) middleRelease(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	info := f.hitTestLinkInfo(contentX, contentY)
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	prevented, completed := tab.Session().MiddleReleaseAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	if completed && !prevented && info.href != "" {
+		if targetURL := resolveHref(tab.URL(), info.href); targetURL != "" {
+			f.openLinkInNewTab(tab, targetURL, "")
+		}
+	}
+	f.drainSessionNavigation(tab)
+	return true
+}
+
 type contentDragGesture struct {
 	source       *dom.Node
 	tab          *tabs.Tab
