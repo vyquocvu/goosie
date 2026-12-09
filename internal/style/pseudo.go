@@ -215,6 +215,9 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	if strings.Contains(strings.Join(entryValues(entries), " "), "var(") {
 		vars = newVarExpander(cs.Custom, nil)
 	}
+	if winner, ok := lastCascadeValue(entries, "writing-mode"); ok {
+		preResolveWritingMode(&cs, parent, winner, vars)
+	}
 	for _, e := range entries {
 		decl := e.decl
 		if pseudo == "first-letter" && firstLetterExcludedProperty(decl.Property) {
@@ -239,6 +242,31 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 			(strings.EqualFold(strings.TrimSpace(decl.Value), "inherit") || strings.EqualFold(strings.TrimSpace(decl.Value), "unset")) {
 			cs.Color = parent.Color
 		}
+	}
+	resetSizeSlots(&cs)
+	for _, e := range entries {
+		decl := e.decl
+		if !isSizeProperty(decl.Property) {
+			continue
+		}
+		if pseudo == "first-letter" && firstLetterExcludedProperty(decl.Property) {
+			continue
+		}
+		value := decl.Value
+		parsed := decl.Parsed
+		if vars != nil && strings.Contains(value, "var(") {
+			vars.failed = false
+			value = vars.expand(value)
+			if vars.failed || strings.TrimSpace(value) == "" {
+				continue
+			}
+			parsed = css.ParseValue(value)
+		}
+		if keyword, ok := cssWideKeywordValue(parsed); ok && !specialWideHandling(decl.Property) && firstLineLonghandMask(decl.Property) == 0 {
+			applyWideKeyword(&cs, parent, decl.Property, keyword)
+			continue
+		}
+		applyPropertySpecified(&cs, decl.Property, value, parsed, parent.FontSize, fonts, e.origin > 0)
 	}
 	resolveBorderColors(&cs, parent, entries, nil, nil)
 	resolveCustomFont(&cs, fonts)

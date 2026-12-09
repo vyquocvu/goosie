@@ -1582,6 +1582,9 @@ func applyHostStyles(n *dom.Node, shadowSheets []*css.Stylesheet, cs *ComputedSt
 	sortCascade(normal)
 	sortCascade(important)
 	vars := expanderFor(cs.Custom, normal, important, nil)
+	if winner, ok := winningDeclValue("writing-mode", normal, important); ok {
+		preResolveWritingMode(cs, nil, winner, vars)
+	}
 	for _, e := range normal {
 		applyCascadeEntry(cs, nil, e, parentFontSize, vars, fonts)
 	}
@@ -1814,6 +1817,9 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 	cs.ColorScheme = resolveColorScheme(parent, normal, important)
 	cs.isDark = usedColorScheme(cs.ColorScheme, vp.DarkMode) == "dark"
 	vars := expanderFor(cs.Custom, normal, important, index.properties)
+	if winner, ok := winningDeclValue("writing-mode", normal, important); ok {
+		preResolveWritingMode(&cs, parent, winner, vars)
+	}
 	for _, e := range normal {
 		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 	}
@@ -1824,6 +1830,7 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 		cs.Starting = resolveStartingStyle(startingMatched, vp, fonts, parentFontSize, vars)
 	}
 
+	resetSizeSlots(&cs)
 	for _, e := range normal {
 		if againstOwnFont(e.decl.Property) {
 			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
@@ -1998,6 +2005,15 @@ func winningDeclValue(prop string, normal, important []cascadeEntry) (string, bo
 	for i := len(normal) - 1; i >= 0; i-- {
 		if normal[i].decl.Property == prop {
 			return normal[i].decl.Value, true
+		}
+	}
+	return "", false
+}
+
+func lastCascadeValue(entries []cascadeEntry, prop string) (string, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].decl.Property == prop {
+			return entries[i].decl.Value, true
 		}
 	}
 	return "", false
@@ -2331,6 +2347,190 @@ func borderColourSidesInto(prop string, cs *ComputedStyle, sides *[4]int) (int, 
 		return 1, false
 	}
 	return 0, false
+}
+
+func writingModeVertical(wm string) bool {
+	switch wm {
+	case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		return true
+	}
+	return false
+}
+
+func sizeSlotIsHeight(prop, wm string) bool {
+	p := strings.TrimPrefix(prop, "min-")
+	p = strings.TrimPrefix(p, "max-")
+	switch p {
+	case "height":
+		return true
+	case "block-size":
+		return !writingModeVertical(wm)
+	case "inline-size":
+		return writingModeVertical(wm)
+	}
+	return false
+}
+
+func isSizeProperty(prop string) bool {
+	switch prop {
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
+		return true
+	}
+	return false
+}
+
+func resetSizeSlots(cs *ComputedStyle) {
+	cs.Width, cs.WidthCalc, cs.WidthFitContent, cs.WidthAnchor = -1, DeferredLength{}, false, ""
+	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
+	cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = 0, DeferredLength{}, true
+	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
+	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
+	cs.MaxHeight, cs.MaxHeightCalc = -1, DeferredLength{}
+}
+
+func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varExpander) {
+	value := winner
+	if vars != nil && strings.Contains(value, "var(") {
+		vars.failed = false
+		value = vars.expand(value)
+		if vars.failed || strings.TrimSpace(value) == "" {
+			return
+		}
+	}
+	if kw, ok := cssWideKeywordValue(css.ParseValue(value)); ok {
+		switch kw {
+		case "inherit", "unset":
+			if parent != nil && parent.WritingMode != "" {
+				cs.WritingMode = parent.WritingMode
+			}
+		case "initial", "revert", "revert-layer":
+			cs.WritingMode = "horizontal-tb"
+		}
+		return
+	}
+	switch v := strings.ToLower(strings.TrimSpace(value)); v {
+	case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		cs.WritingMode = v
+	}
+}
+
+func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isAnchorSizeFunc(value) {
+		cs.WidthAnchor = extractAnchorArgs(value)
+		cs.WidthFitContent = false
+	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.WidthCalc, cs.Width = d, -1
+		cs.WidthFitContent = false
+	} else {
+		cs.WidthCalc = DeferredLength{}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "fit-content", "-moz-fit-content", "max-content":
+			cs.Width = -1
+			cs.WidthFitContent = true
+		default:
+			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+			cs.WidthFitContent = false
+		}
+	}
+}
+
+func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isAnchorSizeFunc(value) {
+		cs.HeightAnchor = extractAnchorArgs(value)
+	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.HeightCalc, cs.Height = d, -1
+	} else {
+		cs.HeightCalc = DeferredLength{}
+		cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMinWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MinWidthCalc, cs.MinWidth = d, 0
+		cs.MinWidthAuto = false
+	} else {
+		cs.MinWidthCalc = DeferredLength{}
+		cs.MinWidthAuto = valueIsAuto(parsed)
+		cs.MinWidth = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMinHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	cs.MinHeightAuto = valueIsAuto(parsed) || (parsed.Type == css.ValueKeyword && strings.EqualFold(strings.TrimSpace(value), "auto"))
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MinHeightCalc, cs.MinHeight = d, 0
+	} else {
+		cs.MinHeightCalc = DeferredLength{}
+		cs.MinHeight = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMaxWidthSize(cs *ComputedStyle, parsed css.Value) {
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MaxWidthCalc, cs.MaxWidth = d, -1
+	} else {
+		cs.MaxWidthCalc = DeferredLength{}
+		cs.MaxWidth = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMaxHeightSize(cs *ComputedStyle, parsed css.Value) {
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MaxHeightCalc, cs.MaxHeight = d, -1
+	} else {
+		cs.MaxHeightCalc = DeferredLength{}
+		cs.MaxHeight = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func copySizeProperty(cs, src *ComputedStyle, prop string) {
+	destHeight := sizeSlotIsHeight(prop, cs.WritingMode)
+	srcHeight := sizeSlotIsHeight(prop, src.WritingMode)
+	if strings.HasPrefix(prop, "min-") {
+		if destHeight {
+			if srcHeight {
+				cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+			} else {
+				cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+			}
+		} else if srcHeight {
+			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+		} else {
+			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+		}
+		return
+	}
+	if strings.HasPrefix(prop, "max-") {
+		if destHeight {
+			if srcHeight {
+				cs.MaxHeight, cs.MaxHeightCalc = src.MaxHeight, src.MaxHeightCalc
+			} else {
+				cs.MaxHeight, cs.MaxHeightCalc = src.MaxWidth, src.MaxWidthCalc
+			}
+		} else if srcHeight {
+			cs.MaxWidth, cs.MaxWidthCalc = src.MaxHeight, src.MaxHeightCalc
+		} else {
+			cs.MaxWidth, cs.MaxWidthCalc = src.MaxWidth, src.MaxWidthCalc
+		}
+		return
+	}
+	if destHeight {
+		if srcHeight {
+			cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
+			cs.HeightAnchor = src.HeightAnchor
+		} else {
+			cs.Height, cs.HeightCalc = src.Width, src.WidthCalc
+			cs.HeightAnchor = src.WidthAnchor
+		}
+	} else if srcHeight {
+		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Height, src.HeightCalc, false
+		cs.WidthAnchor = src.HeightAnchor
+	} else {
+		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
+		cs.WidthAnchor = src.WidthAnchor
+	}
 }
 
 func borderBlockStartSide(cs *ComputedStyle) int {
@@ -3526,62 +3726,40 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 
 	case "width", "inline-size":
-		if isAnchorSizeFunc(value) {
-			cs.WidthAnchor = extractAnchorArgs(value)
-			cs.WidthFitContent = false
-		} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.WidthCalc, cs.Width = d, -1
-			cs.WidthFitContent = false
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyHeightSize(cs, value, parsed)
 		} else {
-			cs.WidthCalc = DeferredLength{}
-			switch strings.ToLower(strings.TrimSpace(value)) {
-			case "fit-content", "-moz-fit-content", "max-content":
-				cs.Width = -1
-				cs.WidthFitContent = true
-			default:
-				cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
-				cs.WidthFitContent = false
-			}
+			applyWidthSize(cs, value, parsed)
 		}
 	case "height", "block-size":
-		if isAnchorSizeFunc(value) {
-			cs.HeightAnchor = extractAnchorArgs(value)
-		} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.HeightCalc, cs.Height = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyHeightSize(cs, value, parsed)
 		} else {
-			cs.HeightCalc = DeferredLength{}
-			cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+			applyWidthSize(cs, value, parsed)
 		}
 	case "min-width", "min-inline-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MinWidthCalc, cs.MinWidth = d, 0
-			cs.MinWidthAuto = false
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMinHeightSize(cs, value, parsed)
 		} else {
-			cs.MinWidthCalc = DeferredLength{}
-			cs.MinWidthAuto = valueIsAuto(parsed)
-			cs.MinWidth = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+			applyMinWidthSize(cs, value, parsed)
 		}
 	case "min-height", "min-block-size":
-		cs.MinHeightAuto = valueIsAuto(parsed) || (parsed.Type == css.ValueKeyword && strings.EqualFold(strings.TrimSpace(value), "auto"))
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MinHeightCalc, cs.MinHeight = d, 0
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMinHeightSize(cs, value, parsed)
 		} else {
-			cs.MinHeightCalc = DeferredLength{}
-			cs.MinHeight = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+			applyMinWidthSize(cs, value, parsed)
 		}
 	case "max-width", "max-inline-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MaxWidthCalc, cs.MaxWidth = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMaxHeightSize(cs, parsed)
 		} else {
-			cs.MaxWidthCalc = DeferredLength{}
-			cs.MaxWidth = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+			applyMaxWidthSize(cs, parsed)
 		}
 	case "max-height", "max-block-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MaxHeightCalc, cs.MaxHeight = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMaxHeightSize(cs, parsed)
 		} else {
-			cs.MaxHeightCalc = DeferredLength{}
-			cs.MaxHeight = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+			applyMaxWidthSize(cs, parsed)
 		}
 
 	case "margin":
@@ -7564,20 +7742,10 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FontLanguageOverride = src.FontLanguageOverride
 	case "math-style":
 		cs.MathStyle = src.MathStyle
-	case "width", "inline-size":
-		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
-		cs.WidthAnchor = src.WidthAnchor
-	case "height", "block-size":
-		cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
-		cs.HeightAnchor = src.HeightAnchor
-	case "min-width", "min-inline-size":
-		cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
-	case "min-height", "min-block-size":
-		cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
-	case "max-width", "max-inline-size":
-		cs.MaxWidth, cs.MaxWidthCalc = src.MaxWidth, src.MaxWidthCalc
-	case "max-height", "max-block-size":
-		cs.MaxHeight, cs.MaxHeightCalc = src.MaxHeight, src.MaxHeightCalc
+	case "width", "height", "inline-size", "block-size",
+		"min-width", "min-height", "min-inline-size", "min-block-size",
+		"max-width", "max-height", "max-inline-size", "max-block-size":
+		copySizeProperty(cs, src, prop)
 	}
 }
 
