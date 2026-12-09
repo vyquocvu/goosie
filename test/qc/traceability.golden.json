@@ -3172,6 +3172,7 @@
     "tests": [
       "test/js/intersection_observer_test.go:TestIntersectionObserverCheckReturns",
       "test/js/intersection_observer_test.go:TestIntersectionObserverDoesNotFireForOffscreenTarget",
+      "test/js/intersection_observer_test.go:TestIntersectionObserverEmptyTargetHasFullRatio",
       "test/js/intersection_observer_test.go:TestIntersectionObserverObserveOfPlainObjectNeverFires",
       "test/js/intersection_observer_test.go:TestNewSessionWithIntersectionObserverReturns"
     ],

@@ -1,0 +1,86 @@
+# Goosie — Backlog đường tới 1:1 Chromium/Playwright
+
+- Cập nhật: 2026-12-09, tại HEAD `ab28f836`
+- Nguồn: 6 audit song song ngày 2026-12-09 (live-parity 100 site, WPT T1–T3, render parity 131 fixture, JS APIs, defects registry, interaction/AX) + số đo trực tiếp trong `docs/qa-live-parity/2026-12-08T1224Z-a6244835.json`, `docs/qa-open-defects.json`, `docs/standards/status.json`
+- Quan hệ với roadmap: [`roadmap.md`](roadmap.md) và [`standards/status.json`](standards/status.json) vẫn là thẩm quyền trạng thái tier. Tài liệu này không mở claim mới cho tier nào; nó là backlog thực thi để vượt các floor hiện tại (WPT ~85%, parity t30 96.85%) tới mức đối chiếu 1:1 với Chromium/Playwright. Trạng thái tier chỉ được đổi qua `scripts/standards-gate.py`.
+
+## 1. Định nghĩa "1:1" dùng để đo (không phải lời tuyên bố)
+
+| Mặt | Thước hiện tại | Thước đích 1:1 |
+|---|---|---|
+| Render fixture | fence 30/channel, pass ≥90% pixel, trung bình 96.85% trên 131 fixture | Báo cáo thêm tolerance 0 + mismatch trên pixel ink; kéo t0 từ 93.66% lên ≥97% trên corpus hiện có, đồng thời mở rộng corpus (canvas, video poster, ảnh thật, SVG gradient/clip, webfont, dark mode) vì corpus hiện gần như không có các họ này |
+| WPT | T1 document 85.8%, T2 CSS 85.26%, T3 scripting 98.1% — trên subset đã gầy (372 file unclassified bị trừ khỏi mẫu số) | Nới whitelist/exclude có kiểm soát (thêm css-grid/css-images, phân loại file unclassified) rồi kéo từng cụm về ≥95% / tiệm cận 100% như Chromium trên cùng mẫu số |
+| Live web | 40/77 trang đo được đạt rung cuối `UNFLAGGED`, nhưng rung này không đọc `pct_exact`/`worst_iou` (8 trang <60% pixel khớp, thấp nhất 0.52%) | Harness tách rung `REFUSED_BY_SOURCE` và `CHROMIUM_FETCH_FAILED`/`GOOSIE_FETCH_FAILED`, gắn nhãn terminal kèm pct_exact + worst_iou; đích là mọi trang đo được đều đối chiếu được pixel, không phải mọi trang đều qua 403 của bot-wall |
+| Interaction | Oracle Playwright 1.63.0 / Chromium 153.0.8010.12: trùng khít 7/7 fixture event + trạng thái cuối | Mở rộng fixture (keyboard theo `code`, contextmenu, wheel native, touch) và giữ trùng khít |
+
+## 2. Các wave thực thi (thứ tự theo đòn bẩy đã đo)
+
+### Wave 0 — Thước đo phải sạch trước khi sửa engine
+- `GOOSIE-LIVE-005`: thêm rung `REFUSED_BY_SOURCE` + status HTTP hạng nhất vào `testdata/live-parity.py` (17/100 hàng hiện là 4xx bị render và chấm như trang).
+- `GOOSIE-LIVE-007/008`: tách lỗi fetch theo phía Chromium/Goosie; đặt tên report theo build đã đo, chạy lại sweep bằng binary từ cây sạch (`GOOSIE-LIVE-010` đã đóng phần cảnh báo).
+- `GOOSIE-LIVE-004`: terminal rung phải đọc `pct_exact` và `worst_iou`; báo cáo hàng kèm hai số này (đã in nhưng không phân loại).
+- `GOOSIE-LIVE-009`: noise floor hiện tại max |Δpct_exact| = 26.39 trên 12 site đo hai lần — kết luận live chỉ được rút khi vượt ngưỡng này.
+- Registry: đóng `GOOSIE-QUIRKSLAYOUT-001` (fix có từ `c4e82d66`, oracle `TestQuirksAtomicOnlyBlockRowsDropTheStrut`/`...InlineRows...` PASS tại HEAD); narrow summary `GOOSIE-SHORTHANDWIDE-001`; cập nhật số dẫn chứng `GOOSIE-CIPARITY-001` (corpus nay 131 fixture, bằng chứng 14/80 đã cũ); sửa header stale `qa-test-catalog.md` (327/314 trong khi thân là 339/326). Gắn owner cho 18 defect `(needs a task)` và 7 defect `docs/tasks`.
+- Re-gate T0–T7 ở HEAD: tier đóng tại `5c343557`, HEAD đã lệch 14 commit code, registry/catalog không đổi trong khoảng đó.
+- `GOOSIE-CIPARITY-001`: parity hai host (darwin + Linux pin font) trong cùng một lần đóng; cấm dùng baseline known-gap của host này cho host kia.
+
+### Wave 1 — JS runtime cho web thật (đã có slice đang chạy)
+Đã xong: TextEncoderStream/TextDecoderStream (streams JS-level hoạt động thật), canvas.toDataURL/toBlob (PNG/JPEG thật, WebP fallback PNG), navigator.javaEnabled + fingerprint, crypto.randomUUID + subtle.digest (SHA-1/256/384/512; các hàm subtle còn lại chưa làm, không stub giả), và nối dây `WorkerScriptFetcher` + `WebSocketDialer` ở đường thật `cmd/goosie → engine → js` (worker fetch qua permission/CSP worker-src/same-origin/guard/limits; WebSocket là dialer RFC6455 tự viết không thêm dependency, có masked frames + fragmentation + ping/pong + CSP connect-src + mixed-content; `type:'module'` worker báo lỗi qua `onerror` thay vì chạy như classic; còn hở: `goosie-headless` vẫn runtime trần không có hai đường này, `credentials` của Worker ctor vẫn bị bỏ qua). Đã xong cả alert/confirm/prompt/print/find: provider `DialogHandler` tiêm qua `js.Options`/setter như clipboard, mặc định auto-dismiss đúng nghĩa Playwright (alert→undefined, confirm→false, prompt→null), `print()` nối vào Print-to-PDF sẵn có với `beforeprint/afterprint` đúng thứ tự, `window.find` case-sensitive qua engine `FindWithCase` + fallback DOM thuần lúc parse (kể cả match xuyên inline node); UI native cho dialog chưa nối (đường provider đã sẵn, host UI sau này tự lo thread/modal). Giới hạn đã ghi: engine-path của find chỉ highlight không set DOM Selection, fallback ngược lại không highlight.
+Tiếp theo theo thứ tự:
+1. Module động: `import()` + `import.meta` + importmap trong `internal/engine/module_script.go` (10/100 live site có diag module; euronews trắng trang). Đây là P0 lớn nhất của JS.
+2. Giới hạn script theo phase thay vì trần cứng 1MiB/5s toàn cục (3 site vượt size, 4 site interrupted) — giữ nguyên tắc admission của T7, phân bổ budget theo loại script/origin.
+3. Tách global lexical scope theo từng `<script>` (4 site SyntaxError kiểu `Identifier 'b' has already been declared`); điều tra `Unexpected reserved word` trên bundle thật.
+4. Wiring còn lại đã viết binding: ServiceWorker đúng semantics Promise, IndexedDB open tối thiểu, PerformanceObserver + entries thật (hiện stub rỗng), fetch `.finally` + streaming thật, `IntersectionObserver.takeRecords`.
+5. T3 sót: multipart ISO-2022-JP (`internal/js/formdata.go`), `window.open` host proxy có `document`.
+
+### Wave 2 — Vòng đời stylesheet sau parse đầu
+Cụm một gốc rễ (`SCRIPTCSS`, `CSSIMPORTRULE`, `LINKSHEET`, `STYLETEXTRULES`): sửa một chỗ đóng nhiều defect.
+- `GOOSIE-SCRIPTCSS-001`: stylesheet do script chèn không được thu thập (gov.vn thiếu 3/36) — thu thập lại khi DOM mutation chèn `<link rel=stylesheet>`/`<style>` qua đường PumpJS/refresh của engine. **Đã sửa ở mức fixture** (flush theo DOM signature style-text/link rel·href·media·disabled + recollect đúng document order, 13 test mới xanh cả `-race`); chưa đo lại live gov.vn.
+- `GOOSIE-CSSIMPORTRULE-001`: `@import` chưa nối vào request set/rule list ở mọi đường tải. **Cả hai nửa đã xong**: engine expand đủ 4 đường đúng thứ tự, và đối tượng `CSSImportRule` phía JS khớp probe Chromium 153 (`type=3`, `href` giữ nguyên tương đối như nguồn trong khi `styleSheet.href` tuyệt đối, `media` MediaList ổn định identity, child sheet lười dựng qua cache BR-282 kể cả import 404 vẫn có sheet rỗng). Parser giữ `Stylesheet.Imports` tách khỏi `Rules` nên cascade không đổi; còn nợ ở mức nội dung: import bị engine từ chối theo điều kiện (media khác screen/all, `supports(...)` lạ) có child rỗng trong khi Chromium vẫn fetch, `insertRule('@import…')` chưa hỗ trợ, grammar sai thứ tự chưa viết lại thành `"not all"`.
+- `GOOSIE-LINKSHEET-001`, `GOOSIE-STYLETEXTRULES-001`: `link.sheet` và textContent style đổi sau load phải phản ánh đúng. Đã đạt theo mô hình fetch đồng bộ của engine (sau insert+flush sheet khác null; sửa/xoá textContent recolor đúng) — timing "null cùng task" của Chromium không có hệ quả pixel đo được.
+
+### Wave 3 — Layout
+- `GOOSIE-FONTMETRIC-001` (đã chốt giữ R1 sau full-parity hai binary ở worktree sạch): `height=round(H), ascent=round(A), descent=height−ascent`. Full corpus: avg tol30 96.854% → 96.822% (−0.032pp), tol0 phẳng (+0.008pp), 0 fixture <90%, band `unicode/02` lành 1→0 (đã hạ ratchet trong `render-known-gaps.json` kèm patch); thắng lớn đúng cụm oracle line-box (`layout-features/07` +3.904pp, `css-features/19` +3.102pp, forms baseline +1.3–1.6pp), thua nhỏ lan ở text-heavy (đầu bảng `css-features/22` −2.120pp còn 90.854%). Không quy tắc tuyến tính nào khớp cả 16px lẫn 64px với metrics face thật (ascent 32/64px thuộc fidelity/hinting của face) nên defect giữ mở; x-height theo ink-box đo là no-op trên host nên giữ OS/2. Goldens `flex`/`positioning` (và `inline` vốn đã stale ở HEAD) ghi lại ở commit tích hợp, không ghi giữa chừng khi còn agent layout đang chạy.
+- WPT flexbox: cụm lớn nhất của T2 (285 file theo thư mục; baseline 53, writing-mode dọc 46, alignment/definite-size/percentage) trong `internal/layout/fc.go`, `block.go`, `baseline.go` — tiếp đà commit `5fffd02a`. Regress sau mốc đóng đã săn xong bằng bisect: nhóm tables (`68e8f6a6` nhận nhầm anonymous box là float; `e6e3ae1e` đưa inline-table vào đường row không clamp) đã sửa ở cây chính, css-tables 247→251 pass không newly broken; hai file flex/position còn lại cùng gốc cờ `flagFlexSized` của `e6e3ae1e` đã chuyển patch đề xuất (đóng băng W chỉ khi main definite; column-stretch đặt cờ) cho agent WikiHeader kèm guardrail `TestFlexGrowFillsAutoWidthFormControl`/`TestFlexInputGrowsBesideBlockLevelButton`/`flex-minimum-width-flex-items-015` — các biến thể patch hẹp ở điểm tiêu thụ đã chứng minh làm vỡ guardrail thứ ba nên không lặp lại.
+- Scroll: `dom/events/scrolling` 25 file T1 (`scrollend`/snap cần state machine + cờ scrolling theo scroller, hai thiết kế trước đã revert — xem `standards/triage/T1.md`).
+- `GOOSIE-SCROLLRANGE-001` + `GOOSIE-SCROLLCEILING-001`: tài liệu dài/đông gấp ~2.8 lần và trần cuộn tính theo display list đã paint; đo bằng fixture tối thiểu tái hiện band trắng (đúng closing shape của defect).
+- `GOOSIE-WIKIHEADER-001`: Vector header tràn ngang x=7569 so với 990 của Chromium; hai nguyên nhân còn mở (flex item auto-width không shrink; `client-nojs` không bị strip bởi JS bootstrap).
+- `GOOSIE-TOPBAND-001`/`TOPPARITY-001`: 185 hàng đầu trắng trên about.google (trang chưa có trong corpus 100 site — thêm vào corpus khi đo lại).
+- Realm/cross-realm (~20 file T1, mở khóa `ParentNode-querySelector-All` 1975 subtest) và `moveBefore` còn lại (~11 file) theo batch kiểu cũ.
+
+### Wave 4 — Render/pixel
+- Hai known-gap hiện tại đều là **shifted band**, không mất nội dung: `unicode/02-emoji-symbols` (tofu 18px thay emoji màu 26px làm line-box ngắn và trôi dọc — `GOOSIE-COVERAGE-001`, line-box phải dài như Chromium dù chưa vẽ được emoji màu) và `selectors/03-pseudo-elements` (`::first-letter` float 48px + `::first-line` — chạm `GOOSIE-PSEUDO-002`, `GOOSIE-FLOAT-001`).
+- Form controls: interior chưa vẽ (`GOOSIE-CONTROLINTERIOR-001`: file/date/color/select/range), bevel phẳng (`GOOSIE-BEVELPAINT-001`), width mặc định hằng số (`GOOSIE-CONTROLWIDTH-001`).
+- `text-shadow` blur bị bỏ qua (`GOOSIE-TEXTSHADOWBLUR-001`); image/SVG scaling tự chế (`ScaleOver` bilinear, SVG bỏ gradient/clip/filter/text trong `internal/image/svg.go`).
+- Thí nghiệm hinting có kiểm soát (HintingFull một nhánh, chấm ink-only) — chỉ giữ nếu số thắng.
+- Corpus: bổ sung fixture canvas/video/ảnh thật/SVG nâng cao/webfont (một face pin cố định)/chụp dark mode; mỗi fixture mới phải fail trên binary cũ. Trần thẳng thắn: pixel-perfect 100% với Skia (hinting/gamma/subpixel/HarfBuzz 1/64px) là quyết định kiến trúc thay tầng font/shaping, không phải tinh chỉnh — checklist T5 cấm tuyên bố "pixel-perfect" là đúng cho tới khi có số tolerance-0 hai host.
+
+### Wave 5 — Tương tác & AX
+Xong slice đầu: `KeyboardEvent.code/repeat/location` trên đường engine/test-driver (bảng ánh xạ US layout trong `dom.KeyboardEventCode`, repeat suy từ chuỗi keydown liên tiếp). Giới hạn đã đo: `surface.Event` chỉ mang `Key rune` + `Mods` (không phía phím, không repeat, không keycode; shim darwin vứt `NSEvent.keyCode` trừ 8 phím điều hướng) nên đường native modifier luôn Left/location 1, numpad không phân biệt với phím số thường. Lỗ hổng lớn hơn cùng vùng: `contentKey` ở `cmd/goosie` phần lớn **không dispatch `keydown` ra trang** khi gõ phím thường (đi đường `EditWithShift`/IME) — trang nghe keydown trong cửa sổ native sẽ mất phím, dù đường engine `PressKey` đúng. Cần slice riêng: cho phím ký tự đi qua chuỗi Chromium (keydown cancelable → trước sửa thì sửa → input → keyup) mà không phá IME và các journey hiện có. Kế hoạch 5 lát từ chẩn đoán 2026-12-09: (1) engine tách dispatch-keydown khỏi default-action + thêm `isComposing`/`KeyDownCancelled`/`Composing()`/`HasKeyDown`; (2) nối ở `cmd/goosie/interaction.go` trước mọi default kể cả khi không focus (`Focused()==nil` hiện không keydown nào tới body), viết lại release gate bằng `HasKeyDown`; (3) keydown `Process` tạm cho đường EvIME; (4) mở rộng `surface.Event` (KeyCode/Repeat/IMEHandled) + shim darwin giữ keyCode/isARepeat và đẩy EvKey trước EvIME đã buffer, gỡ synthesis lát 3; (5) tùy chọn modifier-only qua `flagsChanged` + `keypress`. Ba cửa chống Enter-submit-khi-compose (`EditWithShift` guard, `Composing()`, `IMEHandled`) phải cùng đúng; chốt chặn là `TestJourneyIMECompositionThenSubmit` và `TestEnterDuringCompositionDoesNotSubmit` xanh ở cả lát 1–4. Cập nhật 2026-12-09: Lát 1, 2 và 4 đã xong (Lát 4 thay thế synthesis của Lát 3): `surface.Event` mang `KeyCode/Repeat/IMEHandled` với bảng keyCode→UIEvents code thuần ở `internal/surface/keycode.go`, shim darwin buffer EvIME để EvKey `Process` (kèm code thật) xuống trước `compositionstart`, bug `focusClick` bật IME khi focus button đã sửa; không còn synthesis tạm nào trong `SetMarked/CommitText`. Lát 5 đã xong cả hai phần: shim `flagsChanged` phân biệt trái/phải bằng device-bits trong `modifierFlags` (kèm fallback toggle theo keyCode), engine thêm `KeyDownCancelledWithCode`/`KeyUpWithCode` để modifier-only ra đúng `code`/`location` hai phía; `keypress` legacy có một điểm logic `Session.KeyPressCancelled` gọi từ đúng một trong hai đường (engine `KeyDown` cho test-driver, cmd ngay trước `EditWithShift` cho native) nên không dispatch đôi, `charCode/keyCode/which` đúng mã ký tự, bị chặn thì không beforeinput/mutate. Chưa verify được bằng bàn phím vật lý thật (chỉ compile CGO + inject), nhóm input ngoài `textSelectableControl` không có keypress khớp gate beforeinput hiện có.
+Tiếp theo:
+- Chuột phải/giữa tới trang web: dispatch chuỗi `contextmenu` (+ pointer/mouse) và chỉ mở host menu khi trang không `preventDefault` (`cmd/goosie/toolbar_window.go` hiện chặn ở host, trang nhận 0 event chuột phải).
+- Wheel native dispatch vào trang qua engine (hiện đường native đi qua scroll của surface); touch/pinch native.
+- `<audio>`: tạo MediaController như `<video>` (hiện `media.go` chỉ tạo cho `video`).
+- AX: role enum mới 16 giá trị, ARIA gập về group/generic, input checkbox/radio/range/file/date bị bỏ khỏi cây (`internal/engine/accessibility.go:338-340,552`) — mở rộng role + landmark table/nav/list.
+- Zoom lưu theo origin; PDF viewer raster thật thay trích text giả lập 45 dòng/trang; permissions ngoài 5 loại hiện có khi có nhu cầu site cụ thể.
+- Ngoài phạm vi gần: WebGL/WebGPU/WebAudio/MSE/WebRTC, WebExtensions, CDP/DevTools server, đa profile/sync — đều chưa có và không nằm trong các wave trên.
+
+### Wave 6 — Danh tính mạng
+Đã xong slice đầu (thí nghiệm 403 ngày 2026-12-09 kết luận: thủ phạm là UA Chrome/131 cũ + thiếu client hints; TLS fingerprint của Go vô tội và không cần uTLS): UA bump lên `Chrome/153.0.8010.12` theo pin oracle với hậu tố `Goosie/2.0` giữ nguyên, `sec-ch-ua` trio gắn mọi đường, bộ `Sec-Fetch-*` navigate chỉ gắn ở document `GetStream(start=0)`; `navigator.userAgent` dùng chung hằng `net.DefaultUserAgent`. Kiểm chứng thật: w3.org/TR/css-syntax-3 và validator.w3.org hết 403 (200, render đầy đủ). Còn nợ: (i) ~~chuỗi platform trong UA luôn ghi Macintosh trên mọi GOOS~~ — đã xong: một ánh xạ thuần `net.PlatformIdentityForGOOS` nuôi UA segment, `navigator.platform` và `sec-ch-ua-platform` (darwin giữ byte-identical, linux `X11; Linux x86_64`/`Linux x86_64`, windows `Windows NT 10.0; Win64; x64`/`Win32`); (ii) top-level POST/fallback Get chưa có Sec-Fetch navigate (cần context-marker từ `cmd/goosie`); (iii) Reuters/Etsy bị DataDome theo IP kể cả Chromium thật — ngoài tầm.
+
+## 3. Board agent tại thời điểm viết (2026-12-09)
+
+| Slice | Phạm vi file chính | Trạng thái |
+|---|---|---|
+| JS APIs bundle + crypto/navigator | `internal/js/text_encoding.go`, `canvas.go`, `crypto_performance.go`, navigator | đang chạy |
+| Font metric | `internal/raster/fonts.go` LineMetrics | đang chạy |
+| Wiring workers/websocket | `internal/engine`, `cmd/goosie/document_loader.go` | đang chạy |
+| Đo lại WPT ở HEAD | chỉ đo, output `/tmp/wpt-head-*` | đang chạy |
+| KeyboardEvent code/repeat | `internal/dom/events.go`, `internal/engine/events.go` | đang chạy |
+| Dialogs + window.find | `internal/js`, provider từ engine/cmd | đang chạy |
+| Thí nghiệm 403 UA/TLS | chỉ đo bằng curl/Go tạm | đang chạy |
+| Stylesheet lifecycle (Wave 2) | `internal/engine` thu thập stylesheet | giao tiếp theo |
+| WikiHeader/ScrollRange (Wave 3) | `internal/layout` flex/scroll extent | giao tiếp theo |
+| Registry hygiene (Wave 0 phần docs) | `docs/qa-open-defects.json`, `docs/qa-test-catalog.md` | giao tiếp theo |
+
+Quy tắc chung cho mọi slice: không comment trong Go mới (luật repo), không nới fence/threshold parity hay trần admission T7 để qua cổng, không ghi đè file test untracked đang dở dang, nghiệm thu bằng test của package liên quan + archtest (+ parity/WPT scoped khi slice chạm tới chúng).

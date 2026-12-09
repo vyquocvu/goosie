@@ -23,10 +23,10 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 
 T0–T7 đóng ngày 2026-12-07 trên cùng code commit `5c3435571d63fb887816298a6b696d9e6cce4c39` theo `status.json`. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
-Số liệu đếm trực tiếp từ repo ngày 2026-11-28:
+Số liệu đếm trực tiếp từ repo, cập nhật 2026-12-09 (catalog đếm ngày 2026-11-28, registry đếm lại 2026-12-09 sau khi đóng `GOOSIE-QUIRKSLAYOUT-001`, `GOOSIE-SCRIPTCSS-001`, `GOOSIE-CSSIMPORTRULE-001`, `GOOSIE-STYLETEXTRULES-001`, `GOOSIE-LINKSHEET-001`, `GOOSIE-WIKIHEADER-001`):
 
 - QA catalog [`qa-test-catalog.md`](qa-test-catalog.md): 339 case — 326 PASS, 5 BLOCKED (nửa CUA native), 7 DEFERRED, 1 NOT RUN (BR-180).
-- Defect registry [`qa-open-defects.json`](qa-open-defects.json): 65 mở — P0: 0; P1: 4; P2: 46; P3: 15.
+- Defect registry [`qa-open-defects.json`](qa-open-defects.json): 59 mở — P0: 0; P1: 4; P2: 42; P3: 13.
 - Parity corpus: 131 fixture HTML trong `testdata/render`, floor 127.
 
 ## 2. Bốn P1 mở cần biết trước khi lên tầng
@@ -124,7 +124,7 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 ## 4. Backlog ngoài cổng (không chặn tầng, nhưng không được quên)
 
-Các defect P2/P3 mở (61 mục) không nằm trong cổng nào của thang. Chúng chỉ được đưa vào tầng khi:
+Các defect P2/P3 mở (55 mục) không nằm trong cổng nào của thang. Chúng chỉ được đưa vào tầng khi:
 
 - defect đó nằm trong phạm vi claim của một tầng cụ thể, và
 - nó được đưa vào checklist của tầng đó bằng PR chính sách.

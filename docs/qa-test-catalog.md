@@ -1,10 +1,10 @@
 # Goosie — catalog test case chi tiết
 
-- Cập nhật: 2026-11-20
+- Cập nhật: 2026-12-09
 - Phạm vi: ứng dụng Goosie trên macOS, engine headless, browser chrome và các luồng kiểm soát an toàn đầu vào.
 - Kế hoạch cấp release, DoD và lịch sử smoke: xem [qa-test-plan.md](qa-test-plan.md).
-- Tổng: **327 case**, chia theo 8 miền chức năng. Đây là catalog kiểm thử, chưa đồng nghĩa đã thực thi hoặc đạt.
-- Trạng thái đo 2026-11-20: 314 PASS, 1 NOT RUN (BR-180), 7 DEFERRED (BR-040, BR-041, BR-057, BR-144, BR-154, BR-155, BR-156), 5 BLOCKED (BR-018, BR-019, BR-039, BR-050, BR-051).
+- Tổng: **339 case**, chia theo 8 miền chức năng. Đây là catalog kiểm thử, chưa đồng nghĩa đã thực thi hoặc đạt.
+- Trạng thái đo 2026-12-09: 326 PASS, 1 NOT RUN (BR-180), 7 DEFERRED (BR-040, BR-041, BR-057, BR-144, BR-154, BR-155, BR-156), 5 BLOCKED (BR-018, BR-019, BR-039, BR-050, BR-051).
 
 ## Cách đọc và quy tắc ghi kết quả
 
