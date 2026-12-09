@@ -494,3 +494,99 @@ func dumpCompositedPage(t *testing.T, sess *engine.Session, fonts *raster.Fonts,
 	}
 	t.Logf("wrote %s", path)
 }
+
+func TestNativeEndToEndPlaysAudioOnlyAsset(t *testing.T) {
+	backend := nativeBackend(t)
+	tone, err := os.ReadFile(filepath.Join("..", "..", "testdata", "media", "tone.mp3"))
+	if err != nil {
+		t.Skipf("the generated fixture is missing (%v); run the ffmpeg step in testdata/media", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tone.mp3", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(tone)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client := net.DefaultClient()
+	t.Cleanup(func() { _ = client.Close() })
+	fetch := func(ctx context.Context, url string) (engine.MediaResponse, error) {
+		resp, err := client.Get(ctx, url)
+		if err != nil {
+			return engine.MediaResponse{}, err
+		}
+		return engine.MediaResponse{StatusCode: resp.StatusCode, Body: resp.Body, URL: resp.URL}, nil
+	}
+
+	sess, err := engine.NewSession(
+		`<html><body><audio id="a" src="tone.mp3" controls></audio></body></html>`,
+		nil, 800,
+		engine.WithMetrics(&fixedMetrics{advance: 7}),
+		engine.WithMedia(backend, fetch, srv.URL+"/"),
+	)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	t.Cleanup(sess.Close)
+
+	c := sess.MediaController(audioNode(t, sess.Doc))
+	if c == nil {
+		t.Fatal("the document produced no controller for the audio element")
+	}
+	if _, err := c.Play(); err == nil {
+		t.Fatal("play without activation was accepted")
+	}
+	sess.SetMediaActivation(true)
+	op, err := c.Play()
+	sess.SetMediaActivation(false)
+	if err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+
+	pumpNative(t, sess, "audio metadata from the real decoder", func() bool {
+		s := c.Snapshot()
+		return !media.UnknownDuration(s.Duration) && s.Width == 0 && s.Pixels == nil
+	})
+	if got := c.Snapshot().Duration; got < 0.8 || got > 1.3 {
+		t.Fatalf("decoded duration = %v, want about 1s", got)
+	}
+	if got := c.CurrentSrc(); got != srv.URL+"/tone.mp3" {
+		t.Fatalf("currentSrc = %q, want the fetched tone", got)
+	}
+
+	pumpNative(t, sess, "audio playback", func() bool {
+		s := c.Snapshot()
+		return s.State == media.StatePlaying && s.Pixels == nil
+	})
+	var resolved bool
+	for i := 0; i < 200 && !resolved; i++ {
+		sess.PumpMedia()
+		for _, e := range c.Events() {
+			if e.Kind == media.EvPlayResolved && e.Op == op {
+				resolved = true
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !resolved {
+		t.Fatal("the audio play request never settled after playback started")
+	}
+
+	pumpNative(t, sess, "the audio position to advance", func() bool {
+		return c.Snapshot().Position > 0.05
+	})
+	c.Pause()
+	pumpNative(t, sess, "the audio pause", func() bool { return c.Snapshot().State == media.StatePaused })
+
+	c.Seek(0.5)
+	pumpNative(t, sess, "the audio seek to settle", func() bool {
+		s := c.Snapshot()
+		return s.Position > 0.35 && s.Position < 0.65 && s.Pixels == nil
+	})
+
+	sess.Close()
+	if got := c.Snapshot().State; got != media.StateClosed {
+		t.Fatalf("state after Close = %v, want StateClosed", got)
+	}
+}

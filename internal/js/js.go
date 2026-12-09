@@ -2899,7 +2899,7 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 			r.defineCheckedAccessor(obj)
 			r.defineValueAccessor(obj)
 		}
-		if node.Data == "video" {
+		if node.Data == "video" || node.Data == "audio" {
 			r.defineMediaAccessors(obj)
 		}
 		if node.Data == "dialog" {

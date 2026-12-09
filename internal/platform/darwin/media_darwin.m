@@ -78,6 +78,7 @@
 	double duration;
 	int width;
 	int height;
+	int hasVideo;
 	int muted;
 	int wantPlay;
 	unsigned long long playOp;
@@ -321,7 +322,7 @@ static void goosieRequestSample(GoosieMediaContext *ctx) {
 	int should = 0;
 	@synchronized(ctx) {
 		if (ctx->destroyed || ctx->sampleOutstanding || ctx->state == GOOSIE_MEDIA_FAILED ||
-		    !ctx->sampleQueue) {
+		    !ctx->hasVideo || !ctx->sampleQueue) {
 			return;
 		}
 		if (ctx->state == GOOSIE_MEDIA_PLAYING) {
@@ -424,11 +425,17 @@ static void goosieInspect(GoosieMediaContext *ctx) {
 
 		NSArray *tracks = [ctx->asset tracksWithMediaType:AVMediaTypeVideo];
 		if ([tracks count] == 0) {
-			// Audio-only is not this element's job, and a video box with
-			// nothing to draw would sit there blank forever.
-			goosieFailLocked(ctx, GOOSIE_MEDIA_ERR_UNSUPPORTED);
+			if ([[ctx->asset tracksWithMediaType:AVMediaTypeAudio] count] == 0) {
+				goosieFailLocked(ctx, GOOSIE_MEDIA_ERR_UNSUPPORTED);
+				return;
+			}
+			ctx->duration = dur;
+			ctx->width = 0;
+			ctx->height = 0;
+			ctx->state = GOOSIE_MEDIA_READY;
 			return;
 		}
+		ctx->hasVideo = 1;
 		AVAssetTrack *track = [tracks objectAtIndex:0];
 
 		CGAffineTransform tf = [track preferredTransform];

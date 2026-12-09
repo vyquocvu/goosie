@@ -276,6 +276,55 @@ func TestMediaBackendPlaysAVideoWithNoAudioTrack(t *testing.T) {
 	waitFor(t, "a frame from the silent asset", p, func(s media.Snapshot) bool { return s.Pixels != nil })
 }
 
+func TestMediaBackendPlaysAudioOnlyAssets(t *testing.T) {
+	for _, name := range []string{"tone.m4a", "tone.mp3", "tone.wav", "tone.ogg"} {
+		t.Run(name, func(t *testing.T) {
+			p, err := mediaBackend{}.Open(fixturePath(t, name))
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer p.Close()
+
+			snap := waitFor(t, "audio metadata", p, func(s media.Snapshot) bool {
+				return !media.UnknownDuration(s.Duration)
+			})
+			if snap.Width != 0 || snap.Height != 0 {
+				t.Fatalf("audio size = %dx%d, want 0x0", snap.Width, snap.Height)
+			}
+			if snap.Pixels != nil {
+				t.Fatal("an audio-only asset produced a frame")
+			}
+			if snap.Duration < 0.8 || snap.Duration > 1.3 {
+				t.Fatalf("duration = %v, want about 1s", snap.Duration)
+			}
+
+			p.Play(3)
+			playing := waitFor(t, "audio playback", p, func(s media.Snapshot) bool {
+				return s.State == media.StatePlaying && s.DoneOp == 3
+			})
+			if playing.Pixels != nil {
+				t.Fatal("the playing audio asset produced a frame")
+			}
+			waitFor(t, "the audio position to advance", p, func(s media.Snapshot) bool {
+				return s.Position > 0.05
+			})
+
+			p.Pause()
+			waitFor(t, "the audio pause", p, func(s media.Snapshot) bool {
+				return s.State == media.StatePaused
+			})
+
+			p.Seek(5, 0.5)
+			seeked := waitFor(t, "the audio seek to settle", p, func(s media.Snapshot) bool {
+				return s.DoneOp == 5
+			})
+			if seeked.Position < 0.35 || seeked.Position > 0.65 {
+				t.Fatalf("position after seeking to 0.5 = %v", seeked.Position)
+			}
+		})
+	}
+}
+
 func TestMediaBackendClosesWhilePlaying(t *testing.T) {
 	p, err := mediaBackend{}.Open(fixturePath(t, "clip.mp4"))
 	if err != nil {

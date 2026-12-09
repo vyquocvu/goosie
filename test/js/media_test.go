@@ -119,6 +119,8 @@ func (c *fakeController) queue(ev ...media.Event) {
 
 const mediaDoc = `<html><body><video id="v" src="clip.mp4" controls></video></body></html>`
 
+const audioDoc = `<html><body><audio id="a" src="tone.mp3" controls></audio></body></html>`
+
 func videoOf(doc *dom.Document) *dom.Node {
 	nodes := doc.ElementsByTagName("video")
 	if len(nodes) == 0 {
@@ -140,7 +142,7 @@ func mediaRuntime(t *testing.T, html string, c media.Controller) (*js.Runtime, *
 	}
 	t.Cleanup(func() { _ = rt.Close() })
 	rt.SetMediaProvider(func(n *dom.Node) media.Controller {
-		if n == nil || n.Data != "video" {
+		if n == nil || (n.Data != "video" && n.Data != "audio") {
 			return nil
 		}
 		return c
@@ -545,5 +547,109 @@ func TestMediaHostileListenerCannotHangThePump(t *testing.T) {
 	rt.Tick()
 	if got := evalString(t, rt, `reached`); got != "1" {
 		t.Fatalf("the pause listener ran %s times, want 1", got)
+	}
+}
+
+func TestAudioElementSharesMediaBehavior(t *testing.T) {
+	c := newFakeController()
+	c.current = "https://cdn.example/tone.mp3"
+	c.set(func(s *media.Snapshot) {
+		s.State = media.StatePaused
+		s.Duration = 9.5
+		s.Position = 1.25
+	})
+	rt, doc := mediaRuntime(t, audioDoc, c)
+	nodes := doc.ElementsByTagName("audio")
+	if len(nodes) == 0 {
+		t.Fatal("no audio element in the fixture")
+	}
+	audio := nodes[0]
+
+	out := evalString(t, rt, `
+		var a = document.getElementById('a');
+		JSON.stringify([a.currentSrc, a.duration, a.currentTime, a.paused, a.ended,
+		               a.readyState, a.videoWidth, a.videoHeight, a.src, a.controls,
+		               typeof a.play, typeof a.pause, typeof a.load]);
+	`)
+	var got []any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", out, err)
+	}
+	want := []any{"https://cdn.example/tone.mp3", 9.5, 1.25, true, false,
+		float64(4), float64(0), float64(0), "tone.mp3", true,
+		"function", "function", "function"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("property %d = %v, want %v (full: %v)", i, got[i], want[i], got)
+		}
+	}
+
+	evalString(t, rt, `document.getElementById('a').currentTime = 4.5`)
+	if got := c.seeks; len(got) != 1 || got[0] != 4.5 {
+		t.Fatalf("Seek saw %v, want exactly [4.5]", got)
+	}
+
+	evalString(t, rt, `
+		var seen = [];
+		var a = document.getElementById('a');
+		['seeking','seeked','ended','pause'].forEach(function(n){
+			a.addEventListener(n, function(){ seen.push(n); });
+		});
+	`)
+	c.queue(
+		media.Event{Kind: media.EvSeeking},
+		media.Event{Kind: media.EvSeeked},
+		media.Event{Kind: media.EvPause},
+		media.Event{Kind: media.EvEnded},
+	)
+	rt.DispatchMediaEvents(audio, c.Events())
+	rt.Tick()
+	if got := evalString(t, rt, `JSON.stringify(seen)`); got != `["seeking","seeked","pause","ended"]` {
+		t.Fatalf("audio listeners saw %s, want seeking/seeked/pause/ended", got)
+	}
+}
+
+func TestAudioPlayRejectionNamesTheGate(t *testing.T) {
+	c := newFakeController()
+	c.playErr = media.ErrNotAllowed
+	rt, _ := mediaRuntime(t, audioDoc, c)
+
+	evalString(t, rt, `
+		var state = 'pending';
+		document.getElementById('a').play().then(
+			function(){ state = 'resolved'; },
+			function(e){ state = 'rejected:' + e.name; });
+	`)
+	rt.Tick()
+	if got := evalString(t, rt, `state`); got != "rejected:NotAllowedError" {
+		t.Fatalf("audio play() rejection = %q, want rejected:NotAllowedError", got)
+	}
+}
+
+func TestAudioInertWithoutBackend(t *testing.T) {
+	rt, _ := mediaRuntime(t, audioDoc, nil)
+	out := evalString(t, rt, `
+		var a = document.getElementById('a');
+		JSON.stringify({
+			durationNaN: a.duration !== a.duration,
+			readyState: a.readyState,
+			paused: a.paused,
+			videoWidth: a.videoWidth,
+			controls: a.controls,
+			hasPlay: typeof a.play
+		});
+	`)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", out, err)
+	}
+	if got["durationNaN"] != true || got["paused"] != true || got["controls"] != true {
+		t.Fatalf("inert audio properties = %v", out)
+	}
+	if got["readyState"] != float64(0) || got["videoWidth"] != float64(0) {
+		t.Fatalf("inert audio dimensions = %v, want 0", out)
+	}
+	if got["hasPlay"] != "function" {
+		t.Fatalf("hasPlay = %v, want function", got["hasPlay"])
 	}
 }

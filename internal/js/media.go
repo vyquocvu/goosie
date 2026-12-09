@@ -158,7 +158,7 @@ func (r *Runtime) mediaGet(nid int, name string) goja.Value {
 	case "muted":
 		return r.vm.ToValue(snap.Muted)
 	case "readyState":
-		return r.vm.ToValue(mediaReadyState(snap))
+		return r.vm.ToValue(mediaReadyState(snap, node.Data == "audio"))
 	case "videoWidth":
 		return r.vm.ToValue(snap.Width)
 	case "videoHeight":
@@ -312,7 +312,7 @@ func (r *Runtime) DispatchMediaEvents(node *dom.Node, events []media.Event) {
 	}
 }
 
-func mediaReadyState(s media.Snapshot) int {
+func mediaReadyState(s media.Snapshot, audio bool) int {
 	switch s.State {
 	case media.StateEmpty, media.StateLoading, media.StateFailed, media.StateClosed:
 		return 0
@@ -323,6 +323,9 @@ func mediaReadyState(s media.Snapshot) int {
 		return 1
 	}
 	if s.Seq > 0 {
+		return 4
+	}
+	if audio && !media.UnknownDuration(s.Duration) {
 		return 4
 	}
 	if !media.UnknownDuration(s.Duration) {
