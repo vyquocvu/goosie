@@ -240,9 +240,15 @@ def case_stale_baseline_fails():
 # `html-features/01-forms-complete` now measure 0 blank bands, and 0 is what the
 # equality gate already demands of any healthy fixture - a declaration of 0
 # would only restate the PASS.
+#
+# unicode/02 left the same way on 2026-12-09: the font-metric rounding fix
+# (GOOSIE-FONTMETRIC-001, ascent/descent now sum to the rounded height) healed
+# its single blank band - re-measured 1 -> 0 on the full 131-fixture corpus
+# (93.36% PASS, rows []), so its entry left render-known-gaps.json in the same
+# commit. The emoji tofu itself (GOOSIE-COVERAGE-001) is unchanged; only the
+# band's physical ink count moved, exactly like selectors/03 above.
 MEASURED = {
     "selectors/03-pseudo-elements.png": 2,
-    "unicode/02-emoji-symbols.png": 1,
 }
 
 
@@ -254,7 +260,7 @@ def case_baseline_matches_passes():
     h = Harness()
     try:
         kg = h.mod.load_known_gaps(REAL_GAPS)
-        check("real baseline loaded (expected 2 entries)", len(kg) == 2,
+        check("real baseline loaded (expected 1 entries)", len(kg) == 1,
               f"{len(kg)} entries: {kg}")
         check("baseline and measured cover the same fixtures", set(kg) == set(MEASURED),
               f"declared={sorted(kg)} measured={sorted(MEASURED)}")

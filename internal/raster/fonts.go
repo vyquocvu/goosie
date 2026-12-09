@@ -960,9 +960,17 @@ func (f *Fonts) LineMetrics(size int32, slot frame.FontSlot) (int32, int32, int3
 	if e == nil {
 		return 0, 0, 0
 	}
-	m := e.face.Metrics()
+	return roundedLineMetrics(e.face.Metrics())
+}
+
+func roundedLineMetrics(m font.Metrics) (int32, int32, int32) {
 	round := func(v fixed.Int26_6) int32 { return int32((int64(v) + 32) >> 6) }
-	return round(m.Ascent), round(m.Descent), round(m.Height)
+	height := round(m.Height)
+	ascent := round(m.Ascent)
+	if ascent > height {
+		ascent = height
+	}
+	return ascent, height - ascent, height
 }
 
 func (f *Fonts) XHeightFixed(size int32, slot frame.FontSlot) int32 {
