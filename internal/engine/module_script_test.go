@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -71,17 +70,26 @@ window.moduleBag = bag.named;
 	}
 }
 
-func TestDynamicImportIsRejectedBeforeParsing(t *testing.T) {
+func TestDynamicImportModuleExecutesAfterTick(t *testing.T) {
 	rt, err := js.New(js.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	s := &Session{jsRT: rt, scriptFetch: func(string, string) ([]byte, error) { return nil, nil }}
+	s := &Session{jsRT: rt, scriptFetch: func(base, target string) ([]byte, error) {
+		if target != "https://example.test/chunk.js" {
+			t.Fatalf("unexpected module fetch base=%q url=%q", base, target)
+		}
+		return []byte(`export const msg = "chunked";`), nil
+	}}
 	graphBytes, moduleCount := 0, 0
-	err = s.executeDefaultImportModule(rt, `import("./chunk.js");export{l as __webpack_require__};`, "https://example.test/runtime.js", "runtime.js", time.Now().Add(time.Second), &graphBytes, &moduleCount)
-	if err == nil || !strings.Contains(err.Error(), "supported static default-import subset") {
+	err = s.executeDefaultImportModule(rt, `import("./chunk.js").then(function(m){ window.chunkMsg = m.msg; });`, "https://example.test/runtime.js", "runtime.js", time.Now().Add(time.Second), &graphBytes, &moduleCount)
+	if err != nil {
 		t.Fatalf("dynamic import error = %v", err)
+	}
+	rt.Tick()
+	if got, evalErr := rt.Evaluate(`window.chunkMsg`); evalErr != nil || got != "chunked" {
+		t.Fatalf("dynamic import result = %q, err = %v", got, evalErr)
 	}
 }
 

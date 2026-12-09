@@ -147,6 +147,8 @@ type Session struct {
 
 	jsRT                  *js.Runtime
 	providedDoc           *dom.Document
+	moduleLinkers         map[*js.Runtime]*moduleLinker
+	moduleMu              sync.Mutex
 	parserExecutedScripts map[*dom.Node]bool
 	parserExternalCount   int
 	runtimeBound          bool
@@ -2851,6 +2853,11 @@ func (s *Session) Close() {
 	if s.media != nil {
 		s.media.closeAll()
 	}
+	s.moduleMu.Lock()
+	for _, linker := range s.moduleLinkers {
+		linker.closeRegistry()
+	}
+	s.moduleMu.Unlock()
 	if s.jsRT != nil {
 		_ = s.jsRT.Close()
 	}

@@ -393,6 +393,8 @@ type Runtime struct {
 	dynamicScriptLimit                 int
 	dynamicScriptCount                 int
 	iframeModuleRunner                 func(runtime *Runtime, doc *dom.Document, documentURL string)
+	dynamicImportHandler               DynamicImportHandler
+	pendingDynamicImports              []pendingDynamicImport
 	iframeChildRuntimes                map[*dom.Node]*Runtime
 	iframeConnectedContexts            map[*dom.Node]bool
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
@@ -644,6 +646,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupXHR(opts.HTTPClient)
 	r.setupTimers()
 	r.setupPromise()
+	r.setupDynamicImport()
 	r.setupCookies()
 	r.setupFonts()
 	r.setupIndexedDB()
@@ -4084,6 +4087,10 @@ func (r *Runtime) Tick() bool {
 		return false
 	}
 	r.flushIFrameLoads()
+	if r.tickDynamicImports() {
+		_ = r.drainMicrotasks()
+		return true
+	}
 	if r.tickDynamicScripts() {
 		return true
 	}
@@ -4214,7 +4221,7 @@ func (r *Runtime) Run(src, sourceURL string) error {
 		r.vm.Interrupt(ErrInterrupted)
 	})
 
-	prog, err := goja.Compile(sourceURL, replaceGojaMaxCodePointEscape(src), false)
+	prog, err := goja.Compile(sourceURL, replaceGojaMaxCodePointEscape(rewriteDynamicImport(src)), false)
 	if err != nil {
 		timer.Stop()
 		return r.mapError(err, sourceURL)

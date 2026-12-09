@@ -69,21 +69,23 @@ type moduleExport struct {
 }
 
 type moduleRecord struct {
-	id       int
-	url      string
-	base     string
-	name     string
-	source   string
-	tokens   []moduleToken
-	body     string
-	requests []moduleRequest
-	imports  []moduleImport
-	exports  []moduleExport
-	locals   map[string]bool
-	depth    int
-	state    uint8
-	executed bool
-	running  bool
+	id             int
+	url            string
+	base           string
+	name           string
+	source         string
+	tokens         []moduleToken
+	body           string
+	requests       []moduleRequest
+	imports        []moduleImport
+	exports        []moduleExport
+	locals         map[string]bool
+	depth          int
+	state          uint8
+	executed       bool
+	running        bool
+	dynImportName  string
+	importMetaName string
 }
 
 type moduleEdit struct {
@@ -98,19 +100,22 @@ type moduleExportRef struct {
 }
 
 type moduleLinker struct {
-	session         *Session
-	runtime         *js.Runtime
-	documentURL     string
-	deadline        time.Time
-	records         []*moduleRecord
-	byURL           map[string]*moduleRecord
-	graphBytes      int
-	moduleCount     int
-	registryName    string
-	registryUp      bool
-	registryRecords int
-	resolved        []map[string]moduleExportRef
-	ambiguous       []map[string]bool
+	session          *Session
+	runtime          *js.Runtime
+	documentURL      string
+	deadline         time.Time
+	records          []*moduleRecord
+	byURL            map[string]*moduleRecord
+	graphBytes       int
+	moduleCount      int
+	registryName     string
+	registryUp       bool
+	registryRecords  int
+	resolved         []map[string]moduleExportRef
+	ambiguous        []map[string]bool
+	importMap        map[string]string
+	importMapScanned bool
+	loadStarted      bool
 }
 
 func isModuleScript(n *dom.Node) bool {
@@ -129,11 +134,11 @@ func (s *Session) runModuleScripts(runtime *js.Runtime, root *dom.Node, baseURL 
 	if runtime == nil || root == nil {
 		return
 	}
-	linker := newModuleLinker(s, runtime, baseURL, deadline)
+	linker := s.moduleLinkerFor(runtime, baseURL, deadline)
 	if linker == nil {
 		return
 	}
-	defer linker.closeRegistry()
+	linker.scanImportMap(root)
 	externalRemaining := externalLeft
 	var deferred []*dom.Node
 	var visit func(*dom.Node)
@@ -211,6 +216,62 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 	}
 }
 
+func (s *Session) moduleLinkerFor(runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
+	if s == nil || runtime == nil {
+		return nil
+	}
+	s.moduleMu.Lock()
+	if s.moduleLinkers == nil {
+		s.moduleLinkers = make(map[*js.Runtime]*moduleLinker)
+	}
+	if existing := s.moduleLinkers[runtime]; existing != nil {
+		if !deadline.IsZero() {
+			existing.deadline = deadline
+		}
+		s.moduleMu.Unlock()
+		return existing
+	}
+	linker := newModuleLinker(s, runtime, documentURL, deadline)
+	if linker != nil {
+		s.moduleLinkers[runtime] = linker
+	}
+	s.moduleMu.Unlock()
+	if linker != nil {
+		runtime.SetDynamicImportHandler(func(spec, referrer string) (string, error) {
+			return s.dynamicImportWithLinker(linker, spec, referrer)
+		})
+	}
+	return linker
+}
+
+func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string) (string, error) {
+	if l == nil {
+		return "", errors.New("module runtime unavailable")
+	}
+	l.scanImportMap(nil)
+	if strings.TrimSpace(spec) == "" {
+		return "", errors.New("dynamic import specifier is empty")
+	}
+	base := referrer
+	if base == "" {
+		base = l.documentURL
+	}
+	abs, ok := l.resolveModuleSpecifier(base, spec)
+	if !ok {
+		return "", fmt.Errorf("cannot resolve module import %q", spec)
+	}
+	l.deadline = time.Now().Add(ScriptFetchBudget)
+	l.loadStarted = true
+	record, err := l.loadURL(base, abs, 1)
+	if err != nil {
+		return "", err
+	}
+	if err := l.execute(record); err != nil {
+		return "", err
+	}
+	return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+}
+
 func newModuleLinker(s *Session, runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
 	if s == nil || runtime == nil {
 		return nil
@@ -246,6 +307,7 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	l.loadStarted = true
 	record := &moduleRecord{
 		id:     len(l.records),
 		url:    url,
@@ -365,6 +427,143 @@ func validateModuleResponse(documentURL, requestedURL, finalURL string, headers 
 	}
 }
 
+func isImportMapScript(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Data != "script" {
+		return false
+	}
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Name, "type") {
+			return strings.EqualFold(strings.TrimSpace(a.Value), "importmap")
+		}
+	}
+	return false
+}
+
+func (l *moduleLinker) scanImportMap(root *dom.Node) {
+	if l.importMapScanned {
+		return
+	}
+	if root == nil && l.session != nil && l.session.Doc != nil {
+		root = &l.session.Doc.Node
+	}
+	if root == nil {
+		return
+	}
+	l.importMapScanned = true
+	if l.loadStarted {
+		return
+	}
+	var visit func(n *dom.Node) bool
+	visit = func(n *dom.Node) bool {
+		if n == nil {
+			return false
+		}
+		if isModuleScript(n) {
+			return true
+		}
+		if isImportMapScript(n) {
+			if parsed, ok := parseImportMap(strings.TrimSpace(n.TextContent())); ok {
+				l.importMap = parsed
+				return true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if visit(c) {
+				return true
+			}
+		}
+		return false
+	}
+	visit(root)
+}
+
+func parseImportMap(text string) (map[string]string, bool) {
+	if text == "" || len(text) > js.MaxScriptBytes {
+		return nil, false
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &top); err != nil {
+		return nil, false
+	}
+	raw, ok := top["imports"]
+	if !ok {
+		return nil, false
+	}
+	var imports map[string]string
+	if err := json.Unmarshal(raw, &imports); err != nil {
+		return nil, false
+	}
+	if len(imports) > 1024 {
+		return nil, false
+	}
+	out := make(map[string]string, len(imports))
+	for key, value := range imports {
+		if key == "" || len(key) > 4096 || len(value) > 4096 {
+			continue
+		}
+		if strings.HasSuffix(key, "/") && !strings.HasSuffix(value, "/") {
+			continue
+		}
+		if !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") && !moduleSpecifierHasScheme(value) {
+			continue
+		}
+		out[key] = value
+	}
+	return out, true
+}
+
+func moduleSpecifierHasScheme(spec string) bool {
+	head := spec
+	if i := strings.IndexAny(head, "/?#"); i >= 0 {
+		head = head[:i]
+	}
+	colon := strings.Index(head, ":")
+	if colon <= 0 {
+		return false
+	}
+	if c := head[0]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		return false
+	}
+	for i := 1; i < colon; i++ {
+		c := head[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *moduleLinker) applyImportMap(spec string) (string, bool) {
+	if len(l.importMap) == 0 || spec == "" {
+		return "", false
+	}
+	if moduleSpecifierHasScheme(spec) {
+		return "", false
+	}
+	if value, ok := l.importMap[spec]; ok {
+		return value, true
+	}
+	bestKey := ""
+	bestValue := ""
+	for key, value := range l.importMap {
+		if strings.HasSuffix(key, "/") && strings.HasPrefix(spec, key) && len(key) > len(bestKey) {
+			bestKey = key
+			bestValue = value
+		}
+	}
+	if bestKey == "" {
+		return "", false
+	}
+	return bestValue + spec[len(bestKey):], true
+}
+
+func (l *moduleLinker) resolveModuleSpecifier(base, spec string) (string, bool) {
+	if mapped, ok := l.applyImportMap(spec); ok {
+		return l.session.resolveScriptURL(l.documentURL, mapped)
+	}
+	return l.session.resolveScriptURL(base, spec)
+}
+
 func moduleOrigin(rawURL string) string {
 	scheme, rest, ok := strings.Cut(rawURL, "://")
 	if !ok {
@@ -394,7 +593,8 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 			return errors.New("module graph fetch budget exhausted")
 		}
 		request := &record.requests[i]
-		abs, ok := l.session.resolveScriptURL(record.base, request.spec)
+		l.loadStarted = true
+		abs, ok := l.resolveModuleSpecifier(record.base, request.spec)
 		if !ok {
 			return fmt.Errorf("cannot resolve module import %q", request.spec)
 		}
@@ -655,8 +855,19 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 	idName := l.uniqueName(record, "__goosieModuleID")
 	importsName := l.uniqueName(record, "__goosieImports")
 	exportsName := l.uniqueName(record, "__goosieExports")
+	params := []string{graphName, idName, importsName}
+	args := []string{l.registryName, strconv.Itoa(record.id), l.registryName + ".imports(" + strconv.Itoa(record.id) + ")"}
+	recordURL := moduleRecordURL(record)
+	if record.dynImportName != "" {
+		params = append(params, record.dynImportName)
+		args = append(args, "(function(spec){return __goosieDynamicImport__(spec,"+strconv.Quote(recordURL)+");})")
+	}
+	if record.importMetaName != "" {
+		params = append(params, record.importMetaName)
+		args = append(args, "({url:"+strconv.Quote(recordURL)+",resolve:function(spec){return new URL(String(spec),"+strconv.Quote(recordURL)+").href;}})")
+	}
 	var source strings.Builder
-	fmt.Fprintf(&source, "(function(%s,%s,%s){var %s=Object.create(null);with(%s){\n", graphName, idName, importsName, exportsName, importsName)
+	fmt.Fprintf(&source, "(function(%s){var %s=Object.create(null);with(%s){\n", strings.Join(params, ","), exportsName, importsName)
 	source.WriteString(record.body)
 	source.WriteByte('\n')
 	names := make([]string, 0, len(record.exports))
@@ -676,7 +887,7 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 		}
 		fmt.Fprintf(&source, "Object.defineProperty(%s,%s,{enumerable:true,get:function(){return %s;}});\n", exportsName, strconv.Quote(name), local)
 	}
-	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s,%d,%s.imports(%d));", graphName, idName, exportsName, l.registryName, record.id, l.registryName, record.id)
+	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s);", graphName, idName, exportsName, strings.Join(args, ","))
 	if len(source.String()) > js.MaxScriptBytes {
 		return "", js.ErrTooLarge
 	}
@@ -701,17 +912,11 @@ func (l *moduleLinker) uniqueName(record *moduleRecord, base string) string {
 }
 
 func (s *Session) executeDefaultImportModule(runtime *js.Runtime, source, baseURL, name string, deadline time.Time, graphBytes, moduleCount *int) error {
-	linker := newModuleLinker(s, runtime, baseURL, deadline)
+	linker := s.moduleLinkerFor(runtime, baseURL, deadline)
 	if linker == nil {
 		return errors.New("module runtime unavailable")
 	}
-	if graphBytes != nil {
-		linker.graphBytes = *graphBytes
-	}
-	if moduleCount != nil {
-		linker.moduleCount = *moduleCount
-	}
-	defer linker.closeRegistry()
+	linker.scanImportMap(nil)
 	record, err := linker.addRecord(source, baseURL, name, "", 1)
 	if err != nil {
 		return err
@@ -735,6 +940,10 @@ func parseModule(record *moduleRecord) error {
 			continue
 		}
 		if token.value == "import" {
+			if i+1 < len(tokens) && (tokens[i+1].value == "(" || tokens[i+1].value == ".") {
+				i++
+				continue
+			}
 			end, imports, _, err := parseModuleImport(record, tokens, i)
 			if err != nil {
 				return err
@@ -768,11 +977,85 @@ func parseModule(record *moduleRecord) error {
 	}
 	body.WriteString(record.source[cursor:])
 	record.body = body.String()
+	if err := rewriteModuleDynamicAndMeta(record); err != nil {
+		return err
+	}
 	for _, token := range tokens {
 		if token.kind == moduleTokenIdentifier && token.value == "await" && moduleTopLevelAt(tokens, tokenIndex(tokens, token)) {
 			return errors.New("top-level await is outside the supported static module subset")
 		}
 	}
+	return nil
+}
+
+func moduleFreshName(tokens []moduleToken, base string) string {
+	name := base
+	for {
+		used := false
+		for _, token := range tokens {
+			if token.kind == moduleTokenIdentifier && token.value == name {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return name
+		}
+		name += "_"
+	}
+}
+
+func moduleRecordURL(record *moduleRecord) string {
+	if record.url != "" {
+		return record.url
+	}
+	return record.base
+}
+
+func rewriteModuleDynamicAndMeta(record *moduleRecord) error {
+	if !strings.Contains(record.body, "import") {
+		return nil
+	}
+	tokens, err := lexModule(record.body)
+	if err != nil {
+		return err
+	}
+	dynName := moduleFreshName(tokens, "__goosieDynamicImport")
+	metaName := moduleFreshName(tokens, "__goosieImportMeta")
+	var edits []moduleEdit
+	for i, token := range tokens {
+		if token.kind != moduleTokenIdentifier || token.value != "import" {
+			continue
+		}
+		if i > 0 && (tokens[i-1].value == "." || tokens[i-1].value == "?.") {
+			continue
+		}
+		if i+1 < len(tokens) && tokens[i+1].value == "(" {
+			edits = append(edits, moduleEdit{start: token.start, end: token.end, text: dynName})
+			record.dynImportName = dynName
+			continue
+		}
+		if i+2 < len(tokens) && tokens[i+1].value == "." && tokens[i+2].kind == moduleTokenIdentifier && tokens[i+2].value == "meta" {
+			edits = append(edits, moduleEdit{start: token.start, end: tokens[i+2].end, text: metaName})
+			record.importMetaName = metaName
+		}
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var body strings.Builder
+	cursor := 0
+	for _, edit := range edits {
+		if edit.start < cursor || edit.end < edit.start {
+			return errors.New("overlapping module declarations")
+		}
+		body.WriteString(record.body[cursor:edit.start])
+		body.WriteString(edit.text)
+		cursor = edit.end
+	}
+	body.WriteString(record.body[cursor:])
+	record.body = body.String()
 	return nil
 }
 
@@ -823,9 +1106,6 @@ func parseModuleImport(record *moduleRecord, tokens []moduleToken, start int) (i
 	i := start + 1
 	if i >= len(tokens) {
 		return 0, nil, nil, errors.New("incomplete import declaration")
-	}
-	if tokens[i].value == "(" || tokens[i].value == "." {
-		return 0, nil, nil, fmt.Errorf("%w: dynamic import and import.meta", errStaticModuleSubset)
 	}
 	var imports []moduleImport
 	var requestIndex int
@@ -1385,11 +1665,6 @@ func lexModule(source string) ([]moduleToken, error) {
 	tokens, err := lexer.scanCode(false)
 	if err != nil {
 		return nil, err
-	}
-	for i := 0; i+1 < len(tokens); i++ {
-		if tokens[i].kind == moduleTokenIdentifier && tokens[i].value == "import" && (tokens[i+1].value == "(" || tokens[i+1].value == ".") {
-			return nil, fmt.Errorf("%w: dynamic import and import.meta", errStaticModuleSubset)
-		}
 	}
 	return tokens, nil
 }
