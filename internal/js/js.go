@@ -503,6 +503,7 @@ type Runtime struct {
 	scrollQueue     []*dom.Node
 	scrollTurns     map[*dom.Node]*scrollTurn
 	scrollTurnOrder []*dom.Node
+	scrollAnims     map[*dom.Node]*scrollAnimation
 
 	dprMu            sync.Mutex
 	devicePixelRatio float64

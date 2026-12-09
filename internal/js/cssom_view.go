@@ -62,6 +62,7 @@ func (r *Runtime) SetWindowScrollX(x float64) {
 	if r == nil {
 		return
 	}
+	r.cancelViewportScrollAnimation()
 	if x < 0 {
 		x = 0
 	}
@@ -83,6 +84,7 @@ func (r *Runtime) SetWindowScrollY(y float64) {
 	if r == nil {
 		return
 	}
+	r.cancelViewportScrollAnimation()
 	if y < 0 {
 		y = 0
 	}
@@ -493,10 +495,173 @@ type scrollTurn struct {
 	quiet int
 }
 
+type scrollAnimation struct {
+	startX  float64
+	startY  float64
+	targetX float64
+	targetY float64
+	steps   int
+	done    int
+}
+
+func smoothScrollSteps(distance float64) int {
+	if distance <= 0 {
+		return 0
+	}
+	steps := 4 + int(math.Ceil(distance/50))
+	if steps > 20 {
+		steps = 20
+	}
+	return steps
+}
+
+func (r *Runtime) viewportScrollNode() *dom.Node {
+	if r == nil || r.domDoc == nil {
+		return nil
+	}
+	return &r.domDoc.Node
+}
+
+func (r *Runtime) cancelScrollAnimation(key *dom.Node) {
+	if r == nil || key == nil {
+		return
+	}
+	r.scrollMu.Lock()
+	if r.scrollAnims != nil {
+		delete(r.scrollAnims, key)
+	}
+	r.scrollMu.Unlock()
+}
+
+func (r *Runtime) cancelViewportScrollAnimation() {
+	r.cancelScrollAnimation(r.viewportScrollNode())
+}
+
+func (r *Runtime) startScrollAnimation(key *dom.Node, startX, startY, targetX, targetY float64) bool {
+	if r == nil || key == nil {
+		return false
+	}
+	if startX == targetX && startY == targetY {
+		r.cancelScrollAnimation(key)
+		return false
+	}
+	distance := math.Max(math.Abs(targetX-startX), math.Abs(targetY-startY))
+	steps := smoothScrollSteps(distance)
+	if steps <= 0 {
+		r.cancelScrollAnimation(key)
+		return false
+	}
+	r.scrollMu.Lock()
+	if r.scrollAnims == nil {
+		r.scrollAnims = make(map[*dom.Node]*scrollAnimation)
+	}
+	r.scrollAnims[key] = &scrollAnimation{startX: startX, startY: startY, targetX: targetX, targetY: targetY, steps: steps}
+	r.scrollMu.Unlock()
+	return true
+}
+
+func (r *Runtime) startWindowSmoothScroll(x, y float64) bool {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	r.scrollMu.Lock()
+	curX, curY := r.windowScrollX, r.windowScrollY
+	r.scrollMu.Unlock()
+	return r.startScrollAnimation(r.viewportScrollNode(), curX, curY, x, y)
+}
+
+func (r *Runtime) clampedScrollTarget(node *dom.Node, prop string, value float64) float64 {
+	current := r.elementScrollOffset(node, prop)
+	max, scrollable, bounded := r.elementScrollBounds(node, prop)
+	if bounded && !scrollable {
+		return current
+	}
+	if value < 0 {
+		value = 0
+	}
+	if bounded && value > max {
+		value = max
+	}
+	return value
+}
+
+func (r *Runtime) startElementSmoothScroll(node *dom.Node, x, y float64) bool {
+	if node == nil {
+		return false
+	}
+	targetX := r.clampedScrollTarget(node, "scrollLeft", x)
+	targetY := r.clampedScrollTarget(node, "scrollTop", y)
+	curX := r.elementScrollOffset(node, "scrollLeft")
+	curY := r.elementScrollOffset(node, "scrollTop")
+	return r.startScrollAnimation(node, curX, curY, targetX, targetY)
+}
+
+func (r *Runtime) advanceScrollAnimations() {
+	if r == nil {
+		return
+	}
+	r.scrollMu.Lock()
+	if len(r.scrollAnims) == 0 {
+		r.scrollMu.Unlock()
+		return
+	}
+	keys := make([]*dom.Node, 0, len(r.scrollAnims))
+	for key := range r.scrollAnims {
+		keys = append(keys, key)
+	}
+	r.scrollMu.Unlock()
+	for _, key := range keys {
+		r.scrollMu.Lock()
+		anim := r.scrollAnims[key]
+		if anim == nil {
+			r.scrollMu.Unlock()
+			continue
+		}
+		anim.done++
+		done := anim.done
+		steps := anim.steps
+		startX, startY := anim.startX, anim.startY
+		targetX, targetY := anim.targetX, anim.targetY
+		if done >= steps {
+			delete(r.scrollAnims, key)
+		}
+		r.scrollMu.Unlock()
+		progress := 1.0
+		if done < steps {
+			u := float64(done) / float64(steps)
+			remaining := 1 - u
+			progress = 1 - remaining*remaining*remaining
+		}
+		x := startX + (targetX-startX)*progress
+		y := startY + (targetY-startY)*progress
+		if key == r.viewportScrollNode() {
+			r.setWindowScroll(x, y, false)
+		} else {
+			r.setElementScrollOffset(key, "scrollLeft", x)
+			r.setElementScrollOffset(key, "scrollTop", y)
+		}
+	}
+}
+
+func scrollBehaviorFromObject(obj *goja.Object) string {
+	if obj == nil {
+		return ""
+	}
+	v := obj.Get("behavior")
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(v.String()))
+}
+
 func (r *Runtime) FlushScrollEvents() {
 	if r == nil {
 		return
 	}
+	r.advanceScrollAnimations()
 	r.clampElementScrollOffsets()
 	r.scrollMu.Lock()
 	due := r.scrollQueue
@@ -576,8 +741,8 @@ func (r *Runtime) documentScrollingElementNode() *dom.Node {
 	return documentElementOf(r.domDoc)
 }
 
-func scrollSnapAxes(style map[string]string) (axisX, axisY, mandatory bool) {
-	var sawX, sawY, sawBoth bool
+func scrollSnapAxes(style map[string]string) (axisX, axisY bool, strictness string) {
+	var sawX, sawY, sawBoth, sawNone bool
 	for _, field := range strings.Fields(strings.ToLower(style["scroll-snap-type"])) {
 		switch field {
 		case "x", "inline":
@@ -586,20 +751,25 @@ func scrollSnapAxes(style map[string]string) (axisX, axisY, mandatory bool) {
 			sawY = true
 		case "both":
 			sawBoth = true
-		case "mandatory":
-			mandatory = true
+		case "none":
+			sawNone = true
+		case "mandatory", "proximity":
+			strictness = field
 		}
 	}
-	if !mandatory {
-		return false, false, false
+	if strictness == "" {
+		return false, false, ""
+	}
+	if sawNone && !sawX && !sawY && !sawBoth {
+		return false, false, ""
 	}
 	if sawBoth {
-		return true, true, true
+		return true, true, strictness
 	}
 	if sawX || sawY {
-		return sawX, sawY, true
+		return sawX, sawY, strictness
 	}
-	return true, true, true
+	return true, true, strictness
 }
 
 func scrollSnapAlignToken(token string) string {
@@ -713,8 +883,8 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 		return false
 	}
 	style := r.computedValues(scroller)
-	axisX, axisY, mandatory := scrollSnapAxes(style)
-	if !mandatory || (!axisX && !axisY) {
+	axisX, axisY, strictness := scrollSnapAxes(style)
+	if strictness == "" || (!axisX && !axisY) {
 		return false
 	}
 	var originX, originY, clientW, clientH float64
@@ -822,13 +992,17 @@ func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
 	walk(node)
 	moved := false
 	if axisX && foundX && math.Abs(bestX-curX) > 1e-9 {
-		if r.setSnapOffset(scroller, viewport, "scrollLeft", bestX) {
-			moved = true
+		if strictness != "proximity" || bestXDist <= clientW/3 {
+			if r.setSnapOffset(scroller, viewport, "scrollLeft", bestX) {
+				moved = true
+			}
 		}
 	}
 	if axisY && foundY && math.Abs(bestY-curY) > 1e-9 {
-		if r.setSnapOffset(scroller, viewport, "scrollTop", bestY) {
-			moved = true
+		if strictness != "proximity" || bestYDist <= clientH/3 {
+			if r.setSnapOffset(scroller, viewport, "scrollTop", bestY) {
+				moved = true
+			}
 		}
 	}
 	return moved
@@ -930,6 +1104,7 @@ func (r *Runtime) installElementScrollMethods() {
 				}
 				return goja.Undefined()
 			}
+			r.cancelScrollAnimation(node)
 			r.setElementScrollOffset(node, prop, v)
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1019,11 +1194,13 @@ func (r *Runtime) installElementScrollMethods() {
 
 func (r *Runtime) handleElementScroll(node *dom.Node, method string, call goja.FunctionCall) {
 	var dx, dy float64
+	behavior := ""
 	if len(call.Arguments) > 0 {
 		arg := call.Arguments[0]
 		if arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
 			obj, isObj := arg.(*goja.Object)
 			if isObj {
+				behavior = scrollBehaviorFromObject(obj)
 				if v := obj.Get("top"); v != nil && !goja.IsUndefined(v) {
 					dy = v.ToFloat()
 				}
@@ -1046,6 +1223,11 @@ func (r *Runtime) handleElementScroll(node *dom.Node, method string, call goja.F
 			dx += r.windowScrollX
 			r.scrollMu.Unlock()
 		}
+		if behavior == "smooth" {
+			r.startWindowSmoothScroll(dx, dy)
+			return
+		}
+		r.cancelViewportScrollAnimation()
 		r.SetWindowScrollY(dy)
 		r.setWindowScrollX(dx)
 		return
@@ -1054,16 +1236,23 @@ func (r *Runtime) handleElementScroll(node *dom.Node, method string, call goja.F
 		dx += r.elementScrollOffset(node, "scrollLeft")
 		dy += r.elementScrollOffset(node, "scrollTop")
 	}
+	if behavior == "smooth" {
+		r.startElementSmoothScroll(node, dx, dy)
+		return
+	}
+	r.cancelScrollAnimation(node)
 	r.setElementScrollOffset(node, "scrollLeft", dx)
 	r.setElementScrollOffset(node, "scrollTop", dy)
 }
 
 func (r *Runtime) scrollElementIntoView(node *dom.Node, call goja.FunctionCall) {
 	block, inline := "start", "nearest"
+	smooth := false
 	if len(call.Arguments) > 0 {
 		arg := call.Arguments[0]
 		if !goja.IsUndefined(arg) && !goja.IsNull(arg) {
 			if obj, ok := arg.(*goja.Object); ok {
+				smooth = scrollBehaviorFromObject(obj) == "smooth"
 				if v := obj.Get("block"); v != nil && !goja.IsUndefined(v) {
 					block = v.String()
 				}
@@ -1090,13 +1279,13 @@ func (r *Runtime) scrollElementIntoView(node *dom.Node, call goja.FunctionCall) 
 		if !ok || !info.ScrollContainer {
 			continue
 		}
-		r.scrollAncestorToReveal(ancestor, node, provider, block, inline)
+		r.scrollAncestorToReveal(ancestor, node, provider, block, inline, smooth)
 	}
 
-	r.scrollViewportToReveal(node, provider, block, inline)
+	r.scrollViewportToReveal(node, provider, block, inline, smooth)
 }
 
-func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider LayoutGeometryProvider, block, inline string) {
+func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider LayoutGeometryProvider, block, inline string, smooth bool) {
 	aInfo, ok := provider(ancestor)
 	if !ok {
 		return
@@ -1120,6 +1309,11 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	newTop := scrollAxisOffset(relY, tInfo.Height, contentTop, clientH, block)
 	newLeft := scrollAxisOffset(relX, tInfo.Width, contentLeft, clientW, inline)
 
+	if smooth {
+		r.startElementSmoothScroll(ancestor, newLeft, newTop)
+		return
+	}
+	r.cancelScrollAnimation(ancestor)
 	if newTop != curTop {
 		r.setElementScrollOffset(ancestor, "scrollTop", newTop)
 	}
@@ -1128,7 +1322,7 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	}
 }
 
-func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeometryProvider, block, inline string) {
+func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeometryProvider, block, inline string, smooth bool) {
 	tInfo, ok := provider(target)
 	if !ok {
 		return
@@ -1145,6 +1339,11 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 	newY := scrollAxisOffset(absY, tInfo.Height, 0, float64(vh), block)
 	newX := scrollAxisOffset(absX, tInfo.Width, 0, float64(vw), inline)
 
+	if smooth {
+		r.startWindowSmoothScroll(newX, newY)
+		return
+	}
+	r.cancelViewportScrollAnimation()
 	if newY != curY {
 		r.SetWindowScrollY(newY)
 	}
@@ -1243,11 +1442,13 @@ func (r *Runtime) SetDevicePixelRatio(dpr float64) {
 
 func (r *Runtime) handleWindowScroll(method string, call goja.FunctionCall) {
 	var dx, dy float64
+	behavior := ""
 	if len(call.Arguments) > 0 {
 		arg := call.Arguments[0]
 		if arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
 			obj, isObj := arg.(*goja.Object)
 			if isObj {
+				behavior = scrollBehaviorFromObject(obj)
 				if v := obj.Get("top"); v != nil && !goja.IsUndefined(v) {
 					dy = v.ToFloat()
 				}
@@ -1263,6 +1464,17 @@ func (r *Runtime) handleWindowScroll(method string, call goja.FunctionCall) {
 		}
 	}
 
+	if behavior == "smooth" {
+		if method == "scrollBy" {
+			r.scrollMu.Lock()
+			dx += r.windowScrollX
+			dy += r.windowScrollY
+			r.scrollMu.Unlock()
+		}
+		r.startWindowSmoothScroll(dx, dy)
+		return
+	}
+	r.cancelViewportScrollAnimation()
 	r.setWindowScroll(dx, dy, method == "scrollBy")
 }
 
@@ -1294,6 +1506,7 @@ func (r *Runtime) setWindowScroll(x, y float64, relative bool) {
 }
 
 func (r *Runtime) ScrollWindowBy(dx, dy float64) {
+	r.cancelViewportScrollAnimation()
 	r.setWindowScroll(dx, dy, true)
 }
 
