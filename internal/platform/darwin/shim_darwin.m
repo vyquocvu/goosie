@@ -123,6 +123,48 @@ static NSString *axRoleName(int role) {
 		// The string is not measured on this host - no assistive client runs in a
 		// headless session - while the numeric code is pinned by the Go test.
 		case GOOSIE_AX_LIST_BOX: return NSAccessibilityListRole;
+		case GOOSIE_AX_NAVIGATION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_MAIN: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_BANNER: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_CONTENTINFO: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_FORM: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_REGION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_ARTICLE: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_COMPLEMENTARY: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_LIST: return NSAccessibilityListRole;
+		case GOOSIE_AX_LISTITEM: return NSAccessibilityRowRole;
+		case GOOSIE_AX_TABLE: return NSAccessibilityTableRole;
+		case GOOSIE_AX_ROW: return NSAccessibilityRowRole;
+		case GOOSIE_AX_CELL: return @"AXCell";
+		case GOOSIE_AX_COLUMNHEADER: return @"AXColumnHeader";
+		case GOOSIE_AX_ROWHEADER: return @"AXRowHeader";
+		case GOOSIE_AX_ROWGROUP: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_CAPTION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_TABPANEL: return @"AXTabPanel";
+		case GOOSIE_AX_MENU: return NSAccessibilityMenuRole;
+		case GOOSIE_AX_MENUBAR: return NSAccessibilityMenuRole;
+		case GOOSIE_AX_MENUITEM: return NSAccessibilityMenuItemRole;
+		case GOOSIE_AX_DIALOG: return @"AXDialog";
+		case GOOSIE_AX_ALERTDIALOG: return @"AXDialog";
+		case GOOSIE_AX_ALERT: return @"AXAlert";
+		case GOOSIE_AX_SLIDER: return @"AXSlider";
+		case GOOSIE_AX_SPINBUTTON: return @"AXStepper";
+		case GOOSIE_AX_SEARCHBOX: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_CHECKBOX: return NSAccessibilityCheckBoxRole;
+		case GOOSIE_AX_RADIO: return NSAccessibilityRadioButtonRole;
+		case GOOSIE_AX_RADIOGROUP: return NSAccessibilityRadioGroupRole;
+		case GOOSIE_AX_SWITCH: return NSAccessibilityCheckBoxRole;
+		case GOOSIE_AX_TREE: return @"AXOutline";
+		case GOOSIE_AX_TREEITEM: return NSAccessibilityRowRole;
+		case GOOSIE_AX_SEPARATOR: return @"AXSeparator";
+		case GOOSIE_AX_GRID: return NSAccessibilityTableRole;
+		case GOOSIE_AX_GRIDCELL: return @"AXCell";
+		case GOOSIE_AX_TREEGRID: return NSAccessibilityTableRole;
+		case GOOSIE_AX_FIGURE: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_DATE: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_TIME: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_DATETIME: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_COLORWELL: return NSAccessibilityTextFieldRole;
 		default: return NSAccessibilityUnknownRole;
 	}
 }

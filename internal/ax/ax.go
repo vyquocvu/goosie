@@ -19,6 +19,48 @@ const (
 	RoleOption
 	RoleHeading
 	RoleListBox
+	RoleNavigation
+	RoleMain
+	RoleBanner
+	RoleContentInfo
+	RoleForm
+	RoleRegion
+	RoleArticle
+	RoleComplementary
+	RoleList
+	RoleListItem
+	RoleTable
+	RoleRow
+	RoleCell
+	RoleColumnHeader
+	RoleRowHeader
+	RoleRowGroup
+	RoleCaption
+	RoleTabPanel
+	RoleMenu
+	RoleMenuBar
+	RoleMenuItem
+	RoleDialog
+	RoleAlertDialog
+	RoleAlert
+	RoleSlider
+	RoleSpinButton
+	RoleSearchBox
+	RoleCheckBox
+	RoleRadio
+	RoleRadioGroup
+	RoleSwitch
+	RoleTree
+	RoleTreeItem
+	RoleSeparator
+	RoleGrid
+	RoleGridCell
+	RoleTreeGrid
+	RoleFigure
+	RoleDate
+	RoleTime
+	RoleDateTime
+	RoleColorWell
 )
 
 func (r Role) String() string {
@@ -55,6 +97,90 @@ func (r Role) String() string {
 		return "heading"
 	case RoleListBox:
 		return "listbox"
+	case RoleNavigation:
+		return "navigation"
+	case RoleMain:
+		return "main"
+	case RoleBanner:
+		return "banner"
+	case RoleContentInfo:
+		return "contentinfo"
+	case RoleForm:
+		return "form"
+	case RoleRegion:
+		return "region"
+	case RoleArticle:
+		return "article"
+	case RoleComplementary:
+		return "complementary"
+	case RoleList:
+		return "list"
+	case RoleListItem:
+		return "listitem"
+	case RoleTable:
+		return "table"
+	case RoleRow:
+		return "row"
+	case RoleCell:
+		return "cell"
+	case RoleColumnHeader:
+		return "columnheader"
+	case RoleRowHeader:
+		return "rowheader"
+	case RoleRowGroup:
+		return "rowgroup"
+	case RoleCaption:
+		return "caption"
+	case RoleTabPanel:
+		return "tabpanel"
+	case RoleMenu:
+		return "menu"
+	case RoleMenuBar:
+		return "menubar"
+	case RoleMenuItem:
+		return "menuitem"
+	case RoleDialog:
+		return "dialog"
+	case RoleAlertDialog:
+		return "alertdialog"
+	case RoleAlert:
+		return "alert"
+	case RoleSlider:
+		return "slider"
+	case RoleSpinButton:
+		return "spinbutton"
+	case RoleSearchBox:
+		return "searchbox"
+	case RoleCheckBox:
+		return "checkbox"
+	case RoleRadio:
+		return "radio"
+	case RoleRadioGroup:
+		return "radiogroup"
+	case RoleSwitch:
+		return "switch"
+	case RoleTree:
+		return "tree"
+	case RoleTreeItem:
+		return "treeitem"
+	case RoleSeparator:
+		return "separator"
+	case RoleGrid:
+		return "grid"
+	case RoleGridCell:
+		return "gridcell"
+	case RoleTreeGrid:
+		return "treegrid"
+	case RoleFigure:
+		return "figure"
+	case RoleDate:
+		return "Date"
+	case RoleTime:
+		return "InputTime"
+	case RoleDateTime:
+		return "DateTime"
+	case RoleColorWell:
+		return "ColorWell"
 	default:
 		return "generic"
 	}
