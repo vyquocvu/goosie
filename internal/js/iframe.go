@@ -260,6 +260,14 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	_ = win.Set("Node", r.vm.Get("Node"))
 	_ = win.Set("Element", r.vm.Get("Element"))
 	_ = win.Set("CustomElementRegistry", r.vm.Get("CustomElementRegistry"))
+	_ = win.Set("Window", r.vm.Get("Window"))
+	if windowConstructor := r.iframeInterfaceConstructor(frame, "Window"); windowConstructor != nil && !goja.IsUndefined(windowConstructor) {
+		if constructorObject, ok := windowConstructor.(*goja.Object); ok {
+			if windowPrototype, ok := constructorObject.Get("prototype").(*goja.Object); ok && windowPrototype != nil {
+				_ = win.SetPrototype(windowPrototype)
+			}
+		}
+	}
 	_ = win.Set("customElements", customElements)
 	location := r.vm.NewObject()
 	locationHref := func() string {

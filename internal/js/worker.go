@@ -643,9 +643,10 @@ func (w *localWorkerRunner) Run(scriptURL string, onData func(any), onError func
 		return err
 	}
 	workerRuntime.workerParent = w.parent
-	for _, name := range []string{"alert", "confirm", "prompt", "print", "find"} {
+	for _, name := range []string{"alert", "confirm", "prompt", "print", "find", "Window"} {
 		_ = workerRuntime.vm.GlobalObject().Delete(name)
 	}
+	workerRuntime.scrubWindowConstructorForWorker(workerRuntime.vm.GlobalObject())
 	w.mu.Lock()
 	if w.terminated {
 		w.mu.Unlock()

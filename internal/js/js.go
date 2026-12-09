@@ -307,6 +307,7 @@ type Runtime struct {
 	cssStyleRuleProto                  *goja.Object
 	cssImportRuleProto                 *goja.Object
 	cssFontFeatureValuesRuleProto      *goja.Object
+	windowProto                        *goja.Object
 	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object
 	fileListProto                      *goja.Object
@@ -737,6 +738,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupDOMParser()
 	r.setupXMLSerializer()
 	r.setupUnsupportedAPIs()
+	r.linkWindowPrototype()
 	_ = timeout
 
 	return r, nil
@@ -817,6 +819,7 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("window", win)
 	_ = win.Set("self", win)
 	_ = win.Set("globalThis", win)
+	r.setupWindowConstructor(win)
 	nav := r.vm.NewObject()
 	_ = nav.Set("userAgent", net.DefaultUserAgent())
 	_ = nav.Set("platform", net.NavigatorPlatform())
