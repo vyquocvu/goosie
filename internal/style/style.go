@@ -508,6 +508,7 @@ type ComputedStyle struct {
 	ContainerType string
 	ContainerName string
 
+	ScrollBehavior       string
 	ScrollSnapType       string
 	ScrollSnapStrictness string
 	ScrollSnapAlign      string
@@ -678,6 +679,7 @@ func DefaultStyle() ComputedStyle {
 		Quotes:                 []string{"“", "”", "‘", "’"},
 		AccentColor:            css.Color{},
 		AspectRatio:            0,
+		ScrollBehavior:         "auto",
 		ScrollSnapType:         "none",
 		ScrollSnapStrictness:   "proximity",
 		ScrollSnapAlign:        "none",
@@ -3515,6 +3517,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "animation-timeline":
 		cs.AnimationTimeline = strings.TrimSpace(value)
+	case "scroll-behavior":
+		switch strings.TrimSpace(strings.ToLower(value)) {
+		case "auto", "smooth":
+			cs.ScrollBehavior = strings.TrimSpace(strings.ToLower(value))
+		}
 	case "scroll-snap-type":
 		fields := strings.Fields(strings.ToLower(value))
 		if len(fields) == 1 {
@@ -7484,6 +7491,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.OverflowX = src.OverflowX
 	case "overflow-y":
 		cs.OverflowY = src.OverflowY
+	case "scroll-behavior":
+		cs.ScrollBehavior = src.ScrollBehavior
 	case "text-decoration":
 		cs.TextDecoration, cs.TextDecorationStyle = src.TextDecoration, src.TextDecorationStyle
 		cs.TextDecorationColor, cs.TextDecorationThickness = src.TextDecorationColor, src.TextDecorationThickness

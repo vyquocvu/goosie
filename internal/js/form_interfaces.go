@@ -855,7 +855,7 @@ func (r *Runtime) activateLinkFragment(href string) {
 	}
 	newURL := resolved.String()
 	r.setLocation(newURL)
-	r.revealFragmentTarget(newFragment)
+	r.revealFragmentTarget(newFragment, true)
 	event := dom.NewHashChangeEvent("hashchange", false, false, oldURL, newURL)
 	r.fireWindowListeners(&event.Event, true)
 	if !event.Event.PropagationStopped() {
@@ -1042,7 +1042,7 @@ func relContainsToken(rel, token string) bool {
 	return false
 }
 
-func (r *Runtime) revealFragmentTarget(fragment string) {
+func (r *Runtime) revealFragmentTarget(fragment string, allowSmooth bool) {
 	if r == nil || r.domDoc == nil || fragment == "" {
 		return
 	}
@@ -1082,7 +1082,17 @@ func (r *Runtime) revealFragmentTarget(fragment string) {
 			}
 		}
 		if ok {
-			r.SetWindowScrollY(info.Y + r.WindowScrollY())
+			if allowSmooth && r.effectiveScrollBehavior(r.documentScrollingElementNode(), "") {
+				r.scrollMu.Lock()
+				curX := r.windowScrollX
+				r.scrollMu.Unlock()
+				r.startWindowSmoothScroll(curX, info.Y)
+			} else {
+				r.scrollMu.Lock()
+				curX := r.windowScrollX
+				r.scrollMu.Unlock()
+				r.setWindowScroll(curX, info.Y, false)
+			}
 		}
 	}
 }

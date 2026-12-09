@@ -315,7 +315,7 @@ func (r *Runtime) ApplyHistoryEntry(target string, state []byte, index, length, 
 	}
 	if delta != 0 && fragmentChanged(oldURL, target) {
 		if parsed, err := url.Parse(target); err == nil {
-			r.revealFragmentTarget(parsed.EscapedFragment())
+			r.revealFragmentTarget(parsed.EscapedFragment(), false)
 		}
 		event := dom.NewHashChangeEvent("hashchange", false, false, oldURL, target)
 		r.fireWindowListeners(&event.Event, true)
