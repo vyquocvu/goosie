@@ -501,6 +501,8 @@ type Runtime struct {
 	windowScrollY   float64
 	scrollQueued    map[*dom.Node]bool
 	scrollQueue     []*dom.Node
+	scrollTurns     map[*dom.Node]*scrollTurn
+	scrollTurnOrder []*dom.Node
 
 	dprMu            sync.Mutex
 	devicePixelRatio float64

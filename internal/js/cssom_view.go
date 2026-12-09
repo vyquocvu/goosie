@@ -70,7 +70,7 @@ func (r *Runtime) SetWindowScrollX(x float64) {
 	moved := x != oldX
 	r.scrollMu.Unlock()
 	if moved {
-		r.QueueViewportScroll()
+		r.queueViewportScrollEvent()
 		if r.opts.OnViewportScroll != nil {
 			r.opts.OnViewportScroll(x, y)
 		}
@@ -91,7 +91,7 @@ func (r *Runtime) SetWindowScrollY(y float64) {
 	moved := y != oldY
 	r.scrollMu.Unlock()
 	if moved {
-		r.QueueViewportScroll()
+		r.queueViewportScrollEvent()
 		if r.opts.OnViewportScroll != nil {
 			r.opts.OnViewportScroll(x, y)
 		}
@@ -99,6 +99,10 @@ func (r *Runtime) SetWindowScrollY(y float64) {
 }
 
 func (r *Runtime) QueueViewportScroll() {
+	r.queueViewportScrollEvent()
+}
+
+func (r *Runtime) queueViewportScrollEvent() {
 	if r == nil || r.domDoc == nil {
 		return
 	}
@@ -134,7 +138,7 @@ func (r *Runtime) setWindowScrollX(x float64) {
 	moved := x != old
 	r.scrollMu.Unlock()
 	if moved {
-		r.QueueViewportScroll()
+		r.queueViewportScrollEvent()
 	}
 }
 
@@ -481,22 +485,133 @@ func (r *Runtime) elementScrollBounds(node *dom.Node, prop string) (max float64,
 	return max, info.ScrollContainer, true
 }
 
+const scrollEndQuietFlushes = 1
+
+type scrollTurn struct {
+	quiet int
+}
+
 func (r *Runtime) FlushScrollEvents() {
 	if r == nil {
 		return
 	}
+	r.clampElementScrollOffsets()
 	r.scrollMu.Lock()
 	due := r.scrollQueue
 	r.scrollQueue = nil
 	r.scrollQueued = make(map[*dom.Node]bool)
+	if r.scrollTurns == nil {
+		r.scrollTurns = make(map[*dom.Node]*scrollTurn)
+	}
 	r.scrollMu.Unlock()
+	activeNow := make(map[*dom.Node]bool)
 	for _, node := range due {
 		if node == nil {
 			continue
 		}
+		r.scrollMu.Lock()
+		if r.scrollTurns[node] == nil {
+			r.scrollTurns[node] = &scrollTurn{}
+			r.scrollTurnOrder = append(r.scrollTurnOrder, node)
+		}
+		r.scrollTurns[node].quiet = 0
+		r.scrollMu.Unlock()
+		activeNow[node] = true
 		viewport := r.domDoc != nil && node == &r.domDoc.Node
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
+	}
+	r.scrollMu.Lock()
+	var ending []*dom.Node
+	for _, node := range r.scrollTurnOrder {
+		if activeNow[node] {
+			continue
+		}
+		turn := r.scrollTurns[node]
+		if turn == nil {
+			continue
+		}
+		turn.quiet++
+		if turn.quiet >= scrollEndQuietFlushes {
+			ending = append(ending, node)
+			delete(r.scrollTurns, node)
+		}
+	}
+	if len(ending) > 0 {
+		kept := make([]*dom.Node, 0, len(r.scrollTurnOrder)-len(ending))
+		for _, node := range r.scrollTurnOrder {
+			if r.scrollTurns[node] != nil {
+				kept = append(kept, node)
+			}
+		}
+		r.scrollTurnOrder = kept
+	}
+	r.scrollMu.Unlock()
+	for _, node := range ending {
+		if !r.nodeConnectedToDocument(node) {
+			continue
+		}
+		viewport := r.domDoc != nil && node == &r.domDoc.Node
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scrollend", viewport, false))
+	}
+	r.eachIFrameChild(func(child *Runtime) bool {
+		child.FlushScrollEvents()
+		return false
+	})
+}
+
+func (r *Runtime) nodeConnectedToDocument(node *dom.Node) bool {
+	if r == nil || node == nil {
+		return false
+	}
+	if r.domDoc == nil {
+		return true
+	}
+	for current := node; ; current = current.Parent {
+		if current == &r.domDoc.Node {
+			return true
+		}
+		if current.Parent == nil {
+			return false
+		}
+	}
+}
+
+func (r *Runtime) clampElementScrollOffsets() {
+	if r == nil || r.domDoc == nil {
+		return
+	}
+	r.scrollMu.Lock()
+	nodes := make(map[*dom.Node]bool)
+	for key := range r.scrollPositions {
+		nodes[key.node] = true
+	}
+	r.scrollMu.Unlock()
+	for node := range nodes {
+		if node == nil || r.isDocumentScrollingElement(node) || !r.nodeConnectedToDocument(node) {
+			continue
+		}
+		for _, prop := range []string{"scrollLeft", "scrollTop"} {
+			max, scrollable, bounded := r.elementScrollBounds(node, prop)
+			if !bounded || !scrollable {
+				continue
+			}
+			r.scrollMu.Lock()
+			key := scrollKey{node: node, prop: prop}
+			clamped := false
+			if value, ok := r.scrollPositions[key]; ok && value > max {
+				r.scrollPositions[key] = max
+				clamped = true
+			}
+			if clamped {
+				r.queueScrollTarget(node)
+				if state := r.cssomState(); state != nil {
+					state.mu.Lock()
+					state.revision++
+					state.mu.Unlock()
+				}
+			}
+			r.scrollMu.Unlock()
+		}
 	}
 }
 
@@ -896,7 +1011,7 @@ func (r *Runtime) setWindowScroll(x, y float64, relative bool) {
 	moved := x != oldX || y != oldY
 	r.scrollMu.Unlock()
 	if moved {
-		r.QueueViewportScroll()
+		r.queueViewportScrollEvent()
 		if r.opts.OnViewportScroll != nil {
 			r.opts.OnViewportScroll(x, y)
 		}
