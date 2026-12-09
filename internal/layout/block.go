@@ -1022,7 +1022,8 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if autoMargins > 0 {
 			autoShare = remaining / float32(autoMargins)
 		}
-		lead, trackGap := distributeFlex(justify, reverse, remaining, gap, len(line))
+		justifyMode, justifyReverse := physicalJustify(justify, reverse)
+		lead, trackGap := distributeFlex(justifyMode, justifyReverse, remaining, gap, len(line))
 		if autoMargins > 0 {
 			lead = 0
 		}
@@ -1496,6 +1497,16 @@ func flexMarginRight(a *Arena, s *style.ComputedStyle, base float32) float32 {
 	return marginPctLen(a, s.MarginRight, base)
 }
 
+func physicalJustify(justify string, reverse bool) (string, bool) {
+	switch justify {
+	case "left":
+		return "flex-start", false
+	case "right":
+		return "flex-end", false
+	}
+	return justify, reverse
+}
+
 func distributeFlex(justify string, reverse bool, remaining, gap float32, n int) (lead, trackGap float32) {
 	if reverse {
 		switch justify {
@@ -1831,13 +1842,17 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				remaining = 0
 			}
 		}
-		lead, trackGap := distributeFlex(obj.Style.JustifyContent, mainReverse, remaining, gap, len(line))
+		justifyMode, justifyReverse := obj.Style.JustifyContent, mainReverse
+		if flexWritingVertical(obj.Style) {
+			justifyMode, justifyReverse = physicalJustify(justifyMode, justifyReverse)
+		}
+		lead, trackGap := distributeFlex(justifyMode, justifyReverse, remaining, gap, len(line))
 
 		cursor := contentY + lead
 		lineOriginX := lineX[l]
 		for _, i := range line {
 			it := a.Get(items[i].id)
-			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width)
+			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !(flexWritingVertical(obj.Style) && hasIntrinsicRatio(it))
 			if lineCross[l] < contentW || stretchReplaced {
 				alignN := it.Style.AlignSelf
 				if alignN == "" {
@@ -2167,6 +2182,17 @@ func flexItemNeedsMeasurement(a *Arena, id ObjectID) bool {
 	return isReplacedElement(obj)
 }
 
+func hasIntrinsicRatio(obj *Object) bool {
+	if obj == nil || obj.Node == nil || !obj.Node.Element() {
+		return false
+	}
+	switch obj.Node.Data {
+	case "img", "svg", "video", "canvas":
+		return true
+	}
+	return false
+}
+
 func isReplacedElement(obj *Object) bool {
 	if obj == nil || obj.Node == nil || !obj.Node.Element() {
 		return false
@@ -2191,7 +2217,7 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 		return measureWord(obj.Node.DataContent, obj.Style.FontSize, a.Metrics, obj.Style.FontSlot(), obj.Style.LetterSpacing)
 	}
 	if obj.Style != nil && (obj.Style.Display == style.DisplayFlex || obj.Style.Display == style.DisplayInlineFlex) &&
-		obj.Style.FlexDirection != style.FlexColumn && obj.Style.FlexDirection != style.FlexColumnReverse {
+		!flexMainIsColumn(obj.Style) {
 		return clampIntrinsicContentWidth(a, obj, rowFlexMaxContent(a, id))
 	}
 	if !probed && blockifiesChildren(obj.Style) {
@@ -2241,9 +2267,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 						}
 						continue
 					}
-					if dir := k.Style.FlexDirection; k.Style.Display == style.DisplayFlex ||
+					if k.Style.Display == style.DisplayFlex ||
 						k.Style.Display == style.DisplayInlineFlex {
-						if dir == style.FlexRow || dir == style.FlexRowReverse {
+						if !flexMainIsColumn(k.Style) {
 							if w := origin + trail + lead + rowFlexMaxContent(a, kid) + trailBox; w > right {
 								right = w
 							}
