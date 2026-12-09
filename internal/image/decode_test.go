@@ -235,3 +235,14 @@ func TestDecodeJPEGRejectsOversized(t *testing.T) {
 		t.Fatal("DecodeJPEG accepted 1x8193 image")
 	}
 }
+
+func TestProbeInvalidData(t *testing.T) {
+	_, err := Probe([]byte("not an image"))
+	if err == nil {
+		t.Error("Probe(invalid data) expected error, got nil")
+	}
+	_, err = Decode([]byte("not an image"))
+	if err == nil {
+		t.Error("Decode(invalid data) expected error, got nil")
+	}
+}

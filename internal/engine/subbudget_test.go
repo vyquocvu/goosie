@@ -20,3 +20,15 @@ func TestSubBudgetAccountsOnce(t *testing.T) {
 		t.Error("nil budget must admit (paths without a session)")
 	}
 }
+
+func TestInitiatorIsLocal(t *testing.T) {
+	if !InitiatorIsLocal("http://localhost:8080") {
+		t.Error("expected localhost to be local")
+	}
+	if !InitiatorIsLocal("http://127.0.0.1/") {
+		t.Error("expected 127.0.0.1 to be local")
+	}
+	if InitiatorIsLocal("https://example.com") {
+		t.Error("expected example.com not to be local")
+	}
+}

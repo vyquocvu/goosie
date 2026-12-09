@@ -60,3 +60,15 @@ func TestManagerCompleteRecordsSHA256(t *testing.T) {
 		t.Fatalf("item JSON omits the digest: %s", data)
 	}
 }
+
+func TestShouldDownloadEdgeCases(t *testing.T) {
+	if !ShouldDownload("application/octet-stream", "") {
+		t.Error("expected application/octet-stream to trigger download")
+	}
+	if !ShouldDownload("text/html", "attachment; filename=test.html") {
+		t.Error("expected attachment disposition to trigger download")
+	}
+	if ShouldDownload("text/html", "inline") {
+		t.Error("expected inline text/html not to trigger download")
+	}
+}

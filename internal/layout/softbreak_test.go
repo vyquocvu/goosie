@@ -41,3 +41,12 @@ func TestSplitSoftBreaksClosesATokenAfterZWSP(t *testing.T) {
 		t.Fatalf("overlong ZWSP word tokens = %#v, want [a-run+U+200B, b-run]", got)
 	}
 }
+
+func TestCjkBreakRune(t *testing.T) {
+	if !cjkBreakRune('中') {
+		t.Error("expected CJK ideograph to be breakable")
+	}
+	if cjkBreakRune('a') {
+		t.Error("expected ASCII letter not to be a CJK break rune")
+	}
+}
