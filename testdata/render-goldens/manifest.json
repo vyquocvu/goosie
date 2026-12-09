@@ -10,7 +10,7 @@
       "family": "inline",
       "fixture": "basic/02-inline-elements.html",
       "file": "inline.png",
-      "sha256": "0d1a128803db2694bd4b6cda5f608913d9c8a580a5562f94e2ffe0b37c84376c"
+      "sha256": "39b0bd7e4b848b643328af3b363559db2cd35d5af998a42745883e30ba4aa3b0"
     },
     {
       "family": "float",
@@ -22,7 +22,7 @@
       "family": "flex",
       "fixture": "flex/01-flex-row.html",
       "file": "flex.png",
-      "sha256": "8b045b12f0b567a9ee9c4cea7422e94461cf1f9b3263c09128cca46073708360"
+      "sha256": "cc6e2077fad8a13267eb9892f103f144dbad1b770142afd6ecb4d6702e40d086"
     },
     {
       "family": "grid",
@@ -40,7 +40,7 @@
       "family": "positioning",
       "fixture": "positioning/02-absolute.html",
       "file": "positioning.png",
-      "sha256": "0e7fed1dd64bf44a6747c77359b713ccdaec0c3b6c0985a1956bdf8d01aa7332"
+      "sha256": "44ae8bdab5782b8605fef9ab313e7cb2080c4d92c43ce9023e89ff3ef1686568"
     }
   ],
   "render": {
