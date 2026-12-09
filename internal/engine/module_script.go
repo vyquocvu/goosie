@@ -26,6 +26,8 @@ const (
 
 var errStaticModuleSubset = errors.New("module syntax is outside the supported static default-import subset")
 
+var errModulePending = errors.New("module evaluation pending")
+
 type moduleTokenKind uint8
 
 const (
@@ -86,6 +88,13 @@ type moduleRecord struct {
 	running        bool
 	dynImportName  string
 	importMetaName string
+	hasTLA         bool
+	pending        bool
+	blocked        bool
+	failed         bool
+	failErr        error
+	entryReport    bool
+	waiters        []*moduleRecord
 }
 
 type moduleEdit struct {
@@ -198,6 +207,7 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 			s.recordScriptError(err)
 			return
 		}
+		record.entryReport = true
 		if err := linker.execute(record); err != nil {
 			s.recordScriptError(err)
 		}
@@ -213,6 +223,7 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 		s.recordScriptError(err)
 		return
 	}
+	record.entryReport = true
 	if err := linker.execute(record); err != nil {
 		s.recordScriptError(err)
 	}
@@ -242,6 +253,9 @@ func (s *Session) moduleLinkerFor(runtime *js.Runtime, documentURL string, deadl
 		runtime.SetDynamicImportHandler(func(spec, referrer string) (string, error) {
 			return s.dynamicImportWithLinker(linker, spec, referrer)
 		})
+		runtime.SetAsyncModuleCompletionHandler(func(key string, err error) {
+			linker.moduleSettledByKey(key, err)
+		})
 	}
 	return linker
 }
@@ -268,10 +282,22 @@ func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string
 	if err != nil {
 		return "", err
 	}
+	if record.executed {
+		return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+	}
+	if record.failed {
+		return "", record.failErr
+	}
+	if record.pending || record.blocked {
+		return "", js.ErrDynamicImportPending
+	}
 	if err := l.execute(record); err != nil {
 		return "", err
 	}
-	return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+	if record.executed {
+		return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+	}
+	return "", js.ErrDynamicImportPending
 }
 
 func newModuleLinker(s *Session, runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
@@ -757,18 +783,131 @@ func (l *moduleLinker) execute(record *moduleRecord) error {
 	if record.executed {
 		return nil
 	}
+	if record.failed {
+		return record.failErr
+	}
 	if err := l.prepare(record); err != nil {
 		return err
 	}
 	if err := l.ensureRegistry(); err != nil {
 		return err
 	}
-	return l.executeRecord(record)
+	err := l.executeRecord(record)
+	if errors.Is(err, errModulePending) {
+		return nil
+	}
+	if err != nil {
+		record.entryReport = false
+		return err
+	}
+	return nil
+}
+
+func (l *moduleLinker) moduleSettledByKey(key string, err error) {
+	idx := strings.LastIndex(key, ":")
+	if idx < 0 {
+		return
+	}
+	id, convErr := strconv.Atoi(key[idx+1:])
+	if convErr != nil || id < 0 || id >= len(l.records) {
+		return
+	}
+	l.moduleSettled(l.records[id], err)
+}
+
+func (l *moduleLinker) moduleSettled(record *moduleRecord, err error) {
+	if record == nil || !record.pending {
+		return
+	}
+	record.pending = false
+	waiters := record.waiters
+	record.waiters = nil
+	if err != nil {
+		record.failed = true
+		record.failErr = err
+		if record.entryReport {
+			record.entryReport = false
+			l.session.recordScriptError(err)
+		}
+		for _, waiter := range waiters {
+			l.failRecord(waiter, err)
+		}
+		return
+	}
+	record.executed = true
+	for _, waiter := range waiters {
+		l.resumeRecord(waiter)
+	}
+}
+
+func (l *moduleLinker) resumeRecord(record *moduleRecord) {
+	if record.executed || record.failed || record.pending {
+		return
+	}
+	record.blocked = false
+	err := l.executeRecord(record)
+	if errors.Is(err, errModulePending) {
+		return
+	}
+	if err != nil {
+		l.failRecord(record, err)
+		return
+	}
+	waiters := record.waiters
+	record.waiters = nil
+	for _, waiter := range waiters {
+		l.resumeRecord(waiter)
+	}
+}
+
+func (l *moduleLinker) failRecord(record *moduleRecord, err error) {
+	if record.executed {
+		return
+	}
+	if !record.failed {
+		record.failed = true
+		record.failErr = err
+	}
+	record.blocked = false
+	if record.entryReport {
+		record.entryReport = false
+		l.session.recordScriptError(err)
+	}
+	waiters := record.waiters
+	record.waiters = nil
+	for _, waiter := range waiters {
+		l.failRecord(waiter, err)
+	}
+}
+
+func (l *moduleLinker) markFailed(record *moduleRecord, err error) {
+	if record.executed || record.failed {
+		return
+	}
+	record.failed = true
+	record.failErr = err
+}
+
+func (l *moduleLinker) registerWaiter(dep, waiter *moduleRecord) {
+	for _, existing := range dep.waiters {
+		if existing == waiter {
+			waiter.blocked = true
+			return
+		}
+	}
+	dep.waiters = append(dep.waiters, waiter)
+	waiter.blocked = true
 }
 
 func (l *moduleLinker) executeRecord(record *moduleRecord) error {
 	if record.executed {
 		return nil
+	}
+	if record.failed {
+		return record.failErr
+	}
+	if record.pending {
+		return errModulePending
 	}
 	if record.running {
 		return nil
@@ -778,14 +917,30 @@ func (l *moduleLinker) executeRecord(record *moduleRecord) error {
 	for _, request := range record.requests {
 		target := l.records[request.targetID]
 		if err := l.executeRecord(target); err != nil {
+			if errors.Is(err, errModulePending) {
+				l.registerWaiter(target, record)
+				return errModulePending
+			}
+			l.markFailed(record, err)
 			return err
 		}
 	}
 	wrapped, err := l.wrapModule(record)
 	if err != nil {
+		l.markFailed(record, err)
 		return err
 	}
+	if record.hasTLA {
+		record.pending = true
+		if err := l.runtime.Run(wrapped, record.name); err != nil {
+			record.pending = false
+			l.markFailed(record, err)
+			return err
+		}
+		return errModulePending
+	}
 	if err := l.runtime.Run(wrapped, record.name); err != nil {
+		l.markFailed(record, err)
 		return err
 	}
 	record.executed = true
@@ -884,8 +1039,18 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 		params = append(params, record.importMetaName)
 		args = append(args, "({url:"+strconv.Quote(recordURL)+",resolve:function(spec){return new URL(String(spec),"+strconv.Quote(recordURL)+").href;}})")
 	}
+	funcKeyword := "(function("
+	settlePrefix := ""
+	settleSuffix := ""
+	if record.hasTLA {
+		key := l.registryName + ":" + strconv.Itoa(record.id)
+		funcKeyword = "(async function("
+		settlePrefix = "__goosieAsyncModuleStart__(" + strconv.Quote(key) + ");"
+		settleSuffix = ".then(function(){__goosieAsyncModuleSettled__(" + strconv.Quote(key) + ");},function(__goosieSettleErr){__goosieAsyncModuleSettled__(" + strconv.Quote(key) + ",__goosieSettleErr);})"
+	}
 	var source strings.Builder
-	fmt.Fprintf(&source, "(function(%s){var %s=Object.create(null);with(%s){\n", strings.Join(params, ","), exportsName, importsName)
+	source.WriteString(settlePrefix)
+	fmt.Fprintf(&source, "%s%s){var %s=Object.create(null);with(%s){\n", funcKeyword, strings.Join(params, ","), exportsName, importsName)
 	source.WriteString(record.body)
 	source.WriteByte('\n')
 	names := make([]string, 0, len(record.exports))
@@ -905,7 +1070,7 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 		}
 		fmt.Fprintf(&source, "Object.defineProperty(%s,%s,{enumerable:true,get:function(){return %s;}});\n", exportsName, strconv.Quote(name), local)
 	}
-	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s);", graphName, idName, exportsName, strings.Join(args, ","))
+	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s)%s;", graphName, idName, exportsName, strings.Join(args, ","), settleSuffix)
 	if len(source.String()) > js.MaxScriptBytes {
 		return "", js.ErrTooLarge
 	}
@@ -945,6 +1110,7 @@ func (s *Session) executeDefaultImportModule(runtime *js.Runtime, source, baseUR
 	if moduleCount != nil {
 		*moduleCount = linker.moduleCount
 	}
+	record.entryReport = true
 	return linker.execute(record)
 }
 
@@ -998,12 +1164,144 @@ func parseModule(record *moduleRecord) error {
 	if err := rewriteModuleDynamicAndMeta(record); err != nil {
 		return err
 	}
-	for _, token := range tokens {
-		if token.kind == moduleTokenIdentifier && token.value == "await" && moduleTopLevelAt(tokens, tokenIndex(tokens, token)) {
-			return errors.New("top-level await is outside the supported static module subset")
+	record.hasTLA = moduleHasTopLevelAwait(tokens)
+	return nil
+}
+
+type moduleAwaitFrame struct {
+	funcBody bool
+	arrow    bool
+}
+
+func moduleHasTopLevelAwait(tokens []moduleToken) bool {
+	var stack []moduleAwaitFrame
+	funcDepth := 0
+	push := func(frame moduleAwaitFrame) {
+		stack = append(stack, frame)
+		if frame.funcBody {
+			funcDepth++
 		}
 	}
-	return nil
+	pop := func() {
+		if len(stack) == 0 {
+			return
+		}
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.funcBody {
+			funcDepth--
+		}
+	}
+	popArrow := func() {
+		if len(stack) > 0 && stack[len(stack)-1].arrow {
+			pop()
+		}
+	}
+	for i, token := range tokens {
+		if len(stack) > 0 && stack[len(stack)-1].arrow && i > 0 && token.line > tokens[i-1].line && tokens[i-1].value != "=>" && !moduleExpressionContinues(token) {
+			popArrow()
+		}
+		if token.kind == moduleTokenIdentifier && token.value == "await" && funcDepth == 0 && !moduleAwaitExcluded(tokens, i) {
+			return true
+		}
+		if token.kind != moduleTokenPunct {
+			continue
+		}
+		switch token.value {
+		case ",", ";":
+			popArrow()
+		case "(", "[", "${":
+			push(moduleAwaitFrame{})
+		case "{":
+			push(moduleAwaitFrame{funcBody: moduleBraceOpensFunction(tokens, i)})
+		case ")", "]", "}":
+			popArrow()
+			pop()
+		case "=>":
+			if i+1 >= len(tokens) || tokens[i+1].value != "{" {
+				push(moduleAwaitFrame{funcBody: true, arrow: true})
+			}
+		}
+	}
+	return false
+}
+
+func moduleBraceOpensFunction(tokens []moduleToken, index int) bool {
+	if index == 0 {
+		return false
+	}
+	prev := tokens[index-1]
+	if prev.value == "=>" {
+		return true
+	}
+	if prev.value != ")" {
+		return false
+	}
+	open := moduleMatchingParenOpen(tokens, index-1)
+	if open <= 0 {
+		return false
+	}
+	switch tokens[open-1].value {
+	case "if", "for", "while", "switch", "with", "catch":
+		return false
+	}
+	return true
+}
+
+func moduleMatchingParenOpen(tokens []moduleToken, closeIndex int) int {
+	depth := 0
+	for i := closeIndex; i >= 0; i-- {
+		if tokens[i].kind != moduleTokenPunct {
+			continue
+		}
+		if tokens[i].value == ")" {
+			depth++
+		} else if tokens[i].value == "(" {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func moduleMatchingParenClose(tokens []moduleToken, openIndex int) int {
+	depth := 0
+	for i := openIndex; i < len(tokens); i++ {
+		if tokens[i].kind != moduleTokenPunct {
+			continue
+		}
+		if tokens[i].value == "(" {
+			depth++
+		} else if tokens[i].value == ")" {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func moduleAwaitExcluded(tokens []moduleToken, index int) bool {
+	if index > 0 && (tokens[index-1].value == "." || tokens[index-1].value == "?.") {
+		return true
+	}
+	if index+1 >= len(tokens) {
+		return false
+	}
+	next := tokens[index+1]
+	if next.value == ":" {
+		return true
+	}
+	if next.value == "(" && !(index > 0 && tokens[index-1].value == "for") {
+		closeIndex := moduleMatchingParenClose(tokens, index+1)
+		if closeIndex >= 0 && closeIndex+1 < len(tokens) && tokens[closeIndex+1].value == "{" {
+			return true
+		}
+	}
+	return false
 }
 
 func moduleFreshName(tokens []moduleToken, base string) string {
@@ -1075,15 +1373,6 @@ func rewriteModuleDynamicAndMeta(record *moduleRecord) error {
 	body.WriteString(record.body[cursor:])
 	record.body = body.String()
 	return nil
-}
-
-func tokenIndex(tokens []moduleToken, target moduleToken) int {
-	for i := range tokens {
-		if tokens[i].start == target.start {
-			return i
-		}
-	}
-	return -1
 }
 
 func moduleDepthDelta(token moduleToken) int {

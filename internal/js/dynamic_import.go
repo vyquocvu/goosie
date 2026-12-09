@@ -1,6 +1,7 @@
 package js
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -55,6 +56,7 @@ func (r *Runtime) tickDynamicImports() bool {
 	handler := r.dynamicImportHandler
 	r.mu.Unlock()
 	work := false
+	deferred := 0
 	for i := 0; i < 128; i++ {
 		r.mu.Lock()
 		if len(r.pendingDynamicImports) == 0 {
@@ -65,12 +67,26 @@ func (r *Runtime) tickDynamicImports() bool {
 		r.pendingDynamicImports[0] = pendingDynamicImport{}
 		r.pendingDynamicImports = r.pendingDynamicImports[1:]
 		r.mu.Unlock()
-		work = true
 		if handler == nil {
+			work = true
+			deferred = 0
 			r.rejectPromise(job.promise, r.vm.NewTypeError("dynamic import is not available"))
 			continue
 		}
 		expr, err := handler(job.spec, job.referrer)
+		if err != nil && errors.Is(err, ErrDynamicImportPending) {
+			r.mu.Lock()
+			r.pendingDynamicImports = append(r.pendingDynamicImports, job)
+			queued := len(r.pendingDynamicImports)
+			r.mu.Unlock()
+			deferred++
+			if deferred >= queued {
+				break
+			}
+			continue
+		}
+		work = true
+		deferred = 0
 		if err != nil {
 			r.rejectPromise(job.promise, r.vm.NewTypeError(err.Error()))
 			continue

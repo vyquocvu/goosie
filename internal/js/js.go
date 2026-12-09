@@ -423,6 +423,9 @@ type Runtime struct {
 	iframeModuleRunner                 func(runtime *Runtime, doc *dom.Document, documentURL string)
 	dynamicImportHandler               DynamicImportHandler
 	pendingDynamicImports              []pendingDynamicImport
+	asyncModuleHandler                 AsyncModuleCompletionHandler
+	pendingAsyncModules                []pendingAsyncModule
+	asyncModuleStarts                  map[string]time.Time
 	iframeChildRuntimes                map[*dom.Node]*Runtime
 	iframeConnectedContexts            map[*dom.Node]bool
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
@@ -456,6 +459,11 @@ type Runtime struct {
 	cssRuleWrappers                    map[*goja.Object]cssRuleInfo
 	ruleStyleObjects                   map[*goja.Object]*goja.Object
 	selectorPlans                      map[string]*selectorPlan
+	xpathEvaluatorProto                *goja.Object
+	xpathExpressionProto               *goja.Object
+	xpathResultProto                   *goja.Object
+	xpathExpressions                   map[*goja.Object]*xpathCompiled
+	xpathResults                       map[*goja.Object]*xpathResultState
 
 	canvasContexts map[int]*canvasContext2D
 
@@ -671,6 +679,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupWindow()
 	r.setupDOMException()
 	r.setupDOM()
+	r.setupXPath()
 	r.installInputEventConstructors()
 	r.installTouchEvents()
 	r.queueInitialDetailsToggleEvents()
@@ -683,6 +692,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupTimers()
 	r.setupPromise()
 	r.setupDynamicImport()
+	r.setupAsyncModule()
 	r.setupCookies()
 	r.setupFonts()
 	r.setupIndexedDB()
@@ -4130,6 +4140,7 @@ func (r *Runtime) Tick() bool {
 		return false
 	}
 	r.flushIFrameLoads()
+	r.tickAsyncModules()
 	if r.tickDynamicImports() {
 		_ = r.drainMicrotasks()
 		return true
