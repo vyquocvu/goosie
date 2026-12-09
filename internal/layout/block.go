@@ -119,8 +119,6 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	obj := a.Get(id)
 	parentH := definiteH(a, obj.Parent)
 	childH := parentH
-	if id == 54 || id == 67 || id == 71 {
-	}
 	var replacedH float32
 	if obj.Style != nil {
 		if resolve {
@@ -352,7 +350,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					}
 					continue
 				}
-				if atomicInlineLevel(k.Style) {
+				if atomicInlineLevel(k.Style) && k.Style.Display != style.DisplayInlineTable {
 					if hasInlineRuns {
 						closeRow()
 						continue
@@ -640,8 +638,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		return 0
 	}
 	for i := range items {
-		if id == 54 {
-		}
 		s := items[i].obj.Style
 		basis := float32(-1)
 		switch {
@@ -1065,12 +1061,24 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 			if items[i].basis >= 0 && it.Style.Width < 0 {
-				w := items[i].basis - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
-				if w < 0 {
-					w = 0
+				container := a.Get(id)
+				shrinkToFitMain := container.Style != nil && resolveBoxWidth(a, container.Style, containingW) < 0 &&
+					(isOutOfFlow(container.Style) || container.Style.Display == style.DisplayInlineFlex || container.Style.Display == style.DisplayInlineGrid)
+				skipFreeze := isReplacedElement(it) && !items[i].declared && items[i].grow == 0 && it.DefiniteH >= 0 && shrinkToFitMain
+				if skipFreeze {
+					if w, ok := flexStretchTransferW(a, it, containingW, contentW, it.DefiniteH); ok {
+						it.W = w
+						it.flags |= flagFlexSized
+					}
 				}
-				it.W = w
-				it.flags |= flagFlexSized
+				if !skipFreeze {
+					w := items[i].basis - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
+					if w < 0 {
+						w = 0
+					}
+					it.W = w
+					it.flags |= flagFlexSized
+				}
 			}
 			it.X = finalX
 			it.Y = lineY[l] + mTop
@@ -1197,6 +1205,16 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 						it.DefiniteH = stretchedH
 					}
 				}
+				container := a.Get(id)
+				if container.Style != nil && isReplacedElement(it) && !items[i].declared && items[i].grow == 0 && it.Style.Width < 0 &&
+					resolveBoxWidth(a, container.Style, containingW) < 0 &&
+					(isOutOfFlow(container.Style) || container.Style.Display == style.DisplayInlineFlex || container.Style.Display == style.DisplayInlineGrid) {
+					if w, ok := flexStretchTransferW(a, it, containingW, contentW, stretchedH); ok {
+						it = a.Get(items[i].id)
+						it.W = w
+						it.flags |= flagFlexSized
+					}
+				}
 			}
 			kind := flexBaselineKind(items[i].align)
 			g := firstGroups[l]
@@ -1316,6 +1334,29 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 	return maxBottom
+}
+
+func flexStretchTransferW(a *Arena, it *Object, containingW, contentW, defH float32) (float32, bool) {
+	if it.Node == nil {
+		return 0, false
+	}
+	switch it.Node.Data {
+	case "img", "svg", "video", "canvas":
+	default:
+		return 0, false
+	}
+	rw, rh, ok := replacedSize(a, it, containingW)
+	if !ok || rw <= 0 || rh <= 0 {
+		return 0, false
+	}
+	w := defH * rw / rh
+	if maxW := resolveBoxMaxWidth(a, it.Style, contentW); maxW >= 0 && w > maxW {
+		w = maxW
+	}
+	if minW := resolveBoxMinWidth(a, it.Style, contentW); minW >= 0 && w < minW {
+		w = minW
+	}
+	return w, true
 }
 
 func clampFlexBasis(a *Arena, obj *Object, basis, containingW float32) float32 {
@@ -1538,6 +1579,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			k.flags |= flagOutOfFlow
 			continue
 		}
+		k.flags &^= flagFlexSized
 		s := k.Style
 		it := item{
 			id:         kid,
@@ -1795,7 +1837,8 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		lineOriginX := lineX[l]
 		for _, i := range line {
 			it := a.Get(items[i].id)
-			if lineCross[l] < contentW {
+			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width)
+			if lineCross[l] < contentW || stretchReplaced {
 				alignN := it.Style.AlignSelf
 				if alignN == "" {
 					alignN = alignItems
@@ -1806,11 +1849,16 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 						w = 0
 					}
 					it.X = lineOriginX + items[i].mLeft
+					it.W = w
+					it.flags |= flagFlexSized
 					blockInto(a, items[i].id, w)
 					it = a.Get(items[i].id)
 					if !blockifiesChildren(a.Get(items[i].id).Style) {
 						inlineInto(a, items[i].id)
 						it = a.Get(items[i].id)
+					}
+					if isReplacedElement(it) {
+						it.W = w
 					}
 				}
 			}
@@ -2335,7 +2383,7 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 	n := 0
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || childlessAnonymous(k) {
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || childlessAnonymous(k) || isCollapsedFlexText(k) || anonymousOnlyWhitespace(a, kid) {
 			continue
 		}
 		var inner float32

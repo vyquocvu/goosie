@@ -98,6 +98,9 @@ func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
 
 func floatIntrusionFor(a *Arena, id ObjectID) (floatIntrusion, bool) {
 	k := a.Get(id)
+	if k.Node == nil {
+		return floatIntrusion{}, false
+	}
 	if k.flags&flagOutOfFlow != 0 {
 		return floatIntrusion{}, false
 	}
