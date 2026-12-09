@@ -1,7 +1,11 @@
 package js
 
 import (
+	"bytes"
+	"encoding/base64"
 	"image"
+	"image/jpeg"
+	"image/png"
 	"math"
 	"sort"
 	"strconv"
@@ -685,6 +689,78 @@ func (r *Runtime) jsGetContext(call goja.FunctionCall) goja.Value {
 		r.BindCanvasContext(int(node.ID), ctx)
 	}
 	return obj
+}
+
+func (r *Runtime) jsCanvasToDataURL(call goja.FunctionCall) goja.Value {
+	node := r.getNode(call.This)
+	if node == nil || node.Data != "canvas" {
+		panic(r.vm.NewTypeError("Failed to execute 'toDataURL' on 'HTMLCanvasElement': Illegal invocation"))
+	}
+	typ := "image/png"
+	if len(call.Arguments) > 0 && !goja.IsUndefined(call.Arguments[0]) {
+		typ = strings.ToLower(call.Arguments[0].String())
+	}
+	quality := 0.92
+	if len(call.Arguments) > 1 && !goja.IsUndefined(call.Arguments[1]) {
+		if q := call.Arguments[1].ToFloat(); !math.IsNaN(q) {
+			quality = math.Max(0, math.Min(1, q))
+		}
+	}
+	width, height := canvasNodeDimension(node, "width", defaultCanvasWidth), canvasNodeDimension(node, "height", defaultCanvasHeight)
+	var pixels []byte
+	thisObj, _ := call.This.(*goja.Object)
+	r.mu.Lock()
+	var ctx *canvasContext2D
+	if thisObj != nil {
+		if nidVal := thisObj.Get("__nid__"); nidVal != nil && !goja.IsUndefined(nidVal) {
+			ctx = r.canvasContexts[int(nidVal.ToInteger())]
+		}
+	}
+	if ctx == nil && r.canvasContexts != nil {
+		ctx = r.canvasContexts[int(node.ID)]
+	}
+	r.mu.Unlock()
+	if ctx != nil {
+		ctx.mu.Lock()
+		width, height = ctx.width, ctx.height
+		if canvasBitmapFits(width, height) {
+			pixels = make([]byte, width*height*4)
+			replayCanvasPixels(pixels, width, height, ctx.ops)
+			ctx.bitmap = append([]byte(nil), pixels...)
+			ctx.bitmapW, ctx.bitmapH = width, height
+		}
+		ctx.mu.Unlock()
+	}
+	if width <= 0 || height <= 0 {
+		return r.vm.ToValue("data:,")
+	}
+	if !canvasBitmapFits(width, height) {
+		return r.vm.ToValue("data:,")
+	}
+	if pixels == nil {
+		pixels = make([]byte, width*height*4)
+	}
+	img := &image.NRGBA{Pix: pixels, Stride: width * 4, Rect: image.Rect(0, 0, width, height)}
+	var buf bytes.Buffer
+	switch typ {
+	case "image/jpeg":
+		jpegQuality := int(math.Round(quality * 100))
+		if jpegQuality < 1 {
+			jpegQuality = 1
+		}
+		if jpegQuality > 100 {
+			jpegQuality = 100
+		}
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+			return r.vm.ToValue("data:,")
+		}
+		return r.vm.ToValue("data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()))
+	default:
+		if err := png.Encode(&buf, img); err != nil {
+			return r.vm.ToValue("data:,")
+		}
+		return r.vm.ToValue("data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()))
+	}
 }
 
 func (r *Runtime) unsupportedCanvasMethod(name string) {

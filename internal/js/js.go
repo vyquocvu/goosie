@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/media"
+	"github.com/vyquocvu/goosie/internal/net"
 )
 
 const DefaultTimeout = 5 * time.Second
@@ -85,6 +87,11 @@ type Options struct {
 	Cookies                  CookieStore
 	ClipboardProvider        ClipboardProvider
 	ClipboardPermissionState func(documentURL, name string) string
+
+	DialogHandler  DialogHandler
+	DialogProvider DialogProvider
+	PrintProvider  PrintProvider
+	FindProvider   FindProvider
 
 	WebSocketDialer WebSocketDialer
 
@@ -270,6 +277,7 @@ type Runtime struct {
 	cssStyleSheetProto                 *goja.Object
 	cssRuleProto                       *goja.Object
 	cssStyleRuleProto                  *goja.Object
+	cssImportRuleProto                 *goja.Object
 	cssFontFeatureValuesRuleProto      *goja.Object
 	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object
@@ -470,6 +478,10 @@ type Runtime struct {
 	hasPlatformClipboard bool
 	clipboardItems       map[*goja.Object]*clipboardItemData
 
+	dialogProvider DialogHandler
+	findProvider   FindProvider
+	printProvider  PrintProvider
+
 	mutBudget MutationBudget
 	subBudget SubresourceBudget
 
@@ -610,6 +622,12 @@ func New(opts Options) (*Runtime, error) {
 	}
 
 	r.keyboardModality.Store(true)
+	r.dialogProvider = opts.DialogHandler
+	if r.dialogProvider == nil {
+		r.dialogProvider = opts.DialogProvider
+	}
+	r.findProvider = opts.FindProvider
+	r.printProvider = opts.PrintProvider
 	r.setupConsole(consoleWriter)
 	r.setupDocument()
 	r.setupWindow()
@@ -750,12 +768,46 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("self", win)
 	_ = win.Set("globalThis", win)
 	nav := r.vm.NewObject()
-	_ = nav.Set("userAgent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Goosie/2.0")
-	_ = nav.Set("platform", "MacIntel")
+	_ = nav.Set("userAgent", net.DefaultUserAgent())
+	_ = nav.Set("platform", net.NavigatorPlatform())
 	_ = nav.Set("language", "en-US")
 	_ = nav.Set("languages", r.vm.ToValue([]string{"en-US", "en"}))
 	_ = nav.Set("cookieEnabled", true)
 	_ = nav.Set("onLine", true)
+	_ = nav.Set("javaEnabled", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(false)
+	})
+	_ = nav.Set("webdriver", false)
+	_ = nav.Set("vendor", "Google Inc.")
+	hardwareConcurrency := runtime.NumCPU()
+	if hardwareConcurrency < 1 {
+		hardwareConcurrency = 1
+	}
+	_ = nav.Set("hardwareConcurrency", hardwareConcurrency)
+	_ = nav.Set("deviceMemory", 8)
+	_ = nav.Set("maxTouchPoints", 0)
+	plugins := r.vm.NewObject()
+	_ = plugins.Set("length", 0)
+	_ = plugins.Set("item", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
+	_ = plugins.Set("namedItem", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
+	_ = plugins.Set("refresh", func(call goja.FunctionCall) goja.Value {
+		return goja.Undefined()
+	})
+	_ = plugins.SetSymbol(goja.SymIterator, func(call goja.FunctionCall) goja.Value {
+		iterator := r.vm.NewObject()
+		_ = iterator.Set("next", func(call goja.FunctionCall) goja.Value {
+			result := r.vm.NewObject()
+			_ = result.Set("done", true)
+			_ = result.Set("value", goja.Undefined())
+			return result
+		})
+		return iterator
+	})
+	_ = nav.Set("plugins", plugins)
 	activation := r.vm.NewObject()
 	_ = activation.DefineAccessorProperty("isActive", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(r.HasTransientUserActivation())
@@ -791,6 +843,7 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("parent", win)
 	r.installWindowIdentity(win)
 	r.setupWindowOpen(win)
+	r.setupWindowDialogAndFind()
 	_ = win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
 		return r.jsGetComputedStyle(call)
 	})
@@ -2021,6 +2074,9 @@ func (r *Runtime) setupDOM() {
 	})
 	_ = r.elementProto.Set("getContext", func(call goja.FunctionCall) goja.Value {
 		return r.jsGetContext(call)
+	})
+	_ = r.elementProto.Set("toDataURL", func(call goja.FunctionCall) goja.Value {
+		return r.jsCanvasToDataURL(call)
 	})
 	_ = r.elementProto.Set("querySelector", func(call goja.FunctionCall) goja.Value {
 		return r.jsQuerySelector(call)
@@ -4392,6 +4448,7 @@ func (r *Runtime) Close() error {
 			_ = runner.Terminate()
 		}
 	}
+	r.closeWebSockets()
 	r.objectURLMu.Lock()
 	clear(r.objectURLs)
 	r.objectURLBytes = 0
@@ -4775,6 +4832,12 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		keyboard.ShiftKey = readBool("shiftKey", false)
 		keyboard.MetaKey = readBool("metaKey", false)
 		keyboard.Repeat = readBool("repeat", false)
+		keyboard.Location = readInt("location")
+		keyboard.IsComposing = readBool("isComposing", false)
+		keyboard.CharCode = readInt("charCode")
+		if keyboard.CharCode == 0 {
+			keyboard.CharCode = readInt("which")
+		}
 		event = &keyboard.Event
 	case "InputEvent":
 		var data *string
@@ -4790,6 +4853,17 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 	default:
 		if strings.HasPrefix(typ, "key") {
 			keyboard := dom.NewKeyboardEvent(typ, bubbles, cancelable, readString("key"), readString("code"))
+			keyboard.AltKey = readBool("altKey", false)
+			keyboard.CtrlKey = readBool("ctrlKey", false)
+			keyboard.ShiftKey = readBool("shiftKey", false)
+			keyboard.MetaKey = readBool("metaKey", false)
+			keyboard.Repeat = readBool("repeat", false)
+			keyboard.Location = readInt("location")
+			keyboard.IsComposing = readBool("isComposing", false)
+			keyboard.CharCode = readInt("charCode")
+			if keyboard.CharCode == 0 {
+				keyboard.CharCode = readInt("which")
+			}
 			event = &keyboard.Event
 		} else {
 			event = dom.NewEvent(typ, bubbles, cancelable)
@@ -5100,6 +5174,11 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		_ = obj.Set("shiftKey", ke.ShiftKey)
 		_ = obj.Set("metaKey", ke.MetaKey)
 		_ = obj.Set("repeat", ke.Repeat)
+		_ = obj.Set("location", ke.Location)
+		_ = obj.Set("isComposing", ke.IsComposing)
+		_ = obj.Set("charCode", ke.CharCode)
+		_ = obj.Set("keyCode", ke.CharCode)
+		_ = obj.Set("which", ke.CharCode)
 	}
 	if input := e.AsInput(); input != nil {
 		if input.Data == nil {

@@ -281,7 +281,7 @@ func (r *Runtime) newConstructedStyleSheet(newTarget *goja.Object) *goja.Object 
 		}
 	}
 	_ = obj.SetPrototype(prototype)
-	view := &cachedCSSRules{object: obj, constructed: true}
+	view := &cachedCSSRules{object: obj, constructed: true, base: r.sheetBaseURL(nil)}
 	if state := r.cssomState(); state != nil {
 		state.mu.Lock()
 		state.constructed[obj] = view
@@ -593,7 +593,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
 	r.admitCSSOMText(text)
-	next := css.Parse(text).Rules
+	next := cssRulesForCSSOM(text)
 	if len(next) != len(view.parsed)+1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
@@ -735,7 +735,7 @@ func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
 		panic(r.domError("SyntaxError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The rule could not be removed."))
 	}
 	r.admitCSSOMText(text)
-	next := css.Parse(text).Rules
+	next := cssRulesForCSSOM(text)
 	if len(next) != len(view.parsed)-1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The rule could not be removed."))
 	}
@@ -842,7 +842,7 @@ func cssomTextSegments(text string, ruleCount int) ([]cssomTextSegment, bool) {
 			i++
 		}
 	segmentDone:
-		count := len(css.Parse(text[start:i]).Rules)
+		count := cssomStylesheetRuleCount(css.Parse(text[start:i]))
 		segments = append(segments, cssomTextSegment{start: start, end: i, ruleStart: ruleStart, ruleCount: count})
 		ruleStart += count
 	}
@@ -864,16 +864,17 @@ func cssomSegmentForRule(segments []cssomTextSegment, index int) (cssomTextSegme
 
 func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
 	parsed := css.Parse(text)
-	if index < 0 || index > len(parsed.Rules) {
+	count := cssomStylesheetRuleCount(parsed)
+	if index < 0 || index > count {
 		return "", false
 	}
-	if index == len(parsed.Rules) {
+	if index == count {
 		if text != "" && !isCSSOMSpace(text[len(text)-1]) {
 			text += "\n"
 		}
 		return text + rule, true
 	}
-	segments, ok := cssomTextSegments(text, len(parsed.Rules))
+	segments, ok := cssomTextSegments(text, count)
 	if !ok {
 		return "", false
 	}
@@ -886,10 +887,11 @@ func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
 
 func mutateCSSOMRuleText(text string, index int, replacement string, remove bool) (string, bool) {
 	parsed := css.Parse(text)
-	if index < 0 || index >= len(parsed.Rules) {
+	count := cssomStylesheetRuleCount(parsed)
+	if index < 0 || index >= count {
 		return "", false
 	}
-	segments, ok := cssomTextSegments(text, len(parsed.Rules))
+	segments, ok := cssomTextSegments(text, count)
 	if !ok {
 		return "", false
 	}

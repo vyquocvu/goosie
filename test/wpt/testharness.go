@@ -1040,6 +1040,23 @@ const wptResultCollectorScript = `(function () {
 const wptTestDriverInputShim = `(function () {
   if (!window.test_driver) return;
   const heldKeys = new Set();
+  const keyboardCodeForKey = key => {
+    if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
+    if (/^[0-9]$/.test(key)) return "Digit" + key;
+    if (/^[!@#$%^&*()]$/.test(key)) return "Digit" + "1234567890"["!@#$%^&*()".indexOf(key)];
+    const named = {" ": "Space", "Space": "Space", "Spacebar": "Space", "Enter": "Enter", "Tab": "Tab", "Escape": "Escape", "Backspace": "Backspace", "Delete": "Delete", "Insert": "Insert", "Home": "Home", "End": "End", "PageUp": "PageUp", "PageDown": "PageDown", "CapsLock": "CapsLock", "ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight", "ArrowUp": "ArrowUp", "ArrowDown": "ArrowDown", "Shift": "ShiftLeft", "Control": "ControlLeft", "Alt": "AltLeft", "Meta": "MetaLeft", "AltGraph": "AltRight", "\u0060": "Backquote", "~": "Backquote", "-": "Minus", "_": "Minus", "=": "Equal", "+": "Equal", "[": "BracketLeft", "{": "BracketLeft", "]": "BracketRight", "}": "BracketRight", "\\": "Backslash", "|": "Backslash", ";": "Semicolon", ":": "Semicolon", "'": "Quote", "\"": "Quote", ",": "Comma", "<": "Comma", ".": "Period", ">": "Period", "/": "Slash", "?": "Slash"};
+    if (named[key]) return named[key];
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) return key;
+    if (/^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma|Backspace|Clear)|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right))$/.test(key)) return key;
+    return "";
+  };
+  const keyboardLocationForCode = code => {
+    if (!code) return 0;
+    if (code.indexOf("Numpad") === 0) return 3;
+    if (/(Shift|Control|Alt|Meta)Left$/.test(code)) return 1;
+    if (/(Shift|Control|Alt|Meta)Right$/.test(code)) return 2;
+    return 0;
+  };
   const parentWindow = window;
   const activeSpaceKeys = new Map();
   const pointerPositions = new Map();
@@ -1093,11 +1110,7 @@ const wptTestDriverInputShim = `(function () {
     const window = context || parentWindow;
     const document = window.document || parentWindow.document;
     const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE008": "Shift", "\uE009": "Control", "\uE00A": "Alt", "\uE03D": "Meta", "\u2318": "Meta", "\uE00C": "Escape", "\uE00D": "Space", "\uE00E": "PageUp", "\uE00F": "PageDown", "\uE010": "End", "\uE011": "Home", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE016": "Insert", "\uE017": "Delete", "\uE018": ";", "\uE019": "="};
-    const keyCode = key => {
-      if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
-      if (/^[0-9]$/.test(key)) return "Digit" + key;
-      return ({" ": "Space", "Space": "Space", "Enter": "Enter", "Tab": "Tab", "ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight", "ArrowUp": "ArrowUp", "ArrowDown": "ArrowDown", "Shift": "ShiftLeft", "Control": "ControlLeft", "Alt": "AltLeft", "Meta": "MetaLeft"})[key] || "";
-    };
+    const keyCode = key => keyboardCodeForKey(key);
     const focusables = () => Array.from(document.querySelectorAll("a[href],area[href],button,input,select,textarea,iframe,[tabindex]"))
       .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
     const radioArrow = (current, key) => {
@@ -1233,8 +1246,11 @@ const wptTestDriverInputShim = `(function () {
           const alt = heldKeys.has("Alt") || key === "Alt";
           const meta = heldKeys.has("Meta") || key === "Meta";
           const eventKey = shift && /^[a-z]$/.test(key) ? key.toUpperCase() : key;
+          const code = keyCode(key);
+          const location = keyboardLocationForCode(code);
+          const repeat = down && heldKeys.has(key);
           const ev = new KeyboardEvent(down ? "keydown" : "keyup", {
-            key: eventKey, code: keyCode(key), bubbles: true, cancelable: true,
+            key: eventKey, code, location, repeat, bubbles: true, cancelable: true,
             shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: meta
           });
           target.dispatchEvent(ev);
@@ -1242,7 +1258,7 @@ const wptTestDriverInputShim = `(function () {
           const printable = eventKey.length === 1 && eventKey.charCodeAt(0) >= 0x20 && eventKey.charCodeAt(0) < 0xE000;
           if (down && !defaultPrevented && printable && !ctrl && !alt && !meta) {
             const keypress = new KeyboardEvent("keypress", {
-              key: eventKey, code: keyCode(key), bubbles: true, cancelable: true,
+              key: eventKey, code, location, repeat, bubbles: true, cancelable: true,
               shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: meta
             });
             target.dispatchEvent(keypress);
@@ -1468,24 +1484,25 @@ const wptTestDriverInputShim = `(function () {
     for (const key of String(keys)) {
           const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
       const keyName = keyNames[key] || key;
-      const code = ["Backspace", "Delete", "Enter", "Escape"].includes(keyName) ? keyName : (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : "");
+      const code = keyboardCodeForKey(keyName);
+      const location = keyboardLocationForCode(code);
       const modifierFlags = {};
       if (key === "\uE009") modifierFlags.ctrlKey = true;
       if (key === "\uE00A") modifierFlags.altKey = true;
       if (key === "\uE03D") modifierFlags.metaKey = true;
       if (key === "\uE008") modifierFlags.shiftKey = true;
-      const keydown = new KeyboardEvent("keydown", {key: keyName, code, bubbles: true, cancelable: true, ...modifierFlags});
+      const keydown = new KeyboardEvent("keydown", {key: keyName, code, location, bubbles: true, cancelable: true, ...modifierFlags});
       element.dispatchEvent(keydown);
       let keyCanceled = keydown.defaultPrevented;
       if (!keyCanceled && key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000) {
-        const keypress = new KeyboardEvent("keypress", {key: keyName, code, bubbles: true, cancelable: true});
+        const keypress = new KeyboardEvent("keypress", {key: keyName, code, location, bubbles: true, cancelable: true});
         element.dispatchEvent(keypress);
         keyCanceled = keypress.defaultPrevented;
       }
       const activateSpace = keyName === " " && !keydown.defaultPrevented && isSpaceActivatable(element);
       if (activateSpace) setTestActive(element, true);
       const finishKey = () => {
-        const keyup = new KeyboardEvent("keyup", {key: keyName, code, bubbles: true, cancelable: true});
+        const keyup = new KeyboardEvent("keyup", {key: keyName, code, location, bubbles: true, cancelable: true});
         element.dispatchEvent(keyup);
         if (activateSpace) {
           setTestActive(element, false);

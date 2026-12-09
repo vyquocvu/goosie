@@ -624,6 +624,10 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("KeyboardEvent", constructor("KeyboardEvent", true))
 	if ctor, ok := r.vm.Get("KeyboardEvent").(*goja.Object); ok {
 		if proto, ok := ctor.Get("prototype").(*goja.Object); ok {
+			for name, value := range map[string]int{"DOM_KEY_LOCATION_STANDARD": 0, "DOM_KEY_LOCATION_LEFT": 1, "DOM_KEY_LOCATION_RIGHT": 2, "DOM_KEY_LOCATION_NUMPAD": 3} {
+				_ = proto.Set(name, value)
+				_ = ctor.Set(name, value)
+			}
 			_ = proto.Set("initKeyboardEvent", func(call goja.FunctionCall) goja.Value {
 				obj := call.This.ToObject(r.vm)
 				if obj.Get("__dispatching").ToBoolean() {
@@ -637,6 +641,24 @@ func (r *Runtime) installInputEventConstructors() {
 				}
 				if len(call.Arguments) > 2 {
 					_ = obj.Set("cancelable", call.Arguments[2].ToBoolean())
+				}
+				if len(call.Arguments) > 4 {
+					_ = obj.Set("key", call.Arguments[4].String())
+				}
+				if len(call.Arguments) > 5 {
+					_ = obj.Set("location", call.Arguments[5].ToInteger())
+				}
+				if len(call.Arguments) > 6 {
+					_ = obj.Set("ctrlKey", call.Arguments[6].ToBoolean())
+				}
+				if len(call.Arguments) > 7 {
+					_ = obj.Set("altKey", call.Arguments[7].ToBoolean())
+				}
+				if len(call.Arguments) > 8 {
+					_ = obj.Set("shiftKey", call.Arguments[8].ToBoolean())
+				}
+				if len(call.Arguments) > 9 {
+					_ = obj.Set("metaKey", call.Arguments[9].ToBoolean())
 				}
 				return goja.Undefined()
 			})

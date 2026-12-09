@@ -109,8 +109,8 @@ func TestInterceptKeyReleaseReachesContent(t *testing.T) {
 	var gotMods surface.KeyMod
 	var gotAction surface.KeyAction
 	called := false
-	cw.onContentKey = func(k rune, m surface.KeyMod, a surface.KeyAction) bool {
-		gotKey, gotMods, gotAction, called = k, m, a, true
+	cw.onContentKey = func(ev surface.Event) bool {
+		gotKey, gotMods, gotAction, called = ev.Key, ev.Mods, ev.KeyAction, true
 		return true
 	}
 	if !cw.intercept(surface.Event{Kind: surface.EvKey, Key: ' ', KeyAction: surface.KeyRelease}) {

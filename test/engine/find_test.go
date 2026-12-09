@@ -7,6 +7,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
+	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/paint"
 )
@@ -227,6 +228,68 @@ func TestFindHighlightsPainted(t *testing.T) {
 		if n := len(findHighlightFills(list, m, 1)); n != 0 {
 			t.Fatalf("highlights after ClearFind = %d, want 0", n)
 		}
+	}
+}
+
+func TestFindWithCaseSensitive(t *testing.T) {
+	sess, err := engine.NewSession(`<html><body style="margin: 0;"><p>hello HELLO Hello</p></body></html>`, nil, 800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sess.FindWithCase("HELLO", true); len(got) != 1 {
+		t.Fatalf("FindWithCase(\"HELLO\", true) = %d matches, want 1", len(got))
+	}
+	if got := sess.FindWithCase("hello", true); len(got) != 1 {
+		t.Fatalf("FindWithCase(\"hello\", true) = %d matches, want 1", len(got))
+	}
+	if got := sess.FindWithCase("HELLO", false); len(got) != 3 {
+		t.Fatalf("FindWithCase(\"HELLO\", false) = %d matches, want 3", len(got))
+	}
+	if got := sess.Find("HELLO"); len(got) != 3 {
+		t.Fatalf("Find(\"HELLO\") = %d matches, want 3", len(got))
+	}
+}
+
+func TestWindowFindDuringParseUsesDocumentSearch(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	sess, err := engine.NewSession(`<html><body style="margin: 0;"><p>needle here</p><p id="result"></p><script>document.getElementById("result").textContent = String(window.find("NEEDLE")) + "/" + String(window.find("absent"));</script></body></html>`, nil, 800, engine.WithJS(rt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	result := sess.Doc.ElementByID("result")
+	if result == nil {
+		t.Fatal("result element missing")
+	}
+	if got := result.TextContent(); got != "true/false" {
+		t.Fatalf("result = %q, want %q", got, "true/false")
+	}
+}
+
+func TestWindowFindOnLoadUsesEngineFind(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	sess, err := engine.NewSession(`<html><body style="margin: 0;"><p>hello needle world</p><p id="result"></p><script>window.addEventListener("load", function() { document.getElementById("result").textContent = [window.find("NEEDLE"), window.find("NEEDLE", true), window.find("absent")].join("/"); });</script></body></html>`, nil, 800, engine.WithJS(rt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	result := sess.Doc.ElementByID("result")
+	if result == nil {
+		t.Fatal("result element missing")
+	}
+	if got := result.TextContent(); got != "true/false/false" {
+		t.Fatalf("result = %q, want %q", got, "true/false/false")
+	}
+	if _, err := sess.PaintChecked(1); err != nil {
+		t.Fatalf("PaintChecked after window.find: %v", err)
 	}
 }
 

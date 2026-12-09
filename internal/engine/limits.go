@@ -558,7 +558,12 @@ func checkedSheets(doc *dom.Document, sources []string, base string, linker CSSL
 	stats, err := walkDocument(doc, func(n *dom.Node) error {
 		if n.Element() && n.Data == "style" {
 			if css.MatchMediaWithOptions(n.GetAttribute("media"), mediaOpts) {
-				all = append(all, cssSource{text: n.TextContent()})
+				text := n.TextContent()
+				source := cssSource{text: text}
+				if linker != nil && strings.Contains(strings.ToLower(text), "@import") {
+					source = cssSource{text: expandCSSImports(linker, base, absolutizeCSSURLs(text, base), linked, sub, cache, 1, onMixed), remote: true}
+				}
+				all = append(all, source)
 			}
 		}
 		if n.Element() && n.Data == "link" && linker != nil && linksLeft > 0 && !n.HasAttribute("disabled") {

@@ -31,6 +31,7 @@ type workerObj struct {
 	mu         sync.Mutex
 	runner     WorkerRunner
 	url        string
+	module     bool
 	terminated bool
 	pending    []any
 	errors     []string
@@ -88,6 +89,13 @@ func workerStateOf(r *Runtime) *workerState {
 	return s
 }
 
+func (r *Runtime) SetWorkerScriptFetcherIfUnset(fetcher func(scriptURL string) ([]byte, error)) {
+	if r == nil || fetcher == nil || r.opts.WorkerScriptFetcher != nil {
+		return
+	}
+	r.opts.WorkerScriptFetcher = fetcher
+}
+
 func (r *Runtime) setupWorker(dialer WorkerDialer) {
 	if dialer == nil {
 		dialer = &localWorkerDialer{runtime: r}
@@ -105,9 +113,22 @@ func (r *Runtime) setupWorker(dialer WorkerDialer) {
 
 		scriptURL := call.Arguments[0].String()
 
+		workerType := ""
+		if len(call.Arguments) > 1 && !goja.IsNull(call.Arguments[1]) && !goja.IsUndefined(call.Arguments[1]) {
+			if options, ok := call.Arguments[1].(*goja.Object); ok {
+				if typeValue := options.Get("type"); typeValue != nil && !goja.IsNull(typeValue) && !goja.IsUndefined(typeValue) {
+					workerType = typeValue.String()
+				}
+			}
+		}
+		if workerType != "" && workerType != "classic" && workerType != "module" {
+			panic(r.vm.NewTypeError("Worker type must be 'classic' or 'module'"))
+		}
+
 		w := &workerObj{
-			url: scriptURL,
-			r:   r,
+			url:    scriptURL,
+			module: workerType == "module",
+			r:      r,
 		}
 
 		obj := call.This
@@ -212,6 +233,16 @@ func (r *Runtime) setupWorker(dialer WorkerDialer) {
 		state.mu.Unlock()
 
 		go func() {
+			if w.module {
+				state.mu.Lock()
+				state.messages = append(state.messages, workerMessage{
+					worker: w,
+					isErr:  true,
+					errMsg: "module workers are not supported",
+				})
+				state.mu.Unlock()
+				return
+			}
 			if state.dialer == nil {
 				state.mu.Lock()
 				state.messages = append(state.messages, workerMessage{
@@ -602,7 +633,7 @@ func (w *localWorkerRunner) Run(scriptURL string, onData func(any), onError func
 	}
 	workerOpts := Options{
 		URL: resolvedURL, WorkerScriptFetcher: w.parent.opts.WorkerScriptFetcher,
-		HTTPClient: w.parent.opts.HTTPClient,
+		HTTPClient: w.parent.opts.HTTPClient, WebSocketDialer: w.parent.opts.WebSocketDialer,
 	}
 	if state := broadcastStateOf(w.parent); state != nil {
 		workerOpts.BroadcastHub = state.hub
@@ -612,6 +643,9 @@ func (w *localWorkerRunner) Run(scriptURL string, onData func(any), onError func
 		return err
 	}
 	workerRuntime.workerParent = w.parent
+	for _, name := range []string{"alert", "confirm", "prompt", "print", "find"} {
+		_ = workerRuntime.vm.GlobalObject().Delete(name)
+	}
 	w.mu.Lock()
 	if w.terminated {
 		w.mu.Unlock()

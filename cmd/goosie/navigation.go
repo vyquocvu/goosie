@@ -707,6 +707,7 @@ func (f *framePath) applyNavResult(result navResult) {
 			vp.Offset = frame.Point{X: int32(x), Y: int32(y)}
 			f.sched.SetViewport(vp)
 		})
+		sess.SetPrintCallback(func() { f.printActiveTabToPDF() })
 		tabID, serial := result.tabID, result.serial
 		if sess.DeferredFontsPending() > 0 {
 			go sess.LoadDeferredFonts(func(loaded int) {

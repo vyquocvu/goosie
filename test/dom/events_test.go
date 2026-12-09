@@ -408,6 +408,41 @@ func TestKeyboardEventFields(t *testing.T) {
 	if ke.AltKey || ke.CtrlKey || ke.ShiftKey || ke.MetaKey {
 		t.Error("modifier keys should default to false")
 	}
+	if ke.Location != dom.KeyboardLocationStandard {
+		t.Errorf("Location = %d, want %d", ke.Location, dom.KeyboardLocationStandard)
+	}
+}
+
+func TestKeyboardEventCodeMapping(t *testing.T) {
+	cases := []struct {
+		key      string
+		code     string
+		location int
+	}{
+		{"a", "KeyA", 0}, {"Z", "KeyZ", 0}, {"0", "Digit0", 0}, {"9", "Digit9", 0},
+		{"!", "Digit1", 0}, {"@", "Digit2", 0}, {")", "Digit0", 0},
+		{" ", "Space", 0}, {"Enter", "Enter", 0}, {"Tab", "Tab", 0}, {"Escape", "Escape", 0},
+		{"Backspace", "Backspace", 0}, {"Delete", "Delete", 0}, {"Insert", "Insert", 0},
+		{"Home", "Home", 0}, {"End", "End", 0}, {"PageUp", "PageUp", 0}, {"PageDown", "PageDown", 0},
+		{"ArrowLeft", "ArrowLeft", 0}, {"ArrowDown", "ArrowDown", 0},
+		{"Shift", "ShiftLeft", 1}, {"ShiftRight", "ShiftRight", 2}, {"Control", "ControlLeft", 1},
+		{"Alt", "AltLeft", 1}, {"Meta", "MetaLeft", 1}, {"AltGraph", "AltRight", 2},
+		{"F1", "F1", 0}, {"F12", "F12", 0}, {"CapsLock", "CapsLock", 0},
+		{"-", "Minus", 0}, {"_", "Minus", 0}, {"=", "Equal", 0}, {"+", "Equal", 0},
+		{"[", "BracketLeft", 0}, {"{", "BracketLeft", 0}, {"]", "BracketRight", 0},
+		{"\\", "Backslash", 0}, {"|", "Backslash", 0},
+		{";", "Semicolon", 0}, {":", "Semicolon", 0}, {"'", "Quote", 0}, {"\"", "Quote", 0},
+		{",", "Comma", 0}, {"<", "Comma", 0}, {".", "Period", 0}, {">", "Period", 0},
+		{"/", "Slash", 0}, {"?", "Slash", 0}, {"`", "Backquote", 0}, {"~", "Backquote", 0},
+		{"Numpad5", "Numpad5", 3}, {"NumpadAdd", "NumpadAdd", 3}, {"NumpadEnter", "NumpadEnter", 3},
+		{"é", "", 0}, {"Dead", "", 0}, {"Unidentified", "", 0},
+	}
+	for _, tc := range cases {
+		code, location := dom.KeyboardEventCode(tc.key)
+		if code != tc.code || location != tc.location {
+			t.Errorf("KeyboardEventCode(%q) = (%q, %d), want (%q, %d)", tc.key, code, location, tc.code, tc.location)
+		}
+	}
 }
 
 func TestEventPhase(t *testing.T) {

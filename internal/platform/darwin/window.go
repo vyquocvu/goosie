@@ -140,6 +140,9 @@ func translate(ce C.GoosieEvent) (surface.Event, bool) {
 		ev.Kind = surface.EvKey
 		ev.Key = rune(ce.key)
 		ev.Mods = surface.KeyMod(ce.mods)
+		ev.KeyCode = uint16(ce.keycode)
+		ev.Repeat = ce.is_repeat != 0
+		ev.IMEHandled = ce.ime_handled != 0
 		if ce.action == C.GOOSIE_KEY_RELEASE {
 			ev.KeyAction = surface.KeyRelease
 		}

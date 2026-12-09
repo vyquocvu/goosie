@@ -62,6 +62,10 @@ func (r *Runtime) AllowsScriptURL(src, documentURL string) bool {
 	return r != nil && r.opts.CSP.AllowsScript(src, documentURL)
 }
 
+func (r *Runtime) AllowsWorkerURL(src, documentURL string) bool {
+	return r != nil && r.opts.CSP.AllowsWorker(src, documentURL)
+}
+
 func (r *Runtime) AllowsInlineScriptWithNonce(nonce string) bool {
 	return r != nil && r.opts.CSP.AllowsInlineScriptWithNonce(nonce)
 }

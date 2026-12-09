@@ -4938,7 +4938,13 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 		s.layoutDirty.Store(true)
 		return nil
 	}
-	if overlay.Revision == s.cssomRevision {
+	domDue := false
+	domSignature := s.styleInstalled
+	if s.loadSheetsInstalled {
+		domSignature = s.installSignature(s.Doc)
+		domDue = domSignature != s.styleInstalled
+	}
+	if overlay.Revision == s.cssomRevision && !domDue {
 		s.opMu.Unlock()
 		return nil
 	}
@@ -4956,6 +4962,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	s.Styles = styles
 	s.PseudoStyles = pseudoStyles
 	s.cssomRevision = overlay.Revision
+	if s.loadSheetsInstalled {
+		s.styleInstalled = domSignature
+	}
 	s.workCounts.styleResolves.Add(1)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
 	s.styleDirty.Store(false)

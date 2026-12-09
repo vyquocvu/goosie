@@ -29,6 +29,16 @@ type Rule struct {
 	ScopeRoot      string
 	ScopeLimit     string
 	StartingStyle  bool
+	Import         *ImportRule
+}
+
+type ImportRule struct {
+	Href        string
+	Media       string
+	Layer       string
+	HasLayer    bool
+	Supports    string
+	HasSupports bool
 }
 
 type FontFaceRule struct {
@@ -51,6 +61,7 @@ type FontPaletteValuesRule struct {
 
 type Stylesheet struct {
 	Rules             []Rule
+	Imports           []ImportRule
 	FontFaces         []FontFaceRule
 	FontFeatureValues []FontFeatureValuesRule
 	Keyframes         []KeyframesRule
@@ -79,6 +90,7 @@ func ParseWithOptions(input string, opts MediaOptions) *Stylesheet {
 		mediaWidth:   vw,
 		darkMode:     opts.DarkMode,
 		highContrast: opts.HighContrast,
+		topLevel:     true,
 	}
 	return p.parse()
 }
@@ -148,6 +160,7 @@ type parser struct {
 	mediaWidth            float32
 	darkMode              bool
 	highContrast          bool
+	topLevel              bool
 	currentLayer          string
 	currentContainerQuery string
 	currentScopeRoot      string
@@ -162,40 +175,65 @@ func (p *parser) parse() *Stylesheet {
 }
 
 func (p *parser) parseInto(sheet *Stylesheet) {
+	seenOther := false
 	for p.pos < len(p.input) {
 		p.skipWhitespace()
 		if p.pos >= len(p.input) {
 			break
 		}
 		if p.input[p.pos] == '@' {
-			switch p.atRuleName() {
+			atName := p.atRuleName()
+			switch atName {
+			case "import":
+				if p.topLevel && !seenOther {
+					p.parseImportRule(sheet)
+				} else {
+					p.skipAtRule()
+				}
 			case "media":
+				seenOther = true
 				p.parseMediaRule(sheet)
 			case "supports":
+				seenOther = true
 				p.parseSupportsRule(sheet)
 			case "layer":
+				if !p.layerStatementAhead() {
+					seenOther = true
+				}
 				p.parseLayerRule(sheet)
 			case "container":
+				seenOther = true
 				p.parseContainerRule(sheet)
 			case "scope":
+				seenOther = true
 				p.parseScopeRule(sheet)
 			case "font-face":
+				seenOther = true
 				p.parseFontFaceRule(sheet)
 			case "font-feature-values":
+				seenOther = true
 				p.parseFontFeatureValuesRule(sheet)
 			case "keyframes", "-webkit-keyframes":
+				seenOther = true
 				p.parseKeyframesRule(sheet)
 			case "property":
+				seenOther = true
 				p.parsePropertyRule(sheet)
 			case "font-palette-values":
+				seenOther = true
 				p.parseFontPaletteValuesRule(sheet)
 			case "starting-style":
+				seenOther = true
 				p.parseStartingStyleRule(sheet)
 			default:
+				if atName != "charset" {
+					seenOther = true
+				}
 				p.skipAtRule()
 			}
 			continue
 		}
+		seenOther = true
 		rule, nestedRules := p.parseRule()
 		if len(rule.Selectors) > 0 {
 			if p.currentLayer != "" && rule.Layer == "" {
@@ -214,6 +252,154 @@ func (p *parser) parseInto(sheet *Stylesheet) {
 		}
 		sheet.Rules = append(sheet.Rules, nestedRules...)
 	}
+}
+
+func (p *parser) layerStatementAhead() bool {
+	for i := p.pos; i < len(p.input); i++ {
+		switch p.input[i] {
+		case '"', '\'':
+			i = quotedRunEnd(p.input, i) - 1
+		case ';':
+			return true
+		case '{':
+			return false
+		}
+	}
+	return false
+}
+
+func (p *parser) parseImportRule(sheet *Stylesheet) {
+	start := p.pos
+	end := importStatementEnd(p.input, start)
+	if end < 0 {
+		p.pos = len(p.input)
+		return
+	}
+	stmt := p.input[start:end]
+	p.pos = end
+	imp, ok := parseImportStatement(stmt)
+	if !ok {
+		return
+	}
+	if imp.HasSupports && !supportsConditionTrue("("+imp.Supports+")") {
+		return
+	}
+	sheet.Imports = append(sheet.Imports, imp)
+}
+
+func importStatementEnd(s string, start int) int {
+	depth := 0
+	for j := start; j < len(s); j++ {
+		switch s[j] {
+		case '"', '\'':
+			j = quotedRunEnd(s, j) - 1
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ';':
+			if depth == 0 {
+				return j + 1
+			}
+		case '}':
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func parseImportStatement(stmt string) (ImportRule, bool) {
+	rest := strings.TrimSpace(stmt[len("@import"):])
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+	var imp ImportRule
+	var remainder string
+	if len(rest) >= 4 && strings.EqualFold(rest[:4], "url(") {
+		tok, ok := ScanURLAt(rest, 0)
+		if !ok {
+			return ImportRule{}, false
+		}
+		imp.Href = URLPayload(tok)
+		remainder = strings.TrimSpace(rest[tok.End:])
+	} else if len(rest) > 0 && (rest[0] == '"' || rest[0] == '\'') {
+		end := quotedRunEnd(rest, 0)
+		if end < 2 || end > len(rest) || rest[end-1] != rest[0] {
+			return ImportRule{}, false
+		}
+		imp.Href = DecodeEscapes(rest[1 : end-1])
+		remainder = strings.TrimSpace(rest[end:])
+	} else {
+		return ImportRule{}, false
+	}
+	if imp.Href == "" {
+		return ImportRule{}, false
+	}
+	s := remainder
+	if after, ok := consumeImportKeyword(s, "layer"); ok {
+		imp.HasLayer = true
+		s = strings.TrimSpace(after)
+		if strings.HasPrefix(s, "(") {
+			close := importParenEnd(s, 0)
+			if close < 0 {
+				return ImportRule{}, false
+			}
+			imp.Layer = strings.TrimSpace(s[1 : close-1])
+			s = strings.TrimSpace(s[close:])
+		}
+	}
+	if after, ok := consumeImportKeyword(s, "supports"); ok {
+		s = strings.TrimSpace(after)
+		if !strings.HasPrefix(s, "(") {
+			return ImportRule{}, false
+		}
+		close := importParenEnd(s, 0)
+		if close < 0 {
+			return ImportRule{}, false
+		}
+		imp.HasSupports = true
+		imp.Supports = strings.TrimSpace(s[1 : close-1])
+		s = strings.TrimSpace(s[close:])
+	}
+	imp.Media = strings.TrimSpace(s)
+	return imp, true
+}
+
+func consumeImportKeyword(s, keyword string) (string, bool) {
+	if len(s) < len(keyword) || !strings.EqualFold(s[:len(keyword)], keyword) {
+		return s, false
+	}
+	if len(s) > len(keyword) {
+		c := s[len(keyword)]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '(' {
+			return s, false
+		}
+	}
+	return s[len(keyword):], true
+}
+
+func importParenEnd(s string, start int) int {
+	depth := 0
+	for j := start; j < len(s); j++ {
+		switch s[j] {
+		case '"', '\'':
+			j = quotedRunEnd(s, j) - 1
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j + 1
+			}
+		}
+	}
+	return -1
 }
 
 func (p *parser) parseLayerRule(sheet *Stylesheet) {
@@ -1939,6 +2125,7 @@ func (s *Stylesheet) Merge(other *Stylesheet) {
 		return
 	}
 	s.Rules = append(s.Rules, other.Rules...)
+	s.Imports = append(s.Imports, other.Imports...)
 	s.Keyframes = append(s.Keyframes, other.Keyframes...)
 	s.Properties = append(s.Properties, other.Properties...)
 }

@@ -1,8 +1,13 @@
 package js
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -44,12 +49,90 @@ func (r *Runtime) setupCrypto() {
 		return arrObj
 	})
 
+	_ = cryptoObj.Set("randomUUID", func(call goja.FunctionCall) goja.Value {
+		var raw [16]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			panic(r.vm.ToValue("crypto.randomUUID failed"))
+		}
+		raw[6] = (raw[6] & 0x0f) | 0x40
+		raw[8] = (raw[8] & 0x3f) | 0x80
+		return r.vm.ToValue(fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16]))
+	})
+
+	subtleObj := r.vm.NewObject()
+	_ = subtleObj.Set("digest", func(call goja.FunctionCall) goja.Value {
+		promise := r.newPromiseObj()
+		if len(call.Arguments) < 2 {
+			r.rejectPromise(promise, r.vm.NewTypeError("Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required"))
+			return promise.obj
+		}
+		var name string
+		if algorithm, ok := call.Arguments[0].(*goja.Object); ok {
+			if nameValue := algorithm.Get("name"); nameValue != nil && !goja.IsUndefined(nameValue) {
+				name = nameValue.String()
+			}
+		} else if !goja.IsUndefined(call.Arguments[0]) && !goja.IsNull(call.Arguments[0]) {
+			name = call.Arguments[0].String()
+		}
+		data, ok := r.bufferSourceBytes(call.Arguments[1])
+		if !ok {
+			r.rejectPromise(promise, r.vm.NewTypeError("Failed to execute 'digest' on 'SubtleCrypto': data is not a BufferSource"))
+			return promise.obj
+		}
+		normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(name), "-", ""))
+		var sum []byte
+		switch normalized {
+		case "SHA1":
+			value := sha1.Sum(data)
+			sum = value[:]
+		case "SHA256":
+			value := sha256.Sum256(data)
+			sum = value[:]
+		case "SHA384":
+			value := sha512.Sum384(data)
+			sum = value[:]
+		case "SHA512":
+			value := sha512.Sum512(data)
+			sum = value[:]
+		default:
+			r.rejectPromise(promise, r.domError("NotSupportedError", fmt.Sprintf("digest: unsupported algorithm '%s'", name)))
+			return promise.obj
+		}
+		r.resolvePromise(promise, r.vm.ToValue(r.vm.NewArrayBuffer(bytes.Clone(sum))))
+		return promise.obj
+	})
+	_ = cryptoObj.Set("subtle", subtleObj)
+
 	_ = r.vm.Set("crypto", cryptoObj)
 	if win := r.vm.Get("window"); win != nil {
 		if winObj, ok := win.(*goja.Object); ok {
 			_ = winObj.Set("crypto", cryptoObj)
 		}
 	}
+}
+
+func (r *Runtime) bufferSourceBytes(value goja.Value) ([]byte, bool) {
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil, false
+	}
+	obj, ok := value.(*goja.Object)
+	if !ok {
+		return nil, false
+	}
+	if isArrayBufferObject(r.vm, obj) {
+		if buffer, ok := obj.Export().(goja.ArrayBuffer); ok && !buffer.Detached() {
+			return bytes.Clone(buffer.Bytes()), true
+		}
+		return nil, false
+	}
+	if !r.isBufferSource(obj) || r.bufferSourceDetached(obj) {
+		return nil, false
+	}
+	var data []byte
+	if err := r.vm.ExportTo(obj, &data); err != nil {
+		return nil, false
+	}
+	return bytes.Clone(data), true
 }
 
 func (r *Runtime) eventTimestamp(at time.Time) float64 {

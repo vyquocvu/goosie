@@ -1065,6 +1065,9 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLCanvasElement":
 		r.installUnsignedReflection(p, "width", "width", 300, nil)
 		r.installUnsignedReflection(p, "height", "height", 150, nil)
+		_ = p.Set("toDataURL", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return r.jsCanvasToDataURL(call)
+		}))
 	case "HTMLLinkElement":
 		r.installURLReflection(p, "href", "href")
 		r.installStringReflection(p, "rel", "rel")

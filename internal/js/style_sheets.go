@@ -39,6 +39,8 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 	r.cssStyleRuleProto = r.vm.NewObject()
 	_ = r.cssStyleRuleProto.SetPrototype(r.cssRuleProto)
+	r.cssImportRuleProto = r.vm.NewObject()
+	_ = r.cssImportRuleProto.SetPrototype(r.cssRuleProto)
 	r.cssFontFeatureValuesRuleProto = r.vm.NewObject()
 	_ = r.cssFontFeatureValuesRuleProto.SetPrototype(r.cssRuleProto)
 	ctor := r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() })
@@ -47,7 +49,10 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	_ = r.cssFontFeatureValuesRuleProto.Set("constructor", ctor)
 	_ = r.vm.GlobalObject().Set("CSSFontFeatureValuesRule", ctor)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		r.requireCSSRuleInfo(call.This)
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil {
+			return r.vm.ToValue(3)
+		}
 		return r.vm.ToValue(1)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.cssRuleProto.DefineAccessorProperty("cssText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -55,6 +60,9 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		rule, ok := info.rule()
 		if !ok {
 			return r.vm.ToValue("")
+		}
+		if rule.Import != nil {
+			return r.vm.ToValue(r.cssImportRuleText(info, rule))
 		}
 		return r.vm.ToValue(cssRuleStyleText(rule))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -115,6 +123,43 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.defineInterfaceToStringTag("CSSRule", r.cssRuleProto)
 	r.defineInterfaceToStringTag("CSSStyleRule", r.cssStyleRuleProto)
+	r.defineInterfaceToStringTag("CSSImportRule", r.cssImportRuleProto)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("href", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil {
+			return r.vm.ToValue(rule.Import.Href)
+		}
+		return r.vm.ToValue("")
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("media", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		return r.cssImportMediaList(info)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		text := r.cssomRuleArgument(call.Argument(0))
+		if state := r.cssImportMediaState(info); state != nil {
+			state.setMediaText(text)
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("styleSheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		return r.cssImportStyleSheet(info)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("layerName", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil && rule.Import.HasLayer {
+			return r.vm.ToValue(rule.Import.Layer)
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("supportsText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil && rule.Import.HasSupports {
+			return r.vm.ToValue(rule.Import.Supports)
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.cssStyleSheetProto = r.vm.NewObject()
 	if state != nil {
 		_ = r.cssStyleSheetProto.DefineDataProperty(cssomStateKey, r.vm.NewDynamicObject(&cssomStateObject{state: state}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
@@ -128,13 +173,25 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("ownerNode", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.wrapNode(r.sheetOwner(call.This))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.cssStyleSheetProto.DefineAccessorProperty("parentStyleSheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.parentObject != nil {
+			return view.parentObject
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("href", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.href != "" {
+			return r.vm.ToValue(view.href)
+		}
 		if url, ok := r.linkedSheetHref(r.sheetOwner(call.This)); ok {
 			return r.vm.ToValue(url)
 		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("media", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.href != "" {
+			return r.cssImportChildMediaList(view)
+		}
 		return r.mediaListOf(r.sheetOwner(call.This))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("title", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -231,6 +288,15 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 
 	r.defineConstructor("CSSRule", r.cssRuleProto)
+	if ctor := r.ifaceCtors["CSSRule"]; ctor != nil {
+		for name, value := range map[string]int{
+			"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
+			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+		} {
+			_ = ctor.Set(name, value)
+		}
+	}
+	r.defineConstructor("CSSImportRule", r.cssImportRuleProto)
 	r.defineConstructor("CSSStyleRule", r.cssStyleRuleProto)
 	r.defineConstructor("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 
@@ -470,16 +536,20 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 }
 
 type cachedCSSRules struct {
-	text        string
-	sourceNode  *dom.Node
-	effective   string
-	parsed      []css.Rule
-	rules       []*goja.Object
-	owner       *dom.Node
-	object      *goja.Object
-	constructed bool
-	disabled    bool
-	list        goja.Value
+	text         string
+	sourceNode   *dom.Node
+	effective    string
+	parsed       []css.Rule
+	rules        []*goja.Object
+	owner        *dom.Node
+	object       *goja.Object
+	constructed  bool
+	disabled     bool
+	list         goja.Value
+	href         string
+	base         string
+	parentObject *goja.Object
+	mediaList    goja.Value
 }
 
 func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rule) {
@@ -586,6 +656,11 @@ func fontFeatureValueInt(value interface{}) (int, bool) {
 
 func cssRulesForCSSOM(text string) []css.Rule {
 	parsed := css.Parse(text)
+	imports := make([]css.Rule, 0, len(parsed.Imports))
+	for i := range parsed.Imports {
+		imp := parsed.Imports[i]
+		imports = append(imports, css.Rule{SelectorStrs: []string{"@import"}, Import: &imp})
+	}
 	if len(parsed.Rules) > 0 {
 		valid := parsed.Rules[:0]
 		for _, rule := range parsed.Rules {
@@ -609,7 +684,8 @@ func cssRulesForCSSOM(text string) []css.Rule {
 		parsed.Rules = valid
 	}
 	if len(parsed.Rules) == 0 {
-		rules := make([]css.Rule, 0, len(parsed.FontFaces)+len(parsed.FontFeatureValues))
+		rules := make([]css.Rule, 0, len(imports)+len(parsed.FontFaces)+len(parsed.FontFeatureValues))
+		rules = append(rules, imports...)
 		for _, face := range parsed.FontFaces {
 			raw := "@font-face {" + face.Raw + "}"
 			rules = append(rules, css.Rule{Raw: raw, SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
@@ -619,7 +695,7 @@ func cssRulesForCSSOM(text string) []css.Rule {
 		}
 		return rules
 	}
-	return parsed.Rules
+	return append(imports, parsed.Rules...)
 }
 
 func (r *Runtime) sheetRuleView(owner *dom.Node) *cachedCSSRules {
@@ -636,7 +712,7 @@ func (r *Runtime) sheetRuleView(owner *dom.Node) *cachedCSSRules {
 	if ok && view.text == text && view.sourceNode == sourceNode {
 		return view
 	}
-	view = &cachedCSSRules{owner: owner, object: r.wrapCSSStyleSheet(owner), text: text, sourceNode: sourceNode}
+	view = &cachedCSSRules{owner: owner, object: r.wrapCSSStyleSheet(owner), text: text, sourceNode: sourceNode, base: r.sheetBaseURL(owner)}
 	if r.cssRuleLists == nil {
 		r.cssRuleLists = make(map[*dom.Node]*cachedCSSRules)
 	}
@@ -868,7 +944,12 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 	if view != nil {
 		info.owner = view.owner
 	}
-	if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
+	if rule, ok := info.rule(); ok && rule.Import != nil {
+		if r.cssImportRuleProto != nil {
+			_ = obj.SetPrototype(r.cssImportRuleProto)
+		}
+		info.importState = &cssImportRuleState{}
+	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
 		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
 		r.installFontFeatureValueMaps(obj, rule)
 	}
@@ -877,9 +958,10 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 }
 
 type cssRuleInfo struct {
-	owner *dom.Node
-	view  *cachedCSSRules
-	index int
+	owner       *dom.Node
+	view        *cachedCSSRules
+	index       int
+	importState *cssImportRuleState
 }
 
 func (i cssRuleInfo) rule() (css.Rule, bool) {
@@ -975,7 +1057,7 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 	}
 	r.admitCSSOMText(text)
 	info.view.effective = text
-	info.view.parsed = css.Parse(text).Rules
+	info.view.parsed = cssRulesForCSSOM(text)
 	r.notifyCSSOMChange(info.view)
 }
 

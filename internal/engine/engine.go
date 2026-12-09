@@ -76,6 +76,7 @@ type Session struct {
 	sub                     *subBudget
 	cssText                 *cssTextCache
 	styleInstalled          styleInstall
+	loadSheetsInstalled     bool
 
 	imgMu sync.Mutex
 
@@ -104,6 +105,9 @@ type Session struct {
 	keyboardActiveMarked   []*dom.Node
 	keyboardFocusModality  bool
 	pendingKey             *heldKey
+	keysDown               map[string]bool
+	lastKeyDownIdentity    string
+	lastKeyDownRepeat      bool
 	caret                  int
 	controlSelectionAnchor int
 	controlSelectionActive bool
@@ -148,6 +152,8 @@ type Session struct {
 	runtimeBound          bool
 	onViewportScroll      func(x, y float64)
 	scrollCbMu            sync.Mutex
+	onPrint               func()
+	printCbMu             sync.Mutex
 	documentStartRan      bool
 
 	drag           *dragState
@@ -544,6 +550,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	if s.jsRT != nil {
 		s.cssomRevision = s.cssomOverlaySnapshot().Revision
 	}
+	s.loadSheetsInstalled = true
 	s.startAnimations()
 	s.loadImages()
 	if err := s.Reflow(viewportW); err != nil {
@@ -595,6 +602,9 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 			appendField(node.GetAttribute("rel"))
 			appendField(node.GetAttribute("href"))
 			appendField(node.GetAttribute("media"))
+			if node.HasAttribute("disabled") {
+				appendField("disabled")
+			}
 		}
 		return true
 	})
@@ -639,6 +649,20 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 				}
 				return s.scriptFetch(base, abs)
 			})
+			workerBase := s.scriptBase
+			s.jsRT.SetWorkerScriptFetcherIfUnset(func(scriptURL string) ([]byte, error) {
+				abs, ok := s.resolveScriptURL(workerBase, scriptURL)
+				if !ok || !s.jsRT.AllowsWorkerURL(abs, workerBase) {
+					return nil, errors.New("worker script blocked")
+				}
+				if baseURL, baseErr := url.Parse(workerBase); baseErr == nil && isWebScheme(baseURL.Scheme) {
+					targetURL, targetErr := url.Parse(abs)
+					if targetErr != nil || !isWebScheme(targetURL.Scheme) || !sameOrigin(baseURL, targetURL) {
+						return nil, errors.New("worker script must be same-origin")
+					}
+				}
+				return s.scriptFetch(workerBase, abs)
+			})
 		}
 		s.jsRT.SetIFrameModuleRunner(func(runtime *js.Runtime, childDoc *dom.Document, documentURL string) {
 			if childDoc == nil {
@@ -659,6 +683,15 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.jsRT.SetCSSOMDeclarationProvider(s.acceptsCSSOMDeclaration)
 		s.jsRT.SetCSSOMDeclarationValueProvider(s.cssomDeclarationValue)
 		s.installLayoutProviders()
+		s.jsRT.SetFindProvider(s.WindowFind)
+		s.jsRT.SetPrintProvider(func() {
+			s.printCbMu.Lock()
+			fn := s.onPrint
+			s.printCbMu.Unlock()
+			if fn != nil {
+				fn()
+			}
+		})
 		s.jsRT.SetSubresourceBudget(s.sub)
 		s.jsRT.SetImageLoader(s)
 		s.jsRT.SetImagePixelSink(s.retainScriptImage)
@@ -2338,14 +2371,54 @@ type findMark struct {
 }
 
 func (s *Session) Find(query string) []Match {
+	matches, _ := s.find(query, false)
+	return matches
+}
+
+func (s *Session) FindWithCase(query string, caseSensitive bool) []Match {
+	matches, _ := s.find(query, caseSensitive)
+	return matches
+}
+
+func (s *Session) WindowFind(query string, caseSensitive, preventScroll bool) bool {
+	if query == "" {
+		return false
+	}
+	matches, ready := s.find(query, caseSensitive)
+	if !ready {
+		if s.jsRT != nil {
+			return s.jsRT.FindText(query, caseSensitive, preventScroll)
+		}
+		return false
+	}
+	if len(matches) == 0 {
+		s.SetFindActive(-1)
+		return false
+	}
+	s.SetFindActive(0)
+	if !preventScroll && s.jsRT != nil {
+		_, vh := s.Viewport()
+		y := float64(matches[0].Y0) - float64(vh)/4
+		if y < 0 {
+			y = 0
+		}
+		s.jsRT.SetWindowScrollY(y)
+	}
+	return true
+}
+
+func (s *Session) find(query string, caseSensitive bool) ([]Match, bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.findMarks = nil
 	s.findActive = 0
 	if s.Arena == nil || strings.TrimSpace(query) == "" {
-		return nil
+		return nil, s.Arena != nil
 	}
-	q := strings.ToLower(query)
+	q := query
+	if !caseSensitive {
+		q = strings.ToLower(query)
+	}
 
 	objs := s.Arena.Objects
 	var matches []Match
@@ -2371,7 +2444,10 @@ func (s *Session) Find(query string) []Match {
 		off := make([]int, len(words))
 		pos := 0
 		for i, o := range words {
-			texts[i] = strings.ToLower(o.Node.DataContent)
+			texts[i] = o.Node.DataContent
+			if !caseSensitive {
+				texts[i] = strings.ToLower(o.Node.DataContent)
+			}
 			off[i] = pos
 			pos += len(texts[i]) + 1
 		}
@@ -2410,7 +2486,7 @@ func (s *Session) Find(query string) []Match {
 	walk(1)
 	flushRun()
 	s.findMarks = marks
-	return matches
+	return matches, true
 }
 
 func (s *Session) SetFindActive(index int) {
@@ -2871,6 +2947,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	if s == nil {
 		return nil
 	}
+	_ = s.flushCSSOMStyles(false)
 	s.clearDetachedFocus()
 	s.opMu.Lock()
 	s.workCounts.styleResolves.Add(1)
@@ -3141,6 +3218,12 @@ func (s *Session) SetViewportScrollCallback(fn func(x, y float64)) {
 	s.scrollCbMu.Lock()
 	s.onViewportScroll = fn
 	s.scrollCbMu.Unlock()
+}
+
+func (s *Session) SetPrintCallback(fn func()) {
+	s.printCbMu.Lock()
+	s.onPrint = fn
+	s.printCbMu.Unlock()
 }
 
 func (s *Session) SyncViewportScroll(x, y float64) {

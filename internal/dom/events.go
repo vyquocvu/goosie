@@ -492,13 +492,134 @@ func NewTrustedMouseEventFlags(typ string, clientX, clientY int32, button, butto
 
 type KeyboardEvent struct {
 	Event
-	Key      string
-	Code     string
-	AltKey   bool
-	CtrlKey  bool
-	ShiftKey bool
-	MetaKey  bool
-	Repeat   bool
+	Key         string
+	Code        string
+	AltKey      bool
+	CtrlKey     bool
+	ShiftKey    bool
+	MetaKey     bool
+	Repeat      bool
+	Location    int
+	IsComposing bool
+	CharCode    int
+}
+
+const (
+	KeyboardLocationStandard = 0
+	KeyboardLocationLeft     = 1
+	KeyboardLocationRight    = 2
+	KeyboardLocationNumpad   = 3
+)
+
+func KeyboardEventCode(key string) (string, int) {
+	code := keyboardCodeForKey(key)
+	return code, keyboardLocationForCode(code)
+}
+
+func keyboardLocationForCode(code string) int {
+	switch code {
+	case "ShiftLeft", "ControlLeft", "AltLeft", "MetaLeft":
+		return KeyboardLocationLeft
+	case "ShiftRight", "ControlRight", "AltRight", "MetaRight":
+		return KeyboardLocationRight
+	}
+	if strings.HasPrefix(code, "Numpad") {
+		return KeyboardLocationNumpad
+	}
+	return KeyboardLocationStandard
+}
+
+func keyboardCodeForKey(key string) string {
+	if runes := []rune(key); len(runes) == 1 {
+		return keyboardCodeForRune(runes[0])
+	}
+	switch key {
+	case "Shift":
+		return "ShiftLeft"
+	case "Control":
+		return "ControlLeft"
+	case "Alt":
+		return "AltLeft"
+	case "Meta":
+		return "MetaLeft"
+	case "AltGraph":
+		return "AltRight"
+	case "Spacebar", "Space":
+		return "Space"
+	case "Backspace", "Tab", "CapsLock", "Enter", "Escape", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "NumLock", "ScrollLock", "Pause", "PrintScreen", "ContextMenu", "IntlBackslash", "IntlRo", "IntlYen":
+		return key
+	}
+	if isKeyboardCodeName(key) {
+		return key
+	}
+	return ""
+}
+
+func keyboardCodeForRune(r rune) string {
+	switch {
+	case r >= 'a' && r <= 'z':
+		return "Key" + string(r-'a'+'A')
+	case r >= 'A' && r <= 'Z':
+		return "Key" + string(r)
+	case r >= '0' && r <= '9':
+		return "Digit" + string(r)
+	case r == ' ':
+		return "Space"
+	}
+	switch r {
+	case '!', '@', '#', '$', '%', '^', '&', '*', '(', ')':
+		return "Digit" + string("1234567890"[strings.IndexRune("!@#$%^&*()", r)])
+	case '`', '~':
+		return "Backquote"
+	case '-', '_':
+		return "Minus"
+	case '=', '+':
+		return "Equal"
+	case '[', '{':
+		return "BracketLeft"
+	case ']', '}':
+		return "BracketRight"
+	case '\\', '|':
+		return "Backslash"
+	case ';', ':':
+		return "Semicolon"
+	case '\'', '"':
+		return "Quote"
+	case ',', '<':
+		return "Comma"
+	case '.', '>':
+		return "Period"
+	case '/', '?':
+		return "Slash"
+	}
+	return ""
+}
+
+func isKeyboardCodeName(key string) bool {
+	switch {
+	case len(key) == 4 && key[:3] == "Key" && key[3] >= 'A' && key[3] <= 'Z':
+		return true
+	case len(key) == 6 && key[:5] == "Digit" && key[5] >= '0' && key[5] <= '9':
+		return true
+	case strings.HasPrefix(key, "Numpad"):
+		switch key[6:] {
+		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Add", "Subtract", "Multiply", "Divide", "Decimal", "Enter", "Equal", "Comma", "Backspace", "Clear":
+			return true
+		}
+		return false
+	case key == "ShiftLeft" || key == "ShiftRight" || key == "ControlLeft" || key == "ControlRight" || key == "AltLeft" || key == "AltRight" || key == "MetaLeft" || key == "MetaRight":
+		return true
+	case len(key) >= 2 && len(key) <= 3 && key[0] == 'F':
+		n := 0
+		for i := 1; i < len(key); i++ {
+			if key[i] < '0' || key[i] > '9' {
+				return false
+			}
+			n = n*10 + int(key[i]-'0')
+		}
+		return n >= 1 && n <= 24
+	}
+	return false
 }
 
 type InputEvent struct {

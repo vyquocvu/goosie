@@ -209,6 +209,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = win.Set("focus", r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }))
 	_ = win.Set("blur", r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }))
+	r.installWindowDialogAndFind(win, func() *dom.Document { return r.iframeDocument(frame) })
 	if r.iframeRegistries == nil {
 		r.iframeRegistries = make(map[*dom.Node]*CustomElementRegistry)
 	}
@@ -1546,6 +1547,8 @@ func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, chil
 	opts.OnFocusRestore = nil
 	opts.ActiveElement = nil
 	opts.ImageLoader = nil
+	opts.FindProvider = nil
+	opts.PrintProvider = nil
 	child, err := New(opts)
 	if err != nil {
 		return nil, nil, err

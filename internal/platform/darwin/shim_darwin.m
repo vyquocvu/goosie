@@ -59,7 +59,8 @@ enum {
 	// a tick nobody has taken yet is a frame the UI thread has already missed, and
 	// keeping it would turn one slow frame into a backlog that skews every later
 	// timing measurement.
-	kGoosieEventQueue = 512
+	kGoosieEventQueue = 512,
+	kGoosieIMEHold = 8
 };
 
 // kGoosieIdlePoll is how long the main loop waits for input before looking at the quit
@@ -346,6 +347,11 @@ struct GoosieWindow {
 	GoosieEvent queue[kGoosieEventQueue];
 	int head;
 	int count;
+	GoosieEvent imeHold[kGoosieIMEHold];
+	int imeHoldCount;
+	int imeHoldActive;
+	int prevModFlags;
+	int modDown[8];
 	// quit is set by a close or a window-closed callback and is what releases a
 	// blocked GoosieNextEvent. Every commit block checks it before touching gw.
 	int quit;
@@ -412,6 +418,13 @@ static void push(GoosieWindow *gw, GoosieEvent ev) {
 		pthread_mutex_unlock(&gw->mu);
 		return;
 	}
+	if (ev.kind == GOOSIE_EV_IME && gw->imeHoldActive) {
+		if (gw->imeHoldCount < kGoosieIMEHold) {
+			gw->imeHold[gw->imeHoldCount++] = ev;
+		}
+		pthread_mutex_unlock(&gw->mu);
+		return;
+	}
 	if (gw->count >= kGoosieEventQueue) {
 		// queue[head] is the oldest event, and a ring this deep has been filling for at
 		// least eight frames of nobody reading. Evicting its oldest tick is the only
@@ -439,6 +452,23 @@ static void pushQuit(GoosieWindow *gw) {
 	gw->quit = 1;
 	pthread_cond_broadcast(&gw->cv);
 	pthread_mutex_unlock(&gw->mu);
+}
+
+static void imeHoldBegin(GoosieWindow *gw) {
+	pthread_mutex_lock(&gw->mu);
+	gw->imeHoldActive = 1;
+	gw->imeHoldCount = 0;
+	pthread_mutex_unlock(&gw->mu);
+}
+
+static int imeHoldTake(GoosieWindow *gw, GoosieEvent *held) {
+	pthread_mutex_lock(&gw->mu);
+	int n = gw->imeHoldCount;
+	for (int i = 0; i < n; i++) held[i] = gw->imeHold[i];
+	gw->imeHoldCount = 0;
+	gw->imeHoldActive = 0;
+	pthread_mutex_unlock(&gw->mu);
+	return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,6 +637,18 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	push(gw, ev);
 }
 
+static void pushModifierKey(GoosieWindow *gw, GoosieContentView *v, int keyCode, int action, int mods) {
+	GoosieEvent ev;
+	memset(&ev, 0, sizeof(ev));
+	ev.kind = GOOSIE_EV_KEY;
+	ev.action = action;
+	ev.scale = viewScale(v);
+	ev.at_ns = nowNs();
+	ev.mods = mods;
+	ev.keycode = keyCode;
+	push(gw, ev);
+}
+
 @implementation GoosieContentView {
 	GoosieWindow *_ownerRef;
 	// _imeEnabled routes printable key events through NSTextInputClient so an
@@ -729,6 +771,8 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	ev.scale = viewScale(self);
 	ev.at_ns = nowNs();
 	ev.mods = (int)e.modifierFlags;
+	ev.keycode = (int)e.keyCode;
+	ev.is_repeat = e.isARepeat ? 1 : 0;
 	// Map special keys by keyCode first; these produce no useful character.
 	switch (e.keyCode) {
 		case 126: ev.key = GOOSIE_KEY_UP; push(gw, ev); return;
@@ -746,7 +790,17 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	// never go through the input context: the IME saw the press already and
 	// must not receive the same key twice.
 	if (action == GOOSIE_KEY_PRESS && _imeEnabled && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
-		if ([[self inputContext] handleEvent:e]) return;
+		GoosieEvent held[kGoosieIMEHold];
+		imeHoldBegin(gw);
+		if ([[self inputContext] handleEvent:e]) {
+			int n = imeHoldTake(gw, held);
+			ev.ime_handled = 1;
+			push(gw, ev);
+			for (int i = 0; i < n; i++) push(gw, held[i]);
+			return;
+		}
+		int n = imeHoldTake(gw, held);
+		for (int i = 0; i < n; i++) push(gw, held[i]);
 	}
 	// charactersIgnoringModifiers strips Cmd/Ctrl but keeps Option (dead keys,
 	// compose sequences). Control+letter yields a control code (1-26); convert
@@ -775,6 +829,40 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 
 - (void)keyDown:(NSEvent *)e { [self sendKey:e action:GOOSIE_KEY_PRESS]; }
 - (void)keyUp:(NSEvent *)e { [self sendKey:e action:GOOSIE_KEY_RELEASE]; }
+
+// flagsChanged is how AppKit reports a modifier key on its own: no keyDown
+// follows a Shift or Command press. The event's keyCode names the physical
+// key, and the low device-specific bits of modifierFlags say which side is
+// down, so a transition is a press or a release of that one key. When no
+// device bit moved, the stored per-key state toggles instead.
+- (void)flagsChanged:(NSEvent *)e {
+	GoosieWindow *gw = (GoosieWindow *)[self goosieOwner];
+	if (!gw) return;
+	static const int kKeyCodes[8] = {56, 60, 59, 62, 58, 61, 55, 54};
+	static const int kDevMasks[8] = {0x0002, 0x0004, 0x0001, 0x2000, 0x0020, 0x0040, 0x0008, 0x0010};
+	int cur = (int)e.modifierFlags;
+	int kc = (int)e.keyCode;
+	BOOL handled = NO;
+	BOOL anyTransition = NO;
+	for (int i = 0; i < 8; i++) {
+		BOOL was = (gw->prevModFlags & kDevMasks[i]) != 0;
+		BOOL now = (cur & kDevMasks[i]) != 0;
+		if (was == now) continue;
+		anyTransition = YES;
+		gw->modDown[i] = now ? 1 : 0;
+		pushModifierKey(gw, self, kKeyCodes[i], now ? GOOSIE_KEY_PRESS : GOOSIE_KEY_RELEASE, cur);
+		if (kKeyCodes[i] == kc) handled = YES;
+	}
+	gw->prevModFlags = cur;
+	if (handled || anyTransition) return;
+	for (int i = 0; i < 8; i++) {
+		if (kKeyCodes[i] != kc) continue;
+		int now = !gw->modDown[i];
+		gw->modDown[i] = now;
+		pushModifierKey(gw, self, kc, now ? GOOSIE_KEY_PRESS : GOOSIE_KEY_RELEASE, cur);
+		break;
+	}
+}
 
 // NSTextInputClient is the input method's view of this window. It carries no text
 // state of its own: insertions and marked-text updates are pushed to Go as EvIME

@@ -114,6 +114,9 @@ typedef struct GoosieEvent {
 	int key;        // GOOSIE_EV_KEY: the typed rune, 0 for a control key
 	int mods;       // GOOSIE_EV_KEY: GOOSIE_MOD_* modifier flags
 	int ime;        // GOOSIE_EV_IME: GOOSIE_IME_MARKED or GOOSIE_IME_COMMIT
+	int keycode;    // GOOSIE_EV_KEY: NSEvent keyCode
+	int is_repeat;  // GOOSIE_EV_KEY: NSEvent isARepeat
+	int ime_handled; // GOOSIE_EV_KEY: pressed through NSTextInputClient
 	char text[GOOSIE_EVENT_TEXT_MAX]; // UTF-8 input payload, NUL-terminated
 	int w, h;       // GOOSIE_EV_RESIZE: the new surface size, device pixels
 	double scale;   // the device pixel ratio this event was produced under

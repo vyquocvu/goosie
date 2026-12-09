@@ -575,6 +575,40 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			}
 		}
 	}
+	documentURL := resp.URL
+	workerScriptFetcher := func(scriptURL string) ([]byte, error) {
+		if !jsAllowed {
+			return nil, fmt.Errorf("goosie: workers blocked by site permissions")
+		}
+		if client == nil {
+			return nil, fmt.Errorf("goosie: worker script transport unavailable")
+		}
+		if !csp.AllowsWorker(scriptURL, documentURL) {
+			return nil, fmt.Errorf("goosie: worker blocked by Content-Security-Policy")
+		}
+		docParsed, docErr := url.Parse(documentURL)
+		docIsWeb := docErr == nil && (strings.EqualFold(docParsed.Scheme, "http") || strings.EqualFold(docParsed.Scheme, "https"))
+		if docIsWeb && !webOriginEqual(scriptURL, documentURL) {
+			return nil, fmt.Errorf("goosie: cross-origin classic worker blocked")
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engine.ScriptFetchBudget)
+		defer cancel()
+		workerResp, err := client.Get(subresourceCtx(fetchCtx, documentURL), scriptURL)
+		if err != nil {
+			return nil, err
+		}
+		if workerResp.StatusCode < 200 || workerResp.StatusCode >= 300 {
+			return nil, fmt.Errorf("goosie: worker script HTTP %d", workerResp.StatusCode)
+		}
+		if len(workerResp.Body) > js.MaxScriptBytes {
+			return nil, js.ErrTooLarge
+		}
+		if docIsWeb && workerResp.URL != "" && !webOriginEqual(workerResp.URL, documentURL) {
+			return nil, fmt.Errorf("goosie: worker script redirect to a cross-origin URL blocked")
+		}
+		return workerResp.Body, nil
+	}
+	wsDialer := newWebSocketDialer(ctx, documentURL, client, csp, cookiesAllowed)
 	var rt *js.Runtime
 	if jsAllowed && !policy.disabled {
 		var rtErr error
@@ -585,6 +619,8 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			HistoryIndex:             seed.Index,
 			BroadcastHub:             broadcastHub,
 			HTTPClient:               jsFetch,
+			WorkerScriptFetcher:      workerScriptFetcher,
+			WebSocketDialer:          wsDialer,
 			Cookies:                  cookieStore,
 			Storage:                  storageReg,
 			ClipboardProvider:        clipboardProvider,
