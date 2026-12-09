@@ -71,6 +71,18 @@ VIEWPORT_H = 1024
 DPR = 1
 GATE_FRAMES = 120
 CHROMIUM_TIMEOUT_MS = 30_000
+# One Playwright page per Chromium capture, opened and closed around that
+# capture alone. A reused page is poisoned by its first failed navigation:
+# measured on this host, after bbc.com/news failed with ERR_CONNECTION_REFUSED
+# every later goto on the same page failed with "Navigation interrupted by
+# another navigation to chrome-error://chromewebdata/" (82 consecutive
+# CHROMIUM_FETCH_FAILED rows in the 2026-12-09 sweep), while a fresh page
+# loaded the same URL normally. Fresh pages also isolate cookies/storage
+# between sites, which a reused page silently carries over. Measured cost on
+# this host: ~49 ms extra per capture (local data-URL A/B 67.4 ms reused vs
+# 116.6 ms fresh; live sample +0.47 s over 9 captures), i.e. ~6 s over a
+# 100-page sweep plus its noise rerenders against a 20-45 minute budget.
+CHROMIUM_PAGE_STRATEGY = "fresh-page-per-capture"
 GOOSIE_TIMEOUT_S = 120
 SPACING_S = 0.15
 # cmd/goosie/drive.go:170 hard-codes a 25 s deadline for paced modes and still
@@ -420,11 +432,10 @@ class LiveRenderers:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(args=["--force-device-scale-factor=1"])
-        context_args = {"viewport": {"width": VIEWPORT_W, "height": VIEWPORT_H},
-                        "device_scale_factor": DPR}
+        self._context_args = {"viewport": {"width": VIEWPORT_W, "height": VIEWPORT_H},
+                              "device_scale_factor": DPR}
         if chromium_user_agent:
-            context_args["user_agent"] = chromium_user_agent
-        self._page = self._browser.new_page(**context_args)
+            self._context_args["user_agent"] = chromium_user_agent
         self.binary = binary
         self.last_chromium_secs = 0.0
         # When a site answers with a download (target.com did on sweep 10; a
@@ -440,14 +451,26 @@ class LiveRenderers:
         shutil.rmtree(self._download_dir, ignore_errors=True)
 
     def chromium(self, url: str, path: Path) -> str:
+        # A fresh page (hence a fresh context: no cookie/storage carry-over)
+        # per capture -- see CHROMIUM_PAGE_STRATEGY. Page creation is inside
+        # the try so a browser that died mid-sweep degrades to this row's
+        # fetch_error instead of killing the sweep, and a close failure can
+        # never mask the goto/screenshot error it follows.
         t0 = time.monotonic()
+        page = None
         try:
-            self._page.goto(url, wait_until="load", timeout=CHROMIUM_TIMEOUT_MS)
-            self._page.screenshot(path=str(path), animations="disabled")
+            page = self._browser.new_page(**self._context_args)
+            page.goto(url, wait_until="load", timeout=CHROMIUM_TIMEOUT_MS)
+            page.screenshot(path=str(path), animations="disabled")
             return ""
         except Exception as exc:  # a dead host is a label, not a crash of this tool
             return f"{type(exc).__name__}: {str(exc)[:160]}"
         finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:
+                    pass
             self.last_chromium_secs = time.monotonic() - t0
 
     def _run(self, argv: list[str]) -> tuple[int, float, str, bool]:
@@ -652,6 +675,7 @@ def write_reports(rows: list[dict], counts: dict, scored: int, run_id: str,
             "viewport": [VIEWPORT_W, VIEWPORT_H], "dpr": DPR,
             "chromium": {"wait_until": "load", "timeout_ms": CHROMIUM_TIMEOUT_MS,
                          "animations": "disabled", "full_page": False,
+                         "page_strategy": CHROMIUM_PAGE_STRATEGY,
                          "user_agent": chromium_user_agent},
             "goosie": {"screenshot_floor_frames": 8,
                        "deadline_seconds_hardcoded": SCREENSHOT_DEADLINE_S,
@@ -743,7 +767,18 @@ def render_markdown(payload: dict) -> str:
         f", {'met' if payload['floor_met'] else 'NOT met — the run is broken'}).",
         "",
     ]
-    ua = (payload.get("contract", {}).get("chromium") or {}).get("user_agent") or ""
+    chromium_contract = payload.get("contract", {}).get("chromium") or {}
+    # Absent in reports written before the field existed; those still render.
+    page_strategy = chromium_contract.get("page_strategy") or ""
+    if page_strategy:
+        lines += [
+            f"Chromium reference page strategy: `{page_strategy}` — a failed "
+            "navigation poisons a reused Page for every later capture, so each "
+            "capture opens and closes its own page (fresh context; no "
+            "cookie/storage carry-over between sites).",
+            "",
+        ]
+    ua = chromium_contract.get("user_agent") or ""
     if ua:
         lines += [
             f"Chromium reference UA: `{ua}` — set explicitly so UA-negotiated sites "
@@ -1413,6 +1448,117 @@ def selftest() -> int:
               "uncommitted changes" in dirty_md
               and "not attributable" in dirty_md
               and "GOOSIE-LIVE-010" in dirty_md, dirty_md[:500])
+
+        print("chromium page lifecycle: a failed goto must not poison the next capture")
+        # Sweep-level stub sequence, extending the plan above: a fetch failure
+        # followed by a clean page in the same sweep. The lifecycle itself is
+        # pinned below against a fake browser, because this stub alone is
+        # stateless and could not see a reused-page poison at all.
+        seq_plan = {
+            "https://seq-fail.test/": {
+                "fetch_error": "TimeoutError: Page.goto: Timeout 30000ms exceeded"},
+            "https://seq-clean.test/": {"chromium": reference,
+                                        "goosie": reference.copy(),
+                                        "doc_height": 1024},
+        }
+        seq_sites = [{"url": u, "category": "selftest", "expect": "static"}
+                     for u in seq_plan]
+        seq_rows, _ = run_sweep(seq_sites, StubRenderers(seq_plan, tmp), tmp,
+                                verbose=False)
+        check("stub sequence: the page after a Chromium goto failure is captured "
+              "normally, not cascade-failed",
+              seq_rows[0]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and seq_rows[1]["label"] == TERMINAL_LABEL,
+              f"labels={[r['label'] for r in seq_rows]}")
+
+        class _PoisonablePage:
+            """Fake Playwright Page with the chrome-error poison semantics a
+            reused page showed in the 2026-12-09 sweep: once a goto fails,
+            every later goto on the SAME page fails, however benign the URL."""
+
+            def __init__(self, browser):
+                self._browser = browser
+                self.closed = False
+                self.poisoned = False
+                self.context_kwargs = {}
+
+            def goto(self, url, wait_until=None, timeout=None):
+                if self.poisoned:
+                    raise RuntimeError(
+                        'Navigation interrupted by another navigation to '
+                        '"chrome-error://chromewebdata/"')
+                if url in self._browser.fail_urls:
+                    self.poisoned = True
+                    raise TimeoutError("Page.goto: Timeout 30000ms exceeded")
+
+            def screenshot(self, path=None, animations=None):
+                if self.poisoned:
+                    raise RuntimeError("cannot screenshot a poisoned page")
+                _save(reference, Path(path))
+
+            def close(self):
+                self.closed = True
+                if self._browser.close_raises:
+                    raise RuntimeError("close boom")
+
+        class _FakeBrowser:
+            def __init__(self, fail_urls):
+                self.fail_urls = set(fail_urls)
+                self.pages = []
+                self.close_raises = False
+
+            def new_page(self, **kwargs):
+                page = _PoisonablePage(self)
+                page.context_kwargs = kwargs
+                self.pages.append(page)
+                return page
+
+        # __new__ skips __init__ (no real Playwright launch in the selftest);
+        # chromium() only touches _browser/_context_args/last_chromium_secs.
+        fake_browser = _FakeBrowser({"https://poison.test/"})
+        renderer = object.__new__(LiveRenderers)
+        renderer._browser = fake_browser
+        renderer._context_args = {"viewport": {"width": VIEWPORT_W,
+                                               "height": VIEWPORT_H},
+                                  "device_scale_factor": DPR}
+        renderer.last_chromium_secs = 0.0
+        err1 = renderer.chromium("https://poison.test/", tmp / "poison.png")
+        check("a goto timeout is returned as this row's fetch_error and its "
+              "page is closed behind it",
+              "Timeout 30000ms exceeded" in err1
+              and fake_browser.pages[0].closed, err1)
+        err2 = renderer.chromium("https://after-poison.test/",
+                                 tmp / "after-poison.png")
+        check("the capture after a failed goto runs on a fresh page and "
+              "succeeds, although the previous page stays poisoned",
+              err2 == "" and (tmp / "after-poison.png").exists()
+              and len(fake_browser.pages) == 2
+              and fake_browser.pages[0] is not fake_browser.pages[1]
+              and fake_browser.pages[0].poisoned,
+              f"err2={err2} pages={len(fake_browser.pages)}")
+        check("every capture is its own context (no cookie/storage carry-over "
+              "through a reused page), built from the same context args",
+              all(p.context_kwargs == renderer._context_args
+                  for p in fake_browser.pages),
+              json.dumps([p.context_kwargs for p in fake_browser.pages],
+                         default=str))
+        fake_browser.close_raises = True
+        err3 = renderer.chromium("https://poison.test/", tmp / "poison3.png")
+        check("a page whose close() also fails does not mask the goto error "
+              "behind it",
+              "Timeout 30000ms exceeded" in err3 and "close boom" not in err3,
+              err3)
+        check("the report records the Chromium page strategy additively: "
+              "contract.chromium.page_strategy is present and every old "
+              "contract field keeps its meaning",
+              a["contract"]["chromium"]["page_strategy"]
+              == CHROMIUM_PAGE_STRATEGY == "fresh-page-per-capture"
+              and a["contract"]["chromium"]["wait_until"] == "load"
+              and a["contract"]["chromium"]["timeout_ms"] == CHROMIUM_TIMEOUT_MS
+              and a["contract"]["chromium"]["animations"] == "disabled"
+              and a["contract"]["chromium"]["full_page"] is False
+              and "fresh-page-per-capture" in m1.read_text(),
+              json.dumps(a["contract"]["chromium"]))
 
         print(f"\n{len(failures)} selftest failure(s)" if failures else "\nselftest green")
         return 1 if failures else 0
