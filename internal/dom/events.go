@@ -27,6 +27,7 @@ type Event struct {
 	phase                      EventPhase
 	bubbles                    bool
 	cancelable                 bool
+	composed                   bool
 	isTrusted                  bool
 	interfaceName              string
 	persisted                  bool
@@ -102,6 +103,8 @@ func (e *Event) CurrentTarget() *Node { return e.currentTarget }
 func (e *Event) Phase() EventPhase { return e.phase }
 
 func (e *Event) Bubbles() bool { return e.bubbles }
+
+func (e *Event) Composed() bool { return e.composed }
 
 func (e *Event) Cancelable() bool {
 	if !e.cancelable {
@@ -196,6 +199,7 @@ func NewTrustedWheelEvent(typ string, deltaX, deltaY, clientX, clientY float64) 
 	}
 	e := &we.Event
 	e.interfaceName = "WheelEvent"
+	e.composed = true
 	e.payload = we
 	return e
 }

@@ -153,7 +153,7 @@ func TestElementAndDocumentScrollEndsStaySeparate(t *testing.T) {
 func TestWheelScrollStartsOneDocumentTurn(t *testing.T) {
 	s := scrollSession(t, scrollEndPage)
 	watchScrollEndTurns(t, s)
-	s.TestDriverWheelAction(10, 10, 0, 250)
+	s.TestDriverWheelAction(150, 150, 0, 250)
 	s.PumpJS(800)
 	if got, want := turnLog(t, s), "document:scroll"; got != want {
 		t.Fatalf("log after the wheel frame = %q, want %q", got, want)

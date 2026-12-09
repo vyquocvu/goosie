@@ -645,6 +645,15 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 			return true
 		}
 	}
+	if !cmd && !sess.FocusedEditable() && sess.FocusedSelect() == nil {
+		switch key {
+		case 0xF700, 0xF701, 0xF702, 0xF703:
+			if sess.KeyDefaultAction(keyName, shift) {
+				f.repaintTab(tab, frame.Rect{})
+				return true
+			}
+		}
+	}
 
 	if tab.Session().Focused() == nil {
 		if cmd && (key == 'a' || key == 'A') {

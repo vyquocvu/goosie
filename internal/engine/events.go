@@ -285,6 +285,8 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		}
 	}
 	switch key {
+	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+		return s.scrollKeyDefault(key, shift)
 	case "Tab":
 		if shift {
 			s.FocusPrev()
@@ -299,6 +301,9 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		if n := s.focus; IsSpaceActivatable(n) {
 			return s.activateKeyboardTarget(n)
 		}
+		if s.focus == nil || (!textSelectableControl(s.focus) && !dom.IsContentEditable(s.focus)) {
+			return s.scrollKeyDefault(key, shift)
+		}
 	case "Escape":
 		if s.selectPopupNode() != nil {
 			s.CloseSelectPopup()
@@ -307,6 +312,52 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		s.Edit(EditEscape, 0x1b)
 	}
 	return false
+}
+
+func (s *Session) KeyDefaultAction(key string, shift bool) bool {
+	return s.keyDefaultAction(key, shift)
+}
+
+func (s *Session) scrollKeyDefault(key string, shift bool) bool {
+	if s == nil {
+		return false
+	}
+	focus := s.focus
+	if textSelectableControl(focus) || focus != nil && dom.IsContentEditable(focus) {
+		switch key {
+		case "ArrowLeft":
+			s.EditWithShift(EditLeft, 0, shift)
+		case "ArrowRight":
+			s.EditWithShift(EditRight, 0, shift)
+		case "ArrowUp":
+			if focus.DataAtom == dom.AtomInput {
+				s.EditWithShift(EditHome, 0, shift)
+			} else {
+				s.EditWithShift(EditUp, 0, shift)
+			}
+		case "ArrowDown":
+			if focus.DataAtom == dom.AtomInput {
+				s.EditWithShift(EditEnd, 0, shift)
+			} else {
+				s.EditWithShift(EditDown, 0, shift)
+			}
+		case "Home":
+			s.EditWithShift(EditHome, 0, shift)
+		case "End":
+			s.EditWithShift(EditEnd, 0, shift)
+		case "PageUp", "PageDown":
+		default:
+			return false
+		}
+		return true
+	}
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt == nil {
+		return false
+	}
+	return rt.ScrollForKey(focus, key, shift)
 }
 
 func (s *Session) keyboardActivationTarget(key string) *dom.Node {

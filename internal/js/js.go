@@ -100,22 +100,23 @@ type Options struct {
 
 	CSP *CSPPolicy
 
-	OnMutation             func()
-	OnFocusChange          func(*dom.Node, bool)
-	OnFocusRestore         func(*dom.Node)
-	OnUserInput            func(*dom.Node) bool
-	OnNumberInputEdit      func(*dom.Node, bool)
-	OnEmailInputEdit       func(*dom.Node, string)
-	OnActiveState          func(*dom.Node, bool)
-	OnTabNavigation        func(backwards bool)
-	OnTabNavigationFrom    func(from *dom.Node, backwards bool)
-	OnTestDriverKeyDefault func(key string, shift, ctrl, alt, meta bool)
-	ActiveElement          func() *dom.Node
-	OnEscapeKey            func() bool
-	OnTestDriverPointer    func(action string, x, y float32, button int) bool
-	OnTestDriverWheel      func(x, y float32, deltaX, deltaY float64)
-	OnTestDriverTouch      func(id, phase string, x, y float32)
-	OnViewportScroll       func(x, y float64)
+	OnMutation               func()
+	OnFocusChange            func(*dom.Node, bool)
+	OnFocusRestore           func(*dom.Node)
+	OnUserInput              func(*dom.Node) bool
+	OnNumberInputEdit        func(*dom.Node, bool)
+	OnEmailInputEdit         func(*dom.Node, string)
+	OnActiveState            func(*dom.Node, bool)
+	OnTabNavigation          func(backwards bool)
+	OnTabNavigationFrom      func(from *dom.Node, backwards bool)
+	OnTestDriverKeyDefault   func(key string, shift, ctrl, alt, meta bool)
+	OnTestDriverKeyDefaultAt func(target *dom.Node, key string, shift, ctrl, alt, meta bool)
+	ActiveElement            func() *dom.Node
+	OnEscapeKey              func() bool
+	OnTestDriverPointer      func(action string, x, y float32, button int) bool
+	OnTestDriverWheel        func(x, y float32, deltaX, deltaY float64)
+	OnTestDriverTouch        func(id, phase string, x, y float32)
+	OnViewportScroll         func(x, y float64)
 
 	Storage *OriginStorageRegistry
 
@@ -1674,6 +1675,12 @@ func (r *Runtime) EnableTestUserActivationHook() {
 	_ = r.vm.Set("__goosieTestDriverKeyDefault", func(call goja.FunctionCall) goja.Value {
 		if r.opts.OnTestDriverKeyDefault != nil {
 			r.opts.OnTestDriverKeyDefault(call.Argument(0).String(), call.Argument(1).ToBoolean(), call.Argument(2).ToBoolean(), call.Argument(3).ToBoolean(), call.Argument(4).ToBoolean())
+		}
+		return goja.Undefined()
+	})
+	_ = r.vm.Set("__goosieTestDriverKeyDefaultAt", func(call goja.FunctionCall) goja.Value {
+		if r.opts.OnTestDriverKeyDefaultAt != nil && len(call.Arguments) >= 6 {
+			r.opts.OnTestDriverKeyDefaultAt(r.getNode(call.Argument(0)), call.Argument(1).String(), call.Argument(2).ToBoolean(), call.Argument(3).ToBoolean(), call.Argument(4).ToBoolean(), call.Argument(5).ToBoolean())
 		}
 		return goja.Undefined()
 	})
@@ -4979,6 +4986,7 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 	}
 	_ = obj.Set("type", e.Type)
 	_ = obj.Set("bubbles", e.Bubbles())
+	_ = obj.Set("composed", e.Composed())
 	_ = obj.DefineAccessorProperty("cancelable", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(e.Cancelable())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -6607,6 +6615,21 @@ func (r *Runtime) ChainOnTestDriverKeyDefault(fn func(key string, shift, ctrl, a
 		}
 	} else {
 		r.opts.OnTestDriverKeyDefault = fn
+	}
+}
+
+func (r *Runtime) ChainOnTestDriverKeyDefaultAt(fn func(target *dom.Node, key string, shift, ctrl, alt, meta bool)) {
+	if r == nil || fn == nil {
+		return
+	}
+	previous := r.opts.OnTestDriverKeyDefaultAt
+	if previous != nil {
+		r.opts.OnTestDriverKeyDefaultAt = func(target *dom.Node, key string, shift, ctrl, alt, meta bool) {
+			previous(target, key, shift, ctrl, alt, meta)
+			fn(target, key, shift, ctrl, alt, meta)
+		}
+	} else {
+		r.opts.OnTestDriverKeyDefaultAt = fn
 	}
 }
 

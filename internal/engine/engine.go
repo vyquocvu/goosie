@@ -764,20 +764,68 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 				return
 			}
 			switch key {
+			case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+				if isRangeInput(s.focus) {
+					s.keyDefaultAction(key, shift)
+					return
+				}
+				if s.FocusedEditable() {
+					switch key {
+					case "ArrowLeft":
+						s.Edit(EditLeft, 0)
+					case "ArrowRight":
+						s.Edit(EditRight, 0)
+					case "ArrowUp":
+						if s.focus != nil && s.focus.DataAtom == dom.AtomInput {
+							s.Edit(EditHome, 0)
+						} else {
+							s.Edit(EditUp, 0)
+						}
+					case "ArrowDown":
+						if s.focus != nil && s.focus.DataAtom == dom.AtomInput {
+							s.Edit(EditEnd, 0)
+						} else {
+							s.Edit(EditDown, 0)
+						}
+					case "Home":
+						s.Edit(EditHome, 0)
+					case "End":
+						s.Edit(EditEnd, 0)
+					}
+					return
+				}
+				s.keyDefaultAction(key, shift)
+				return
+			}
+			switch key {
 			case "Backspace":
 				s.Edit(EditBackspace, 0)
 			case "Delete":
 				s.Edit(EditDelete, 0)
-			case "ArrowLeft":
-				s.Edit(EditLeft, 0)
-			case "ArrowRight":
-				s.Edit(EditRight, 0)
 			case "Enter":
 				s.Edit(EditEnter, '\n')
 			default:
 				runes := []rune(key)
 				if len(runes) == 1 && runes[0] >= 0x20 {
 					s.Edit(EditRune, runes[0])
+				}
+			}
+		})
+		s.jsRT.ChainOnTestDriverKeyDefaultAt(func(target *dom.Node, key string, shift, ctrl, alt, meta bool) {
+			if ctrl || alt || meta || target == nil {
+				return
+			}
+			switch key {
+			case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+				if isRangeInput(s.focus) || s.FocusedEditable() {
+					s.keyDefaultAction(key, shift)
+					return
+				}
+				s.opMu.Lock()
+				rt := s.jsRT
+				s.opMu.Unlock()
+				if rt != nil {
+					rt.ScrollForKey(target, key, shift)
 				}
 			}
 		})

@@ -1305,7 +1305,8 @@ const wptTestDriverInputShim = `(function () {
             const isWordDeletion = alt && (key === "Backspace" || key === "Delete");
             const isEditableCaretKey = (key === "ArrowLeft" || key === "ArrowRight") &&
               (target.isContentEditable || target.localName === "input" || target.localName === "textarea");
-            if ((isWordDeletion || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
+            const isScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(key);
+            if ((isWordDeletion || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || isScrollKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
                 typeof window.__goosieTestDriverKeyDefault === "function") {
               window.__goosieTestDriverKeyDefault(eventKey, shift, ctrl, alt, meta);
             }
@@ -1486,13 +1487,16 @@ const wptTestDriverInputShim = `(function () {
           return false;
         };
         if (findLastText(element) && selection) selection.collapse(textNode, textNode.length);
-      } else if (!hadSelectionInTarget && (element.localName === "input" || element.localName === "textarea") && typeof element.setSelectionRange === "function") {
+      } else if (!hadSelectionInTarget && element.localName === "input" && typeof element.setSelectionRange === "function") {
         const end = String(element.value || "").length;
         element.setSelectionRange(end, end);
+      } else if (!hadSelectionInTarget && element.localName === "textarea" && typeof element.setSelectionRange === "function" &&
+        String(keys).length === 1 && ["\uE00E", "\uE00F", "\uE010", "\uE011", "\uE012", "\uE013", "\uE014", "\uE015"].includes(String(keys))) {
+        element.setSelectionRange(0, 0);
       }
     }
     for (const key of String(keys)) {
-          const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
+          const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE00E": "PageUp", "\uE00F": "PageDown", "\uE010": "End", "\uE011": "Home", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
       const keyName = keyNames[key] || key;
       const code = keyboardCodeForKey(keyName);
       const location = keyboardLocationForCode(code);
@@ -1649,7 +1653,14 @@ const wptTestDriverInputShim = `(function () {
         const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
         const keyDefault = targetWindow.__goosieTestDriverKeyDefault;
         const isInsertKey = key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000;
-        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey) && typeof keyDefault === "function") {
+        const isCaretOrScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(keyName);
+        const keyDefaultAt = targetWindow.__goosieTestDriverKeyDefaultAt;
+        if (isCaretOrScrollKey && typeof keyDefaultAt === "function") {
+          keyDefaultAt(element, keyName, false, false, false, false);
+          finishKey();
+          continue;
+        }
+        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey || isCaretOrScrollKey) && typeof keyDefault === "function") {
           keyDefault(keyName, false, false, false, false);
           finishKey();
           continue;
@@ -1703,7 +1714,14 @@ const wptTestDriverInputShim = `(function () {
         const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
         const keyDefault = targetWindow.__goosieTestDriverKeyDefault;
         const isInsertKey = key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000;
-        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey) && typeof keyDefault === "function") {
+        const isCaretOrScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(keyName);
+        const keyDefaultAt = targetWindow.__goosieTestDriverKeyDefaultAt;
+        if (isCaretOrScrollKey && typeof keyDefaultAt === "function") {
+          keyDefaultAt(element, keyName, false, false, false, false);
+          finishKey();
+          continue;
+        }
+        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey || isCaretOrScrollKey) && typeof keyDefault === "function") {
           keyDefault(keyName, false, false, false, false);
           finishKey();
           continue;

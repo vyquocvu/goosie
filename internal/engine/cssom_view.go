@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/dom"
+	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -97,7 +98,86 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(arena, obj)
 	info.ScrollContainer = computed != nil &&
 		(computed.OverflowX != style.OverflowVisible || computed.OverflowY != style.OverflowVisible)
+	if width, height, ok := s.textControlScrollExtents(n, obj); ok {
+		info.ScrollWidth, info.ScrollHeight = width, height
+		info.ScrollContainer = true
+	}
 	return info, true
+}
+
+func (s *Session) textControlScrollExtents(n *dom.Node, obj *layout.Object) (float64, float64, bool) {
+	if n == nil || obj == nil || (n.DataAtom != dom.AtomInput && n.DataAtom != dom.AtomTextarea) {
+		return 0, 0, false
+	}
+	fontSize := int32(16)
+	lineHeight := float32(20)
+	var slot frame.FontSlot
+	if obj.Style != nil {
+		if obj.Style.FontSize > 0 {
+			fontSize = int32(obj.Style.FontSize)
+		}
+		slot = obj.Style.FontSlot()
+		if obj.Style.LineHeight > 0 {
+			lineHeight = obj.Style.LineHeight
+		} else {
+			lineHeight = float32(fontSize) * 5 / 4
+		}
+	} else {
+		lineHeight = float32(fontSize) * 5 / 4
+	}
+	advanceOf := func(r rune) int32 {
+		if s.metrics != nil {
+			return s.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+		}
+		if r == '\n' {
+			return 0
+		}
+		return fontSize / 2 * 64
+	}
+	maxWidth := float64(0)
+	lines := 1
+	pen := int32(0)
+	wrapWidth := float64(0)
+	if n.DataAtom == dom.AtomTextarea {
+		if x0, _, x1, _ := obj.ContentRect(); x1 > x0 {
+			wrapWidth = float64(x1 - x0)
+		}
+	}
+	wrappedLines := func(w float64) int {
+		if wrapWidth <= 0 || w <= wrapWidth {
+			return 1
+		}
+		n := int(w / wrapWidth)
+		if float64(n)*wrapWidth < w {
+			n++
+		}
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	for _, r := range s.controlValue(n) {
+		if r == '\n' {
+			w := float64(pen) / 64
+			if w > maxWidth {
+				maxWidth = w
+			}
+			lines += wrappedLines(w)
+			pen = 0
+			continue
+		}
+		pen += advanceOf(r)
+	}
+	w := float64(pen) / 64
+	if w > maxWidth {
+		maxWidth = w
+	}
+	if n.DataAtom == dom.AtomTextarea {
+		lines += wrappedLines(w) - 1
+	}
+	width := maxWidth + float64(obj.PaddingLeft+obj.PaddingRight)
+	height := float64(lineHeight)*float64(lines) + float64(obj.PaddingTop+obj.PaddingBottom)
+	return width, height, true
 }
 
 func scrollableOverflow(arena *layout.Arena, root *layout.Object) (float64, float64) {

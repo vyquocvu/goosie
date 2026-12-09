@@ -1232,6 +1232,13 @@ func (r *Runtime) installElementScrollMethods() {
 			if node == nil {
 				return r.vm.ToValue(0)
 			}
+			if r.isDocumentScrollingElement(node) {
+				vw, vh := r.ViewportSize()
+				if prop == "clientWidth" {
+					return r.vm.ToValue(vw)
+				}
+				return r.vm.ToValue(vh)
+			}
 			provider := r.layoutGeometryProvider()
 			if provider == nil {
 				return r.vm.ToValue(0)
@@ -1619,6 +1626,272 @@ func (r *Runtime) setWindowScroll(x, y float64, relative bool) {
 func (r *Runtime) ScrollWindowBy(dx, dy float64) {
 	r.cancelViewportScrollAnimation()
 	r.setWindowScroll(dx, dy, true)
+}
+
+func (r *Runtime) SetElementScrollOffset(node *dom.Node, prop string, value float64) {
+	if r == nil || node == nil {
+		return
+	}
+	r.cancelScrollAnimation(node)
+	r.setElementScrollOffset(node, prop, value)
+}
+
+func isScrollTextControl(node *dom.Node) bool {
+	if node == nil || !node.Element() {
+		return false
+	}
+	if node.DataAtom == dom.AtomTextarea {
+		return true
+	}
+	if node.DataAtom != dom.AtomInput {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(node.GetAttribute("type"))) {
+	case "email", "date", "month", "week", "time", "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "hidden", "submit", "image", "reset", "button":
+		return false
+	default:
+		return true
+	}
+}
+
+func normalizeScrollToken(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.TrimSuffix(value, "!important")
+	fields := strings.Fields(strings.TrimSpace(value))
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+func (r *Runtime) scrollOverflowAxis(node *dom.Node, xAxis bool) string {
+	style := r.computedValues(node)
+	axis := "y"
+	if xAxis {
+		axis = "x"
+	}
+	if v, ok := style["overflow-"+axis]; ok {
+		if token := normalizeScrollToken(v); token != "" {
+			return token
+		}
+	}
+	if v, ok := style["overflow"]; ok {
+		fields := strings.Fields(normalizeScrollToken(v))
+		if len(fields) >= 2 {
+			if xAxis {
+				return fields[0]
+			}
+			return fields[1]
+		}
+		if len(fields) == 1 {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+func (r *Runtime) userScrollableAxes(node *dom.Node) (bool, bool) {
+	if isScrollTextControl(node) {
+		if node.DataAtom == dom.AtomTextarea {
+			return true, true
+		}
+		return true, false
+	}
+	ox := r.scrollOverflowAxis(node, true)
+	oy := r.scrollOverflowAxis(node, false)
+	return ox == "scroll" || ox == "auto", oy == "scroll" || oy == "auto"
+}
+
+func (r *Runtime) overscrollChainingBlocked(node *dom.Node, xAxis bool) bool {
+	style := r.computedValues(node)
+	key := "overscroll-behavior-y"
+	if xAxis {
+		key = "overscroll-behavior-x"
+	}
+	if v, ok := style[key]; ok {
+		token := normalizeScrollToken(v)
+		if token == "contain" || token == "none" {
+			return true
+		}
+		if token != "" {
+			return false
+		}
+	}
+	if v, ok := style["overscroll-behavior"]; ok {
+		fields := strings.Fields(normalizeScrollToken(v))
+		token := ""
+		if len(fields) >= 2 {
+			if xAxis {
+				token = fields[0]
+			} else {
+				token = fields[1]
+			}
+		} else if len(fields) == 1 {
+			token = fields[0]
+		}
+		return token == "contain" || token == "none"
+	}
+	return false
+}
+
+func (r *Runtime) consumeWindowScroll(remX, remY float64) (float64, float64) {
+	r.cancelViewportScrollAnimation()
+	curX := r.WindowScrollX()
+	curY := r.WindowScrollY()
+	newX, newY := r.clampWindowScroll(curX+remX, curY+remY)
+	if newX != curX || newY != curY {
+		r.setWindowScroll(newX, newY, false)
+	}
+	return remX - (newX - curX), remY - (newY - curY)
+}
+
+func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
+	if r == nil || (dx == 0 && dy == 0) {
+		return
+	}
+	remX, remY := dx, dy
+	for cur := node; cur != nil && (remX != 0 || remY != 0); cur = cur.Parent {
+		if !cur.Element() {
+			continue
+		}
+		if r.isDocumentScrollingElement(cur) {
+			remX, remY = r.consumeWindowScroll(remX, remY)
+			break
+		}
+		canX, canY := r.userScrollableAxes(cur)
+		if !canX && !canY {
+			continue
+		}
+		if canX && remX != 0 {
+			if max, _, bounded := r.elementScrollBounds(cur, "scrollLeft"); bounded {
+				old := r.ElementScrollOffset(cur, "scrollLeft")
+				value := old + remX
+				if value < 0 {
+					value = 0
+				}
+				if value > max {
+					value = max
+				}
+				if value != old {
+					r.cancelScrollAnimation(cur)
+					r.setElementScrollOffset(cur, "scrollLeft", value)
+					remX -= value - old
+				}
+			}
+		}
+		if canY && remY != 0 {
+			if max, _, bounded := r.elementScrollBounds(cur, "scrollTop"); bounded {
+				old := r.ElementScrollOffset(cur, "scrollTop")
+				value := old + remY
+				if value < 0 {
+					value = 0
+				}
+				if value > max {
+					value = max
+				}
+				if value != old {
+					r.cancelScrollAnimation(cur)
+					r.setElementScrollOffset(cur, "scrollTop", value)
+					remY -= value - old
+				}
+			}
+		}
+		if remX != 0 && canX && r.overscrollChainingBlocked(cur, true) {
+			remX = 0
+		}
+		if remY != 0 && canY && r.overscrollChainingBlocked(cur, false) {
+			remY = 0
+		}
+	}
+	if remX != 0 || remY != 0 {
+		r.consumeWindowScroll(remX, remY)
+	}
+}
+
+func (r *Runtime) keyScrollClient(node *dom.Node) (float64, float64) {
+	vw, vh := r.ViewportSize()
+	defW, defH := float64(vw), float64(vh)
+	provider := r.layoutGeometryProvider()
+	if provider == nil {
+		return defW, defH
+	}
+	for cur := node; cur != nil; cur = cur.Parent {
+		if !cur.Element() {
+			continue
+		}
+		if r.isDocumentScrollingElement(cur) {
+			return defW, defH
+		}
+		if isScrollTextControl(cur) {
+			continue
+		}
+		canX, canY := r.userScrollableAxes(cur)
+		if !canX && !canY {
+			continue
+		}
+		info, ok := provider(cur)
+		if !ok {
+			continue
+		}
+		w := info.Width - info.BorderLeft - info.BorderRight
+		h := info.Height - info.BorderTop - info.BorderBottom
+		if w > 0 && h > 0 {
+			return w, h
+		}
+		if w <= 0 {
+			w = defW
+		}
+		if h <= 0 {
+			h = defH
+		}
+		return w, h
+	}
+	return defW, defH
+}
+
+func (r *Runtime) ScrollForKey(node *dom.Node, key string, shift bool) bool {
+	if r == nil {
+		return false
+	}
+	const line = 40.0
+	clientW, clientH := r.keyScrollClient(node)
+	pageX := clientW * 9 / 10
+	if pageX < 1 {
+		pageX = 1
+	}
+	pageY := clientH * 9 / 10
+	if pageY < 1 {
+		pageY = 1
+	}
+	var dx, dy float64
+	switch key {
+	case "ArrowLeft":
+		dx = -line
+	case "ArrowRight":
+		dx = line
+	case "ArrowUp":
+		dy = -line
+	case "ArrowDown":
+		dy = line
+	case "PageUp":
+		dy = -pageY
+	case "PageDown":
+		dy = pageY
+	case "Home":
+		dy = -1e9
+	case "End":
+		dy = 1e9
+	case " ":
+		if shift {
+			dy = -pageY
+		} else {
+			dy = pageY
+		}
+	default:
+		return false
+	}
+	r.ScrollChainBy(node, dx, dy)
+	return true
 }
 
 func (r *Runtime) newDOMRectList(rects []*goja.Object) *goja.Object {
