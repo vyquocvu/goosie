@@ -88,8 +88,18 @@ func (r *Runner) runTestHarnessWatched(dt DiscoveredTest, query string) TestResu
 	}
 }
 
+func testHarnessVariantQueries(configured, discovered []string) []string {
+	if len(configured) > 0 {
+		return configured
+	}
+	if len(discovered) > 1 {
+		return discovered
+	}
+	return nil
+}
+
 func (r *Runner) runTestHarness(dt DiscoveredTest) TestResult {
-	queries := r.cfg.TestVariants[dt.Path]
+	queries := testHarnessVariantQueries(r.cfg.TestVariants[dt.Path], dt.Variants)
 	if len(queries) == 0 {
 		return r.runTestHarnessWatched(dt, "")
 	}

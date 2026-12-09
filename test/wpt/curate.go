@@ -2,6 +2,7 @@ package wpt
 
 import (
 	"bufio"
+	htmlstd "html"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -402,6 +403,9 @@ func DiscoverTests(wptRoot, dir string, excludes []string) ([]DiscoveredTest, er
 			dt.RefPath = refPath
 			dt.RefRelation = relation
 		}
+		if testType == TestHarness && !strings.HasSuffix(strings.ToLower(path), ".any.js") {
+			dt.Variants = subsetVariantQueries(path)
+		}
 
 		tests = append(tests, dt)
 		return nil
@@ -426,6 +430,7 @@ type DiscoveredTest struct {
 	FullDir     string
 	RefPath     string
 	RefRelation string
+	Variants    []string
 }
 
 func classifyTest(path string) TestType {
@@ -526,6 +531,72 @@ func referencedBySiblingForm(candidate string) bool {
 			if err == nil && targetAbs == candidateAbs {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+var metaTagRe = regexp.MustCompile(`(?i)<meta\b[^>]*>`)
+var metaAttrRe = regexp.MustCompile(`(?i)\b(name|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+
+func subsetVariantQueries(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	seen := make(map[string]struct{})
+	var variants []string
+	lines := 0
+	for scanner.Scan() {
+		lines++
+		if lines > 512 {
+			break
+		}
+		for _, tag := range metaTagRe.FindAllString(scanner.Text(), -1) {
+			query, ok := metaVariantQuery(tag)
+			if !ok || !isSubsetVariantQuery(query) {
+				continue
+			}
+			if _, dup := seen[query]; dup {
+				continue
+			}
+			seen[query] = struct{}{}
+			variants = append(variants, query)
+		}
+	}
+	return variants
+}
+
+func metaVariantQuery(tag string) (string, bool) {
+	var name, content string
+	for _, m := range metaAttrRe.FindAllStringSubmatch(tag, -1) {
+		value := m[2]
+		if value == "" {
+			value = m[3]
+		}
+		if value == "" {
+			value = m[4]
+		}
+		if strings.EqualFold(m[1], "name") {
+			name = value
+		} else if strings.EqualFold(m[1], "content") {
+			content = value
+		}
+	}
+	if !strings.EqualFold(name, "variant") || content == "" {
+		return "", false
+	}
+	return htmlstd.UnescapeString(content), true
+}
+
+func isSubsetVariantQuery(query string) bool {
+	for _, part := range strings.Split(strings.TrimPrefix(query, "?"), "&") {
+		key, _, ok := strings.Cut(part, "=")
+		if ok && (key == "include" || key == "exclude") {
+			return true
 		}
 	}
 	return false
