@@ -665,6 +665,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupStorage()
 	r.setupURLAPI()
 	r.setupTextEncoding()
+	r.setupIntl()
 	r.setupQueueMicrotask()
 	r.setupFloat16Array()
 	r.setupFileAPI()
