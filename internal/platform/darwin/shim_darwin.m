@@ -94,6 +94,7 @@ static void GoosieAxSnapshotFree(GoosieAxSnapshot *snap) {
 		free((void *)snap->nodes[i].label);
 		free((void *)snap->nodes[i].value);
 		free((void *)snap->nodes[i].href);
+		free((void *)snap->nodes[i].value_text);
 	}
 	free(snap->nodes);
 	free(snap);
@@ -169,6 +170,11 @@ static NSString *axRoleName(int role) {
 	}
 }
 
+const char *GoosieAxRoleName(int role) {
+	NSString *name = axRoleName(role);
+	return name ? strdup([name UTF8String]) : NULL;
+}
+
 // GoosieAxElement is one published node as an assistive client sees it. It keeps
 // its rect in the content view's own flipped, point-based space and converts on
 // every query, so a window that has moved or changed displays reports the frame it
@@ -196,6 +202,7 @@ static NSString *axRoleName(int role) {
 	         children:(NSArray *)children;
 - (BOOL)accessibilityPerformPress;
 - (void)setAccessibilityValue:(id)value;
+- (void)updateWithAxProps:(const GoosieAxNode *)node;
 @end
 
 static void goosieAXPress(GoosieContentView *view, NSRect rect);
@@ -208,6 +215,22 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 	NSString *_label;
 	NSString *_value;
 	NSString *_href;
+	int _checkedState;
+	double _minValue;
+	BOOL _hasMinValue;
+	double _maxValue;
+	BOOL _hasMaxValue;
+	double _valueNow;
+	BOOL _hasValueNow;
+	NSString *_valueText;
+	BOOL _expanded;
+	BOOL _hasExpanded;
+	BOOL _modal;
+	BOOL _hasModal;
+	BOOL _required;
+	BOOL _hasRequired;
+	int _orientation;
+	BOOL _propsLive;
 	NSRect _frame;
 	// The view outlives every element - the window's own retain is what keeps it
 	// alive - so the reference is deliberately not retained: a retained view here
@@ -226,6 +249,7 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
                        view:(NSView *)view
                     children:(NSArray *)children {
 	if ((self = [super init])) {
+		_checkedState = -1;
 		_identifier = [identifier copy];
 		[self updateWithRole:role flags:flags label:label value:value href:href
 		              frame:frameInView view:view children:children];
@@ -255,11 +279,40 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 	_children = [children copy];
 }
 
+- (void)updateWithAxProps:(const GoosieAxNode *)node {
+	BOOL wasLive = _propsLive;
+	int oldChecked = _checkedState;
+	BOOL oldHasNow = _hasValueNow;
+	double oldNow = _valueNow;
+	_checkedState = node->checked_state;
+	_minValue = node->min_value;
+	_hasMinValue = node->has_min_value != 0;
+	_maxValue = node->max_value;
+	_hasMaxValue = node->has_max_value != 0;
+	_valueNow = node->value_now;
+	_hasValueNow = node->has_value_now != 0;
+	[_valueText release];
+	_valueText = node->value_text ? [[NSString alloc] initWithUTF8String:node->value_text] : nil;
+	_expanded = node->expanded != 0;
+	_hasExpanded = node->has_expanded != 0;
+	_modal = node->modal != 0;
+	_hasModal = node->has_modal != 0;
+	_required = node->required != 0;
+	_hasRequired = node->has_required != 0;
+	_orientation = node->orientation;
+	_propsLive = YES;
+	if (wasLive && (oldChecked != _checkedState || oldHasNow != _hasValueNow ||
+	    (oldHasNow && _hasValueNow && oldNow != _valueNow))) {
+		NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+	}
+}
+
 - (void)dealloc {
 	[_identifier release];
 	[_label release];
 	[_value release];
 	[_href release];
+	[_valueText release];
 	[_children release];
 	[super dealloc];
 }
@@ -285,11 +338,29 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 - (NSString *)accessibilityLabel { return _label; }
 
 - (id)accessibilityValue {
+	if (_checkedState >= 0) return @(_checkedState);
+	if (_hasValueNow) return @(_valueNow);
 	if (_role == GOOSIE_AX_TAB) return @((_flags & GOOSIE_AX_SELECTED) != 0);
 	// Keep an empty text field's AXValue present. AppKit otherwise treats a blank
 	// omnibox as having no value attribute, so assistive clients cannot set it.
 	if (_role == GOOSIE_AX_TEXT_FIELD) return _value ?: @"";
 	return _value.length > 0 ? _value : [super accessibilityValue];
+}
+
+- (id)accessibilityMinValue { return _hasMinValue ? @(_minValue) : nil; }
+
+- (id)accessibilityMaxValue { return _hasMaxValue ? @(_maxValue) : nil; }
+
+- (NSString *)accessibilityValueDescription { return _valueText; }
+
+- (BOOL)isAccessibilityExpanded { return _hasExpanded ? _expanded : NO; }
+
+- (BOOL)isAccessibilityModal { return _hasModal ? _modal : NO; }
+
+- (BOOL)isAccessibilityRequired { return _hasRequired ? _required : NO; }
+
+- (NSAccessibilityOrientation)accessibilityOrientation {
+	return (NSAccessibilityOrientation)_orientation;
 }
 
 - (NSURL *)accessibilityURL {
@@ -324,6 +395,9 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 		case GOOSIE_AX_LINK:
 		case GOOSIE_AX_TEXT_FIELD:
 		case GOOSIE_AX_TAB:
+		case GOOSIE_AX_CHECKBOX:
+		case GOOSIE_AX_RADIO:
+		case GOOSIE_AX_SWITCH:
 			goosieAXPress((GoosieContentView *)_view, _frame);
 			return YES;
 		default:
@@ -997,6 +1071,7 @@ static void pushModifierKey(GoosieWindow *gw, GoosieContentView *v, int keyCode,
 			[el updateWithRole:n->role flags:n->flags label:label value:value href:href
 			            frame:frame view:self children:kids];
 		}
+		[el updateWithAxProps:n];
 		if (stable) [next setObject:el forKey:identifier];
 		[out addObject:el];
 		if (created) [el release];
@@ -1664,6 +1739,7 @@ void GoosieSetAccessibility(GoosieWindow *gw, const GoosieAxNode *nodes, int n) 
 					snap->nodes[i].label = goosieAxCopy(snap->nodes[i].label);
 					snap->nodes[i].value = goosieAxCopy(snap->nodes[i].value);
 					snap->nodes[i].href = goosieAxCopy(snap->nodes[i].href);
+					snap->nodes[i].value_text = goosieAxCopy(snap->nodes[i].value_text);
 				}
 			}
 		}

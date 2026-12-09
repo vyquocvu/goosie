@@ -337,7 +337,33 @@ typedef struct GoosieAxNode {
 	int flags;
 	int first_child;
 	int next_sibling;
+	// Marshaled ax.Node props, already translated on the Go side so the shim
+	// only stores and reports them. checked_state is -1 when the node carries
+	// no checked prop, else the AppKit AXValue for a check box: 0 off, 1 on,
+	// 2 mixed. orientation is 0 unknown/absent, 1 vertical, 2 horizontal -
+	// NSAccessibilityOrientation's own values. The has_* bits keep an
+	// authored false (or 0) distinct from a prop the node never carried.
+	int checked_state;
+	double min_value;
+	int has_min_value;
+	double max_value;
+	int has_max_value;
+	double value_now;
+	int has_value_now;
+	const char *value_text;
+	int has_expanded;
+	int expanded;
+	int has_modal;
+	int modal;
+	int has_required;
+	int required;
+	int orientation;
 } GoosieAxNode;
+
+// GoosieAxRoleName returns the AppKit role string for a GOOSIE_AX_* code as a
+// caller-owned C string the caller frees, or NULL for an unknown code. It
+// exists so the Go tests pin the role table the elements report.
+const char *GoosieAxRoleName(int role);
 
 // GoosieSetAccessibility replaces the window's accessibility tree with n nodes.
 //
