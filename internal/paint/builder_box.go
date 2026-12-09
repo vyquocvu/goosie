@@ -261,8 +261,8 @@ func (b *Builder) paintInput(obj *layout.Object, box boxPaintContext, clip *fram
 	case "file":
 		b.paintFileControl(obj, box.opacity, clip)
 	case "date", "month", "week", "time", "datetime-local", "datetime":
-		b.paintControlValue(obj, box.opacity, clip)
 		b.paintDatePlaceholder(obj, box.opacity, clip)
+		b.paintControlValue(obj, box.opacity, clip)
 	case "submit", "reset", "button":
 		b.paintButtonLabel(obj, box.opacity, clip)
 	default:

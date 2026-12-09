@@ -23,7 +23,7 @@ func TestRangeInputPaintTracksLiveValue(t *testing.T) {
 		var maxX int32
 		found := false
 		for _, cmd := range dl.Build(1).All() {
-			if cmd.Kind != paint.CmdFill || cmd.Color.R() != 10 || cmd.Color.G() != 132 || cmd.Color.B() != 255 {
+			if cmd.Kind != paint.CmdFill || cmd.Color.R() != 0 || cmd.Color.G() != 117 || cmd.Color.B() != 255 {
 				continue
 			}
 			if !found || cmd.Rect.X1 > maxX {

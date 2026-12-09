@@ -181,6 +181,109 @@ func (b *Builder) paintControlSelectionHighlight(obj *layout.Object, rect frame.
 	})
 }
 
+func controlDisabled(obj *layout.Object) bool {
+	if obj == nil || obj.Node == nil {
+		return false
+	}
+	node := obj.Node
+	if node.HasAttribute("disabled") {
+		return true
+	}
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if parent.Data != "fieldset" || !parent.HasAttribute("disabled") {
+			continue
+		}
+		insideFirstLegend := false
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if !child.Element() || child.Data != "legend" {
+				continue
+			}
+			for current := node; current != nil && current != parent; current = current.Parent {
+				if current == child {
+					insideFirstLegend = true
+					break
+				}
+			}
+			break
+		}
+		if !insideFirstLegend {
+			return true
+		}
+	}
+	return false
+}
+
+func controlUnit(scale float32) int32 {
+	unit := int32(math.Round(float64(scale)))
+	if unit < 1 {
+		unit = 1
+	}
+	return unit
+}
+
+func (b *Builder) appendControlFill(rect frame.Rect, color frame.Color, opacity float32, clip *frame.Rect) {
+	if clip != nil {
+		rect = rect.Intersection(*clip)
+	}
+	if rect.Empty() {
+		return
+	}
+	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: rect, Color: color, Opacity: opacity})
+}
+
+func (b *Builder) appendControlInteriorFill(obj *layout.Object, color frame.Color, opacity float32, clip *frame.Rect) {
+	x0, y0, x1, y1 := obj.BorderRect()
+	rect := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
+	rect = frame.Rect4(
+		rect.X0+int32(obj.BorderLeft*b.scale),
+		rect.Y0+int32(obj.BorderTop*b.scale),
+		rect.X1-int32(obj.BorderRight*b.scale),
+		rect.Y1-int32(obj.BorderBottom*b.scale),
+	)
+	b.appendControlFill(rect, color, opacity, clip)
+}
+
+func controlBackgroundIsWhite(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	bg := s.BackgroundColor
+	return bg.A == 0 || (bg.R == 255 && bg.G == 255 && bg.B == 255 && bg.A == 255)
+}
+
+func controlTextWidth(b *Builder, text string, s *style.ComputedStyle) int32 {
+	fontSize := int32(s.FontSize * b.scale)
+	if fontSize <= 0 {
+		return 0
+	}
+	width := int32(0)
+	if b.metrics != nil {
+		slot := s.FontSlot()
+		for _, r := range text {
+			width += b.metrics.GlyphAdvance(fontSize, r, slot)
+		}
+		return width
+	}
+	return int32(len([]rune(text))) * fontSize / 2
+}
+
+func (b *Builder) appendCircleRows(cx, cy, radius int32, color frame.Color, opacity float32, clip *frame.Rect) {
+	if radius <= 0 {
+		return
+	}
+	for dy := -radius; dy < radius; dy++ {
+		offset := float64(dy) + 0.5
+		half := int32(math.Sqrt(float64(radius*radius)-offset*offset) + 0.5)
+		if half <= 0 {
+			continue
+		}
+		if half > radius {
+			half = radius
+		}
+		b.appendControlFill(frame.Rect4(cx-half, cy+dy, cx+half, cy+dy+1), color, opacity, clip)
+	}
+}
+
 func (b *Builder) paintControlValue(obj *layout.Object, opacity float32, clip *frame.Rect) {
 	s := obj.Style
 	if s == nil || obj.Node == nil || !obj.Node.Element() {
@@ -210,7 +313,11 @@ func (b *Builder) paintControlValue(obj *layout.Object, opacity float32, clip *f
 		}
 	}
 	b.paintControlSelectionHighlight(obj, rect, s, opacity)
-	b.appendRun(text, rect, s, frame.RGB(0, 0, 0), opacity)
+	ink := frame.RGB(0, 0, 0)
+	if controlDisabled(obj) {
+		ink = frame.RGB(84, 84, 84)
+	}
+	b.appendRun(text, rect, s, ink, opacity)
 }
 
 func (b *Builder) paintCheckbox(obj *layout.Object, rect frame.Rect, opacity float32) {
@@ -318,21 +425,39 @@ func (b *Builder) paintColorSwatch(obj *layout.Object, opacity float32, clip *fr
 		parsed = css.Color{R: 0, G: 0, B: 0, A: 255}
 	}
 	x0, y0, x1, y1 := obj.ContentRect()
-	rect := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
-	inset := int32(math.Max(1, math.Round(float64(b.scale))))
-	rect = frame.Rect4(rect.X0+inset, rect.Y0+inset, rect.X1-inset, rect.Y1-inset)
-	if clip != nil {
-		rect = rect.Intersection(*clip)
-	}
-	if rect.Empty() {
+	content := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
+	if content.Empty() {
 		return
 	}
-	b.list.Append(DisplayCmd{
-		Kind:    CmdFill,
-		Rect:    rect,
-		Color:   convertColor(parsed),
-		Opacity: opacity,
-	})
+	unit := controlUnit(b.scale)
+	if controlDisabled(obj) && obj.Style != nil && obj.Style.BackgroundColor.A > 0 &&
+		obj.Style.BackgroundColor.R == 239 && obj.Style.BackgroundColor.G == 239 && obj.Style.BackgroundColor.B == 239 {
+		b.appendControlInteriorFill(obj, frame.RGB(238, 238, 238), opacity, clip)
+	}
+	outer := frame.Rect4(content.X0+2*unit, content.Y0+4*unit, content.X1-2*unit, content.Y1-4*unit)
+	if outer.X1-outer.X0 < 2*unit {
+		centerX := (content.X0 + content.X1) / 2
+		outer.X0 = centerX - unit
+		outer.X1 = centerX + unit
+	}
+	if outer.Y1-outer.Y0 < 2*unit {
+		centerY := (content.Y0 + content.Y1) / 2
+		outer.Y0 = centerY - unit
+		outer.Y1 = centerY + unit
+	}
+	outer = outer.Intersection(content)
+	if clip != nil {
+		outer = outer.Intersection(*clip)
+	}
+	if outer.Empty() {
+		return
+	}
+	b.appendControlFill(outer, frame.RGB(119, 119, 119), opacity, nil)
+	inner := frame.Rect4(outer.X0+unit, outer.Y0+unit, outer.X1-unit, outer.Y1-unit)
+	if inner.Empty() {
+		return
+	}
+	b.appendControlFill(inner, convertColor(parsed), opacity, nil)
 }
 
 func (b *Builder) paintFileControl(obj *layout.Object, opacity float32, clip *frame.Rect) {
@@ -347,31 +472,51 @@ func (b *Builder) paintFileControl(obj *layout.Object, opacity float32, clip *fr
 	if rect.Empty() {
 		return
 	}
-	buttonW := int32(math.Round(float64(78 * b.scale)))
+	unit := controlUnit(b.scale)
+	disabled := controlDisabled(obj)
+	face := frame.RGB(239, 239, 239)
+	edge := frame.RGB(118, 118, 118)
+	ink := frame.RGB(0, 0, 0)
+	if disabled {
+		face = frame.RGB(238, 238, 238)
+		edge = frame.RGB(171, 171, 171)
+		ink = frame.RGB(84, 84, 84)
+	}
+	textW := controlTextWidth(b, "Choose File", obj.Style)
+	buttonW := textW + 26*unit
 	width := rect.X1 - rect.X0
-	if buttonW > width-4 {
-		buttonW = width / 2
+	if buttonW > width {
+		buttonW = width
 	}
 	if buttonW < 1 {
 		buttonW = 1
 	}
 	button := frame.Rect4(rect.X0, rect.Y0, rect.X0+buttonW, rect.Y1)
-	b.list.Append(DisplayCmd{
-		Kind:    CmdFill,
-		Rect:    button,
-		Color:   frame.RGB(239, 239, 239),
-		Opacity: opacity,
-	})
-	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: frame.Rect4(button.X0, button.Y0, button.X1, button.Y0+1), Color: frame.RGB(118, 118, 118), Opacity: opacity})
-	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: frame.Rect4(button.X1-1, button.Y0, button.X1, button.Y1), Color: frame.RGB(118, 118, 118), Opacity: opacity})
-	label := obj.Node.GetAttribute("value")
-	if label == "" {
-		label = "No file chosen"
+	b.appendControlFill(button, face, opacity, nil)
+	b.appendControlFill(frame.Rect4(button.X0, button.Y0, button.X1, button.Y0+unit), edge, opacity, nil)
+	b.appendControlFill(frame.Rect4(button.X0, button.Y1-unit, button.X1, button.Y1), edge, opacity, nil)
+	b.appendControlFill(frame.Rect4(button.X0, button.Y0, button.X0+unit, button.Y1), edge, opacity, nil)
+	b.appendControlFill(frame.Rect4(button.X1-unit, button.Y0, button.X1, button.Y1), edge, opacity, nil)
+	iconCX := button.X0 + 13*unit
+	iconCY := (button.Y0 + button.Y1) / 2
+	iconR := 5 * unit
+	var iconClip frame.Rect
+	if clip != nil {
+		iconClip = *clip
+	} else {
+		iconClip = rect
 	}
-	b.appendRun("Choose File", button, obj.Style, frame.RGB(0, 0, 0), opacity)
-	nameRect := frame.Rect4(button.X1+int32(math.Max(2, math.Round(float64(4*b.scale)))), rect.Y0, rect.X1, rect.Y1)
+	b.appendCircleRows(iconCX, iconCY, iconR, ink, opacity, &iconClip)
+	for i := int32(0); i < 3*unit; i++ {
+		b.appendControlFill(frame.Rect4(iconCX+3*unit+i, iconCY+3*unit+i, iconCX+4*unit+i, iconCY+4*unit+i), ink, opacity, &iconClip)
+	}
+	textRect := frame.Rect4(button.X0+19*unit, button.Y0, button.X1-unit, button.Y1)
+	if !textRect.Empty() {
+		b.appendRun("Choose File", textRect, obj.Style, ink, opacity)
+	}
+	nameRect := frame.Rect4(button.X1+4*unit, rect.Y0, rect.X1, rect.Y1)
 	if !nameRect.Empty() {
-		b.appendRun(label, nameRect, obj.Style, frame.RGB(0, 0, 0), opacity)
+		b.appendRun("No file chosen", nameRect, obj.Style, ink, opacity)
 	}
 }
 
@@ -379,33 +524,115 @@ func (b *Builder) paintDatePlaceholder(obj *layout.Object, opacity float32, clip
 	if obj == nil || obj.Node == nil || obj.Style == nil {
 		return
 	}
-	if obj.Node.InputControlValue() != "" {
-		return
-	}
-	var text string
-	switch strings.ToLower(obj.Node.GetAttribute("type")) {
-	case "date":
-		text = "yyyy-mm-dd"
-	case "month":
-		text = "yyyy-mm"
-	case "week":
-		text = "yyyy-Www"
-	case "time":
-		text = "--:--:--"
-	case "datetime-local", "datetime":
-		text = "yyyy-mm-ddT--:--"
+	typ := strings.ToLower(obj.Node.GetAttribute("type"))
+	switch typ {
+	case "date", "month", "week", "time", "datetime-local", "datetime":
 	default:
 		return
 	}
 	x0, y0, x1, y1 := obj.ContentRect()
 	rect := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
-	if clip != nil {
-		rect = rect.Intersection(*clip)
-	}
 	if rect.Empty() {
 		return
 	}
-	b.appendRun(text, rect, obj.Style, frame.RGB(117, 117, 117), opacity)
+	disabled := controlDisabled(obj)
+	if disabled && controlBackgroundIsWhite(obj.Style) {
+		b.appendControlInteriorFill(obj, frame.RGB(248, 248, 248), opacity, clip)
+	}
+	if obj.Node.InputControlValue() == "" {
+		var text string
+		switch typ {
+		case "date":
+			text = "yyyy-mm-dd"
+		case "month":
+			text = "yyyy-mm"
+		case "week":
+			text = "yyyy-Www"
+		case "time":
+			text = "--:--:--"
+		case "datetime-local", "datetime":
+			text = "yyyy-mm-ddT--:--"
+		}
+		ink := frame.RGB(117, 117, 117)
+		if disabled {
+			ink = frame.RGB(84, 84, 84)
+		}
+		textRect := rect
+		if clip != nil {
+			textRect = textRect.Intersection(*clip)
+		}
+		if !textRect.Empty() {
+			b.appendRun(text, textRect, obj.Style, ink, opacity)
+		}
+	}
+	b.paintDateGlyph(obj, rect, typ, disabled, opacity, clip)
+}
+
+func (b *Builder) paintDateGlyph(obj *layout.Object, rect frame.Rect, typ string, disabled bool, opacity float32, clip *frame.Rect) {
+	unit := controlUnit(b.scale)
+	glyphW := 12 * unit
+	glyphH := 12 * unit
+	gx := rect.X1 - 4*unit - glyphW
+	gy := (rect.Y0+rect.Y1)/2 - glyphH/2
+	if gx < rect.X0 {
+		gx = rect.X0
+	}
+	glyphClip := rect
+	if clip != nil {
+		glyphClip = glyphClip.Intersection(*clip)
+	}
+	if typ == "time" {
+		b.paintClockGlyph(gx, gy, unit, disabled, opacity, &glyphClip)
+		return
+	}
+	b.paintCalendarGlyph(gx, gy, unit, disabled, opacity, &glyphClip)
+}
+
+func (b *Builder) paintCalendarGlyph(gx, gy, unit int32, disabled bool, opacity float32, clip *frame.Rect) {
+	outline := frame.RGB(127, 127, 127)
+	bar := frame.RGB(0, 0, 0)
+	if disabled {
+		outline = frame.RGB(84, 84, 84)
+		bar = frame.RGB(84, 84, 84)
+	}
+	parts := []struct {
+		rect  frame.Rect
+		color frame.Color
+	}{
+		{frame.Rect4(gx+2*unit, gy, gx+3*unit, gy+2*unit), outline},
+		{frame.Rect4(gx+7*unit, gy, gx+8*unit, gy+2*unit), outline},
+		{frame.Rect4(gx+unit, gy+unit, gx+11*unit, gy+3*unit), bar},
+		{frame.Rect4(gx, gy+3*unit, gx+2*unit, gy+10*unit), outline},
+		{frame.Rect4(gx+10*unit, gy+3*unit, gx+12*unit, gy+10*unit), outline},
+		{frame.Rect4(gx, gy+10*unit, gx+12*unit, gy+11*unit), outline},
+		{frame.Rect4(gx+unit, gy+11*unit, gx+11*unit, gy+12*unit), outline},
+	}
+	for _, part := range parts {
+		b.appendControlFill(part.rect, part.color, opacity, clip)
+	}
+}
+
+func (b *Builder) paintClockGlyph(gx, gy, unit int32, disabled bool, opacity float32, clip *frame.Rect) {
+	ring := frame.RGB(127, 127, 127)
+	hands := frame.RGB(59, 59, 59)
+	if disabled {
+		ring = frame.RGB(87, 87, 87)
+		hands = frame.RGB(84, 84, 84)
+	}
+	cx := gx + 6*unit
+	cy := gy + 6*unit
+	radius := 5 * unit
+	for dy := -radius; dy <= radius; dy++ {
+		for dx := -radius; dx <= radius; dx++ {
+			dist := float64(dx*dx+dy*dy) / float64(radius*radius)
+			if dist >= 0.72 && dist <= 1.08 {
+				b.appendControlFill(frame.Rect4(cx+dx, cy+dy, cx+dx+1, cy+dy+1), ring, opacity, clip)
+			}
+		}
+	}
+	b.appendControlFill(frame.Rect4(cx, cy-3*unit, cx+unit, cy+unit), hands, opacity, clip)
+	b.appendControlFill(frame.Rect4(cx+unit, cy+unit, cx+2*unit, cy+2*unit), hands, opacity, clip)
+	b.appendControlFill(frame.Rect4(cx+2*unit, cy+2*unit, cx+3*unit, cy+3*unit), hands, opacity, clip)
 }
 
 func (b *Builder) paintRange(obj *layout.Object, opacity float32, clip *frame.Rect) {
@@ -413,15 +640,25 @@ func (b *Builder) paintRange(obj *layout.Object, opacity float32, clip *frame.Re
 		return
 	}
 	x0, y0, x1, y1 := obj.ContentRect()
-	diameter := int32(math.Round(float64(14 * b.scale)))
+	unit := controlUnit(b.scale)
+	contentX0 := int32(math.Round(float64(x0 * b.scale)))
+	contentX1 := int32(math.Round(float64(x1 * b.scale)))
+	contentY0 := int32(math.Round(float64(y0 * b.scale)))
+	contentY1 := int32(math.Round(float64(y1 * b.scale)))
+	contentH := contentY1 - contentY0
+	diameter := 16 * unit
+	if diameter > contentH && contentH > 0 {
+		diameter = contentH
+	}
 	if diameter < 6 {
 		diameter = 6
 	}
-	left := int32(math.Round(float64(x0*b.scale))) + diameter/2
-	right := int32(math.Round(float64(x1*b.scale))) - diameter/2
-	centerY := int32(math.Round(float64((y0 + y1) / 2 * b.scale)))
+	radius := diameter / 2
+	left := contentX0 + radius
+	right := contentX1 - radius
+	centerY := (contentY0 + contentY1) / 2
 	if right < left {
-		left, right = int32(math.Round(float64(x0*b.scale))), int32(math.Round(float64(x1*b.scale)))
+		left, right = contentX0, contentX1
 	}
 	minimum, hasMin := parseControlNumber(obj.Node.GetAttribute("min"))
 	if !hasMin {
@@ -451,18 +688,55 @@ func (b *Builder) paintRange(obj *layout.Object, opacity float32, clip *frame.Re
 		fraction = 1 - fraction
 	}
 	thumbX := left + int32(math.Round(float64(right-left)*fraction))
-	trackHalf := int32(math.Max(1, math.Round(float64(2*b.scale))))
-	base := frame.RGB(191, 191, 191)
-	active := frame.RGB(10, 132, 255)
-	if obj.Style.AccentColor.A > 0 {
+	disabled := controlDisabled(obj)
+	base := frame.RGB(239, 239, 239)
+	active := frame.RGB(0, 117, 255)
+	leftEdge := frame.RGB(59, 117, 186)
+	rightEdge := frame.RGB(178, 178, 178)
+	thumbRing := frame.RGB(59, 117, 186)
+	if disabled {
+		base = frame.RGB(250, 250, 250)
+		active = frame.RGB(203, 203, 203)
+		leftEdge = frame.RGB(211, 211, 211)
+		thumbRing = frame.RGB(211, 211, 211)
+	} else if obj.Style.AccentColor.A > 0 {
 		active = frame.RGB(obj.Style.AccentColor.R, obj.Style.AccentColor.G, obj.Style.AccentColor.B)
+		leftEdge = frame.RGB(178, 178, 178)
+		thumbRing = frame.RGB(178, 178, 178)
 	}
-	track := frame.Rect4(left, centerY-trackHalf, right+1, centerY+trackHalf+1)
-	b.appendRangeFill(track, base, opacity, clip)
-	b.appendRangeFill(frame.Rect4(min(left, thumbX), centerY-trackHalf, max(left, thumbX)+1, centerY+trackHalf+1), active, opacity, clip)
+	trackHalf := 4 * unit
+	if trackHalf*2 > contentH && contentH > 0 {
+		trackHalf = contentH / 2
+	}
+	fillHalf := trackHalf - unit
+	if fillHalf < 1 {
+		fillHalf = 1
+	}
+	trackX0 := contentX0 + 3*unit
+	trackX1 := contentX1 - 3*unit
+	if trackX1 < trackX0 {
+		trackX0, trackX1 = contentX0, contentX1
+	}
+	edgeTop := frame.Rect4(trackX0+2*unit, centerY-trackHalf, trackX1-2*unit, centerY-fillHalf)
+	edgeBottom := frame.Rect4(trackX0+2*unit, centerY+fillHalf, trackX1-2*unit, centerY+trackHalf)
+	b.appendRangeFill(edgeTop, rightEdge, opacity, clip)
+	b.appendRangeFill(edgeBottom, rightEdge, opacity, clip)
+	b.appendRangeFill(frame.Rect4(trackX0+unit, centerY-fillHalf, trackX1-unit, centerY+fillHalf), base, opacity, clip)
+	b.appendCircleRows(trackX0+trackHalf, centerY, trackHalf, base, opacity, clip)
+	b.appendCircleRows(trackX1-trackHalf, centerY, trackHalf, base, opacity, clip)
+	activeEnd := thumbX
+	if activeEnd < trackX0 {
+		activeEnd = trackX0
+	}
+	if activeEnd > trackX1 {
+		activeEnd = trackX1
+	}
+	b.appendRangeFill(frame.Rect4(trackX0+2*unit, centerY-trackHalf, activeEnd, centerY-fillHalf), leftEdge, opacity, clip)
+	b.appendRangeFill(frame.Rect4(trackX0+2*unit, centerY+fillHalf, activeEnd, centerY+trackHalf), leftEdge, opacity, clip)
+	b.appendRangeFill(frame.Rect4(trackX0+unit, centerY-fillHalf, activeEnd, centerY+fillHalf), active, opacity, clip)
+	b.appendCircleRows(trackX0+trackHalf, centerY, trackHalf, active, opacity, clip)
 	tickColor := frame.RGB(16, 16, 16)
 	tickHeight := int32(math.Max(2, math.Round(float64(4*b.scale))))
-	radius := diameter / 2
 	tickStart := left + int32(math.Round(float64(3*b.scale)))
 	tickSpan := right - tickStart
 	seenTicks := make(map[int32]struct{})
@@ -483,10 +757,12 @@ func (b *Builder) paintRange(obj *layout.Object, opacity float32, clip *frame.Re
 		tickTop := centerY + radius + int32(math.Round(float64(5*b.scale)))
 		b.appendRangeFill(frame.Rect4(tickX, tickTop, tickX+1, tickTop+tickHeight), tickColor, opacity, clip)
 	}
-	for dy := -radius; dy <= radius; dy++ {
-		half := int32(math.Sqrt(float64(radius*radius - dy*dy)))
-		b.appendRangeFill(frame.Rect4(thumbX-half, centerY+dy, thumbX+half+1, centerY+dy+1), active, opacity, clip)
+	b.appendCircleRows(thumbX, centerY, radius, thumbRing, opacity, clip)
+	innerRadius := radius - unit
+	if innerRadius < 1 {
+		innerRadius = 1
 	}
+	b.appendCircleRows(thumbX, centerY, innerRadius, active, opacity, clip)
 }
 
 func parseControlNumber(value string) (float64, bool) {
@@ -572,27 +848,41 @@ func (b *Builder) paintSelect(obj *layout.Object, opacity float32, clip *frame.R
 			return
 		}
 	}
-	arrowW := int32(12 * b.scale)
+	unit := controlUnit(b.scale)
+	disabled := controlDisabled(obj)
+	ink := frame.RGB(0, 0, 0)
+	if disabled {
+		if controlBackgroundIsWhite(s) {
+			b.appendControlInteriorFill(obj, frame.RGB(251, 251, 251), opacity, clip)
+		}
+		ink = frame.RGB(166, 166, 166)
+	}
+	chevHalf := 5 * unit
+	chevH := 6 * unit
+	stroke := 2 * unit
+	arrowReserve := 4*unit + 2*chevHalf + stroke
+	arrowCX := rect.X1 - 4*unit - chevHalf
 	textRect := rect
-	if rect.X1-rect.X0 > arrowW {
-		textRect.X1 -= arrowW
+	if rect.X1-rect.X0 > arrowReserve {
+		textRect.X1 = rect.X1 - arrowReserve
 	}
 	if option := obj.Node.SelectedOption(); option != nil {
 		if text := option.OptionDisplayStyle(); text != "" {
-			b.appendRun(text, textRect, s, frame.RGB(0, 0, 0), opacity)
+			b.appendRun(text, textRect, s, ink, opacity)
 		}
 	}
-	arrowCX := rect.X1 - arrowW/2
-	arrowCY := (rect.Y0 + rect.Y1) / 2
-	arrowColor := frame.RGB(80, 80, 80)
-	for i := int32(0); i < 3; i++ {
-		halfW := 3 - i
-		b.list.Append(DisplayCmd{
-			Kind:    CmdFill,
-			Rect:    frame.Rect4(arrowCX-halfW, arrowCY-1+i, arrowCX+halfW, arrowCY+i),
-			Color:   arrowColor,
-			Opacity: opacity,
-		})
+	arrowTop := (rect.Y0+rect.Y1)/2 - chevH/2
+	for i := int32(0); i < chevH; i++ {
+		var travel int32
+		if chevH > 1 {
+			travel = (2 * chevHalf * i) / (chevH - 1)
+		}
+		leftCenter := arrowCX - chevHalf + travel
+		rightCenter := arrowCX + chevHalf - travel
+		b.appendControlFill(frame.Rect4(leftCenter-stroke/2, arrowTop+i, leftCenter+stroke-stroke/2, arrowTop+i+1), ink, opacity, clip)
+		if rightCenter != leftCenter {
+			b.appendControlFill(frame.Rect4(rightCenter-stroke/2, arrowTop+i, rightCenter+stroke-stroke/2, arrowTop+i+1), ink, opacity, clip)
+		}
 	}
 }
 
