@@ -148,6 +148,29 @@ func TestFlexColumnBaselineSynthesizesEmptyVerticalItem(t *testing.T) {
 	}
 }
 
+func TestFlexColumnBaselineSynthesizesEmptyHorizontalItem(t *testing.T) {
+	arena := session(t, `<html><body style="margin:0">
+<div style="display:flex; flex-direction:column; align-items:baseline; width:200px; border:3px solid black">
+  <div id="rl1" style="writing-mode:vertical-rl; font-size:30px; line-height:1; margin:5px 7px 9px 11px">line1<br>line2</div>
+  <div id="rl2" style="writing-mode:vertical-rl; font-size:20px; line-height:1; margin:5px 7px 9px 11px">line1<br>line2</div>
+  <div id="empty" style="writing-mode:horizontal-tb; width:40px; height:40px; margin:5px 7px 9px 11px"></div>
+  <div id="lr1" style="writing-mode:vertical-lr; font-size:30px; line-height:1; margin:5px 7px 9px 11px">line1<br>line2</div>
+  <div id="lr2" style="writing-mode:vertical-lr; font-size:20px; line-height:1; margin:5px 7px 9px 11px">line1<br>line2</div>
+</div>
+</body></html>`, 800)
+	empty := findByID(arena, "empty")
+	lr1 := findByID(arena, "lr1")
+	if empty == nil || lr1 == nil {
+		t.Fatal("missing flex items")
+	}
+	if !almostEqual(lr1.X, 14) {
+		t.Errorf("vertical-lr item X = %v, want 14", lr1.X)
+	}
+	if !almostEqual(empty.X, lr1.X+15) {
+		t.Errorf("empty horizontal item X = %v, want %v (its start edge on the vertical-lr baseline line)", empty.X, lr1.X+15)
+	}
+}
+
 func TestFlexColumnBaselineAlignsInlineStart(t *testing.T) {
 	arena := session(t, `<html><body style="margin:0">
 <div style="display:flex; flex-direction:column; align-items:baseline; width:50px; height:50px">

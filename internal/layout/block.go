@@ -1290,10 +1290,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	lineCross := make([]float32, lineCount)
 	definiteCross := flexDefiniteCross(a, obj, contentH)
 	for l := 0; l < lineCount; l++ {
-		if lineCount == 1 && definiteCross {
-			lineCross[l] = contentH
-			continue
-		}
 		for i := range items {
 			if lineOf[i] != l {
 				continue
@@ -1307,13 +1303,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	if !definiteCross && lineCount == 1 && contentH > lineCross[0] {
 		lineCross[0] = contentH
-	}
-	if lineCount > 1 && definiteCross {
-		if ac := normalizeAxis(obj.Style.AlignContent); ac == "" {
-			for l := range lineCross {
-				lineCross[l] = contentH / float32(lineCount)
-			}
-		}
 	}
 	wrapReverse := wrap == style.FlexWrapReverse
 	firstGroups := make([]baselineGroup, lineCount)
@@ -1341,7 +1330,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			firstGroups[lineOf[i]].add(asc, desc)
 		}
 	}
-	if !(lineCount == 1 && definiteCross) {
+	if !(lineCount == 1 && definiteCross && normalizeAxis(obj.Style.AlignContent) == "") {
 		for l := 0; l < lineCount; l++ {
 			for _, g := range []baselineGroup{firstGroups[l], lastGroups[l]} {
 				if ext := g.ascent + g.descent; g.any && ext > lineCross[l] {
@@ -1350,18 +1339,46 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
+	crossGap := obj.Style.RowGap
+	if isPctLength(crossGap) {
+		crossGap = 0
+		if definiteCross {
+			crossGap = pctLenV(a, obj.Style.RowGap, contentH)
+			if crossGap < 0 {
+				crossGap = 0
+			}
+		}
+	} else if crossGap < 0 {
+		crossGap = 0
+	}
 	crossUsed := float32(0)
 	for _, h := range lineCross {
 		crossUsed += h
 	}
 	if lineCount > 1 {
-		crossUsed += obj.Style.RowGap * float32(lineCount-1)
+		crossUsed += crossGap * float32(lineCount-1)
+	}
+	if definiteCross && normalizeAxis(obj.Style.AlignContent) == "" {
+		if lineCount == 1 {
+			lineCross[0] = contentH
+			crossUsed = contentH
+		} else if remaining := contentH - crossUsed; remaining > 0 && lineCount > 0 {
+			share := remaining / float32(lineCount)
+			for l := range lineCross {
+				lineCross[l] += share
+			}
+			crossUsed = 0
+			for _, h := range lineCross {
+				crossUsed += h
+			}
+			crossUsed += crossGap * float32(lineCount-1)
+		}
 	}
 	crossRemaining := contentH - crossUsed
 	if crossRemaining < 0 {
 		crossRemaining = 0
 	}
-	crossLead, crossTrackGap := distributeFlex(obj.Style.AlignContent, wrapReverse, crossRemaining, obj.Style.RowGap, lineCount)
+	crossLead, crossTrackGap := distributeFlex(alignContentMode(obj.Style.AlignContent, wrapReverse), wrapReverse, crossRemaining, crossGap, lineCount)
 	lineY := make([]float32, lineCount)
 	{
 		y := contentY + crossLead
@@ -1645,9 +1662,15 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if spare := cross - it.BorderH() - mTop - mBottom; spare != 0 {
 					switch normalizeAxis(align) {
 					case "flex-end":
-						shiftSubtree(a, items[i].id, 0, spare)
+						if !wrapReverse {
+							shiftSubtree(a, items[i].id, 0, spare)
+						}
 					case "center":
 						shiftSubtree(a, items[i].id, 0, spare/2)
+					default:
+						if wrapReverse && !flexWritingVertical(obj.Style) {
+							shiftSubtree(a, items[i].id, 0, spare)
+						}
 					}
 				}
 			}
@@ -1898,6 +1921,12 @@ func physicalJustify(justify string, reverse bool) (string, bool) {
 }
 
 func distributeFlex(justify string, reverse bool, remaining, gap float32, n int) (lead, trackGap float32) {
+	switch justify {
+	case "start", "self-start":
+		justify = "flex-start"
+	case "end", "self-end":
+		justify = "flex-end"
+	}
 	if reverse {
 		switch justify {
 		case "", "flex-start":
@@ -1915,6 +1944,8 @@ func distributeFlex(justify string, reverse bool, remaining, gap float32, n int)
 	case "space-between":
 		if n > 1 {
 			trackGap += remaining / float32(n-1)
+		} else if reverse {
+			lead = remaining
 		}
 	case "space-around":
 		per := remaining / float32(n)
@@ -1926,6 +1957,22 @@ func distributeFlex(justify string, reverse bool, remaining, gap float32, n int)
 		trackGap += per
 	}
 	return
+}
+
+func alignContentMode(v string, wrapReverse bool) string {
+	switch v {
+	case "start":
+		if wrapReverse {
+			return "flex-end"
+		}
+		return "flex-start"
+	case "end":
+		if wrapReverse {
+			return "flex-start"
+		}
+		return "flex-end"
+	}
+	return v
 }
 
 func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
@@ -1960,6 +2007,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		anchorRight   bool
 		vertBase      bool
 		synthVert     bool
+		synthHorz     bool
 	}
 	var items []item
 	containerH := definiteH(a, id)
@@ -2051,8 +2099,20 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	for i := range items {
 		avail := contentW
+		naturalW := float32(-1)
 		if w, ok := fitContentCrossW(a, items[i].id, contentX, contentY, contentW, alignItems); ok {
 			avail = w
+			naturalW = w
+		} else if s := a.Get(items[i].id).Style; s != nil && s.Width < 0 && !isPctLength(s.Width) && !s.WidthCalc.Set && !flexWritingVertical(s) {
+			if w, ok := probeCrossW(a, items[i].id, contentX, contentY, contentW); ok {
+				naturalW = w
+			} else if obj := a.Get(items[i].id); !isReplacedElement(obj) && itemMaxContentW(a, items[i].id) == 0 {
+				naturalW = obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
+				switch normalizeAxis(flexAlignName(s, alignItems)) {
+				case "center", "flex-start", "flex-end":
+					avail = naturalW
+				}
+			}
 		}
 		it := a.Get(items[i].id)
 		it.X = contentX + items[i].mLeft
@@ -2081,6 +2141,14 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		items[i].crossW = it.W + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+		if naturalW >= 0 {
+			items[i].crossW = naturalW
+		} else if flexWritingVertical(it.Style) && it.Style.Width < 0 && !it.Style.WidthCalc.Set && !isPctLength(it.Style.Width) && it.flags&flagFlexSized == 0 {
+			extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+			if desired := verticalMaxContentBlock(a, items[i].id); desired > 0 && desired+extra < items[i].crossW {
+				items[i].crossW = desired + extra
+			}
+		}
 		if items[i].declared {
 			continue
 		}
@@ -2104,6 +2172,10 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				items[i].vertBase = true
 				items[i].synthVert = true
 			}
+		} else if kind := flexBaselineKind(items[i].align); kind != flexBaselineNone && !hasInFlowLineBoxes(a, items[i].id) {
+			items[i].baseBS = synthesizedBlockBaseline(it.Style, it.BorderW(), kind == flexBaselineLast)
+			items[i].vertBase = true
+			items[i].synthHorz = true
 		}
 	}
 
@@ -2116,14 +2188,28 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	wrap := obj.Style.FlexWrap
 	lineOf := make([]int, n)
 	lineCount := 1
-	if wrap != style.FlexNowrap && contentH > 0 {
+	effMainH := contentH
+	if effMainH <= 0 && n > 0 {
+		natural := gap * float32(n-1)
+		for i := range items {
+			natural += items[i].basis + items[i].mTop + items[i].mBottom
+		}
+		effMainH = natural
+		if maxH := resolveBoxMaxHeight(a, obj.Style, definiteH(a, obj.Parent)); maxH >= 0 && effMainH > maxH {
+			effMainH = maxH
+		}
+		if minH := resolveBoxMinHeight(a, obj.Style, definiteH(a, obj.Parent)); minH >= 0 && effMainH < minH {
+			effMainH = minH
+		}
+	}
+	if wrap != style.FlexNowrap && effMainH > 0 {
 		lineCount = 0
 		used := float32(0)
 		lineOpen := false
 		for i := range items {
 			outer := items[i].basis + items[i].mTop + items[i].mBottom
 			if lineOpen {
-				if used+gap+outer > contentH {
+				if used+gap+outer > effMainH {
 					lineCount++
 					lineOpen = false
 					used = 0
@@ -2162,53 +2248,74 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	lineCross := make([]float32, lineCount)
-	if lineCount == 1 {
-		lineCross[0] = contentW
-	} else if ac := normalizeAxis(obj.Style.AlignContent); ac == "" {
-		for l := range lineCross {
-			lineCross[l] = contentW / float32(lineCount)
-		}
-	} else {
-		for l := 0; l < lineCount; l++ {
-			for i := range items {
-				if lineOf[i] != l {
-					continue
-				}
-				if items[i].crossW > lineCross[l] {
-					lineCross[l] = items[i].crossW
-				}
+	for l := 0; l < lineCount; l++ {
+		for i := range items {
+			if lineOf[i] != l {
+				continue
 			}
-			if lineCross[l] <= 0 {
-				lineCross[l] = contentW
+			if items[i].crossW > lineCross[l] {
+				lineCross[l] = items[i].crossW
 			}
 		}
+	}
+	crossGap := obj.Style.ColumnGap
+	if isPctLength(crossGap) {
+		crossGap = 0
+		if resolveBoxWidth(a, obj.Style, containingW) >= 0 {
+			crossGap = pctLen(a, obj.Style.ColumnGap, contentW)
+			if crossGap < 0 {
+				crossGap = 0
+			}
+		}
+	} else if crossGap < 0 {
+		crossGap = 0
 	}
 	crossUsed := float32(0)
 	for l := 0; l < lineCount; l++ {
 		crossUsed += lineCross[l]
 	}
 	if lineCount > 1 {
-		crossUsed += obj.Style.ColumnGap * float32(lineCount-1)
+		crossUsed += crossGap * float32(lineCount-1)
+	}
+	if normalizeAxis(obj.Style.AlignContent) == "" {
+		if lineCount == 1 {
+			lineCross[0] = contentW
+			crossUsed = contentW
+		} else if remaining := contentW - crossUsed; remaining > 0 && lineCount > 0 {
+			share := remaining / float32(lineCount)
+			for l := range lineCross {
+				lineCross[l] += share
+			}
+			crossUsed = 0
+			for _, h := range lineCross {
+				crossUsed += h
+			}
+			crossUsed += crossGap * float32(lineCount-1)
+		}
 	}
 	crossRemaining := contentW - crossUsed
 	if crossRemaining < 0 {
 		crossRemaining = 0
 	}
 	wrapReverse := wrap == style.FlexWrapReverse
-	crossLead, crossTrackGap := distributeFlex(obj.Style.AlignContent, wrapReverse, crossRemaining, obj.Style.ColumnGap, lineCount)
+	crossStartLeft := obj.Style.Direction != "rtl"
+	if flexWritingVertical(obj.Style) {
+		crossStartLeft = writingSide(obj.Style) == 1
+	}
+	if wrapReverse {
+		crossStartLeft = !crossStartLeft
+	}
+	linesFromRight := !crossStartLeft
+	crossLead, crossTrackGap := distributeFlex(alignContentMode(obj.Style.AlignContent, wrapReverse), linesFromRight, crossRemaining, crossGap, lineCount)
 	lineX := make([]float32, lineCount)
 	x := contentX + crossLead
 	for order := 0; order < lineCount; order++ {
 		l := order
-		if wrapReverse {
+		if linesFromRight {
 			l = lineCount - 1 - order
 		}
 		lineX[l] = x
 		x += lineCross[l] + crossTrackGap
-	}
-	crossStartLeft := obj.Style.Direction != "rtl"
-	if wrapReverse {
-		crossStartLeft = !crossStartLeft
 	}
 	firstGroups := make([]baselineGroup, lineCount)
 	lastGroups := make([]baselineGroup, lineCount)
@@ -2224,6 +2331,32 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			bw := items[i].crossW
 			if bw <= 0 {
 				bw = it.BorderW()
+			}
+			if items[i].synthHorz {
+				baseFromLeft := float32(0)
+				if kind == flexBaselineLast {
+					baseFromLeft = bw
+				}
+				ascL := baseFromLeft + items[i].mLeft
+				descR := bw - baseFromLeft + items[i].mRight
+				anchorRight := (kind == flexBaselineLast) == crossStartLeft
+				items[i].anchorRight = anchorRight
+				idx := 0
+				var asc, desc float32
+				if anchorRight {
+					idx = 1
+					items[i].baseStat = descR
+					asc, desc = descR, ascL
+				} else {
+					items[i].baseStat = ascL
+					asc, desc = ascL, descR
+				}
+				if kind == flexBaselineLast {
+					vertLastGroups[lineOf[i]][idx].add(asc, desc)
+				} else {
+					vertFirstGroups[lineOf[i]][idx].add(asc, desc)
+				}
+				continue
 			}
 			bsRight := writingSide(it.Style) == 2
 			if items[i].synthVert && verticalBlockReverse(obj.Style) {
@@ -2361,6 +2494,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					it.X = lineOriginX + items[i].mLeft
 					it.W = w
 					it.flags |= flagFlexSized
+					clearInlineLaidOut(a, items[i].id)
 					blockInto(a, items[i].id, w)
 					it = a.Get(items[i].id)
 					if !blockifiesChildren(a.Get(items[i].id).Style) {
@@ -2390,10 +2524,6 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			if dy := (cursor + items[i].mTop) - it.Y; dy != 0 {
 				shiftSubtree(a, items[i].id, 0, dy)
 				it = a.Get(items[i].id)
-			}
-			align := it.Style.AlignSelf
-			if align == "" {
-				align = alignItems
 			}
 			kind := flexBaselineKind(items[i].align)
 			g := firstGroups[l]
@@ -2447,11 +2577,17 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			} else {
 				targetX := lineOriginX + items[i].mLeft
-				switch normalizeAxis(align) {
+				switch normalizeAxis(items[i].align) {
 				case "center":
 					targetX = lineOriginX + (lineCross[l]-items[i].crossW)/2 + it.MarginLeft
 				case "flex-end":
-					targetX = lineOriginX + lineCross[l] - items[i].crossW - it.MarginRight
+					if crossStartLeft {
+						targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
+					}
+				default:
+					if !crossStartLeft {
+						targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
+					}
 				}
 				if dx := targetX - it.X; dx != 0 {
 					shiftSubtree(a, items[i].id, dx, 0)
@@ -2466,7 +2602,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	justifyMain := obj.Style.JustifyContent
 	alignContent := normalizeAxis(obj.Style.AlignContent)
-	if lineCount > 1 && !wrapReverse && (alignContent == "space-between" || alignContent == "stretch") {
+	if lineCount > 1 && crossStartLeft && (alignContent == "space-between" || alignContent == "stretch") {
 		last := lineCount - 1
 		targetX := contentX + contentW - lineCross[last]
 		if dx := targetX - lineX[last]; dx != 0 {
