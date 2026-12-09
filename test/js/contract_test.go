@@ -2,6 +2,7 @@ package js_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,45 @@ func TestOversizedScriptIsRefusedBeforeRunning(t *testing.T) {
 	}
 	if _, ok := r.Global("pad"); ok {
 		t.Errorf("the refused script still ran: pad is defined")
+	}
+}
+
+// qc:BR-167
+func TestDocumentScriptBudgetRefusesBeforeRunning(t *testing.T) {
+	r := newRuntime(t, js.Options{URL: "https://example.test/a"})
+
+	body := strings.Repeat("x", js.MaxScriptBytes-64)
+	admitted := 0
+	refused := ""
+	for i := 0; i < 16 && refused == ""; i++ {
+		name := "pad" + strconv.Itoa(i)
+		src := "var " + name + " = \"" + body + "\";"
+		err := r.Run(src, "https://example.test/big.js")
+		if errors.Is(err, js.ErrTooLarge) {
+			refused = name
+			break
+		}
+		if err != nil {
+			t.Fatalf("script %d returned %v, want nil or js.ErrTooLarge", i, err)
+		}
+		admitted += len(src)
+	}
+	if refused == "" {
+		t.Fatal("the document script budget never refused a script")
+	}
+	if _, ok := r.Global(refused); ok {
+		t.Errorf("the refused script still ran: %s is defined", refused)
+	}
+	probeLen := js.MaxDocumentScriptBytes - admitted + 1
+	probe := "var afterBudget = \"" + strings.Repeat("x", probeLen-21) + "\";"
+	if len(probe) != probeLen || len(probe) > js.MaxScriptBytes {
+		t.Fatalf("probe length = %d, want %d within the per-script limit", len(probe), probeLen)
+	}
+	if err := r.Run(probe, "inline"); !errors.Is(err, js.ErrTooLarge) {
+		t.Errorf("a script past the document budget returned %v, want js.ErrTooLarge", err)
+	}
+	if _, ok := r.Global("afterBudget"); ok {
+		t.Errorf("a script past the document budget still ran")
 	}
 }
 

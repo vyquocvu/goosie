@@ -4674,6 +4674,7 @@
       "test/engine/script_timeout_test.go:TestCleanDocumentHasNoScriptTimeout",
       "test/engine/script_timeout_test.go:TestParserScriptTimeoutIsRecorded",
       "test/engine/script_timeout_test.go:TestTimerCallbackTimeoutIsRecordedByPump",
+      "test/js/contract_test.go:TestDocumentScriptBudgetRefusesBeforeRunning",
       "test/js/contract_test.go:TestOversizedScriptIsRefusedBeforeRunning",
       "test/js/interrupt_test.go:TestDefaultTimeoutIsBoundedAndNotZero",
       "test/js/interrupt_test.go:TestFastScriptIsNotReportedAsInterrupted",

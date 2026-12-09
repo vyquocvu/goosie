@@ -19,9 +19,11 @@ import (
 	"github.com/vyquocvu/goosie/internal/net"
 )
 
-const DefaultTimeout = 5 * time.Second
+const DefaultTimeout = 10 * time.Second
 
-const MaxScriptBytes = 1 << 20
+const MaxScriptBytes = 4 << 20
+
+const MaxDocumentScriptBytes = 32 << 20
 
 const MaxMicrotasksPerCheckpoint = 100000
 
@@ -30,6 +32,21 @@ func (r *Runtime) timeout() time.Duration {
 		return r.opts.Timeout
 	}
 	return DefaultTimeout
+}
+
+func (r *Runtime) admitScriptSource(n int) bool {
+	if n > MaxScriptBytes {
+		return false
+	}
+	for {
+		current := r.scriptBytesAdmitted.Load()
+		if current+int64(n) > MaxDocumentScriptBytes {
+			return false
+		}
+		if r.scriptBytesAdmitted.CompareAndSwap(current, current+int64(n)) {
+			return true
+		}
+	}
 }
 
 func (r *Runtime) callBounded(fn func() (goja.Value, error)) (goja.Value, error) {
@@ -48,6 +65,15 @@ func (r *Runtime) callBounded(fn func() (goja.Value, error)) (goja.Value, error)
 	var err error
 	func() {
 		defer func() { r.scriptExecutionDepth-- }()
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					err = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
 		v, err = fn()
 	}()
 	if err == nil {
@@ -219,6 +245,7 @@ type Runtime struct {
 	scriptExecutionDepth     int
 	currentScript            *dom.Node
 	timedOut                 atomic.Bool
+	scriptBytesAdmitted      atomic.Int64
 	consoleOut               io.Writer
 
 	broadcastStateMu sync.Mutex
@@ -4222,7 +4249,7 @@ func (r *Runtime) Run(src, sourceURL string) error {
 	}
 	r.mu.Unlock()
 
-	if len(src) > MaxScriptBytes {
+	if !r.admitScriptSource(len(src)) {
 		return ErrTooLarge
 	}
 
@@ -4244,15 +4271,38 @@ func (r *Runtime) Run(src, sourceURL string) error {
 	}
 
 	outermostScript := r.scriptExecutionDepth == 0
+	var runErr error
 	r.scriptExecutionDepth++
-	_, runErr := r.vm.RunProgram(prog)
-	r.scriptExecutionDepth--
+	func() {
+		defer func() { r.scriptExecutionDepth-- }()
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					runErr = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
+		_, runErr = r.vm.RunProgram(prog)
+	}()
 
 	var drainErr error
 	if outermostScript {
 		previousScript := r.currentScript
 		r.currentScript = nil
-		drainErr = r.drainMicrotasks()
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if perr, ok := scriptPanicError(rec); ok {
+						drainErr = perr
+					} else {
+						panic(rec)
+					}
+				}
+			}()
+			drainErr = r.drainMicrotasks()
+		}()
 		r.currentScript = previousScript
 	}
 	timer.Stop()
@@ -4283,7 +4333,7 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 	}
 	r.mu.Unlock()
 
-	if len(expr) > MaxScriptBytes {
+	if !r.admitScriptSource(len(expr)) {
 		return "", ErrTooLarge
 	}
 
@@ -4303,8 +4353,20 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 	if err != nil {
 		return "", r.mapError(err, "eval")
 	}
-	val, err := r.vm.RunProgram(prog)
-	_ = r.drainMicrotasks()
+	var val goja.Value
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					err = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
+		val, err = r.vm.RunProgram(prog)
+		_ = r.drainMicrotasks()
+	}()
 	if err != nil {
 		var ie *goja.InterruptedError
 		if fired.Load() && errors.As(err, &ie) {
@@ -4319,6 +4381,20 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 		return "null", nil
 	}
 	return val.String(), nil
+}
+
+func scriptPanicError(rec interface{}) (error, bool) {
+	switch v := rec.(type) {
+	case *goja.Exception:
+		return v, true
+	case *goja.InterruptedError:
+		return v, true
+	case *goja.StackOverflowError:
+		return v, true
+	case *goja.Object:
+		return errors.New(v.String()), true
+	}
+	return nil, false
 }
 
 func (r *Runtime) mapError(err error, sourceURL string) error {

@@ -21,7 +21,7 @@ import (
 const (
 	maxModuleScripts    = 128
 	maxModuleGraphDepth = 8
-	maxModuleGraphBytes = 2 << 20
+	maxModuleGraphBytes = 8 << 20
 )
 
 var errStaticModuleSubset = errors.New("module syntax is outside the supported static default-import subset")
@@ -302,7 +302,7 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 		return nil, js.ErrTooLarge
 	}
 	if l.graphBytes+len(source) > maxModuleGraphBytes {
-		return nil, errors.New("module graph exceeds the 2 MiB admission limit")
+		return nil, errors.New("module graph exceeds the 8 MiB admission limit")
 	}
 	if l.moduleCount >= maxModuleScripts {
 		return nil, errors.New("module graph exceeds the 128-module admission limit")
@@ -390,7 +390,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 		return nil, fmt.Errorf("module %q: %w", abs, err)
 	}
 	if l.graphBytes+len(body) > maxModuleGraphBytes {
-		return nil, errors.New("module graph exceeds the 2 MiB admission limit")
+		return nil, errors.New("module graph exceeds the 8 MiB admission limit")
 	}
 	record, err := l.addRecord(string(body), abs, abs, abs, depth)
 	if err != nil {
