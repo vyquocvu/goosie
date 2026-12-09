@@ -51,10 +51,10 @@ func TestCanvasGradients(t *testing.T) {
 		conGrad.addColorStop(0.5, "magenta");
 		conGrad.addColorStop(1, "cyan");
 
-		// Ensure setting as fillStyle does not throw
 		ctx.fillStyle = radGrad;
 		var gradientError = "";
 		try { ctx.fillRect(0, 0, 100, 100); } catch (e) { gradientError = e.name; }
+		var radialError = gradientError;
 
 		ctx.fillStyle = conGrad;
 		try { ctx.fillRect(100, 0, 100, 100); } catch (e) { gradientError = e.name; }
@@ -68,7 +68,10 @@ func TestCanvasGradients(t *testing.T) {
 	if len(ops) < 2 {
 		t.Fatalf("expected at least 2 canvas ops, got %d", len(ops))
 	}
+	if value, ok := r.Global("radialError"); !ok || value.Str != "" {
+		t.Errorf("radialError = %v, want no error from radial gradient fillRect", value)
+	}
 	if value, ok := r.Global("gradientError"); !ok || value.Str != "NotSupportedError" {
-		t.Errorf("gradientError = %v, want NotSupportedError", value)
+		t.Errorf("gradientError = %v, want NotSupportedError from conic gradient fillRect", value)
 	}
 }

@@ -52,8 +52,8 @@ func TestCanvasTextAndPath2D(t *testing.T) {
 	}
 	for _, name := range []string{"fillTextError", "strokeTextError"} {
 		value, ok := r.Global(name)
-		if !ok || value.Str != "NotSupportedError" {
-			t.Errorf("%s = %v, want NotSupportedError", name, value)
+		if !ok || value.Str != "" {
+			t.Errorf("%s = %v, want no error", name, value)
 		}
 	}
 

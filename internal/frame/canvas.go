@@ -5,6 +5,17 @@ import (
 	"image/color"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gobolditalic"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
 )
 
 const (
@@ -17,6 +28,20 @@ const (
 type CanvasOp struct {
 	Method string
 	Args   []interface{}
+}
+
+var canvasRegularFont *opentype.Font
+var canvasBoldFont *opentype.Font
+var canvasItalicFont *opentype.Font
+var canvasBoldItalicFont *opentype.Font
+var canvasMonoFont *opentype.Font
+
+func init() {
+	canvasRegularFont, _ = opentype.Parse(goregular.TTF)
+	canvasBoldFont, _ = opentype.Parse(gobold.TTF)
+	canvasItalicFont, _ = opentype.Parse(goitalic.TTF)
+	canvasBoldItalicFont, _ = opentype.Parse(gobolditalic.TTF)
+	canvasMonoFont, _ = opentype.Parse(gomono.TTF)
 }
 
 func ReplayCanvasOps(b *Bitmap, ops []CanvasOp, width, height int) {
@@ -67,6 +92,479 @@ func newCanvasReplay(width, height int) *canvasReplay {
 	}
 }
 
+type canvasFontSpec struct {
+	size   float64
+	bold   bool
+	italic bool
+	mono   bool
+}
+
+func parseCanvasFontSizeToken(token string) (float64, bool) {
+	token = strings.Trim(token, ",;\"'")
+	if slash := strings.Index(token, "/"); slash >= 0 {
+		token = token[:slash]
+	}
+	units := []struct {
+		suffix string
+		factor float64
+	}{
+		{"px", 1},
+		{"pt", 96.0 / 72.0},
+		{"rem", 16},
+		{"em", 16},
+		{"%", 0.16},
+	}
+	for _, unit := range units {
+		if strings.HasSuffix(token, unit.suffix) {
+			numberPart := strings.TrimSuffix(token, unit.suffix)
+			if value, err := strconv.ParseFloat(numberPart, 64); err == nil && value > 0 && canvasFinite(value*unit.factor) {
+				return value * unit.factor, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func parseCanvasFont(fontString string) canvasFontSpec {
+	spec := canvasFontSpec{size: 10}
+	lower := strings.ToLower(fontString)
+	for _, rawToken := range strings.FieldsFunc(lower, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == ',' || r == '\r'
+	}) {
+		token := strings.Trim(rawToken, "\"'")
+		if token == "bold" || token == "bolder" {
+			spec.bold = true
+			continue
+		}
+		if token == "italic" || token == "oblique" {
+			spec.italic = true
+			continue
+		}
+		if strings.Contains(token, "mono") || token == "courier" || strings.Contains(token, "consolas") || strings.Contains(token, "menlo") {
+			spec.mono = true
+		}
+		if weight, err := strconv.ParseFloat(token, 64); err == nil && weight >= 600 && weight <= 1000 {
+			spec.bold = true
+			continue
+		}
+		if size, ok := parseCanvasFontSizeToken(token); ok {
+			spec.size = size
+		}
+	}
+	if spec.size <= 0 || !canvasFinite(spec.size) {
+		spec.size = 10
+	}
+	if spec.size > 4096 {
+		spec.size = 4096
+	}
+	return spec
+}
+
+func canvasFontFace(spec canvasFontSpec) (font.Face, bool) {
+	var source *opentype.Font
+	switch {
+	case spec.mono:
+		source = canvasMonoFont
+	case spec.bold && spec.italic:
+		source = canvasBoldItalicFont
+	case spec.bold:
+		source = canvasBoldFont
+	case spec.italic:
+		source = canvasItalicFont
+	default:
+		source = canvasRegularFont
+	}
+	if source == nil {
+		source = canvasRegularFont
+	}
+	if source == nil {
+		source = canvasBoldFont
+	}
+	if source == nil {
+		return nil, false
+	}
+	face, err := opentype.NewFace(source, &opentype.FaceOptions{Size: spec.size, DPI: 72, Hinting: font.HintingFull})
+	if err != nil || face == nil {
+		return nil, false
+	}
+	return face, true
+}
+
+type canvasGradientStop struct {
+	offset float64
+	color  [4]float64
+}
+
+type canvasGradientSpec struct {
+	kind   int
+	linear [4]float64
+	radial [6]float64
+	stops  []canvasGradientStop
+}
+
+func decodeCanvasGradient(encoding []float64) *canvasGradientSpec {
+	if len(encoding) < 1 {
+		return nil
+	}
+	for _, value := range encoding {
+		if !canvasFinite(value) {
+			return nil
+		}
+	}
+	spec := &canvasGradientSpec{}
+	header := 0
+	switch int(encoding[0]) {
+	case 1:
+		if len(encoding) < 6 {
+			return nil
+		}
+		spec.kind = 1
+		copy(spec.linear[:], encoding[1:5])
+		header = 6
+	case 2:
+		if len(encoding) < 8 {
+			return nil
+		}
+		spec.kind = 2
+		copy(spec.radial[:], encoding[1:7])
+		if spec.radial[2] < 0 {
+			spec.radial[2] = 0
+		}
+		if spec.radial[5] < 0 {
+			spec.radial[5] = 0
+		}
+		header = 8
+	default:
+		return nil
+	}
+	count := int(encoding[header-1])
+	if count < 0 || header+count*5 > len(encoding) {
+		return nil
+	}
+	for i := 0; i < count; i++ {
+		base := header + i*5
+		spec.stops = append(spec.stops, canvasGradientStop{
+			offset: math.Max(0, math.Min(1, encoding[base])),
+			color:  [4]float64{encoding[base+1], encoding[base+2], encoding[base+3], encoding[base+4]},
+		})
+	}
+	sort.SliceStable(spec.stops, func(i, j int) bool { return spec.stops[i].offset < spec.stops[j].offset })
+	return spec
+}
+
+func (spec *canvasGradientSpec) sampleStop(t float64) (float64, float64, float64, float64, bool) {
+	if spec == nil || len(spec.stops) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	premultiply := func(color [4]float64) (float64, float64, float64, float64) {
+		alpha := color[3]
+		return color[0] * alpha / 255, color[1] * alpha / 255, color[2] * alpha / 255, alpha
+	}
+	if t <= spec.stops[0].offset {
+		r, g, b, a := premultiply(spec.stops[0].color)
+		return r, g, b, a, true
+	}
+	last := spec.stops[len(spec.stops)-1]
+	if t >= last.offset {
+		r, g, b, a := premultiply(last.color)
+		return r, g, b, a, true
+	}
+	for i := 0; i+1 < len(spec.stops); i++ {
+		low := spec.stops[i]
+		high := spec.stops[i+1]
+		if t < low.offset || t > high.offset {
+			continue
+		}
+		if high.offset == low.offset {
+			r, g, b, a := premultiply(high.color)
+			return r, g, b, a, true
+		}
+		fraction := (t - low.offset) / (high.offset - low.offset)
+		r0, g0, b0, a0 := premultiply(low.color)
+		r1, g1, b1, a1 := premultiply(high.color)
+		return r0 + (r1-r0)*fraction, g0 + (g1-g0)*fraction, b0 + (b1-b0)*fraction, a0 + (a1-a0)*fraction, true
+	}
+	r, g, b, a := premultiply(last.color)
+	return r, g, b, a, true
+}
+
+func (spec *canvasGradientSpec) sampleAt(px, py float64) (float64, float64, float64, float64, bool) {
+	if spec == nil || len(spec.stops) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	var t float64
+	switch spec.kind {
+	case 1:
+		dx := spec.linear[2] - spec.linear[0]
+		dy := spec.linear[3] - spec.linear[1]
+		lengthSquare := dx*dx + dy*dy
+		if lengthSquare == 0 {
+			return 0, 0, 0, 0, false
+		}
+		t = ((px-spec.linear[0])*dx + (py-spec.linear[1])*dy) / lengthSquare
+	case 2:
+		cx0, cy0, r0 := spec.radial[0], spec.radial[1], spec.radial[2]
+		cx1, cy1, r1 := spec.radial[3], spec.radial[4], spec.radial[5]
+		dx := cx1 - cx0
+		dy := cy1 - cy0
+		dr := r1 - r0
+		fx := cx0 - px
+		fy := cy0 - py
+		a := dx*dx + dy*dy - dr*dr
+		b := 2 * (dx*fx + dy*fy - r0*dr)
+		c := fx*fx + fy*fy - r0*r0
+		if math.Abs(a) < 1e-12 {
+			if math.Abs(b) < 1e-12 {
+				if c <= 0 {
+					t = 0
+				} else {
+					t = 1
+				}
+				break
+			}
+			t = -c / b
+			break
+		}
+		discriminant := b*b - 4*a*c
+		if discriminant < 0 {
+			if fx*fx+fy*fy <= r0*r0 {
+				t = 0
+			} else {
+				t = 1
+			}
+			break
+		}
+		root := math.Sqrt(discriminant)
+		t0 := (-b + root) / (2 * a)
+		t1 := (-b - root) / (2 * a)
+		t = math.Max(t0, t1)
+	default:
+		return 0, 0, 0, 0, false
+	}
+	return spec.sampleStop(t)
+}
+
+func canvasInverseMatrix(matrix []float64) ([6]float64, bool) {
+	m := [6]float64{1, 0, 0, 1, 0, 0}
+	if len(matrix) >= 6 {
+		copy(m[:], matrix[:6])
+	}
+	determinant := m[0]*m[3] - m[1]*m[2]
+	if math.Abs(determinant) < 1e-12 || !canvasFinite(determinant) {
+		return m, false
+	}
+	inverse := [6]float64{m[3] / determinant, -m[1] / determinant, -m[2] / determinant, m[0] / determinant, 0, 0}
+	inverse[4] = -(inverse[0]*m[4] + inverse[2]*m[5])
+	inverse[5] = -(inverse[1]*m[4] + inverse[3]*m[5])
+	return inverse, true
+}
+
+func canvasClampAlpha(alpha float64) float64 {
+	if alpha < 0 || math.IsNaN(alpha) {
+		return 0
+	}
+	if alpha > 1 {
+		return 1
+	}
+	return alpha
+}
+
+func canvasPackedPremultiplied(pr, pg, pb, pa float64) Color {
+	clamp := func(value float64) uint32 {
+		if value < 0 || math.IsNaN(value) {
+			return 0
+		}
+		if value > 255 {
+			return 255
+		}
+		return uint32(math.Round(value))
+	}
+	return Color(clamp(pr)<<24 | clamp(pg)<<16 | clamp(pb)<<8 | clamp(pa))
+}
+
+func canvasFillCoverageGradient(b *Bitmap, coverage []uint8, bounds image.Rectangle, clip *canvasClipMask, spec *canvasGradientSpec, alpha float64, matrix []float64) {
+	inverse, ok := canvasInverseMatrix(matrix)
+	if !ok || spec == nil || b == nil {
+		return
+	}
+	alpha = canvasClampAlpha(alpha)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			cov := coverage[y*b.W+x]
+			if clip != nil {
+				cov = uint8((uint32(cov)*uint32(canvasClipAlpha(clip, x, y)) + 127) / 255)
+			}
+			if cov == 0 {
+				continue
+			}
+			deviceX := float64(x) + 0.5
+			deviceY := float64(y) + 0.5
+			userX := inverse[0]*deviceX + inverse[2]*deviceY + inverse[4]
+			userY := inverse[1]*deviceX + inverse[3]*deviceY + inverse[5]
+			pr, pg, pb, pa, sampled := spec.sampleAt(userX, userY)
+			if !sampled || pa == 0 {
+				continue
+			}
+			factor := alpha * float64(cov) / 255
+			scaled := canvasPackedPremultiplied(pr*factor, pg*factor, pb*factor, pa*factor)
+			b.Set(x, y, BlendOver(b.At(x, y), scaled))
+		}
+	}
+}
+
+func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []float64, fontString string, text string, x, y, maxWidth float64, align string, baseline string, stroke bool, lineWidth float64, spec *canvasGradientSpec, clip *canvasClipMask) {
+	if b == nil || b.W <= 0 || b.H <= 0 || text == "" {
+		return
+	}
+	width, height := b.W, b.H
+	m := [6]float64{1, 0, 0, 1, 0, 0}
+	if len(matrix) >= 6 {
+		copy(m[:], matrix[:6])
+	}
+	originX := m[0]*x + m[2]*y + m[4]
+	originY := m[1]*x + m[3]*y + m[5]
+	if !canvasFinite(originX) || !canvasFinite(originY) {
+		return
+	}
+	scaleX := math.Hypot(m[0], m[1])
+	scaleY := math.Hypot(m[2], m[3])
+	if scaleX == 0 || scaleY == 0 || !canvasFinite(scaleX) || !canvasFinite(scaleY) {
+		return
+	}
+	fontSpec := parseCanvasFont(fontString)
+	fontSpec.size *= scaleY
+	if fontSpec.size <= 0 || fontSpec.size > 16384 || !canvasFinite(fontSpec.size) {
+		return
+	}
+	face, ok := canvasFontFace(fontSpec)
+	if !ok {
+		return
+	}
+	defer func() { _ = face.Close() }()
+	measured := float64(font.MeasureString(face, text)) / 64
+	advanceRatio := scaleX / scaleY
+	deviceWidth := measured * advanceRatio
+	maxScale := 1.0
+	if maxWidth > 0 && deviceWidth > maxWidth && deviceWidth > 0 {
+		maxScale = maxWidth / deviceWidth
+	}
+	drawWidth := deviceWidth * maxScale
+	startX := originX
+	switch strings.ToLower(strings.TrimSpace(align)) {
+	case "center":
+		startX = originX - drawWidth/2
+	case "right", "end":
+		startX = originX - drawWidth
+	}
+	metrics := face.Metrics()
+	ascent := float64(metrics.Ascent) / 64
+	descent := float64(metrics.Descent) / 64
+	var dotY float64
+	switch strings.ToLower(strings.TrimSpace(baseline)) {
+	case "top", "hanging":
+		dotY = originY + ascent
+	case "middle":
+		dotY = originY + (ascent-descent)/2
+	case "bottom", "ideographic":
+		dotY = originY - descent
+	default:
+		dotY = originY
+	}
+	if startX < -100000 || startX > float64(width)+100000 || dotY < -100000 || dotY > float64(height)+100000 {
+		return
+	}
+	inverse, inverseOK := canvasInverseMatrix(matrix)
+	alpha = canvasClampAlpha(alpha)
+	basePacked := canvasPackedColor(rgba, alpha)
+	advanceFactor := advanceRatio * maxScale
+	offsets := [][2]int{{0, 0}}
+	if stroke {
+		radius := int(math.Ceil(lineWidth / 2))
+		if radius < 1 {
+			radius = 1
+		}
+		if radius > 8 {
+			radius = 8
+		}
+		offsets = offsets[:0]
+		for dy := -radius; dy <= radius; dy++ {
+			for dx := -radius; dx <= radius; dx++ {
+				offsets = append(offsets, [2]int{dx, dy})
+			}
+		}
+	}
+	blendPixel := func(dstX, dstY int, coverage float64) {
+		if dstX < 0 || dstY < 0 || dstX >= width || dstY >= height {
+			return
+		}
+		if clip != nil {
+			coverage *= float64(canvasClipAlpha(clip, dstX, dstY)) / 255
+		}
+		if coverage <= 0 {
+			return
+		}
+		if coverage > 1 {
+			coverage = 1
+		}
+		var scaled Color
+		if spec != nil && inverseOK {
+			userX := inverse[0]*(float64(dstX)+0.5) + inverse[2]*(float64(dstY)+0.5) + inverse[4]
+			userY := inverse[1]*(float64(dstX)+0.5) + inverse[3]*(float64(dstY)+0.5) + inverse[5]
+			pr, pg, pb, pa, sampled := spec.sampleAt(userX, userY)
+			if !sampled || pa == 0 {
+				return
+			}
+			factor := alpha * coverage
+			scaled = canvasPackedPremultiplied(pr*factor, pg*factor, pb*factor, pa*factor)
+		} else if spec != nil {
+			return
+		} else {
+			coverageByte := uint32(coverage*255 + 0.5)
+			scaled = Color(uint32(basePacked.R())*coverageByte/255<<24 | uint32(basePacked.G())*coverageByte/255<<16 | uint32(basePacked.B())*coverageByte/255<<8 | uint32(basePacked.A())*coverageByte/255)
+		}
+		if scaled.A() == 0 {
+			return
+		}
+		b.Set(dstX, dstY, BlendOver(b.At(dstX, dstY), scaled))
+	}
+	currentX := startX
+	var previous rune
+	hasPrevious := false
+	for _, current := range text {
+		if current == '\n' || current == '\r' {
+			continue
+		}
+		if hasPrevious {
+			currentX += float64(face.Kern(previous, current)) / 64 * advanceFactor
+		}
+		dot := fixed.Point26_6{X: fixed.Int26_6(math.Round(currentX * 64)), Y: fixed.Int26_6(math.Round(dotY * 64))}
+		dr, mask, maskPoint, advance, glyphOK := face.Glyph(dot, current)
+		if glyphOK && mask != nil && !dr.Empty() {
+			for _, offset := range offsets {
+				for dstY := dr.Min.Y; dstY < dr.Max.Y; dstY++ {
+					for dstX := dr.Min.X; dstX < dr.Max.X; dstX++ {
+						maskX := dstX - dr.Min.X + maskPoint.X
+						maskY := dstY - dr.Min.Y + maskPoint.Y
+						bounds := mask.Bounds()
+						if maskX < bounds.Min.X || maskX >= bounds.Max.X || maskY < bounds.Min.Y || maskY >= bounds.Max.Y {
+							continue
+						}
+						_, _, _, maskAlpha := mask.At(maskX, maskY).RGBA()
+						if maskAlpha == 0 {
+							continue
+						}
+						blendPixel(dstX+offset[0], dstY+offset[1], float64(maskAlpha)/65535)
+					}
+				}
+			}
+		}
+		currentX += float64(advance) / 64 * advanceFactor
+		previous = current
+		hasPrevious = true
+	}
+}
+
 func replayCanonicalCanvasOps(b *Bitmap, ops []CanvasOp, width, height int) {
 	replay := newCanvasReplay(width, height)
 	for _, op := range ops {
@@ -97,6 +595,31 @@ func replayCanonicalCanvasOps(b *Bitmap, ops []CanvasOp, width, height int) {
 			if len(rgba) < 4 || !canvasFinite(alpha) {
 				continue
 			}
+			var gradient *canvasGradientSpec
+			hasGradient := false
+			if len(args) > 8 && args[8] != nil {
+				if encoding, ok := args[8].([]float64); ok {
+					hasGradient = true
+					gradient = decodeCanvasGradient(encoding)
+				}
+			}
+			if kind == "fillText" || kind == "strokeText" {
+				if len(args) < 16 {
+					continue
+				}
+				text, _ := args[9].(string)
+				textX, _ := args[10].(float64)
+				textY, _ := args[11].(float64)
+				maxWidth, _ := args[12].(float64)
+				align, _ := args[13].(string)
+				baseline, _ := args[14].(string)
+				isStroke, _ := args[15].(bool)
+				matrix, _ := args[5].([]float64)
+				fontString, _ := args[6].(string)
+				lineWidth, _ := args[7].(float64)
+				canvasDrawTextBitmap(b, rgba, alpha, matrix, fontString, text, textX, textY, maxWidth, align, baseline, isStroke, lineWidth, gradient, replay.clip)
+				continue
+			}
 			coverage, bounds := replay.coverage(subpaths)
 			if bounds.Empty() {
 				continue
@@ -107,7 +630,14 @@ func replayCanonicalCanvasOps(b *Bitmap, ops []CanvasOp, width, height int) {
 			case "clear":
 				canvasClearCoverage(b, coverage, bounds, replay.clip)
 			case "fill":
-				canvasFillCoverage(b, canvasPackedColor(rgba, alpha), coverage, bounds, replay.clip)
+				if hasGradient {
+					if gradient != nil && len(gradient.stops) > 0 {
+						matrix, _ := args[5].([]float64)
+						canvasFillCoverageGradient(b, coverage, bounds, replay.clip, gradient, alpha, matrix)
+					}
+				} else {
+					canvasFillCoverage(b, canvasPackedColor(rgba, alpha), coverage, bounds, replay.clip)
+				}
 			}
 		}
 	}

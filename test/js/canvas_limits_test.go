@@ -72,10 +72,10 @@ func TestOffscreenCanvasUsesTheSameStateAndOperationBounds(t *testing.T) {
 	`, "offscreen.js"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	for _, name := range []string{"stackError", "textError"} {
-		value, ok := r.Global(name)
-		if !ok || value.Str != "TypeError" && value.Str != "NotSupportedError" {
-			t.Errorf("%s = %v, want a bounded or unsupported error", name, value)
-		}
+	if value, ok := r.Global("stackError"); !ok || value.Str != "TypeError" {
+		t.Errorf("stackError = %v, want TypeError", value)
+	}
+	if value, ok := r.Global("textError"); !ok || value.Str != "" {
+		t.Errorf("textError = %v, want no error from fillText", value)
 	}
 }

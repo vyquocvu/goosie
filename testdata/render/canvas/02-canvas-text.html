@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas - text</title>
+<style>
+  body { margin: 0; padding: 0; background: #fff; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="board" width="800" height="600"></canvas>
+<script>
+  var ctx = document.getElementById("board").getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 800, 600);
+  ctx.fillStyle = "#000000";
+  ctx.font = "36px sans-serif";
+
+  ctx.textAlign = "start";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("START ALIGNED TEXT", 20, 60);
+
+  ctx.textAlign = "center";
+  ctx.fillText("CENTERED TEXT", 400, 140);
+
+  ctx.textAlign = "right";
+  ctx.fillText("RIGHT ALIGNED", 780, 220);
+
+  ctx.textAlign = "end";
+  ctx.fillText("END ALIGNED", 780, 300);
+
+  ctx.textAlign = "left";
+  ctx.fillText("LEFT ALIGNED", 20, 380);
+
+  ctx.textAlign = "start";
+  ctx.textBaseline = "middle";
+  ctx.fillText("MIDDLE BASELINE", 20, 435);
+
+  ctx.textBaseline = "top";
+  ctx.fillText("TOP BASELINE", 20, 455);
+
+  ctx.textBaseline = "bottom";
+  ctx.fillText("BOTTOM BASELINE", 430, 500);
+
+  ctx.textBaseline = "alphabetic";
+  ctx.font = "bold 36px sans-serif";
+  ctx.fillText("BOLD TEXT", 20, 500);
+
+  ctx.font = "36px sans-serif";
+  ctx.strokeStyle = "#000000";
+  ctx.lineWidth = 2;
+  ctx.strokeText("STROKE TEXT", 20, 550);
+
+  ctx.fillStyle = "#000000";
+  ctx.fillText("COMPRESSED WIDE TEXT", 20, 592, 300);
+</script>
+</body>
+</html>
