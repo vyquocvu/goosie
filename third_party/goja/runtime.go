@@ -127,6 +127,11 @@ type global struct {
 
 	AsyncFunctionPrototype *Object
 
+	AsyncGeneratorFunctionPrototype *Object
+	AsyncGeneratorFunction          *Object
+	AsyncGeneratorPrototype         *Object
+	AsyncIteratorPrototype          *Object
+
 	IteratorPrototype             *Object
 	ArrayIteratorPrototype        *Object
 	MapIteratorPrototype          *Object
@@ -447,6 +452,23 @@ func (r *Runtime) getIteratorPrototype() *Object {
 	return o
 }
 
+func (r *Runtime) createAsyncIterProto(val *Object) objectImpl {
+	o := newBaseObjectObj(val, r.global.ObjectPrototype, classObject)
+
+	o._putSym(SymAsyncIterator, valueProp(r.newNativeFunc(r.returnThis, "[Symbol.asyncIterator]", 0), true, false, true))
+	return o
+}
+
+func (r *Runtime) getAsyncIteratorPrototype() *Object {
+	var o *Object
+	if o = r.global.AsyncIteratorPrototype; o == nil {
+		o = &Object{runtime: r}
+		r.global.AsyncIteratorPrototype = o
+		o.self = r.createAsyncIterProto(o)
+	}
+	return o
+}
+
 func (r *Runtime) init() {
 	r.rand = rand.Float64
 	r.now = time.Now
@@ -586,6 +608,17 @@ func (r *Runtime) newGeneratorFunc(name unistring.String, length int, strict boo
 	return
 }
 
+func (r *Runtime) newAsyncGeneratorFunc(name unistring.String, length int, strict bool) (f *asyncGeneratorFuncObject) {
+	f = &asyncGeneratorFuncObject{}
+	r.initBaseJsFunction(&f.baseJsFuncObject, strict)
+	f.class = classFunction
+	f.prototype = r.getAsyncGeneratorFunctionPrototype()
+	f.val.self = f
+	f.init(name, intToValue(int64(length)))
+	f._putProp("prototype", r.newBaseObject(r.getAsyncGeneratorPrototype(), classObject).val, true, false, false)
+	return
+}
+
 func (r *Runtime) newClassFunc(name unistring.String, length int, proto *Object, derived bool) (f *classFuncObject) {
 	v := &Object{runtime: r}
 
@@ -626,6 +659,17 @@ func (r *Runtime) newGeneratorMethod(name unistring.String, length int, strict b
 	f.val.self = f
 	f.init(name, intToValue(int64(length)))
 	f._putProp("prototype", r.newBaseObject(r.getGeneratorPrototype(), classObject).val, true, false, false)
+	return
+}
+
+func (r *Runtime) newAsyncGeneratorMethod(name unistring.String, length int, strict bool) (f *asyncGeneratorMethodFuncObject) {
+	f = &asyncGeneratorMethodFuncObject{}
+	r.initBaseJsFunction(&f.baseJsFuncObject, strict)
+	f.class = classFunction
+	f.prototype = r.getAsyncGeneratorFunctionPrototype()
+	f.val.self = f
+	f.init(name, intToValue(int64(length)))
+	f._putProp("prototype", r.newBaseObject(r.getAsyncGeneratorPrototype(), classObject).val, true, false, false)
 	return
 }
 
@@ -2814,6 +2858,44 @@ func (r *Runtime) getIterator(obj Value, method func(FunctionCall) Value) *itera
 	}
 
 	panic(r.NewTypeError("object is not iterable"))
+}
+
+type asyncIteratorRecord struct {
+	iterator *Object
+	next     func(FunctionCall) Value
+	sync     bool
+}
+
+func (r *Runtime) getAsyncIterator(obj Value) *asyncIteratorRecord {
+	if method := toMethod(r.getV(obj, SymAsyncIterator)); method != nil {
+		iter := r.toObject(method(FunctionCall{
+			This: obj,
+		}))
+		return &asyncIteratorRecord{
+			iterator: iter,
+			next:     r.asyncIterNextMethod(iter),
+		}
+	}
+	if method := toMethod(r.getV(obj, SymIterator)); method != nil {
+		iter := r.toObject(method(FunctionCall{
+			This: obj,
+		}))
+		return &asyncIteratorRecord{
+			iterator: iter,
+			next:     r.asyncIterNextMethod(iter),
+			sync:     true,
+		}
+	}
+	panic(r.NewTypeError("%s is not async iterable", obj.String()))
+}
+
+func (r *Runtime) asyncIterNextMethod(iter *Object) func(FunctionCall) Value {
+	if obj, ok := iter.self.getStr("next", nil).(*Object); ok {
+		if call, ok := obj.self.assertCallable(); ok {
+			return call
+		}
+	}
+	return nil
 }
 
 func iteratorComplete(iterResult *Object) bool {

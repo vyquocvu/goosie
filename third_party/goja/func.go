@@ -16,6 +16,7 @@ const (
 	resultYieldDelegate // yield*
 	resultYieldDelegateRes
 	resultAwait
+	resultAsyncClosePending
 )
 
 // used both as an instruction and as a Value
@@ -81,6 +82,10 @@ type generatorFuncObject struct {
 	baseJsFuncObject
 }
 
+type asyncGeneratorFuncObject struct {
+	baseJsFuncObject
+}
+
 type asyncFuncObject struct {
 	baseJsFuncObject
 }
@@ -102,6 +107,10 @@ type methodFuncObject struct {
 }
 
 type generatorMethodFuncObject struct {
+	methodFuncObject
+}
+
+type asyncGeneratorMethodFuncObject struct {
 	methodFuncObject
 }
 
@@ -145,6 +154,8 @@ const (
 	genStateSuspendedYield
 	genStateSuspendedYieldRes
 	genStateCompleted
+	genStateSuspendedDelegate
+	genStateSuspendedDelegateRes
 )
 
 type generatorObject struct {
@@ -720,10 +731,6 @@ func (ar *asyncRunner) step(res Value, resType resultType, ex *Exception) {
 		ar.promiseCap.resolve(res)
 		return
 	}
-	if resType != resultAwait {
-		ar.promiseCap.reject(r.NewTypeError("async generators are not supported"))
-		return
-	}
 
 	// await
 	promise := r.promiseResolve(r.getPromise(), res)
@@ -746,12 +753,6 @@ func (ar *asyncRunner) start(nArgs int) {
 	ar.gen.enter()
 	ar.vmCall(r.vm, nArgs)
 	res, resType, ex := ar.gen.step()
-	if ex == nil && resType != resultNormal && resType != resultAwait {
-		r.vm.sp = sp - nArgs - 2
-		r.vm.popTryFrame()
-		r.vm.popCtx()
-		panic(r.NewTypeError("async generators are not supported"))
-	}
 	ar.step(res, resType, ex)
 	if ex != nil {
 		r.vm.sp = sp - nArgs - 2
@@ -954,9 +955,6 @@ func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Val
 	case resultNormal:
 		g.state = genStateCompleted
 		return g.val.runtime.createIterResultObject(res, true)
-	case resultAwait:
-		g.state = genStateCompleted
-		panic(g.val.runtime.NewTypeError("async generators are not supported"))
 	default:
 		panic(g.val.runtime.NewTypeError("Runtime bug: unexpected result type: %v", resType))
 	}
@@ -1162,4 +1160,890 @@ func (f *generatorMethodFuncObject) assertCallable() (func(FunctionCall) Value, 
 
 func (f *generatorMethodFuncObject) export(*objectExportCtx) interface{} {
 	return f.Call
+}
+
+func (f *asyncGeneratorFuncObject) vmCall(_ *vm, nArgs int) {
+	f.asyncGeneratorVmCall(f.baseJsFuncObject.vmCall, nArgs)
+}
+
+func (f *asyncGeneratorFuncObject) Call(call FunctionCall) Value {
+	f.prepareForVmCall(call)
+	return f.asyncGeneratorCall(f.baseJsFuncObject.vmCall, len(call.Arguments))
+}
+
+func (f *asyncGeneratorFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
+	return f.Call, true
+}
+
+func (f *asyncGeneratorFuncObject) export(*objectExportCtx) interface{} {
+	return f.Call
+}
+
+func (f *asyncGeneratorMethodFuncObject) vmCall(_ *vm, nArgs int) {
+	f.asyncGeneratorVmCall(f.methodFuncObject.vmCall, nArgs)
+}
+
+func (f *asyncGeneratorMethodFuncObject) Call(call FunctionCall) Value {
+	f.prepareForVmCall(call)
+	return f.asyncGeneratorCall(f.methodFuncObject.vmCall, len(call.Arguments))
+}
+
+func (f *asyncGeneratorMethodFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
+	return f.Call, true
+}
+
+func (f *asyncGeneratorMethodFuncObject) export(*objectExportCtx) interface{} {
+	return f.Call
+}
+
+func (g *generator) suspendMid() {
+	vm := g.vm
+	g.ctx = execCtx{}
+	vm.suspend(&g.ctx, g.tryStackLen, g.iterStackLen, g.refStackLen)
+	vm.sp = vm.sb - 1
+	vm.callStack = vm.callStack[:len(vm.callStack)-1]
+}
+
+type asyncGenReqKind uint8
+
+const (
+	asyncGenReqNext asyncGenReqKind = iota
+	asyncGenReqReturn
+	asyncGenReqThrow
+)
+
+type asyncGenRequest struct {
+	kind asyncGenReqKind
+	arg  Value
+	cap  *promiseCapability
+}
+
+type asyncGenAwaitKind uint8
+
+const (
+	asyncGenAwaitNone asyncGenAwaitKind = iota
+	asyncGenAwaitYield
+	asyncGenAwaitAwait
+	asyncGenAwaitReturn
+	asyncGenAwaitCompletedReturn
+	asyncGenAwaitDelegatedNext
+	asyncGenAwaitDelegatedValue
+	asyncGenAwaitDelegatedClose
+	asyncGenAwaitCloseResult
+)
+
+type asyncGeneratorObject struct {
+	baseObject
+	gen           generator
+	state         generatorState
+	queue         []*asyncGenRequest
+	current       *asyncGenRequest
+	awaiting      asyncGenAwaitKind
+	delegated     *asyncIteratorRecord
+	delegateRes   bool
+	delReqKind    asyncGenReqKind
+	delDone       bool
+	delCloseErr   Value
+	unwindThrow   Value
+	pendingCloses []*asyncIteratorRecord
+	closeIdx      int
+	closeFirstErr Value
+}
+
+func (o *asyncGeneratorObject) init(vmCall func(*vm, int), nArgs int) {
+	o.baseObject.init()
+	vm := o.val.runtime.vm
+	o.gen.vm = vm
+	o.gen.enter()
+	vmCall(vm, nArgs)
+	_, _, ex := o.gen.step()
+	vm.popTryFrame()
+	if ex != nil {
+		panic(ex)
+	}
+	o.state = genStateSuspendedStart
+	vm.popCtx()
+}
+
+func (o *asyncGeneratorObject) enqueue(kind asyncGenReqKind, arg Value) Value {
+	r := o.val.runtime
+	req := &asyncGenRequest{kind: kind, arg: arg, cap: r.newPromiseCapability(r.getPromise())}
+	o.queue = append(o.queue, req)
+	o.resumeNext()
+	return req.cap.promise
+}
+
+func (o *asyncGeneratorObject) finishCurrent() {
+	o.current = nil
+}
+
+func (o *asyncGeneratorObject) resumeNext() {
+	if o.current != nil {
+		return
+	}
+	for len(o.queue) > 0 {
+		req := o.queue[0]
+		o.queue = o.queue[1:]
+		switch o.state {
+		case genStateCompleted:
+			if req.kind == asyncGenReqNext {
+				req.cap.resolve(o.val.runtime.createIterResultObject(_undefined, true))
+				continue
+			}
+			if req.kind == asyncGenReqThrow {
+				req.cap.reject(req.arg)
+				continue
+			}
+			o.current = req
+			o.awaiting = asyncGenAwaitCompletedReturn
+			o.awaitValue(req.arg)
+			return
+		case genStateSuspendedStart:
+			o.current = req
+			if req.kind == asyncGenReqReturn {
+				o.state = genStateCompleted
+				o.awaiting = asyncGenAwaitCompletedReturn
+				o.awaitValue(req.arg)
+				return
+			}
+			if req.kind == asyncGenReqThrow {
+				o.state = genStateCompleted
+				req.cap.reject(req.arg)
+				o.finishCurrent()
+				continue
+			}
+			o.state = genStateExecuting
+			o.resumeBodyNormal(nil)
+			return
+		case genStateSuspendedYield, genStateSuspendedYieldRes, genStateSuspendedDelegate, genStateSuspendedDelegateRes:
+			o.current = req
+			o.processSuspended(req)
+			return
+		default:
+			o.queue = append([]*asyncGenRequest{req}, o.queue...)
+			return
+		}
+	}
+}
+
+func (o *asyncGeneratorObject) sentArg(req *asyncGenRequest) Value {
+	if o.state == genStateSuspendedYieldRes {
+		return req.arg
+	}
+	return nil
+}
+
+func (o *asyncGeneratorObject) processSuspended(req *asyncGenRequest) {
+	if o.delegated != nil {
+		o.delegationStep(req.kind, req.arg)
+		return
+	}
+	if o.gen.returning != nil {
+		switch req.kind {
+		case asyncGenReqNext:
+			o.resumeBodyNormal(o.sentArg(req))
+		case asyncGenReqThrow:
+			o.resumeBodyThrow(req.arg)
+		case asyncGenReqReturn:
+			o.gen.returning = req.arg
+			o.unwindThrow = nil
+			if o.state == genStateSuspendedYieldRes {
+				o.resumeBodyNormal(_undefined)
+			} else {
+				o.resumeBodyNormal(nil)
+			}
+		}
+		return
+	}
+	switch req.kind {
+	case asyncGenReqNext:
+		o.resumeBodyNormal(o.sentArg(req))
+	case asyncGenReqThrow:
+		o.resumeBodyThrow(req.arg)
+	case asyncGenReqReturn:
+		o.startReturnUnwind(req.arg)
+	}
+}
+
+func (o *asyncGeneratorObject) resumeBodyNormal(arg Value) {
+	if o.gen.returning != nil {
+		o.resumeReturning(false, arg, false)
+	} else {
+		o.resumeNormal(arg)
+	}
+}
+
+func (o *asyncGeneratorObject) resumeBodyThrow(arg Value) {
+	if o.gen.returning != nil {
+		o.resumeReturning(true, arg, false)
+	} else {
+		o.resumeThrow(arg)
+	}
+}
+
+func (o *asyncGeneratorObject) resumeNormal(arg Value) {
+	o.state = genStateExecuting
+	o.gen.enterNext()
+	if arg != nil {
+		o.gen.vm.push(arg)
+	}
+	res, resType, ex := o.gen.step()
+	vm := o.gen.vm
+	vm.popTryFrame()
+	vm.popCtx()
+	o.handleOutcome(res, resType, ex)
+}
+
+func (o *asyncGeneratorObject) resumeThrow(arg Value) {
+	o.state = genStateExecuting
+	o.gen.enterNext()
+	vm := o.gen.vm
+	if ex0 := vm.handleThrow(arg); ex0 != nil {
+		vm.popTryFrame()
+		vm.popCtx()
+		o.handleOutcome(nil, resultNormal, ex0)
+		return
+	}
+	res, resType, ex := o.gen.step()
+	vm.popTryFrame()
+	vm.popCtx()
+	o.handleOutcome(res, resType, ex)
+}
+
+func (o *asyncGeneratorObject) resumeReturning(isThrow bool, arg Value, enterFinally bool) {
+	o.state = genStateExecuting
+	o.gen.enterNext()
+	vm := o.gen.vm
+	if isThrow {
+		if ex0 := vm.handleThrow(arg); ex0 != nil {
+			o.gen.suspendMid()
+			vm.popTryFrame()
+			vm.popCtx()
+			o.handleOutcome(nil, resultNormal, ex0)
+			return
+		}
+	} else if arg != nil {
+		vm.push(arg)
+	}
+	res, resType, ex := o.stepReturning(enterFinally)
+	vm.popTryFrame()
+	vm.popCtx()
+	o.handleOutcome(res, resType, ex)
+}
+
+func (o *asyncGeneratorObject) resumeReturningEnter() {
+	o.resumeReturning(false, nil, true)
+}
+
+func (o *asyncGeneratorObject) startReturnUnwind(v Value) {
+	o.delegated = nil
+	o.gen.returning = nilSafe(v)
+	o.unwindThrow = nil
+	o.resumeReturningEnter()
+}
+
+func (o *asyncGeneratorObject) collectPendingCloses(iterLen, refLen int) bool {
+	vm := o.gen.vm
+	if len(vm.iterStack) <= iterLen {
+		if len(vm.refStack) > refLen {
+			for i := range vm.refStack[refLen:] {
+				vm.refStack[refLen+i] = nil
+			}
+			vm.refStack = vm.refStack[:refLen]
+		}
+		return false
+	}
+	added := false
+	tail := vm.iterStack[iterLen:]
+	for i := len(tail) - 1; i >= 0; i-- {
+		item := tail[i]
+		if item.asyncIter != nil {
+			o.pendingCloses = append(o.pendingCloses, item.asyncIter)
+			added = true
+		} else if item.iter != nil {
+			o.pendingCloses = append(o.pendingCloses, &asyncIteratorRecord{iterator: item.iter.iterator, next: item.iter.next, sync: true})
+			added = true
+		}
+		tail[i] = iterStackItem{}
+	}
+	vm.iterStack = vm.iterStack[:iterLen]
+	if len(vm.refStack) > refLen {
+		for i := range vm.refStack[refLen:] {
+			vm.refStack[refLen+i] = nil
+		}
+		vm.refStack = vm.refStack[:refLen]
+	}
+	return added
+}
+
+func (o *asyncGeneratorObject) asyncEnterNextFinallyFrame() (canContinue, closePending bool) {
+	vm := o.gen.vm
+	callStackLen := len(vm.callStack)
+	for len(vm.tryStack) > 0 {
+		tf := &vm.tryStack[len(vm.tryStack)-1]
+		if int(tf.callStackLen) != callStackLen {
+			break
+		}
+		if o.collectPendingCloses(int(tf.iterLen), int(tf.refLen)) {
+			return false, true
+		}
+		if tf.finallyPos >= 0 {
+			vm.sp = int(tf.sp)
+			vm.stash = tf.stash
+			vm.privEnv = tf.privEnv
+			vm.pc = int(tf.finallyPos)
+			tf.catchPos = tryPanicMarker
+			tf.finallyPos = -1
+			tf.finallyRet = -2
+			return true, false
+		}
+		vm.popTryFrame()
+	}
+	return false, false
+}
+
+func (o *asyncGeneratorObject) finishUnwind() (res Value, resType resultType, ex *Exception) {
+	vm := o.gen.vm
+	if o.collectPendingCloses(int(o.gen.iterStackLen), int(o.gen.refStackLen)) {
+		o.gen.suspendMid()
+		return nil, resultAsyncClosePending, nil
+	}
+	vm.sp = vm.sb - 1
+	vm.callStack = vm.callStack[:len(vm.callStack)-1]
+	if o.unwindThrow != nil {
+		val := o.unwindThrow
+		o.unwindThrow = nil
+		o.gen.returning = nil
+		return nil, resultNormal, &Exception{val: val}
+	}
+	res = o.gen.returning
+	o.gen.returning = nil
+	return res, resultNormal, nil
+}
+
+func (o *asyncGeneratorObject) stepReturning(first bool) (res Value, resType resultType, ex *Exception) {
+	vm := o.gen.vm
+	if first {
+		can, pending := o.asyncEnterNextFinallyFrame()
+		if pending {
+			o.gen.suspendMid()
+			return nil, resultAsyncClosePending, nil
+		}
+		if !can {
+			return o.finishUnwind()
+		}
+	}
+	for {
+		ex = vm.runTryInner()
+		if ex != nil {
+			if vm.prg != nil || vm.pc != -2 {
+				vm.popTryFrame()
+			}
+			o.gen.suspendMid()
+			return nil, resultNormal, ex
+		}
+		if vm.prg != nil && vm.pc == -2 {
+			can, pending := o.asyncEnterNextFinallyFrame()
+			if pending {
+				o.gen.suspendMid()
+				return nil, resultAsyncClosePending, nil
+			}
+			if can {
+				continue
+			}
+			return o.finishUnwind()
+		}
+		res = vm.pop()
+		if vm.prg == nil {
+			o.gen.returning = nil
+			o.unwindThrow = nil
+			return res, resultNormal, nil
+		}
+		break
+	}
+	if ym, ok := res.(*yieldMarker); ok {
+		resType = ym.resultType
+		o.gen.ctx = execCtx{}
+		vm.pc = -vm.pc + 1
+		if res != yieldEmpty {
+			res = vm.pop()
+		} else {
+			res = nil
+		}
+		vm.suspend(&o.gen.ctx, o.gen.tryStackLen, o.gen.iterStackLen, o.gen.refStackLen)
+		vm.sp = vm.sb - 1
+		vm.callStack = vm.callStack[:len(vm.callStack)-1]
+		return res, resType, nil
+	}
+	return res, resType, ex
+}
+
+func (o *asyncGeneratorObject) completeWithError(val Value) {
+	o.state = genStateCompleted
+	o.delegated = nil
+	o.gen.returning = nil
+	o.unwindThrow = nil
+	o.awaiting = asyncGenAwaitNone
+	o.pendingCloses = nil
+	o.closeIdx = 0
+	o.closeFirstErr = nil
+	if o.current != nil {
+		o.current.cap.reject(val)
+		o.finishCurrent()
+	}
+	o.resumeNext()
+}
+
+func (o *asyncGeneratorObject) handleOutcome(res Value, resType resultType, ex *Exception) {
+	if ex != nil {
+		if o.gen.returning != nil {
+			o.unwindThrow = ex.val
+			o.resumeReturningEnter()
+			return
+		}
+		o.completeWithError(ex.val)
+		return
+	}
+	switch resType {
+	case resultAsyncClosePending:
+		o.processPendingCloses()
+	case resultYield:
+		o.state = genStateSuspendedYield
+		o.awaiting = asyncGenAwaitYield
+		o.awaitValue(res)
+	case resultYieldRes:
+		o.state = genStateSuspendedYieldRes
+		o.awaiting = asyncGenAwaitYield
+		o.awaitValue(res)
+	case resultYieldDelegate, resultYieldDelegateRes:
+		o.startDelegation(res, resType)
+	case resultAwait:
+		o.awaiting = asyncGenAwaitAwait
+		o.awaitValue(res)
+	case resultNormal:
+		if o.unwindThrow != nil {
+			o.completeWithError(o.unwindThrow)
+			return
+		}
+		o.awaiting = asyncGenAwaitReturn
+		o.awaitValue(res)
+	default:
+		o.completeWithError(o.val.runtime.NewTypeError("Runtime bug: unexpected result type: %v", resType))
+	}
+}
+
+func (o *asyncGeneratorObject) awaitValue(v Value) {
+	r := o.val.runtime
+	promise := r.promiseResolve(r.getPromise(), nilSafe(v))
+	promise.self.(*Promise).addReactions(&promiseReaction{
+		typ:     promiseReactionFulfill,
+		handler: &jobCallback{callback: o.onAwaitFulfilled},
+	}, &promiseReaction{
+		typ:     promiseReactionReject,
+		handler: &jobCallback{callback: o.onAwaitRejected},
+	})
+}
+
+func (o *asyncGeneratorObject) onAwaitFulfilled(call FunctionCall) Value {
+	v := call.Argument(0)
+	switch o.awaiting {
+	case asyncGenAwaitYield:
+		o.awaiting = asyncGenAwaitNone
+		req := o.current
+		o.finishCurrent()
+		if req != nil {
+			req.cap.resolve(o.val.runtime.createIterResultObject(v, false))
+		}
+		o.resumeNext()
+	case asyncGenAwaitAwait:
+		o.awaiting = asyncGenAwaitNone
+		o.resumeBodyNormal(v)
+	case asyncGenAwaitReturn:
+		o.awaiting = asyncGenAwaitNone
+		o.state = genStateCompleted
+		o.delegated = nil
+		o.gen.returning = nil
+		req := o.current
+		o.finishCurrent()
+		if req != nil {
+			req.cap.resolve(o.val.runtime.createIterResultObject(v, true))
+		}
+		o.resumeNext()
+	case asyncGenAwaitCompletedReturn:
+		o.awaiting = asyncGenAwaitNone
+		req := o.current
+		o.finishCurrent()
+		if req != nil {
+			req.cap.resolve(o.val.runtime.createIterResultObject(v, true))
+		}
+		o.resumeNext()
+	case asyncGenAwaitDelegatedNext:
+		o.awaiting = asyncGenAwaitNone
+		o.onDelegatedResultFulfilled(v)
+	case asyncGenAwaitDelegatedValue:
+		o.awaiting = asyncGenAwaitNone
+		o.onDelegatedValueFulfilled(v)
+	case asyncGenAwaitDelegatedClose:
+		o.awaiting = asyncGenAwaitNone
+		o.delegated = nil
+		o.resumeBodyThrow(o.delCloseErr)
+	case asyncGenAwaitCloseResult:
+		o.awaiting = asyncGenAwaitNone
+		if _, ok := v.(*Object); !ok {
+			o.recordCloseError(o.val.runtime.NewTypeError("Iterator result %s is not an object", v.String()))
+		}
+		o.advanceCloseList()
+	}
+	return _undefined
+}
+
+func (o *asyncGeneratorObject) onAwaitRejected(call FunctionCall) Value {
+	reason := call.Argument(0)
+	switch o.awaiting {
+	case asyncGenAwaitYield, asyncGenAwaitAwait:
+		o.awaiting = asyncGenAwaitNone
+		o.resumeBodyThrow(reason)
+	case asyncGenAwaitReturn:
+		o.awaiting = asyncGenAwaitNone
+		o.state = genStateCompleted
+		o.delegated = nil
+		o.gen.returning = nil
+		req := o.current
+		o.finishCurrent()
+		if req != nil {
+			req.cap.reject(reason)
+		}
+		o.resumeNext()
+	case asyncGenAwaitCompletedReturn:
+		o.awaiting = asyncGenAwaitNone
+		req := o.current
+		o.finishCurrent()
+		if req != nil {
+			req.cap.reject(reason)
+		}
+		o.resumeNext()
+	case asyncGenAwaitDelegatedNext, asyncGenAwaitDelegatedValue:
+		o.awaiting = asyncGenAwaitNone
+		o.delegated = nil
+		o.resumeBodyThrow(reason)
+	case asyncGenAwaitDelegatedClose:
+		o.awaiting = asyncGenAwaitNone
+		o.delegated = nil
+		o.resumeBodyThrow(o.delCloseErr)
+	case asyncGenAwaitCloseResult:
+		o.awaiting = asyncGenAwaitNone
+		o.recordCloseError(reason)
+		o.advanceCloseList()
+	}
+	return _undefined
+}
+
+func (o *asyncGeneratorObject) lookupIterMethod(rec *asyncIteratorRecord, name string) (func(FunctionCall) Value, *Exception) {
+	r := o.val.runtime
+	var m func(FunctionCall) Value
+	ex := r.vm.try(func() {
+		m = toMethod(rec.iterator.self.getStr(unistring.String(name), nil))
+	})
+	return m, ex
+}
+
+func (o *asyncGeneratorObject) recordCloseError(val Value) {
+	if o.unwindThrow == nil && o.closeFirstErr == nil {
+		o.closeFirstErr = val
+	}
+}
+
+func (o *asyncGeneratorObject) recordSyncClose(rec *asyncIteratorRecord) {
+	r := o.val.runtime
+	m, ex := o.lookupIterMethod(rec, "return")
+	if ex != nil {
+		o.recordCloseError(ex.val)
+		return
+	}
+	if m == nil {
+		return
+	}
+	var raw Value
+	ex = r.vm.try(func() {
+		raw = m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+	})
+	if ex != nil {
+		o.recordCloseError(ex.val)
+		return
+	}
+	if _, ok := raw.(*Object); !ok {
+		o.recordCloseError(r.NewTypeError("Iterator result %s is not an object", nilSafe(raw).String()))
+	}
+}
+
+func (o *asyncGeneratorObject) processPendingCloses() {
+	o.closeIdx = 0
+	o.closeFirstErr = nil
+	o.advanceCloseList()
+}
+
+func (o *asyncGeneratorObject) advanceCloseList() {
+	for o.closeIdx < len(o.pendingCloses) {
+		rec := o.pendingCloses[o.closeIdx]
+		o.closeIdx++
+		if rec.sync {
+			o.recordSyncClose(rec)
+			continue
+		}
+		m, ex := o.lookupIterMethod(rec, "return")
+		if ex != nil {
+			o.recordCloseError(ex.val)
+			continue
+		}
+		if m == nil {
+			continue
+		}
+		r := o.val.runtime
+		var raw Value
+		ex = r.vm.try(func() {
+			raw = m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+		})
+		if ex != nil {
+			o.recordCloseError(ex.val)
+			continue
+		}
+		o.awaiting = asyncGenAwaitCloseResult
+		o.awaitValue(raw)
+		return
+	}
+	o.pendingCloses = nil
+	o.closeIdx = 0
+	if o.closeFirstErr != nil && o.unwindThrow == nil {
+		o.unwindThrow = o.closeFirstErr
+	}
+	o.closeFirstErr = nil
+	o.resumeReturningEnter()
+}
+
+func (o *asyncGeneratorObject) startDelegation(v Value, resType resultType) {
+	r := o.val.runtime
+	var rec *asyncIteratorRecord
+	ex := r.vm.try(func() {
+		rec = r.getAsyncIterator(v)
+	})
+	if ex != nil {
+		o.resumeBodyThrow(ex.val)
+		return
+	}
+	o.delegated = rec
+	o.delegateRes = resType == resultYieldDelegateRes
+	if o.delegateRes {
+		o.state = genStateSuspendedDelegateRes
+	} else {
+		o.state = genStateSuspendedDelegate
+	}
+	o.delegationStep(asyncGenReqNext, _undefined)
+}
+
+func (o *asyncGeneratorObject) resumeBodyAfterDelegation(v Value) {
+	res := o.delegateRes
+	o.delegated = nil
+	if res {
+		o.resumeBodyNormal(nilSafe(v))
+	} else {
+		o.resumeBodyNormal(nil)
+	}
+}
+
+func (o *asyncGeneratorObject) onDelegationReturnDone(v Value) {
+	if o.gen.returning != nil {
+		o.gen.returning = nilSafe(v)
+		o.resumeBodyAfterDelegation(v)
+		return
+	}
+	o.startReturnUnwind(v)
+}
+
+func (o *asyncGeneratorObject) delegationStep(kind asyncGenReqKind, arg Value) {
+	o.delReqKind = kind
+	o.state = genStateExecuting
+	rec := o.delegated
+	r := o.val.runtime
+	var method func(FunctionCall) Value
+	switch kind {
+	case asyncGenReqNext:
+		method = rec.next
+		if method == nil {
+			o.delegated = nil
+			o.resumeBodyThrow(r.NewTypeError("iterator.next is not a function"))
+			return
+		}
+	case asyncGenReqThrow:
+		m, ex := o.lookupIterMethod(rec, "throw")
+		if ex != nil {
+			o.delegated = nil
+			o.resumeBodyThrow(ex.val)
+			return
+		}
+		if m == nil {
+			o.closeDelegatedForThrow(r.NewTypeError("The iterator does not provide a 'throw' method"))
+			return
+		}
+		method = m
+	case asyncGenReqReturn:
+		m, ex := o.lookupIterMethod(rec, "return")
+		if ex != nil {
+			o.delegated = nil
+			o.resumeBodyThrow(ex.val)
+			return
+		}
+		if m == nil {
+			o.delegated = nil
+			if o.gen.returning != nil {
+				o.gen.returning = nilSafe(arg)
+				o.resumeBodyAfterDelegation(nil)
+			} else {
+				o.startReturnUnwind(arg)
+			}
+			return
+		}
+		method = m
+	}
+	var raw Value
+	ex := r.vm.try(func() {
+		raw = method(FunctionCall{This: rec.iterator, Arguments: []Value{arg}})
+	})
+	if ex != nil {
+		o.delegated = nil
+		o.resumeBodyThrow(ex.val)
+		return
+	}
+	if rec.sync {
+		done, val, ex2 := o.processDelegatedSyncResult(raw)
+		if ex2 != nil {
+			o.delegated = nil
+			o.resumeBodyThrow(ex2.val)
+			return
+		}
+		o.delDone = done
+		o.awaiting = asyncGenAwaitDelegatedValue
+		o.awaitValue(val)
+		return
+	}
+	o.awaiting = asyncGenAwaitDelegatedNext
+	o.awaitValue(raw)
+}
+
+func (o *asyncGeneratorObject) processDelegatedSyncResult(raw Value) (done bool, val Value, ex *Exception) {
+	r := o.val.runtime
+	ex = r.vm.try(func() {
+		obj, ok := raw.(*Object)
+		if !ok {
+			panic(r.NewTypeError("Iterator result %s is not an object", nilSafe(raw).String()))
+		}
+		done = iteratorComplete(obj)
+		val = iteratorValue(obj)
+	})
+	return
+}
+
+func (o *asyncGeneratorObject) onDelegatedResultFulfilled(v Value) {
+	r := o.val.runtime
+	var done bool
+	var val Value
+	ex := r.vm.try(func() {
+		obj, ok := v.(*Object)
+		if !ok {
+			panic(r.NewTypeError("Iterator result %s is not an object", nilSafe(v).String()))
+		}
+		done = iteratorComplete(obj)
+		val = iteratorValue(obj)
+	})
+	if ex != nil {
+		o.delegated = nil
+		o.resumeBodyThrow(ex.val)
+		return
+	}
+	if done {
+		o.delegated = nil
+		if o.delReqKind == asyncGenReqReturn {
+			o.onDelegationReturnDone(val)
+		} else {
+			o.resumeBodyAfterDelegation(val)
+		}
+		return
+	}
+	if o.delegateRes {
+		o.state = genStateSuspendedDelegateRes
+	} else {
+		o.state = genStateSuspendedDelegate
+	}
+	req := o.current
+	o.finishCurrent()
+	if req != nil {
+		req.cap.resolve(r.createIterResultObject(val, false))
+	}
+	o.resumeNext()
+}
+
+func (o *asyncGeneratorObject) onDelegatedValueFulfilled(v Value) {
+	if o.delDone {
+		o.delegated = nil
+		if o.delReqKind == asyncGenReqReturn {
+			o.onDelegationReturnDone(v)
+		} else {
+			o.resumeBodyAfterDelegation(v)
+		}
+		return
+	}
+	if o.delegateRes {
+		o.state = genStateSuspendedDelegateRes
+	} else {
+		o.state = genStateSuspendedDelegate
+	}
+	req := o.current
+	o.finishCurrent()
+	if req != nil {
+		req.cap.resolve(o.val.runtime.createIterResultObject(v, false))
+	}
+	o.resumeNext()
+}
+
+func (o *asyncGeneratorObject) closeDelegatedForThrow(errVal Value) {
+	rec := o.delegated
+	r := o.val.runtime
+	m, ex := o.lookupIterMethod(rec, "return")
+	if ex != nil || m == nil {
+		o.delegated = nil
+		o.resumeBodyThrow(errVal)
+		return
+	}
+	var raw Value
+	ex = r.vm.try(func() {
+		raw = m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+	})
+	if ex != nil || rec.sync {
+		o.delegated = nil
+		o.resumeBodyThrow(errVal)
+		return
+	}
+	o.delCloseErr = errVal
+	o.awaiting = asyncGenAwaitDelegatedClose
+	o.awaitValue(raw)
+}
+
+func (f *baseJsFuncObject) asyncGeneratorCall(vmCall func(*vm, int), nArgs int) Value {
+	o := &Object{runtime: f.val.runtime}
+	genObj := &asyncGeneratorObject{
+		baseObject: baseObject{
+			class:      classObject,
+			val:        o,
+			extensible: true,
+		},
+	}
+	o.self = genObj
+	genObj.init(vmCall, nArgs)
+	genObj.prototype = o.runtime.getPrototypeFromCtor(f.val, nil, o.runtime.getAsyncGeneratorPrototype())
+	return o
+}
+
+func (f *baseJsFuncObject) asyncGeneratorVmCall(vmCall func(*vm, int), nArgs int) {
+	vm := f.val.runtime.vm
+	vm.push(f.asyncGeneratorCall(vmCall, nArgs))
+	vm.pc++
 }

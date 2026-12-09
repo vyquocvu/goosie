@@ -5,6 +5,7 @@ import "github.com/dop251/goja/unistring"
 var (
 	SymHasInstance        = newSymbol(asciiString("Symbol.hasInstance"))
 	SymIsConcatSpreadable = newSymbol(asciiString("Symbol.isConcatSpreadable"))
+	SymAsyncIterator      = newSymbol(asciiString("Symbol.asyncIterator"))
 	SymIterator           = newSymbol(asciiString("Symbol.iterator"))
 	SymMatch              = newSymbol(asciiString("Symbol.match"))
 	SymMatchAll           = newSymbol(asciiString("Symbol.matchAll"))
@@ -137,6 +138,7 @@ func (r *Runtime) createSymbol(val *Object) objectImpl {
 	for _, s := range []*Symbol{
 		SymHasInstance,
 		SymIsConcatSpreadable,
+		SymAsyncIterator,
 		SymIterator,
 		SymMatch,
 		SymMatchAll,

@@ -12,9 +12,15 @@ out-of-bounds state, and a narrow host API for structured-clone metadata. This
 fork does not implement cross-agent shared-memory/atomic semantics for
 `SharedArrayBuffer`.
 
-Two further local safety and conformance fixes: calling an async generator
-throws a catchable `TypeError` instead of panicking the host process (async
-iteration semantics are not implemented), and `var` declarations that shadow
+Async iteration is implemented locally: `for await...of` (parser, AST and
+compiler support with awaited iterator closing on break/continue/return/
+throw paths), async generator functions and methods in all forms (including
+object-literal `async *` methods), `Symbol.asyncIterator` with the
+`%AsyncIteratorPrototype%`, `%AsyncGeneratorPrototype%` and
+`%AsyncGeneratorFunction%` intrinsic chain, an `asyncGeneratorObject` with a
+FIFO request queue for concurrent `next`/`return`/`throw` calls, and `yield*`
+delegation to synchronous and asynchronous iterators inside async generators.
+One further local safety and conformance fix: `var` declarations that shadow
 destructuring parameter bindings are accepted in pattern-parameter functions
 (the `isArg` exemption in `checkVarConflict` is resolved by scope instead),
 including synthesising the `arguments` binding for a bare `var arguments;` in

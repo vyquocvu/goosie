@@ -1,12 +1,20 @@
 package js_test
 
 import (
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/js"
 )
+
+func pumpAsyncRuntime(t *testing.T, r *js.Runtime) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if err := r.Run("", ""); err != nil {
+			t.Fatalf("pump run: %v", err)
+		}
+	}
+}
 
 // qc:BR-330
 func TestAsyncGeneratorSyntaxIsAccepted(t *testing.T) {
@@ -24,66 +32,199 @@ func TestAsyncGeneratorSyntaxIsAccepted(t *testing.T) {
 	}
 }
 
-func TestAsyncGeneratorCallThrowsCatchableTypeError(t *testing.T) {
+func TestAsyncGeneratorFunctionAndMethodWork(t *testing.T) {
 	r, err := js.New(js.Options{Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
 	if err := r.Run(`
-		var fnCaught = "none";
-		var fnIsTypeError = false;
-		async function* gen() { yield 1; }
-		try { gen(); } catch (e) { fnIsTypeError = e instanceof TypeError; fnCaught = e.name + ": " + e.message; }
-		class Holder { async *method() { yield 2; } }
-		var methodCaught = "none";
-		var methodIsTypeError = false;
-		try { new Holder().method(); } catch (e) { methodIsTypeError = e instanceof TypeError; methodCaught = e.name + ": " + e.message; }
-		var ranAfter = 40 + 2;
+		var out = [];
+		async function* gen() {
+			yield Promise.resolve(1);
+			yield await Promise.resolve(2);
+			return Promise.resolve(3);
+		}
+		class Holder {
+			async *method() { yield 4; }
+		}
+		async function consume() {
+			for await (const v of gen()) { out.push(v); }
+			for await (const v of new Holder().method()) { out.push(v); }
+		}
+		consume();
 	`, ""); err != nil {
-		t.Fatalf("async generator call must throw a catchable error: %v", err)
+		t.Fatalf("async generators must run: %v", err)
 	}
-	if v, ok := r.Global("fnIsTypeError"); !ok || !v.Bool {
-		t.Fatalf("function form must throw TypeError, got %+v ok=%v", v, ok)
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var outStr = out.join(",");`, ""); err != nil {
+		t.Fatal(err)
 	}
-	if v, ok := r.Global("fnCaught"); !ok || v.Str != "TypeError: async generators are not supported" {
-		t.Fatalf("unexpected function-form error: %+v ok=%v", v, ok)
-	}
-	if v, ok := r.Global("methodIsTypeError"); !ok || !v.Bool {
-		t.Fatalf("class method form must throw TypeError, got %+v ok=%v", v, ok)
-	}
-	if v, ok := r.Global("methodCaught"); !ok || v.Str != "TypeError: async generators are not supported" {
-		t.Fatalf("unexpected method-form error: %+v ok=%v", v, ok)
-	}
-	if v, ok := r.Global("ranAfter"); !ok || v.Num != 42 {
-		t.Fatalf("script must continue after catch, got %+v ok=%v", v, ok)
-	}
-	if err := r.Run(`var stillAlive = ranAfter + 1;`, ""); err != nil {
-		t.Fatalf("runtime must survive async generator throw: %v", err)
-	}
-	if v, ok := r.Global("stillAlive"); !ok || v.Num != 43 {
-		t.Fatalf("runtime state corrupted after throw, got %+v ok=%v", v, ok)
+	if v, ok := r.Global("outStr"); !ok || v.Str != "1,2,4" {
+		t.Fatalf("async generator values wrong, got %+v ok=%v", v, ok)
 	}
 }
 
-func TestAsyncGeneratorUncaughtCallReturnsScriptError(t *testing.T) {
+func TestAsyncGeneratorRejectionPropagatesToCaller(t *testing.T) {
 	r, err := js.New(js.Options{Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	err = r.Run(`async function* gen() { yield 1; } gen();`, "uncaught-async-gen.js")
-	if err == nil {
-		t.Fatal("uncaught async generator call must return a script error")
+	if err := r.Run(`
+		var seen = [];
+		var caught = "";
+		async function* failing() {
+			yield 1;
+			throw new Error("boom");
+		}
+		async function consume() {
+			try {
+				for await (const v of failing()) { seen.push(v); }
+			} catch (e) {
+				caught = e.message;
+			}
+		}
+		consume();
+	`, ""); err != nil {
+		t.Fatalf("rejection must be catchable in script: %v", err)
 	}
-	if !strings.Contains(err.Error(), "async generators are not supported") {
-		t.Fatalf("unexpected uncaught error: %v", err)
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var seenStr = seen.join(",");`, ""); err != nil {
+		t.Fatal(err)
 	}
-	if err := r.Run(`var recovered = 7;`, ""); err != nil {
-		t.Fatalf("runtime must survive uncaught async generator call: %v", err)
+	if v, ok := r.Global("seenStr"); !ok || v.Str != "1" {
+		t.Fatalf("values before throw wrong, got %+v ok=%v", v, ok)
 	}
-	if v, ok := r.Global("recovered"); !ok || v.Num != 7 {
-		t.Fatalf("runtime state corrupted after uncaught call, got %+v ok=%v", v, ok)
+	if v, ok := r.Global("caught"); !ok || v.Str != "boom" {
+		t.Fatalf("rejection did not reach caller catch, got %+v ok=%v", v, ok)
+	}
+}
+
+func TestForAwaitSyncIterableAwaitsValues(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Run(`
+		var out = [];
+		async function consume() {
+			for await (const v of [Promise.resolve(1), 2, Promise.resolve(3)]) {
+				out.push(v);
+			}
+		}
+		consume();
+	`, ""); err != nil {
+		t.Fatalf("for await over sync iterable must run: %v", err)
+	}
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var outStr = out.join(",");`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.Global("outStr"); !ok || v.Str != "1,2,3" {
+		t.Fatalf("awaited sync values wrong, got %+v ok=%v", v, ok)
+	}
+}
+
+func TestForAwaitBreakClosesAsyncIterator(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Run(`
+		var calls = [];
+		var iterClosed = false;
+		const iterable = {
+			[Symbol.asyncIterator]() {
+				let i = 0;
+				return {
+					async next() {
+						calls.push("next");
+						return { value: ++i, done: false };
+					},
+					async return(v) {
+						await Promise.resolve();
+						calls.push("return");
+						iterClosed = true;
+						return { value: v, done: true };
+					}
+				};
+			}
+		};
+		async function consume() {
+			for await (const v of iterable) {
+				calls.push("got:" + v);
+				break;
+			}
+			calls.push("after");
+		}
+		consume();
+	`, ""); err != nil {
+		t.Fatalf("for await break must run: %v", err)
+	}
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var callsStr = calls.join(",");`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.Global("callsStr"); !ok || v.Str != "next,got:1,return,after" {
+		t.Fatalf("break close order wrong, got %+v ok=%v", v, ok)
+	}
+	if v, ok := r.Global("iterClosed"); !ok || !v.Bool {
+		t.Fatalf("iterator return() must be awaited on break, got %+v ok=%v", v, ok)
+	}
+}
+
+func TestAsyncGeneratorTaskGeneratorPattern(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Run(`
+		var out = [];
+		var genClosed = false;
+		var processed = false;
+		class Engine {
+			constructor() {
+				this.queue = [Promise.resolve(1), 2, Promise.resolve(3)];
+			}
+			async *taskGenerator() {
+				try {
+					for (const task of this.queue) {
+						const value = await task;
+						yield value;
+					}
+				} finally {
+					genClosed = true;
+				}
+			}
+			async _processTasks() {
+				for await (const v of this.taskGenerator()) {
+					out.push(v);
+					if (v === 2) break;
+				}
+				processed = true;
+			}
+		}
+		var engine = new Engine();
+		engine._processTasks();
+	`, ""); err != nil {
+		t.Fatalf("taskGenerator pattern must run: %v", err)
+	}
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var outStr = out.join(",");`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.Global("outStr"); !ok || v.Str != "1,2" {
+		t.Fatalf("processed tasks wrong, got %+v ok=%v", v, ok)
+	}
+	if v, ok := r.Global("genClosed"); !ok || !v.Bool {
+		t.Fatalf("break must close the async generator (finally), got %+v ok=%v", v, ok)
+	}
+	if v, ok := r.Global("processed"); !ok || !v.Bool {
+		t.Fatalf("processing must finish after awaited close, got %+v ok=%v", v, ok)
 	}
 }
 
@@ -94,16 +235,26 @@ func TestAsyncGeneratorInTimerCallbackDoesNotCrashRuntime(t *testing.T) {
 	}
 	defer r.Close()
 	if err := r.Run(`
-		setTimeout(function() { async function* gen() { yield 1; } gen(); }, 0);
+		var timerOut = [];
+		setTimeout(function() {
+			async function* gen() { yield 1; yield 2; }
+			(async function() {
+				for await (const v of gen()) { timerOut.push(v); }
+			})();
+		}, 0);
 	`, ""); err != nil {
 		t.Fatalf("scheduling timer must succeed: %v", err)
 	}
 	r.Tick()
-	if err := r.Run(`var timerSurvived = 9;`, ""); err != nil {
-		t.Fatalf("runtime must survive async generator throw in timer callback: %v", err)
+	pumpAsyncRuntime(t, r)
+	if err := r.Run(`var timerSurvived = 9; var timerOutStr = timerOut.join(",");`, ""); err != nil {
+		t.Fatalf("runtime must survive async generator in timer callback: %v", err)
 	}
 	if v, ok := r.Global("timerSurvived"); !ok || v.Num != 9 {
-		t.Fatalf("runtime state corrupted after timer callback throw, got %+v ok=%v", v, ok)
+		t.Fatalf("runtime state corrupted after timer callback, got %+v ok=%v", v, ok)
+	}
+	if v, ok := r.Global("timerOutStr"); !ok || v.Str != "1,2" {
+		t.Fatalf("timer async generator values wrong, got %+v ok=%v", v, ok)
 	}
 }
 

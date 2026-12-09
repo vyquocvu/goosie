@@ -321,6 +321,7 @@ type block struct {
 	outer      *block
 	breaking   *block // set when the 'finally' block is an empty break statement sequence
 	needResult bool
+	asyncIter  bool
 }
 
 func (c *compiler) leaveScopeBlock(enter *enterBlock) {

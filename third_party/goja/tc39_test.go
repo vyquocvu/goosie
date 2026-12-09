@@ -163,6 +163,12 @@ var (
 		// async iterator
 		"test/language/expressions/optional-chaining/iteration-statement-for-await-of.js": true,
 
+		// async iteration tick counting and strict assignment targets
+		"test/language/statements/for-await-of/ticks-with-sync-iter-resolved-promise-and-constructor-lookup.js": true,
+		"test/language/statements/for-await-of/async-func-decl-dstr-array-elem-target-simple-strict.js":         true,
+		"test/language/statements/async-generator/return-undefined-implicit-and-explicit.js":                    true,
+		"test/language/statements/async-generator/yield-star-return-then-getter-ticks.js":                       true,
+
 		// legacy number literals
 		"test/language/literals/numeric/non-octal-decimal-integer.js": true,
 		"test/language/literals/string/S7.8.4_A4.3_T2.js":             true,
@@ -243,8 +249,6 @@ var (
 	}
 
 	featuresBlackList = []string{
-		"async-iteration",
-		"Symbol.asyncIterator",
 		"resizable-arraybuffer",
 		"regexp-duplicate-named-groups",
 		"regexp-unicode-property-escapes",
