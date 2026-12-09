@@ -12,6 +12,14 @@ out-of-bounds state, and a narrow host API for structured-clone metadata. This
 fork does not implement cross-agent shared-memory/atomic semantics for
 `SharedArrayBuffer`.
 
+Two further local safety and conformance fixes: calling an async generator
+throws a catchable `TypeError` instead of panicking the host process (async
+iteration semantics are not implemented), and `var` declarations that shadow
+destructuring parameter bindings are accepted in pattern-parameter functions
+(the `isArg` exemption in `checkVarConflict` is resolved by scope instead),
+including synthesising the `arguments` binding for a bare `var arguments;` in
+such functions.
+
 Run Goja's package tests from the repository root with:
 
 ```sh

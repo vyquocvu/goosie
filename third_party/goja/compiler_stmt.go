@@ -753,8 +753,12 @@ func (c *compiler) compileReturnStatement(v *ast.ReturnStatement) {
 }
 
 func (c *compiler) checkVarConflict(name unistring.String, offset int) {
+	inVarScope := false
 	for sc := c.scope; sc != nil; sc = sc.outer {
-		if b, exists := sc.boundNames[name]; exists && !b.isVar && !(b.isArg && sc != c.scope) {
+		if sc.variable {
+			inVarScope = true
+		}
+		if b, exists := sc.boundNames[name]; exists && !b.isVar && !(b.isArg && sc != c.scope) && !(inVarScope && sc != c.scope && sc.isFunction()) {
 			c.throwSyntaxErrorf(offset, "Identifier '%s' has already been declared", name)
 		}
 		if sc.isFunction() {

@@ -1504,6 +1504,17 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 		e.c.compileDeclList(e.declarationList, false)
 		e.c.createFunctionBindings(funcs)
 		e.c.compileLexicalDeclarationsFuncBody(body, calleeBinding)
+		if e.typ != funcArrow && e.typ != funcClsInit {
+			for _, b := range varScope.bindings {
+				if b.isVar && b.name == "arguments" && s.boundNames["arguments"] == nil {
+					varScope.deleteBinding(b)
+					argumentsBinding, _ := s.bindNameLexical("arguments", false, 0)
+					argumentsBinding.isVar = true
+					s.argsNeeded = true
+					break
+				}
+			}
+		}
 		for _, b := range varScope.bindings {
 			if b.isVar {
 				if parentBinding := s.boundNames[b.name]; parentBinding != nil && parentBinding != calleeBinding {
