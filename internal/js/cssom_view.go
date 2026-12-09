@@ -3,6 +3,8 @@ package js
 import (
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -551,12 +553,285 @@ func (r *Runtime) FlushScrollEvents() {
 			continue
 		}
 		viewport := r.domDoc != nil && node == &r.domDoc.Node
+		if r.applyScrollSnap(node) {
+			r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
+		}
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scrollend", viewport, false))
 	}
 	r.eachIFrameChild(func(child *Runtime) bool {
 		child.FlushScrollEvents()
 		return false
 	})
+}
+
+func (r *Runtime) documentScrollingElementNode() *dom.Node {
+	if r == nil || r.domDoc == nil {
+		return nil
+	}
+	if r.domDoc.QuirksMode {
+		if body := documentBodyOf(r.domDoc); body != nil {
+			return body
+		}
+	}
+	return documentElementOf(r.domDoc)
+}
+
+func scrollSnapAxes(style map[string]string) (axisX, axisY, mandatory bool) {
+	var sawX, sawY, sawBoth bool
+	for _, field := range strings.Fields(strings.ToLower(style["scroll-snap-type"])) {
+		switch field {
+		case "x", "inline":
+			sawX = true
+		case "y", "block":
+			sawY = true
+		case "both":
+			sawBoth = true
+		case "mandatory":
+			mandatory = true
+		}
+	}
+	if !mandatory {
+		return false, false, false
+	}
+	if sawBoth {
+		return true, true, true
+	}
+	if sawX || sawY {
+		return sawX, sawY, true
+	}
+	return true, true, true
+}
+
+func scrollSnapAlignToken(token string) string {
+	switch strings.ToLower(strings.TrimSpace(token)) {
+	case "start", "center", "end":
+		return strings.ToLower(strings.TrimSpace(token))
+	}
+	return "none"
+}
+
+func scrollSnapAlignValues(value string) (blockAlign, inlineAlign string) {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) == 0 {
+		return "none", "none"
+	}
+	if len(fields) == 1 {
+		token := scrollSnapAlignToken(fields[0])
+		return token, token
+	}
+	return scrollSnapAlignToken(fields[0]), scrollSnapAlignToken(fields[1])
+}
+
+func scrollPaddingPx(style map[string]string, name string) float64 {
+	v := strings.ToLower(strings.TrimSpace(style[name]))
+	if v == "" || v == "auto" || strings.HasSuffix(v, "%") {
+		return 0
+	}
+	v = strings.TrimSuffix(v, "px")
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func snapPositionForAlign(rel, size, client, padStart, padEnd float64, align string) float64 {
+	switch align {
+	case "center":
+		return rel + size/2 - (client+padStart-padEnd)/2
+	case "end":
+		return rel + size - (client - padEnd)
+	default:
+		return rel - padStart
+	}
+}
+
+func clampSnapPosition(value, max float64, bounded bool) float64 {
+	if value < 0 {
+		return 0
+	}
+	if bounded && value > max {
+		return max
+	}
+	return value
+}
+
+func (r *Runtime) setSnapOffset(scroller *dom.Node, viewport bool, prop string, value float64) bool {
+	if value < 0 {
+		value = 0
+	}
+	if viewport {
+		r.scrollMu.Lock()
+		oldX, oldY := r.windowScrollX, r.windowScrollY
+		if prop == "scrollLeft" {
+			r.windowScrollX = value
+		} else {
+			r.windowScrollY = value
+		}
+		changed := r.windowScrollX != oldX || r.windowScrollY != oldY
+		x, y := r.windowScrollX, r.windowScrollY
+		r.scrollMu.Unlock()
+		if changed && r.opts.OnViewportScroll != nil {
+			r.opts.OnViewportScroll(x, y)
+		}
+		return changed
+	}
+	r.scrollMu.Lock()
+	if r.scrollPositions == nil {
+		r.scrollPositions = make(map[scrollKey]float64)
+	}
+	key := scrollKey{node: scroller, prop: prop}
+	changed := r.scrollPositions[key] != value
+	r.scrollPositions[key] = value
+	r.scrollMu.Unlock()
+	if changed {
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			state.revision++
+			state.mu.Unlock()
+		}
+	}
+	return changed
+}
+
+func (r *Runtime) applyScrollSnap(node *dom.Node) bool {
+	if r == nil || node == nil {
+		return false
+	}
+	provider := r.layoutGeometryProvider()
+	if provider == nil {
+		return false
+	}
+	viewport := r.domDoc != nil && node == &r.domDoc.Node
+	scroller := node
+	if viewport {
+		scroller = r.documentScrollingElementNode()
+		if scroller == nil {
+			return false
+		}
+	} else if !node.Element() {
+		return false
+	}
+	style := r.computedValues(scroller)
+	axisX, axisY, mandatory := scrollSnapAxes(style)
+	if !mandatory || (!axisX && !axisY) {
+		return false
+	}
+	var originX, originY, clientW, clientH float64
+	var maxX, maxY float64
+	var boundedX, boundedY bool
+	if viewport {
+		vw, vh := r.ViewportSize()
+		clientW, clientH = float64(vw), float64(vh)
+		if clientW <= 0 || clientH <= 0 {
+			return false
+		}
+		if info, ok := provider(scroller); ok {
+			originX = info.X + info.BorderLeft
+			originY = info.Y + info.BorderTop
+			if info.ScrollWidth > 0 {
+				if m := info.ScrollWidth - clientW; m > 0 {
+					maxX, boundedX = m, true
+				}
+			}
+			if info.ScrollHeight > 0 {
+				if m := info.ScrollHeight - clientH; m > 0 {
+					maxY, boundedY = m, true
+				}
+			}
+		}
+	} else {
+		info, ok := provider(scroller)
+		if !ok || !info.ScrollContainer {
+			return false
+		}
+		originX = info.X + info.BorderLeft
+		originY = info.Y + info.BorderTop
+		clientW = info.Width - info.BorderLeft - info.BorderRight
+		clientH = info.Height - info.BorderTop - info.BorderBottom
+		if clientW < 0 {
+			clientW = 0
+		}
+		if clientH < 0 {
+			clientH = 0
+		}
+		maxX, _, boundedX = r.elementScrollBounds(scroller, "scrollLeft")
+		maxY, _, boundedY = r.elementScrollBounds(scroller, "scrollTop")
+	}
+	if axisX && clientW <= 0 {
+		axisX = false
+	}
+	if axisY && clientH <= 0 {
+		axisY = false
+	}
+	if !axisX && !axisY {
+		return false
+	}
+	curX := r.ElementScrollOffset(scroller, "scrollLeft")
+	curY := r.ElementScrollOffset(scroller, "scrollTop")
+	padLeft := scrollPaddingPx(style, "scroll-padding-left")
+	padRight := scrollPaddingPx(style, "scroll-padding-right")
+	padTop := scrollPaddingPx(style, "scroll-padding-top")
+	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
+	var bestX, bestXDist float64
+	var bestY, bestYDist float64
+	var foundX, foundY bool
+	var walk func(parent *dom.Node)
+	walk = func(parent *dom.Node) {
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if !child.Element() {
+				continue
+			}
+			if child == scroller {
+				walk(child)
+				continue
+			}
+			childStyle := r.computedValues(child)
+			if strings.TrimSpace(strings.ToLower(childStyle["position"])) == "fixed" {
+				continue
+			}
+			blockAlign, inlineAlign := scrollSnapAlignValues(childStyle["scroll-snap-align"])
+			info, hasInfo := provider(child)
+			if hasInfo {
+				if axisX && inlineAlign != "none" {
+					rel := info.X - originX
+					if rel+info.Width > curX && rel < curX+clientW {
+						snap := clampSnapPosition(snapPositionForAlign(rel, info.Width, clientW, padLeft, padRight, inlineAlign), maxX, boundedX)
+						if dist := math.Abs(snap - curX); !foundX || dist < bestXDist {
+							bestX, bestXDist, foundX = snap, dist, true
+						}
+					}
+				}
+				if axisY && blockAlign != "none" {
+					rel := info.Y - originY
+					if rel+info.Height > curY && rel < curY+clientH {
+						snap := clampSnapPosition(snapPositionForAlign(rel, info.Height, clientH, padTop, padBottom, blockAlign), maxY, boundedY)
+						if dist := math.Abs(snap - curY); !foundY || dist < bestYDist {
+							bestY, bestYDist, foundY = snap, dist, true
+						}
+					}
+				}
+			}
+			childAxisX, childAxisY, _ := scrollSnapAxes(childStyle)
+			if childAxisX || childAxisY || (hasInfo && info.ScrollContainer) {
+				continue
+			}
+			walk(child)
+		}
+	}
+	walk(node)
+	moved := false
+	if axisX && foundX && math.Abs(bestX-curX) > 1e-9 {
+		if r.setSnapOffset(scroller, viewport, "scrollLeft", bestX) {
+			moved = true
+		}
+	}
+	if axisY && foundY && math.Abs(bestY-curY) > 1e-9 {
+		if r.setSnapOffset(scroller, viewport, "scrollTop", bestY) {
+			moved = true
+		}
+	}
+	return moved
 }
 
 func (r *Runtime) nodeConnectedToDocument(node *dom.Node) bool {

@@ -137,6 +137,13 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("overflow", overflowKeyword(cs.Overflow))
 	put("overflow-x", overflowKeyword(cs.OverflowX))
 	put("overflow-y", overflowKeyword(cs.OverflowY))
+	put("scroll-snap-type", scrollSnapTypeValue(cs))
+	put("scroll-snap-align", defaultKeyword(cs.ScrollSnapAlign, "none"))
+	put("scroll-snap-stop", defaultKeyword(cs.ScrollSnapStop, "normal"))
+	put("scroll-padding-top", px(cs.ScrollPaddingTop))
+	put("scroll-padding-right", px(cs.ScrollPaddingRight))
+	put("scroll-padding-bottom", px(cs.ScrollPaddingBottom))
+	put("scroll-padding-left", px(cs.ScrollPaddingLeft))
 	put("direction", cs.Direction)
 	put("text-align", textAlignKeyword(cs.TextAlign))
 	put("white-space", whiteSpaceKeyword(cs.WhiteSpace))
@@ -492,6 +499,24 @@ func axisKeywordValue(value, initial string) string {
 		return initial
 	}
 	return value
+}
+
+func scrollSnapTypeValue(cs *style.ComputedStyle) string {
+	axis := strings.TrimSpace(strings.ToLower(cs.ScrollSnapType))
+	strictness := strings.TrimSpace(strings.ToLower(cs.ScrollSnapStrictness))
+	if axis == "" {
+		axis = "none"
+	}
+	if strictness == "" {
+		strictness = "proximity"
+	}
+	if axis == "none" && strictness == "mandatory" {
+		return "both mandatory"
+	}
+	if axis == "none" {
+		return "none"
+	}
+	return axis + " " + strictness
 }
 
 func defaultKeyword(value, initial string) string {
