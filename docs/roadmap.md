@@ -23,20 +23,21 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 
 T0–T7 đóng ngày 2026-12-07 trên cùng code commit `5c3435571d63fb887816298a6b696d9e6cce4c39` theo `status.json`. Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
-Số liệu đếm trực tiếp từ repo, cập nhật 2026-12-09 (catalog đếm ngày 2026-11-28, registry đếm lại 2026-12-09 sau khi đóng `GOOSIE-QUIRKSLAYOUT-001`, `GOOSIE-SCRIPTCSS-001`, `GOOSIE-CSSIMPORTRULE-001`, `GOOSIE-STYLETEXTRULES-001`, `GOOSIE-LINKSHEET-001`, `GOOSIE-WIKIHEADER-001`):
+Số liệu đếm trực tiếp từ repo, cập nhật 2026-12-09 (catalog đếm ngày 2026-11-28, registry đếm lại 2026-12-09 sau khi đóng `GOOSIE-QUIRKSLAYOUT-001`, `GOOSIE-SCRIPTCSS-001`, `GOOSIE-CSSIMPORTRULE-001`, `GOOSIE-STYLETEXTRULES-001`, `GOOSIE-LINKSHEET-001`, `GOOSIE-WIKIHEADER-001`, `GOOSIE-LIVE-005`, `GOOSIE-LIVE-007`, `GOOSIE-SCROLLRANGE-001`):
 
 - QA catalog [`qa-test-catalog.md`](qa-test-catalog.md): 339 case — 326 PASS, 5 BLOCKED (nửa CUA native), 7 DEFERRED, 1 NOT RUN (BR-180).
-- Defect registry [`qa-open-defects.json`](qa-open-defects.json): 59 mở — P0: 0; P1: 4; P2: 42; P3: 13.
+- Defect registry [`qa-open-defects.json`](qa-open-defects.json): 56 mở — P0: 0; P1: 3; P2: 41; P3: 12.
 - Parity corpus: 131 fixture HTML trong `testdata/render`, floor 127.
 
-## 2. Bốn P1 mở cần biết trước khi lên tầng
+## 2. Ba P1 mở cần biết trước khi lên tầng
 
 | ID | Ảnh hưởng tầng | Tóm tắt |
 | --- | --- | --- |
 | `GOOSIE-LIVE-001` | T5, T8 | Trên 9 trang thật, Goosie layout gần như rỗng nhưng vẫn exit 0 với stderr trống. |
 | `GOOSIE-CIPARITY-001` | T2, T5 | Parity chạy trên CI Ubuntu fail 14/80 fixture; máy macOS 81/81. Kết quả chưa kiểm soát host/font. |
-| `GOOSIE-SCROLLRANGE-001` | T2 | Dưới fold, layout dài và đông hơn Chromium nhiều lần. |
 | `GOOSIE-LICENSE-001` | T8 | Xác nhận 2026-11-28: licence provenance đã phủ đủ 5 target và fail-closed. Phần còn mở — chưa chạy binary non-darwin, không có CI — thuộc phát hành, không thuộc cổng T0. |
+
+`GOOSIE-SCROLLRANGE-001` đã đóng 2026-12-09: cơ chế gốc (cộng offset flex item hai lần khi đo inline content lồng nhau) đã sửa từ `7f7776f6`, nay có test chốt đỏ-xanh và số đo live mới (ink tại y=921 còn 1.56× Chromium); phần extent còn thiếu thuộc `GOOSIE-SCROLLCEILING-001`.
 
 ## 3. Thứ tự làm việc
 
@@ -124,7 +125,7 @@ Mỗi bước là một điều kiện vào tầng kế tiếp. Không làm bư�
 
 ## 4. Backlog ngoài cổng (không chặn tầng, nhưng không được quên)
 
-Các defect P2/P3 mở (55 mục) không nằm trong cổng nào của thang. Chúng chỉ được đưa vào tầng khi:
+Các defect P2/P3 mở (53 mục) không nằm trong cổng nào của thang. Chúng chỉ được đưa vào tầng khi:
 
 - defect đó nằm trong phạm vi claim của một tầng cụ thể, và
 - nó được đưa vào checklist của tầng đó bằng PR chính sách.
