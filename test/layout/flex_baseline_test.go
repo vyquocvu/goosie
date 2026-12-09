@@ -106,6 +106,48 @@ func TestFlexRowLastBaselineAlignsLastLines(t *testing.T) {
 	}
 }
 
+func TestFlexColumnBaselineAlignsVerticalItems(t *testing.T) {
+	arena := session(t, `<html><body style="margin:0">
+<div style="display:flex; flex-direction:column; align-items:baseline; width:200px; border:3px solid black; font-size:10px; line-height:10px">
+  <div style="writing-mode:vertical-lr; padding-left:30px; margin-left:10px">two<br>lines</div>
+  <div style="writing-mode:vertical-lr">hello</div>
+</div>
+</body></html>`, 800)
+	divs := findAllByTag(arena, "div")
+	if len(divs) != 3 {
+		t.Fatalf("found %d divs, want 3", len(divs))
+	}
+	if !almostEqual(divs[1].X, 13) {
+		t.Errorf("vertical-lr padded item X = %v, want 13", divs[1].X)
+	}
+	if !almostEqual(divs[2].X, divs[1].X+30) {
+		t.Errorf("second vertical-lr item X = %v, want %v so first baselines align", divs[2].X, divs[1].X+30)
+	}
+}
+
+func TestFlexColumnBaselineSynthesizesEmptyVerticalItem(t *testing.T) {
+	arena := session(t, `<html><body style="margin:0">
+<div style="display:flex; flex-direction:column; writing-mode:vertical-rl; align-items:baseline; border:3px solid black">
+  <div style="writing-mode:horizontal-tb; font-size:30px; line-height:30px">line1<br>line2</div>
+  <div style="writing-mode:horizontal-tb; font-size:20px; line-height:20px">line1<br>line2</div>
+  <div style="font-size:16px; line-height:16px; width:40px; height:40px"></div>
+</div>
+</body></html>`, 800)
+	divs := findAllByTag(arena, "div")
+	if len(divs) != 4 {
+		t.Fatalf("found %d divs, want 4", len(divs))
+	}
+	if !almostEqual(divs[1].Y, 3) {
+		t.Errorf("large text item Y = %v, want 3", divs[1].Y)
+	}
+	if !almostEqual(divs[2].Y, 11) {
+		t.Errorf("small text item Y = %v, want 11", divs[2].Y)
+	}
+	if !almostEqual(divs[3].Y, 7) {
+		t.Errorf("empty vertical item Y = %v, want 7 from its synthesized middle baseline", divs[3].Y)
+	}
+}
+
 func TestFlexColumnBaselineAlignsInlineStart(t *testing.T) {
 	arena := session(t, `<html><body style="margin:0">
 <div style="display:flex; flex-direction:column; align-items:baseline; width:50px; height:50px">

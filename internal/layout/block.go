@@ -895,6 +895,14 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				items[i].lastBase, items[i].hasLast = off, true
 			}
 		}
+		if flexWritingVertical(obj.Style) && writingSide(it.Style) != 0 && !hasInFlowLineBoxes(a, items[i].id) {
+			if items[i].hasBase {
+				items[i].base = it.BorderH() / 2
+			}
+			if items[i].hasLast {
+				items[i].lastBase = it.BorderH() / 2
+			}
+		}
 	}
 
 	lineCross := make([]float32, lineCount)
@@ -1565,6 +1573,10 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		crossW        float32
 		order         int
 		align         string
+		baseBS        float32
+		baseStat      float32
+		anchorRight   bool
+		vertBase      bool
 	}
 	var items []item
 	containerH := definiteH(a, id)
@@ -1675,7 +1687,18 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		items[i].basis = it.BorderH()
 	}
 	for i := range items {
-		items[i].align = flexAlignName(a.Get(items[i].id).Style, alignItems)
+		it := a.Get(items[i].id)
+		items[i].align = flexAlignName(it.Style, alignItems)
+		if writingSide(it.Style) != 0 {
+			if kind := flexBaselineKind(items[i].align); kind != flexBaselineNone {
+				off, ok := blockBaselineOffset(a, items[i].id, kind == flexBaselineLast)
+				if !ok {
+					off = synthesizedBlockBaseline(it.Style, it.BorderW(), kind == flexBaselineLast)
+				}
+				items[i].baseBS = off
+				items[i].vertBase = true
+			}
+		}
 	}
 
 	totalBasis := float32(0)
@@ -1760,9 +1783,49 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	firstGroups := make([]baselineGroup, lineCount)
 	lastGroups := make([]baselineGroup, lineCount)
+	vertFirstGroups := make([][2]baselineGroup, lineCount)
+	vertLastGroups := make([][2]baselineGroup, lineCount)
 	for i := range items {
 		kind := flexBaselineKind(items[i].align)
 		if kind == flexBaselineNone {
+			continue
+		}
+		if items[i].vertBase {
+			it := a.Get(items[i].id)
+			bw := items[i].crossW
+			if bw <= 0 {
+				bw = it.BorderW()
+			}
+			bsRight := writingSide(it.Style) == 2
+			baseFromLeft := items[i].baseBS
+			if bsRight {
+				baseFromLeft = bw - items[i].baseBS
+			}
+			ascL := baseFromLeft + items[i].mLeft
+			descR := bw - baseFromLeft + items[i].mRight
+			anchorRight := bsRight != (kind == flexBaselineLast)
+			if wrapReverse {
+				anchorRight = !anchorRight
+			}
+			items[i].anchorRight = anchorRight
+			idx := 0
+			if anchorRight {
+				idx = 1
+				items[i].baseStat = descR
+			} else {
+				items[i].baseStat = ascL
+			}
+			var asc, desc float32
+			if anchorRight {
+				asc, desc = descR, ascL
+			} else {
+				asc, desc = ascL, descR
+			}
+			if kind == flexBaselineLast {
+				vertLastGroups[lineOf[i]][idx].add(asc, desc)
+			} else {
+				vertFirstGroups[lineOf[i]][idx].add(asc, desc)
+			}
 			continue
 		}
 		mStart, mEnd := items[i].mLeft, items[i].mRight
@@ -1905,7 +1968,28 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			if kind == flexBaselineLast {
 				g = lastGroups[l]
 			}
-			if kind != flexBaselineNone {
+			if kind != flexBaselineNone && items[i].vertBase {
+				idx := 0
+				if items[i].anchorRight {
+					idx = 1
+				}
+				vg := vertFirstGroups[l][idx]
+				if kind == flexBaselineLast {
+					vg = vertLastGroups[l][idx]
+				}
+				if lineCount == 1 || vg.ascent+vg.descent <= lineCross[l]+0.5 {
+					var targetX float32
+					if items[i].anchorRight {
+						targetX = lineOriginX + lineCross[l] - (vg.ascent - items[i].baseStat) - items[i].mRight - it.BorderW()
+					} else {
+						targetX = lineOriginX + (vg.ascent - items[i].baseStat) + items[i].mLeft
+					}
+					if dx := targetX - it.X; dx != 0 {
+						shiftSubtree(a, items[i].id, dx, 0)
+						it = a.Get(items[i].id)
+					}
+				}
+			} else if kind != flexBaselineNone {
 				if g.ascent+g.descent <= lineCross[l]+0.5 {
 					mStart, mEnd := items[i].mLeft, items[i].mRight
 					if !crossStartLeft {
