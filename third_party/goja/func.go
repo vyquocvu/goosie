@@ -695,7 +695,7 @@ func (ar *asyncRunner) onFulfilled(call FunctionCall) Value {
 	}()
 	arg := call.Argument(0)
 	res, resType, ex := ar.gen.next(arg)
-	ar.step(res, resType == resultNormal, ex)
+	ar.step(res, resType, ex)
 	return _undefined
 }
 
@@ -706,18 +706,22 @@ func (ar *asyncRunner) onRejected(call FunctionCall) Value {
 	}()
 	reason := call.Argument(0)
 	res, resType, ex := ar.gen.nextThrow(reason)
-	ar.step(res, resType == resultNormal, ex)
+	ar.step(res, resType, ex)
 	return _undefined
 }
 
-func (ar *asyncRunner) step(res Value, done bool, ex *Exception) {
+func (ar *asyncRunner) step(res Value, resType resultType, ex *Exception) {
 	r := ar.f.runtime
-	if done || ex != nil {
-		if ex == nil {
-			ar.promiseCap.resolve(res)
-		} else {
-			ar.promiseCap.reject(ex.val)
-		}
+	if ex != nil {
+		ar.promiseCap.reject(ex.val)
+		return
+	}
+	if resType == resultNormal {
+		ar.promiseCap.resolve(res)
+		return
+	}
+	if resType != resultAwait {
+		ar.promiseCap.reject(r.NewTypeError("async generators are not supported"))
 		return
 	}
 
@@ -742,7 +746,13 @@ func (ar *asyncRunner) start(nArgs int) {
 	ar.gen.enter()
 	ar.vmCall(r.vm, nArgs)
 	res, resType, ex := ar.gen.step()
-	ar.step(res, resType == resultNormal, ex)
+	if ex == nil && resType != resultNormal && resType != resultAwait {
+		r.vm.sp = sp - nArgs - 2
+		r.vm.popTryFrame()
+		r.vm.popCtx()
+		panic(r.NewTypeError("async generators are not supported"))
+	}
+	ar.step(res, resType, ex)
 	if ex != nil {
 		r.vm.sp = sp - nArgs - 2
 	}
@@ -944,6 +954,9 @@ func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Val
 	case resultNormal:
 		g.state = genStateCompleted
 		return g.val.runtime.createIterResultObject(res, true)
+	case resultAwait:
+		g.state = genStateCompleted
+		panic(g.val.runtime.NewTypeError("async generators are not supported"))
 	default:
 		panic(g.val.runtime.NewTypeError("Runtime bug: unexpected result type: %v", resType))
 	}
