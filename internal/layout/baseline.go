@@ -139,8 +139,10 @@ func dominantBlockBaseline(a *Arena, o *Object, last bool) float32 {
 	above, below := strutSplit(asc, desc, lineH)
 	var off float32
 	if writingSide(s) != 0 {
-		if s.TextOrientation == "sideways" {
+		if s.TextOrientation == "sideways" && s.WritingMode == "vertical-lr" {
 			off = below
+		} else if s.TextOrientation == "sideways" || s.WritingMode == "sideways-rl" || s.WritingMode == "sideways-lr" {
+			off = above
 		} else {
 			off = lineH / 2
 		}
@@ -155,7 +157,7 @@ func dominantBlockBaseline(a *Arena, o *Object, last bool) float32 {
 
 func synthesizedBlockBaseline(s *style.ComputedStyle, boxW float32, last bool) float32 {
 	if writingSide(s) != 0 {
-		if s.TextOrientation == "sideways" {
+		if s.TextOrientation == "sideways" || s.WritingMode == "sideways-rl" || s.WritingMode == "sideways-lr" {
 			if last {
 				return boxW
 			}

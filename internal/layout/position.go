@@ -599,6 +599,9 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		blockInto(a, id, measureW)
 	}
 	obj = a.Get(id)
+	if explicitH {
+		obj.H = h
+	}
 	inlineInto(a, id)
 	obj = a.Get(id)
 	if s.WidthAnchor != "" {

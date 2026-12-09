@@ -989,6 +989,12 @@ func sumOf(v []float32) float32 {
 func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32) (float32, float32) {
 	obj := a.Get(id)
 	minW, maxW := measureInlineContent(a, id)
+	if obj.Style != nil && flexWritingVertical(obj.Style) {
+		maxW = verticalMaxContentBlock(a, id)
+		if minW > maxW {
+			minW = maxW
+		}
+	}
 	if obj.Style == nil {
 		return minW, maxW
 	}
@@ -1136,7 +1142,13 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			flush()
 			continue
 		}
-		subMin, subMax := measureInlineContent(a, kid)
+		var subMin, subMax float32
+		if isBlock(k) && flexWritingVertical(k.Style) && !flexWritingVertical(a.Get(id).Style) {
+			subMax = verticalMaxContentBlock(a, kid)
+			subMin = subMax
+		} else {
+			subMin, subMax = measureInlineContent(a, kid)
+		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)

@@ -1204,7 +1204,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if stretchedH != it.H || it.DefiniteH != stretchedH {
 					it.H = stretchedH
 					it.DefiniteH = stretchedH
-					if hasStretchHeightDependency(a, items[i].id) {
+					if hasStretchHeightDependency(a, items[i].id) || flexWritingVertical(it.Style) {
 						it = a.Get(items[i].id)
 						clearInlineLaidOut(a, items[i].id)
 						blockIntoSized(a, items[i].id, it.W)
@@ -1577,6 +1577,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		baseStat      float32
 		anchorRight   bool
 		vertBase      bool
+		synthVert     bool
 	}
 	var items []item
 	containerH := definiteH(a, id)
@@ -1680,6 +1681,23 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			inlineInto(a, items[i].id)
 			it = a.Get(items[i].id)
 		}
+		if flexWritingVertical(it.Style) && it.Style.Width < 0 && !it.Style.WidthCalc.Set && !isPctLength(it.Style.Width) && it.flags&flagFlexSized == 0 {
+			align := flexAlignName(it.Style, alignItems)
+			if align != "" && align != "stretch" && align != "normal" {
+				if desired := verticalMaxContentBlock(a, items[i].id); desired > 0 && desired < it.W {
+					it.W = desired
+					it = a.Get(items[i].id)
+					clearInlineLaidOut(a, items[i].id)
+					extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight + items[i].mLeft + items[i].mRight
+					blockInto(a, items[i].id, desired+extra)
+					it = a.Get(items[i].id)
+					if !blockifiesChildren(it.Style) {
+						inlineInto(a, items[i].id)
+						it = a.Get(items[i].id)
+					}
+				}
+			}
+		}
 		items[i].crossW = it.W + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		if items[i].declared {
 			continue
@@ -1697,6 +1715,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				items[i].baseBS = off
 				items[i].vertBase = true
+			}
+		} else if flexWritingVertical(obj.Style) {
+			if kind := flexBaselineKind(items[i].align); kind != flexBaselineNone {
+				items[i].baseBS = it.BorderW() / 2
+				items[i].vertBase = true
+				items[i].synthVert = true
 			}
 		}
 	}
@@ -1730,6 +1754,29 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			lineOpen = true
 		}
 		lineCount++
+	}
+
+	if flexWritingVertical(obj.Style) && resolveBoxWidth(a, obj.Style, containingW) < 0 && a.Get(id).flags&flagFlexSized == 0 {
+		lineUsed := make([]float32, lineCount)
+		for i := range items {
+			outer := items[i].crossW + items[i].mLeft + items[i].mRight
+			if outer > lineUsed[lineOf[i]] {
+				lineUsed[lineOf[i]] = outer
+			}
+		}
+		usedCross := float32(0)
+		for l := 0; l < lineCount; l++ {
+			usedCross += lineUsed[l]
+		}
+		if lineCount > 1 {
+			usedCross += obj.Style.ColumnGap * float32(lineCount-1)
+		}
+		if usedCross > 0 && usedCross < contentW {
+			contentW = usedCross
+			a.Get(id).W = contentW
+			clampWidth(a, a.Get(id), containingW)
+			contentW = a.Get(id).W
+		}
 	}
 
 	lineCross := make([]float32, lineCount)
@@ -1797,6 +1844,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				bw = it.BorderW()
 			}
 			bsRight := writingSide(it.Style) == 2
+			if items[i].synthVert && verticalBlockReverse(obj.Style) {
+				bsRight = true
+			}
 			baseFromLeft := items[i].baseBS
 			if bsRight {
 				baseFromLeft = bw - items[i].baseBS
@@ -2207,6 +2257,7 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 }
 
 func inlineMinWidth(a *Arena, id ObjectID) float32 {
+	vertical := flexWritingVertical(a.Get(id).Style)
 	m := float32(0)
 	var walk func(ObjectID)
 	walk = func(cid ObjectID) {
@@ -2216,8 +2267,12 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
-				if k.W > m && !isSpaceWord(k.Node.DataContent) {
-					m = k.W
+				wordExtent := k.W
+				if vertical {
+					wordExtent = k.H
+				}
+				if wordExtent > m && !isSpaceWord(k.Node.DataContent) {
+					m = wordExtent
 				}
 				continue
 			}
@@ -2299,6 +2354,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 	obj := a.Get(id)
 	if obj.Node != nil && obj.Node.Text() {
 		return measureWord(obj.Node.DataContent, obj.Style.FontSize, a.Metrics, obj.Style.FontSlot(), obj.Style.LetterSpacing)
+	}
+	if obj.Style != nil && flexWritingVertical(obj.Style) {
+		return clampIntrinsicContentWidth(a, obj, verticalMaxContentBlock(a, id))
 	}
 	if obj.Style != nil && (obj.Style.Display == style.DisplayFlex || obj.Style.Display == style.DisplayInlineFlex) &&
 		!flexMainIsColumn(obj.Style) {
@@ -2539,7 +2597,7 @@ func clearInlineLaidOut(a *Arena, id ObjectID) {
 }
 
 func reflowInlineWords(a *Arena, id ObjectID, finalW, baseX, baseY float32) (float32, bool) {
-	if finalW <= 0 {
+	if finalW <= 0 || flexWritingVertical(a.Get(id).Style) {
 		return 0, false
 	}
 	var words []*Object

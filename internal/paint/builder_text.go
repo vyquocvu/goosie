@@ -143,6 +143,18 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
+	if glyphs, ok := b.verticalGlyphs(runes, rect, s, slot, fontSize, letterSpacing, wordSpacing, order, levels); ok {
+		b.list.Append(DisplayCmd{
+			Kind: CmdText,
+			Rect: rect,
+			Text: TextRun{
+				Glyphs: glyphs,
+				Color:  color,
+			},
+			Opacity: opacity,
+		})
+		return
+	}
 	glyphs := make([]GlyphRun, 0, len(runes))
 	if b.metrics != nil {
 		pen := int32(0)
@@ -400,6 +412,135 @@ func bidiLevel(levels []byte, k int) byte {
 		return 0
 	}
 	return levels[k]
+}
+
+func paintWritingVertical(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.WritingMode {
+	case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		return true
+	}
+	return false
+}
+
+func paintUprightRune(r rune) bool {
+	return (r >= 0x1100 && r <= 0x11FF) ||
+		(r >= 0x2E80 && r <= 0x9FFF) ||
+		(r >= 0xA960 && r <= 0xA97F) ||
+		(r >= 0xAC00 && r <= 0xD7AF) ||
+		(r >= 0xF900 && r <= 0xFAFF) ||
+		(r >= 0xFE30 && r <= 0xFE6F) ||
+		(r >= 0xFF00 && r <= 0xFF60) ||
+		(r >= 0x2600 && r <= 0x27BF) ||
+		(r >= 0x1F000 && r <= 0x1FAFF) ||
+		(r >= 0x20000 && r <= 0x2FA1F)
+}
+
+func paintStrongRTL(runes []rune) bool {
+	for _, r := range runes {
+		if (r >= 0x0590 && r <= 0x08FF) || (r >= 0xFB1D && r <= 0xFDFF) || (r >= 0xFE70 && r <= 0xFEFF) {
+			return true
+		}
+	}
+	return false
+}
+
+func verticalGlyphRot(s *style.ComputedStyle, r rune) int8 {
+	switch s.WritingMode {
+	case "sideways-rl":
+		return 1
+	case "sideways-lr":
+		return -1
+	}
+	if s.TextOrientation == "upright" {
+		return 0
+	}
+	if s.TextOrientation == "sideways" {
+		return 1
+	}
+	if paintUprightRune(r) {
+		return 0
+	}
+	return 1
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func (b *Builder) verticalGlyphs(runes []rune, rect frame.Rect, s *style.ComputedStyle, slot frame.FontSlot, fontSize, letterSpacing, wordSpacing int32, order []int, levels []byte) ([]GlyphRun, bool) {
+	if s == nil || !paintWritingVertical(s) || paintStrongRTL(runes) {
+		return nil, false
+	}
+	advances := make([]int32, len(runes))
+	total := int32(0)
+	for k := range runes {
+		r := runes[logicalRune(order, k)]
+		var adv int32
+		if b.metrics != nil {
+			adv = int32(b.metrics.GlyphAdvanceFixed(fontSize, r, slot))
+		} else {
+			adv = (fontSize / 2) << 6
+		}
+		advances[k] = adv
+		total += adv
+		if k < len(runes)-1 {
+			total += letterSpacing * 64
+		}
+		if r == ' ' {
+			total += wordSpacing * 64
+		}
+	}
+	advPx := total >> 6
+	rectW := rect.X1 - rect.X0
+	rectH := rect.Y1 - rect.Y0
+	if abs32(rectH-advPx) > abs32(rectW-advPx) {
+		return nil, false
+	}
+	var ascent int32
+	if b.metrics != nil {
+		ascent, _, _ = b.metrics.LineMetrics(fontSize, slot)
+	} else {
+		ascent = int32(float32(fontSize) * 0.8)
+	}
+	baselineCW := rect.X1 - ascent
+	baselineCCW := rect.X0 + ascent
+	glyphs := make([]GlyphRun, 0, len(runes))
+	pen := int32(0)
+	for k := range runes {
+		logical := logicalRune(order, k)
+		r := runes[logical]
+		drawRune := mirrorRune(r, bidiLevel(levels, k))
+		rot := verticalGlyphRot(s, r)
+		var gx, gy int32
+		switch rot {
+		case 1:
+			gx, gy = baselineCW, rect.Y0+((pen+32)>>6)
+		case -1:
+			gx, gy = baselineCCW, rect.Y1-(pen>>6)
+		default:
+			advPx := advances[k] >> 6
+			gx = rect.X0
+			if rectW > advPx {
+				gx += (rectW - advPx) / 2
+			}
+			gy = rect.Y0 + (pen >> 6) + ascent
+		}
+		glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: gx, Y: gy, Size: fontSize, Slot: slot, Rot: rot})
+		pen += advances[k]
+		if k < len(runes)-1 {
+			pen += letterSpacing * 64
+		}
+		if r == ' ' {
+			pen += wordSpacing * 64
+		}
+	}
+	return glyphs, true
 }
 
 func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.ComputedStyle, opacity float32, order []int, levels []byte) {
