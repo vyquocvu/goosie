@@ -66,6 +66,24 @@ func TestScrollContainerReportsItsOverflowingExtent(t *testing.T) {
 	}
 }
 
+func TestScrollContainerReservesNoScrollbarGutter(t *testing.T) {
+	for _, overflow := range []string{"scroll", "auto"} {
+		t.Run(overflow, func(t *testing.T) {
+			s := scrollSession(t, `<!doctype html><html><head></head><body style="margin:0">
+<div id="box" style="overflow:`+overflow+`;width:200px;height:200px;border:1px solid red"><div style="width:400px;height:400px"></div></div>
+</body></html>`)
+			got := scrollReport(t, s, `
+				var box = document.getElementById('box');
+				[box.offsetWidth, box.clientWidth, box.offsetHeight, box.clientHeight,
+					box.offsetWidth - box.clientWidth, box.offsetHeight - box.clientHeight].join(',');
+			`)
+			if want := "202,200,202,200,2,2"; got != want {
+				t.Errorf("offset,client sizes = %q, want %q (border only, no reserved scrollbar)", got, want)
+			}
+		})
+	}
+}
+
 func TestScrollExtentIncludesTrailingPadding(t *testing.T) {
 	s := scrollSession(t, `<!doctype html><html><head></head><body style="margin:0">
 <div id="box" style="overflow:scroll;width:100px;height:100px;padding:0 40px 60px 0"><div style="width:200px;height:200px"></div></div>
