@@ -29,6 +29,7 @@ type breakCtx struct {
 	xoff          float32
 	avail         float32
 	nowrap        bool
+	vertical      bool
 	firstLine     *style.ComputedStyle
 	firstLineOpen bool
 }
@@ -941,6 +942,7 @@ func inlineInto(a *Arena, id ObjectID) {
 		strut:         strut,
 		in:            collectFloatIntrusions(a, id),
 		nowrap:        noWrapStyle(obj.Style),
+		vertical:      vertical,
 		firstLine:     firstLine,
 		firstLineOpen: firstLine != nil,
 	}
@@ -1177,6 +1179,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
 		return
 	}
+	if isOutOfFlow(k.Style) && !bc.vertical && (k.Node == nil || !k.Node.Text() || k.flags&flagAnonymous != 0) {
+		recordOutOfFlowStatic(a, nodeID, current, bc, edges)
+		return
+	}
 	if isBlock(k) {
 		if atomicInlineLevel(k.Style) && k.Node != nil &&
 			(k.Node.Element() || k.flags&flagAnonymous != 0) &&
@@ -1366,6 +1372,31 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		k = a.Get(nodeID)
 		edges.right += k.MarginRight + k.PaddingRight + k.BorderRight
 	}
+}
+
+func recordOutOfFlowStatic(a *Arena, nodeID ObjectID, current *lineBox, bc *breakCtx, edges *inlineEdges) {
+	k := a.Get(nodeID)
+	x := bc.x0 + bc.xoff + current.w + k.MarginLeft
+	if edges != nil {
+		x += edges.left
+	}
+	k.StaticX, k.StaticY = x, bc.yTop
+	k.flags |= flagOutOfFlow
+	if k.Node == nil || !k.Node.Text() {
+		return
+	}
+	textNode := k.Node
+	if textNode.DataContent == "" {
+		k.Node = nil
+		return
+	}
+	textStyle := *k.Style
+	textStyle.Position = style.PositionStatic
+	k.Node = nil
+	childID, child := a.Alloc()
+	child.Node = textNode
+	child.Style = &textStyle
+	a.Link(nodeID, childID)
 }
 
 type inlineEdges struct {
