@@ -989,7 +989,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		hasLast   bool
 	}
 	var items []item
-	gap := obj.Style.ColumnGap
+	gap := resolveGap(a, obj.Style.ColumnGap, contentW, true)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
@@ -1344,18 +1344,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	crossGap := obj.Style.RowGap
-	if isPctLength(crossGap) {
-		crossGap = 0
-		if definiteCross {
-			crossGap = pctLenV(a, obj.Style.RowGap, contentH)
-			if crossGap < 0 {
-				crossGap = 0
-			}
-		}
-	} else if crossGap < 0 {
-		crossGap = 0
-	}
+	crossGap := resolveGapV(a, obj.Style.RowGap, contentH, definiteCross)
 	crossUsed := float32(0)
 	for _, h := range lineCross {
 		crossUsed += h
@@ -2021,6 +2010,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	var items []item
 	containerH := definiteH(a, id)
+	gap = resolveGapV(a, obj.Style.RowGap, contentH, containerH >= 0)
 	vMargins := float32(0)
 	growSum := float32(0)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -2247,7 +2237,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			usedCross += lineUsed[l]
 		}
 		if lineCount > 1 {
-			usedCross += obj.Style.ColumnGap * float32(lineCount-1)
+			usedCross += resolveGap(a, obj.Style.ColumnGap, contentW, false) * float32(lineCount-1)
 		}
 		if usedCross > 0 && usedCross < contentW {
 			contentW = usedCross
@@ -2268,18 +2258,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	crossGap := obj.Style.ColumnGap
-	if isPctLength(crossGap) {
-		crossGap = 0
-		if resolveBoxWidth(a, obj.Style, containingW) >= 0 {
-			crossGap = pctLen(a, obj.Style.ColumnGap, contentW)
-			if crossGap < 0 {
-				crossGap = 0
-			}
-		}
-	} else if crossGap < 0 {
-		crossGap = 0
-	}
+	crossGap := resolveGap(a, obj.Style.ColumnGap, contentW, resolveBoxWidth(a, obj.Style, containingW) >= 0)
 	crossUsed := float32(0)
 	for l := 0; l < lineCount; l++ {
 		crossUsed += lineCross[l]
@@ -3098,7 +3077,7 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 			}
 		}
 		if n > 0 {
-			run += obj.Style.ColumnGap
+			run += resolveGap(a, obj.Style.ColumnGap, 0, false)
 		}
 		lead, trail := intrinsicHorizontalEdges(a, k)
 		run += lead + inner + trail
@@ -4228,6 +4207,32 @@ func pctLen(a *Arena, val, base float32) float32 {
 
 func pctLenV(a *Arena, val, base float32) float32 {
 	return resolvePct(val, pctBaseV(a, base))
+}
+
+func resolveGap(a *Arena, gap, base float32, definite bool) float32 {
+	if isPctLength(gap) {
+		if !definite {
+			return 0
+		}
+		gap = pctLen(a, gap, base)
+	}
+	if gap < 0 {
+		return 0
+	}
+	return gap
+}
+
+func resolveGapV(a *Arena, gap, base float32, definite bool) float32 {
+	if isPctLength(gap) {
+		if !definite {
+			return 0
+		}
+		gap = pctLenV(a, gap, base)
+	}
+	if gap < 0 {
+		return 0
+	}
+	return gap
 }
 
 type pctBaseState struct {
