@@ -62,8 +62,8 @@ type Session struct {
 	pendingScriptImgs       map[dom.NodeID]scriptImagePixels
 	scriptImgsLayoutPending bool
 	bgImages                map[dom.NodeID]stdimage.Image
-	pseudoBgImages          map[*style.ComputedStyle]stdimage.Image
-	pseudoBgVectorRef       map[*style.ComputedStyle]string
+	pseudoBgImages          map[style.PseudoKey]stdimage.Image
+	pseudoBgVectorRef       map[style.PseudoKey]string
 	borderImages            map[dom.NodeID]stdimage.Image
 	masks                   map[dom.NodeID]stdimage.Image
 	bgVectorSrc             map[string][]byte
@@ -1159,12 +1159,13 @@ func (r *imageReservation) release(pixels int64) {
 }
 
 type imgRef struct {
-	id     dom.NodeID
-	abs    string
-	bg     bool
-	pseudo *style.ComputedStyle
-	border bool
-	mask   bool
+	id        dom.NodeID
+	abs       string
+	bg        bool
+	pseudo    style.PseudoKey
+	hasPseudo bool
+	border    bool
+	mask      bool
 }
 
 func (s *Session) loadImages() {
@@ -1191,8 +1192,8 @@ func (s *Session) initImageMaps() {
 	s.scriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.pendingScriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.bgImages = make(map[dom.NodeID]stdimage.Image)
-	s.pseudoBgImages = make(map[*style.ComputedStyle]stdimage.Image)
-	s.pseudoBgVectorRef = make(map[*style.ComputedStyle]string)
+	s.pseudoBgImages = make(map[style.PseudoKey]stdimage.Image)
+	s.pseudoBgVectorRef = make(map[style.PseudoKey]string)
 	s.borderImages = make(map[dom.NodeID]stdimage.Image)
 	s.masks = make(map[dom.NodeID]stdimage.Image)
 	s.bgVectorSrc = make(map[string][]byte)
@@ -1272,19 +1273,20 @@ func (s *Session) collectImageRefs() []imgRef {
 			}
 		}
 		for _, pseudo := range []string{"before", "after", "first-letter"} {
-			ps, ok := s.PseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: pseudo}]
+			key := style.PseudoKey{NodeID: n.ID, Pseudo: pseudo}
+			ps, ok := s.PseudoStyles[key]
 			if !ok || ps.BackgroundImage == "" {
 				continue
 			}
 			bg := ps.BackgroundImage
 			if strings.HasPrefix(bg, "data:") {
-				refs = append(refs, imgRef{abs: bg, bg: true, pseudo: ps})
+				refs = append(refs, imgRef{abs: bg, bg: true, pseudo: key, hasPseudo: true})
 				if !seen[bg] {
 					seen[bg] = true
 					uniq = append(uniq, bg)
 				}
 			} else if abs, ok := s.resolveImageURL(s.imgBase, bg); ok {
-				refs = append(refs, imgRef{abs: abs, bg: true, pseudo: ps})
+				refs = append(refs, imgRef{abs: abs, bg: true, pseudo: key, hasPseudo: true})
 				if !seen[abs] {
 					seen[abs] = true
 					uniq = append(uniq, abs)
@@ -1450,7 +1452,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 				if r.border {
 					continue
 				}
-				if r.pseudo != nil {
+				if r.hasPseudo {
 					s.pseudoBgVectorRef[r.pseudo] = r.abs
 				} else {
 					s.bgVectorRef[r.id] = r.abs
@@ -1467,7 +1469,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			continue
 		}
 		if r.bg {
-			if r.pseudo != nil {
+			if r.hasPseudo {
 				s.pseudoBgImages[r.pseudo] = img
 			} else {
 				s.bgImages[r.id] = img
@@ -1552,6 +1554,21 @@ func (s *Session) styleViewport() style.Viewport {
 	return style.Viewport{W: s.viewportW, H: s.viewportH, DarkMode: s.darkMode}
 }
 
+func pseudoStyleKey(k layout.BoxKey) (style.PseudoKey, bool) {
+	var pseudo string
+	switch k.Kind() {
+	case layout.BoxKindPseudoBefore:
+		pseudo = "before"
+	case layout.BoxKindPseudoAfter:
+		pseudo = "after"
+	case layout.BoxKindPseudoFirstLetter:
+		pseudo = "first-letter"
+	default:
+		return style.PseudoKey{}, false
+	}
+	return style.PseudoKey{NodeID: dom.NodeID(k.NodeID()), Pseudo: pseudo}, true
+}
+
 func (s *Session) recordViewportWidth(w float32) {
 	if finite(float64(w)) && w > 0 && w <= MaxGeometry {
 		s.viewportW = w
@@ -1616,26 +1633,29 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	if s.images != nil {
 		for i := range candidate.Objects {
-			if n := candidate.Objects[i].Node; n != nil {
+			obj := &candidate.Objects[i]
+			if n := obj.Node; n != nil {
 				if img, ok := s.images[n.ID]; ok {
-					candidate.Objects[i].Image = img
+					obj.Image = img
 				}
 				if img, ok := s.bgImages[n.ID]; ok {
-					candidate.Objects[i].BgImage = img
-				}
-				if img, ok := s.pseudoBgImages[candidate.Objects[i].Style]; ok {
-					candidate.Objects[i].BgImage = img
+					obj.BgImage = img
 				}
 				if img, ok := s.masks[n.ID]; ok {
-					candidate.Objects[i].MaskImage = img
+					obj.MaskImage = img
 				}
 				if img, ok := s.borderImages[n.ID]; ok {
-					candidate.Objects[i].BorderImage = img
+					obj.BorderImage = img
 				}
 				if abs, ok := s.bgVectorRef[n.ID]; ok {
 					s.attachVectorBackground(candidate, i, abs)
 				}
-				if abs, ok := s.pseudoBgVectorRef[candidate.Objects[i].Style]; ok {
+			}
+			if key, ok := pseudoStyleKey(obj.Key); ok {
+				if img, ok := s.pseudoBgImages[key]; ok {
+					obj.BgImage = img
+				}
+				if abs, ok := s.pseudoBgVectorRef[key]; ok {
 					s.attachVectorBackground(candidate, i, abs)
 				}
 			}
