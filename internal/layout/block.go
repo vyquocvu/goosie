@@ -1127,8 +1127,13 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
-	reverse := a.Get(id).Style.FlexDirection == style.FlexRowReverse
-	if reverse {
+	orderReverse := a.Get(id).Style.FlexDirection == style.FlexRowReverse
+	mainStartRight := orderReverse
+	if !flexWritingVertical(a.Get(id).Style) && a.Get(id).Style.Direction == "rtl" {
+		mainStartRight = !mainStartRight
+	}
+	reverse := mainStartRight
+	if orderReverse {
 		for l, r := 0, n-1; l < r; l, r = l+1, r-1 {
 			items[l], items[r] = items[r], items[l]
 		}
@@ -1433,6 +1438,11 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		lead, trackGap := distributeFlex(justifyMode, justifyReverse, remaining, gap, len(line))
 		if autoMargins > 0 {
 			lead = 0
+		}
+		if mainStartRight && !orderReverse {
+			for l, r := 0, len(line)-1; l < r; l, r = l+1, r-1 {
+				line[l], line[r] = line[r], line[l]
+			}
 		}
 
 		cursor := contentX + lead

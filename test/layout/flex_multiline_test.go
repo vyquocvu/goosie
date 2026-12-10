@@ -92,6 +92,29 @@ func TestFlexWrapReverseRow(t *testing.T) {
 	}
 }
 
+func TestFlexRowRTLPacksAtRight(t *testing.T) {
+	arena := session(t, `<html><body style="margin: 0;">
+<div style="display: flex; width: 75px; height: 150px; flex-wrap: wrap-reverse; align-content: start; direction: rtl;">
+  <div style="width: 50px; height: 50px;"></div>
+  <div style="width: 50px; height: 50px;"></div>
+</div>
+</body></html>`, 800)
+
+	divs := findAllByTag(arena, "div")
+	if len(divs) != 3 {
+		t.Fatalf("found %d divs, want 3", len(divs))
+	}
+	if !almostEqual(divs[1].X, 25) {
+		t.Errorf("rtl item1.X = %v, want 25 (main-start at right)", divs[1].X)
+	}
+	if !almostEqual(divs[2].X, 25) {
+		t.Errorf("rtl item2.X = %v, want 25", divs[2].X)
+	}
+	if divs[1].Y <= divs[2].Y {
+		t.Errorf("wrap-reverse rtl: item1.Y = %v should stay below item2.Y = %v (line order is direction independent)", divs[1].Y, divs[2].Y)
+	}
+}
+
 func TestAlignContentCenterRow(t *testing.T) {
 	arena := session(t, `<html><body style="margin: 0;">
 <div style="display: flex; flex-wrap: wrap; align-content: center; width: 300px; height: 300px;">
