@@ -1,21 +1,49 @@
 package css
 
 import (
+	"math"
+	"strconv"
 	"strings"
 )
 
-type TimingFunc uint8
+type TimingFunc struct {
+	kind uint8
+	x1   float64
+	y1   float64
+	x2   float64
+	y2   float64
+	n    int
+	jump uint8
+}
 
 const (
-	TimingEase TimingFunc = iota
-	TimingLinear
-	TimingEaseIn
-	TimingEaseOut
-	TimingEaseInOut
+	timingEase uint8 = iota
+	timingLinear
+	timingEaseIn
+	timingEaseOut
+	timingEaseInOut
+	timingCubic
+	timingSteps
+)
+
+const (
+	stepsEnd uint8 = iota
+	stepsStart
+	stepsJumpNone
+	stepsJumpBoth
+)
+
+var (
+	TimingEase      = TimingFunc{kind: timingEase}
+	TimingLinear    = TimingFunc{kind: timingLinear}
+	TimingEaseIn    = TimingFunc{kind: timingEaseIn}
+	TimingEaseOut   = TimingFunc{kind: timingEaseOut}
+	TimingEaseInOut = TimingFunc{kind: timingEaseInOut}
 )
 
 func ParseTimingFunc(s string) TimingFunc {
-	switch strings.ToLower(strings.TrimSpace(s)) {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	switch lower {
 	case "linear":
 		return TimingLinear
 	case "ease-in":
@@ -27,48 +55,147 @@ func ParseTimingFunc(s string) TimingFunc {
 	case "ease":
 		return TimingEase
 	}
+	if strings.HasPrefix(lower, "cubic-bezier(") && strings.HasSuffix(lower, ")") {
+		args := strings.Split(lower[len("cubic-bezier("):len(lower)-1], ",")
+		if len(args) != 4 {
+			return TimingEase
+		}
+		vals := make([]float64, 4)
+		for i, arg := range args {
+			v, err := strconv.ParseFloat(strings.TrimSpace(arg), 64)
+			if err != nil {
+				return TimingEase
+			}
+			vals[i] = v
+		}
+		if vals[0] < 0 || vals[0] > 1 || vals[2] < 0 || vals[2] > 1 {
+			return TimingEase
+		}
+		return TimingFunc{kind: timingCubic, x1: vals[0], y1: vals[1], x2: vals[2], y2: vals[3]}
+	}
+	if strings.HasPrefix(lower, "steps(") && strings.HasSuffix(lower, ")") {
+		args := strings.Split(lower[len("steps("):len(lower)-1], ",")
+		count, err := strconv.Atoi(strings.TrimSpace(args[0]))
+		if err != nil || count < 1 {
+			return TimingEase
+		}
+		jump := stepsEnd
+		if len(args) > 1 {
+			switch strings.TrimSpace(args[1]) {
+			case "start", "jump-start":
+				jump = stepsStart
+			case "end", "jump-end":
+				jump = stepsEnd
+			case "jump-none":
+				jump = stepsJumpNone
+			case "jump-both":
+				jump = stepsJumpBoth
+			default:
+				return TimingEase
+			}
+		}
+		return TimingFunc{kind: timingSteps, n: count, jump: jump}
+	}
 	return TimingEase
 }
 
 func (tf TimingFunc) Eval(t float64) float64 {
+	if tf.kind == timingSteps {
+		return evalSteps(t, tf.n, tf.jump)
+	}
 	if t <= 0 {
 		return 0
 	}
 	if t >= 1 {
 		return 1
 	}
-	switch tf {
-	case TimingLinear:
+	switch tf.kind {
+	case timingLinear:
 		return t
-	case TimingEaseIn:
+	case timingEaseIn:
 		return t * t
-	case TimingEaseOut:
+	case timingEaseOut:
 		return t * (2 - t)
-	case TimingEaseInOut:
+	case timingEaseInOut:
 		if t < 0.5 {
 			return 2 * t * t
 		}
 		return -1 + (4-2*t)*t
-	case TimingEase:
-		return cubicBezier(0.25, 0.1, 0.25, 1.0, t)
+	case timingCubic:
+		return cubicBezier(tf.x1, tf.y1, tf.x2, tf.y2, t)
 	}
-	return t
+	return cubicBezier(0.25, 0.1, 0.25, 1.0, t)
+}
+
+func evalSteps(t float64, n int, jump uint8) float64 {
+	if n < 1 {
+		return t
+	}
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	jumps := n
+	switch jump {
+	case stepsJumpNone:
+		jumps = n - 1
+	case stepsJumpBoth:
+		jumps = n + 1
+	}
+	if jumps < 1 {
+		return t
+	}
+	step := int(math.Floor(t * float64(n)))
+	if jump == stepsStart || jump == stepsJumpBoth {
+		step++
+	}
+	if step < 0 {
+		step = 0
+	}
+	if step > jumps {
+		step = jumps
+	}
+	return float64(step) / float64(jumps)
 }
 
 func cubicBezier(x1, y1, x2, y2, t float64) float64 {
-	guess := t
+	u := solveBezierX(x1, x2, t)
+	return bezier(y1, y2, u)
+}
+
+func solveBezierX(x1, x2, t float64) float64 {
+	u := t
 	for i := 0; i < 8; i++ {
-		x := bezier(x1, x2, guess) - t
-		if abs64(x) < 1e-6 {
+		x := bezier(x1, x2, u) - t
+		if abs64(x) < 1e-7 {
+			return u
+		}
+		d := bezierDeriv(x1, x2, u)
+		if abs64(d) < 1e-7 {
 			break
 		}
-		dx := bezierDeriv(x1, x2, guess)
-		if abs64(dx) < 1e-6 {
+		next := u - x/d
+		if next < 0 || next > 1 {
 			break
 		}
-		guess -= x / dx
+		u = next
 	}
-	return bezier(y1, y2, guess)
+	lo, hi := 0.0, 1.0
+	for i := 0; i < 60; i++ {
+		mid := (lo + hi) / 2
+		x := bezier(x1, x2, mid) - t
+		if abs64(x) < 1e-7 {
+			return mid
+		}
+		if x > 0 {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return (lo + hi) / 2
 }
 
 func bezier(p1, p2, t float64) float64 {

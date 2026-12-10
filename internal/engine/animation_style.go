@@ -2,6 +2,7 @@ package engine
 
 import (
 	"strings"
+	"time"
 
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -9,30 +10,21 @@ import (
 )
 
 func (s *Session) animatedLayoutStyles() map[dom.NodeID]*style.ComputedStyle {
-	if s.Animations == nil || s.Styles == nil {
+	if s.Styles == nil {
 		return s.Styles
 	}
-	ids := s.Animations.NodeIDs()
+	ids := s.inFlightNodeIDs()
 	if len(ids) == 0 {
 		return s.Styles
 	}
+	now := time.Now()
 	var out map[dom.NodeID]*style.ComputedStyle
 	for _, id := range ids {
 		cs, ok := s.Styles[id]
 		if !ok {
 			continue
 		}
-		values := s.Animations.ValuesFor(id)
-		if len(values) == 0 {
-			continue
-		}
-		clone := *cs
-		applied := false
-		for property, value := range values {
-			if applyAnimatedProperty(&clone, property, value) {
-				applied = true
-			}
-		}
+		display, applied := s.inFlightStyle(id, cs, now)
 		if !applied {
 			continue
 		}
@@ -42,7 +34,7 @@ func (s *Session) animatedLayoutStyles() map[dom.NodeID]*style.ComputedStyle {
 				out[key] = value
 			}
 		}
-		out[id] = &clone
+		out[id] = display
 	}
 	if out == nil {
 		return s.Styles

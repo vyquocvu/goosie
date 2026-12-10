@@ -243,7 +243,9 @@ func ParseAnimationShorthand(value string) (
 		case "forwards", "backwards", "both":
 			fillMode = ParseAnimationFillMode(lower)
 		default:
-			if isTimeValue(lower) {
+			if isTimingFuncKeyword(lower) {
+				timing = ParseTimingFunc(lower)
+			} else if isTimeValue(lower) {
 				d := ParseDuration(lower)
 				if timeIdx == 0 {
 					duration = d

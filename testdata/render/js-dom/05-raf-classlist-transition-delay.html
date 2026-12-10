@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>JS DOM - rAF classList starts a delayed transition</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  #t { width: 700px; height: 160px; background: #008000; transition: background-color 1s linear 100s, width 1s linear 100s; }
+  #t.on { background: #ff0000; width: 400px; }
+  #m { width: 700px; height: 120px; background: #333333; }
+</style>
+</head>
+<body>
+  <div id="t"></div>
+  <div id="m"></div>
+  <script>
+    requestAnimationFrame(function () {
+      document.getElementById("t").classList.add("on");
+    });
+  </script>
+</body>
+</html>

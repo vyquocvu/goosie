@@ -181,6 +181,8 @@ type Session struct {
 
 	Animations *AnimationController
 
+	pendingTransitionEnds []*ActiveTransition
+
 	workCounts  pipelineWorkCounts
 	styleDirty  atomic.Bool
 	layoutDirty atomic.Bool
@@ -461,7 +463,7 @@ type fontJob struct {
 }
 
 func NewSession(html string, authorCSS []string, viewportW float32, opts ...Option) (*Session, error) {
-	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}, keyboardFocusModality: true}
+	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}, keyboardFocusModality: true, Transitions: NewTransitionTracker()}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -549,7 +551,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.sheets = sheets
 	s.styleResolver = style.NewResolver(sheets)
 	s.workCounts.styleResolves.Add(1)
-	s.Styles = s.styleResolver.ResolveViewport(doc, s.styleViewport(), s.customFonts)
+	styles := s.styleResolver.ResolveViewport(doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
+	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(doc, s.Styles, s.customFonts)
 	s.styleDirty.Store(false)
@@ -942,6 +946,7 @@ func (s *Session) runParserScript(doc *dom.Document, node *dom.Node, authorCSS [
 			s.styleInstalled = sig
 		}
 	}
+	s.ensureTransitionBaseline()
 	if err := s.jsRT.RunParserScriptForNode(source, name, node); err != nil {
 		s.recordScriptError(err)
 	}
@@ -993,7 +998,9 @@ func (s *Session) RefreshAfterFonts() {
 	if s.styleResolver == nil {
 		s.styleResolver = style.NewResolver(s.sheets)
 	}
-	s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
+	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 	if s.jsRT != nil {
@@ -3118,6 +3125,7 @@ func (s *Session) PendingLoadTimerDelay() (time.Duration, bool) {
 func (s *Session) PumpJS(viewportW float32) bool {
 	animChanged := s.tickCSSAnimations(time.Now())
 	if s.jsRT == nil {
+		s.flushTransitionEndEvents()
 		if !animChanged {
 			return false
 		}
@@ -3130,6 +3138,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	defer s.lifecycleMu.RUnlock()
 	s.jsMu.Lock()
 	defer s.jsMu.Unlock()
+	s.flushTransitionEndEvents()
 	canvasBefore := s.jsRT.CanvasVisualStamp()
 	s.jsRT.FlushScrollEvents()
 	s.jsRT.Tick()
@@ -3199,8 +3208,9 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	}
 	if incremental, ok := s.styleResolver.ResolveInteractiveStates(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
 		s.workCounts.styleNodeVisits.Add(uint64(incremental.Visited))
+		s.syncTransitions(incremental.PreviousStyles, s.Styles, time.Now())
 		layoutChanged := interactiveLayoutChanged(incremental, s.Styles, s.PseudoStyles)
-		if !layoutChanged && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
+		if !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
 			s.opMu.Unlock()
 			return nil
 		}
@@ -3210,7 +3220,8 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	pseudoStyles := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
-	if sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
+	s.syncTransitions(s.Styles, styles, time.Now())
+	if !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Styles = styles
 		s.PseudoStyles = pseudoStyles
 		s.opMu.Unlock()
@@ -3315,12 +3326,16 @@ func (s *Session) ActiveElement() *dom.Node {
 }
 
 func (s *Session) tickCSSAnimations(now time.Time) bool {
-	if s.Animations == nil {
-		return false
+	changed := false
+	if s.Animations != nil {
+		revision := s.Animations.Revision()
+		s.TickAnimations(now)
+		changed = s.Animations.Revision() != revision
 	}
-	revision := s.Animations.Revision()
-	s.TickAnimations(now)
-	return s.Animations.Revision() != revision
+	if s.tickCSSTransitions(now) {
+		changed = true
+	}
+	return changed
 }
 
 func (s *Session) TickAnimations(now time.Time) bool {
@@ -3335,10 +3350,10 @@ func (s *Session) TickAnimations(now time.Time) bool {
 }
 
 func (s *Session) AnimationsActive() bool {
-	if s.Animations == nil {
-		return false
+	if s.Animations != nil && s.Animations.HasActive() {
+		return true
 	}
-	return s.Animations.HasActive()
+	return s.Transitions != nil && s.Transitions.HasActive()
 }
 
 func (s *Session) startAnimations() {

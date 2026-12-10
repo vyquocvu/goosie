@@ -65,6 +65,12 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if cs == nil {
 		return nil
 	}
+	if display, applied := s.inFlightStyle(n.ID, cs, time.Now()); applied {
+		cs = display
+		if hasBox && s.inFlightSize(n.ID) {
+			hasBox = false
+		}
+	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
 	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
 		values["font-stretch"] = canonicalFontWidthComputed(cs.FontStretch)
@@ -4945,6 +4951,7 @@ func (s *Session) refreshStylesForCSSOMRead() {
 		return
 	}
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
 	s.Styles = styles
 	s.workCounts.styleResolves.Add(1)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
@@ -4997,6 +5004,7 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	resolver := style.NewResolver(sheets)
 	styles := resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	pseudoStyles := resolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
 	s.sheets = sheets
 	s.styleResolver = resolver
 	s.Styles = styles
@@ -5016,7 +5024,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	s.loadFonts(sheets)
 	s.opMu.Lock()
 	if s.customFonts != previousFonts {
-		s.Styles = resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.PseudoStyles = resolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))

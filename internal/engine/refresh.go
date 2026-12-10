@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"time"
+
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/layout"
@@ -55,7 +57,9 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		s.sheets = sheets
 		s.styleResolver = style.NewResolver(sheets)
 		s.workCounts.styleResolves.Add(1)
-		s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 		s.workCounts.layoutBuilds.Add(1)
@@ -77,7 +81,9 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		s.sheets = sheets
 		s.styleResolver = style.NewResolver(sheets)
 		s.workCounts.styleResolves.Add(1)
-		s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 		s.workCounts.layoutBuilds.Add(1)
@@ -110,7 +116,9 @@ func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW floa
 	s.styleResolver = style.NewResolver(sheets)
 
 	s.workCounts.styleResolves.Add(1)
-	s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
+	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 

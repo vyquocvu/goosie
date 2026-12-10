@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/frame"
@@ -335,12 +336,14 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		return
 	}
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
-		s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 	}
-	candidate := layout.Build(s.Doc, s.Styles, s.PseudoStyles)
+	candidate := layout.Build(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles)
 	candidate.Metrics = s.metrics
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
