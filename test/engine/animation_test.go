@@ -8,6 +8,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/engine"
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 func simpleKeyframes(property, fromVal, toVal string) []css.KeyframeStop {
@@ -328,5 +329,112 @@ func TestAnimationNoProperty(t *testing.T) {
 	_, ok = ac.GetInterpolatedValue(dom.NodeID(999), "opacity")
 	if ok {
 		t.Error("GetInterpolatedValue for non-animated node = true, want false")
+	}
+}
+
+func TestAnimationPausedHoldsOffset(t *testing.T) {
+	var ac engine.AnimationController
+	start := time.Now()
+	kf := simpleKeyframes("opacity", "0", "1")
+	ac.Add(dom.NodeID(1), "hold", kf, 10*time.Second, 0, css.TimingLinear, 1, engine.AnimNormal, engine.FillBoth, start)
+	ac.SetPlayState(dom.NodeID(1), "hold", "paused")
+
+	ac.Update(start.Add(5 * time.Second))
+	val, ok := ac.GetInterpolatedValue(dom.NodeID(1), "opacity")
+	if !ok {
+		t.Fatal("GetInterpolatedValue returned false while paused")
+	}
+	if !strings.Contains(val, "0.5") {
+		t.Errorf("paused opacity at 5s = %q, want value containing '0.5'", val)
+	}
+
+	ac.Update(start.Add(9 * time.Second))
+	val, ok = ac.GetInterpolatedValue(dom.NodeID(1), "opacity")
+	if !ok || !strings.Contains(val, "0.5") {
+		t.Errorf("paused opacity at 9s = %q (ok=%v), want it held at '0.5'", val, ok)
+	}
+}
+
+func TestAnimationFillAppliesOnlyInItsPhase(t *testing.T) {
+	var ac engine.AnimationController
+	start := time.Now()
+	kf := simpleKeyframes("opacity", "0", "1")
+	ac.Add(dom.NodeID(1), "wait", kf, time.Second, 100*time.Second, css.TimingLinear, 1, engine.AnimNormal, engine.FillBackwards, start)
+	ac.Update(start.Add(time.Second))
+	val, ok := ac.GetInterpolatedValue(dom.NodeID(1), "opacity")
+	if !ok || val != "0" {
+		t.Errorf("backwards fill during delay = %q (ok=%v), want '0'", val, ok)
+	}
+
+	var none engine.AnimationController
+	none.Add(dom.NodeID(1), "wait", kf, time.Second, 100*time.Second, css.TimingLinear, 1, engine.AnimNormal, engine.FillNone, start)
+	none.Update(start.Add(time.Second))
+	if _, ok := none.GetInterpolatedValue(dom.NodeID(1), "opacity"); ok {
+		t.Error("fill none exposed a value during delay")
+	}
+
+	var forwards engine.AnimationController
+	forwards.Add(dom.NodeID(1), "done", kf, time.Second, 0, css.TimingLinear, 1, engine.AnimNormal, engine.FillForwards, start)
+	forwards.Update(start.Add(3 * time.Second))
+	val, ok = forwards.GetInterpolatedValue(dom.NodeID(1), "opacity")
+	if !ok || val != "1" {
+		t.Errorf("forwards fill after end = %q (ok=%v), want '1'", val, ok)
+	}
+
+	var ended engine.AnimationController
+	ended.Add(dom.NodeID(1), "done", kf, time.Second, 0, css.TimingLinear, 1, engine.AnimNormal, engine.FillNone, start)
+	ended.Update(start.Add(3 * time.Second))
+	if _, ok := ended.GetInterpolatedValue(dom.NodeID(1), "opacity"); ok {
+		t.Error("fill none exposed a value after the animation ended")
+	}
+}
+
+func TestSessionAppliesAnimationValuesToLayout(t *testing.T) {
+	sess, err := engine.NewSession(`<html><head><style>
+@keyframes grow {
+  from { width: 50px; background-color: rgb(255, 255, 255); }
+  to { width: 150px; background-color: rgb(255, 0, 0); }
+}
+#box { width: 50px; height: 40px; background-color: rgb(255, 255, 255); animation: grow 1s linear -1s 1 normal forwards; }
+</style></head><body><div id="box"></div></body></html>`, nil, 800, engine.WithViewportH(600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxID dom.NodeID
+	sess.Doc.Node.Walk(func(n *dom.Node) bool {
+		if n.Element() && n.GetAttribute("id") == "box" {
+			boxID = n.ID
+		}
+		return true
+	})
+	if boxID == 0 {
+		t.Fatal("box element not found")
+	}
+	canonical := sess.Styles[boxID]
+	if canonical == nil || canonical.Width != 50 {
+		t.Fatalf("canonical width before pump = %v, want 50", canonical.Width)
+	}
+
+	if !sess.PumpJS(800) {
+		t.Fatal("PumpJS returned false with a finished forwards animation")
+	}
+
+	var box *style.ComputedStyle
+	for i := range sess.Arena.Objects {
+		if sess.Arena.Objects[i].Node != nil && sess.Arena.Objects[i].Node.ID == boxID {
+			box = sess.Arena.Objects[i].Style
+		}
+	}
+	if box == nil {
+		t.Fatal("box object not laid out")
+	}
+	if box.Width != 150 {
+		t.Errorf("laid out width = %v, want animated 150", box.Width)
+	}
+	if box.BackgroundColor.R != 255 || box.BackgroundColor.G != 0 || box.BackgroundColor.B != 0 {
+		t.Errorf("laid out background = %+v, want animated red", box.BackgroundColor)
+	}
+	if canonical.Width != 50 || canonical.BackgroundColor.G != 255 {
+		t.Errorf("canonical style was mutated by the animation: %+v", canonical)
 	}
 }

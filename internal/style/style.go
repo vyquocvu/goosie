@@ -502,6 +502,7 @@ type ComputedStyle struct {
 	AnimationIterCount int
 	AnimationDirection css.AnimationDirection
 	AnimationFillMode  css.AnimationFillMode
+	AnimationPlayState string
 
 	AccentColor css.Color
 
@@ -671,6 +672,8 @@ func DefaultStyle() ComputedStyle {
 		ViewTimelineAxis:       "block",
 		ViewTimelineInset:      "auto",
 		AnimationTimeline:      "auto",
+		AnimationIterCount:     1,
+		AnimationPlayState:     "running",
 		FontPalette:            "normal",
 		OffsetPath:             "none",
 		OffsetDistance:         0,
@@ -4940,6 +4943,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.AnimationIterCount = iterCount
 		cs.AnimationDirection = dir
 		cs.AnimationFillMode = fill
+		cs.AnimationPlayState = css.ParseAnimationPlayState(value)
 	case "animation-name":
 		cs.AnimationName = value
 	case "animation-duration":
@@ -4961,6 +4965,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.AnimationDirection = css.ParseAnimationDirection(value)
 	case "animation-fill-mode":
 		cs.AnimationFillMode = css.ParseAnimationFillMode(value)
+	case "animation-play-state":
+		cs.AnimationPlayState = css.ParseAnimationPlayState(value)
 	case "backdrop-filter", "-webkit-backdrop-filter":
 		cs.BackdropFilter = css.ParseFilter(value)
 	case "quotes":

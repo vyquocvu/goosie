@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - delay with backwards fill</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .band { width: 800px; height: 140px; }
+  #b1 { background: #ffffff; animation: b1 1s linear 100s 1 normal backwards; }
+  #b2 { background: #ffffff; animation: b2 1s linear 100s 1 normal none; }
+  #b3 { background: #eeeeee; animation: b3 1s linear 100s 1 normal backwards; }
+  @keyframes b1 {
+    from { background-color: #ff0000; }
+    to { background-color: #0000ff; }
+  }
+  @keyframes b2 {
+    from { background-color: #00ff00; }
+    to { background-color: #000000; }
+  }
+  @keyframes b2 {
+    from { background-color: #00ff00; }
+    to { background-color: #000000; }
+  }
+  @keyframes b3 {
+    from { background-color: #440044; }
+    to { background-color: #ffffff; }
+  }
+</style>
+</head>
+<body>
+  <div id="b1" class="band"></div>
+  <div id="b2" class="band"></div>
+  <div id="b3" class="band"></div>
+</body>
+</html>

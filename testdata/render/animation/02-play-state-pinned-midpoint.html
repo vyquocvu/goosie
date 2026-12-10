@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - play state pins a midpoint</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .band { width: 800px; height: 140px; }
+  #p1 { background: #ffffff; animation: p1 10s linear -5s 1 normal paused both; }
+  #p2 { background: #ffffff; animation: p2 4s linear -1s 1 normal paused both; }
+  #p3 { background: #ffffff; animation: p3 8s linear -6s 3 alternate paused both; animation-play-state: paused; }
+  @keyframes p1 {
+    from { background-color: #000000; }
+    to { background-color: #fff0f0; }
+  }
+  @keyframes p2 {
+    from { background-color: #0000ff; }
+    to { background-color: #ff0000; }
+  }
+  @keyframes p3 {
+    from { background-color: #003300; }
+    to { background-color: #99ff99; }
+  }
+</style>
+</head>
+<body>
+  <div id="p1" class="band"></div>
+  <div id="p2" class="band"></div>
+  <div id="p3" class="band"></div>
+</body>
+</html>

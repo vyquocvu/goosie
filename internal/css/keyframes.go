@@ -303,6 +303,18 @@ func splitAnimTokens(s string) []string {
 	return tokens
 }
 
+func ParseAnimationPlayState(s string) string {
+	for _, tok := range splitAnimTokens(s) {
+		switch strings.ToLower(strings.TrimSpace(tok)) {
+		case "paused":
+			return "paused"
+		case "running":
+			return "running"
+		}
+	}
+	return "running"
+}
+
 func isTimeValue(s string) bool {
 	return strings.HasSuffix(s, "ms") || strings.HasSuffix(s, "s")
 }

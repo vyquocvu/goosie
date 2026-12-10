@@ -47,10 +47,15 @@ type ActiveAnimation struct {
 	iteration int
 	offset    float32
 	finished  bool
+	elapsed   time.Duration
+	paused    bool
+	hasHold   bool
+	hold      time.Duration
 }
 
 type AnimationController struct {
-	active []ActiveAnimation
+	active   []ActiveAnimation
+	revision uint64
 }
 
 func (ac *AnimationController) Add(nodeID dom.NodeID, name string, keyframes []css.KeyframeStop, duration, delay time.Duration, timing css.TimingFunc, iterCount int, dir AnimationDirection, fill AnimationFillMode, now time.Time) {
@@ -87,6 +92,19 @@ func (ac *AnimationController) Add(nodeID dom.NodeID, name string, keyframes []c
 	ac.active = append(ac.active, anim)
 }
 
+func (ac *AnimationController) SetPlayState(nodeID dom.NodeID, name, state string) {
+	for i := range ac.active {
+		if ac.active[i].NodeID == nodeID && ac.active[i].Name == name {
+			ac.active[i].paused = strings.EqualFold(state, "paused")
+			return
+		}
+	}
+}
+
+func (ac *AnimationController) Revision() uint64 {
+	return ac.revision
+}
+
 func (ac *AnimationController) Update(now time.Time) bool {
 	anyActive := false
 	for i := range ac.active {
@@ -99,6 +117,17 @@ func (ac *AnimationController) Update(now time.Time) bool {
 		}
 
 		elapsed := now.Sub(a.StartTime)
+		if a.paused {
+			if !a.hasHold {
+				a.hold = elapsed
+				a.hasHold = true
+			}
+			elapsed = a.hold
+		}
+		previousOffset := a.offset
+		previousIteration := a.iteration
+		previousFinished := a.finished
+		a.elapsed = elapsed
 
 		if elapsed < a.Delay {
 			anyActive = true
@@ -110,6 +139,7 @@ func (ac *AnimationController) Update(now time.Time) bool {
 			a.finished = true
 			a.iteration = 0
 			a.offset = finalOffset(a)
+			ac.note(previousOffset, previousIteration, previousFinished, a)
 			continue
 		}
 
@@ -119,6 +149,7 @@ func (ac *AnimationController) Update(now time.Time) bool {
 			a.finished = true
 			a.iteration = a.IterCount - 1
 			a.offset = finalOffset(a)
+			ac.note(previousOffset, previousIteration, previousFinished, a)
 			continue
 		}
 
@@ -130,9 +161,16 @@ func (ac *AnimationController) Update(now time.Time) bool {
 		eased := a.Timing.Eval(float64(a.offset))
 		a.offset = float32(eased)
 
+		ac.note(previousOffset, previousIteration, previousFinished, a)
 		anyActive = true
 	}
 	return anyActive
+}
+
+func (ac *AnimationController) note(previousOffset float32, previousIteration int, previousFinished bool, a *ActiveAnimation) {
+	if a.offset != previousOffset || a.iteration != previousIteration || a.finished != previousFinished {
+		ac.revision++
+	}
 }
 
 func (ac *AnimationController) HasActive() bool {
@@ -150,19 +188,76 @@ func (ac *AnimationController) HasActive() bool {
 
 func (ac *AnimationController) RemoveCompleted() {
 	kept := ac.active[:0]
+	removed := false
 	for _, a := range ac.active {
 		if a.finished && a.FillMode != FillForwards && a.FillMode != FillBoth {
+			removed = true
 			continue
 		}
 		kept = append(kept, a)
 	}
+	if removed {
+		ac.revision++
+	}
 	ac.active = kept
+}
+
+func (ac *AnimationController) NodeIDs() []dom.NodeID {
+	var ids []dom.NodeID
+	seen := make(map[dom.NodeID]bool, len(ac.active))
+	for i := range ac.active {
+		id := ac.active[i].NodeID
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (ac *AnimationController) ValuesFor(nodeID dom.NodeID) map[string]string {
+	var values map[string]string
+	for i := range ac.active {
+		a := &ac.active[i]
+		if a.NodeID != nodeID || !a.applies() {
+			continue
+		}
+		seen := make(map[string]bool)
+		for _, stop := range a.Keyframes {
+			for property := range stop.Declarations {
+				if seen[property] {
+					continue
+				}
+				seen[property] = true
+				v := interpolateAtOffset(a, property, a.offset)
+				if v == "" {
+					continue
+				}
+				if values == nil {
+					values = make(map[string]string)
+				}
+				values[property] = v
+			}
+		}
+	}
+	return values
+}
+
+func (a *ActiveAnimation) applies() bool {
+	if a.elapsed < a.Delay {
+		return a.FillMode == FillBackwards || a.FillMode == FillBoth
+	}
+	if a.IterCount > 0 && a.elapsed > a.Delay+a.Duration*time.Duration(a.IterCount) {
+		return a.FillMode == FillForwards || a.FillMode == FillBoth
+	}
+	return true
 }
 
 func (ac *AnimationController) GetInterpolatedValue(nodeID dom.NodeID, property string) (string, bool) {
 	for i := range ac.active {
 		a := &ac.active[i]
-		if a.NodeID != nodeID {
+		if a.NodeID != nodeID || !a.applies() {
 			continue
 		}
 		if len(a.Keyframes) == 0 {

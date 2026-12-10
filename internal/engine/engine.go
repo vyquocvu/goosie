@@ -1587,7 +1587,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
-	candidate := layout.Build(s.Doc, s.Styles, s.PseudoStyles)
+	candidate := layout.Build(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles)
 	candidate.Metrics = s.metrics
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
@@ -3116,8 +3116,15 @@ func (s *Session) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (s *Session) PumpJS(viewportW float32) bool {
+	animChanged := s.tickCSSAnimations(time.Now())
 	if s.jsRT == nil {
-		return false
+		if !animChanged {
+			return false
+		}
+		if err := s.Reflow(viewportW); err != nil {
+			return false
+		}
+		return true
 	}
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
@@ -3139,11 +3146,18 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		mutated = mutated || !s.inv.Empty()
 		s.inv.Reset()
 	}
-	if !mutated && !layoutPending {
+	if !mutated && !layoutPending && !animChanged {
 		if s.jsRT.ApplyInitialScrollSnaps() {
 			return true
 		}
 		return canvasChanged
+	}
+	if animChanged && !mutated && !layoutPending {
+		if err := s.Reflow(viewportW); err != nil {
+			return false
+		}
+		s.jsRT.ApplyInitialScrollSnaps()
+		return true
 	}
 	if atomic.LoadInt32(&s.deferredActive) > 0 {
 		s.focusStylePending = true
@@ -3153,6 +3167,12 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {
 		return false
+	}
+	if animChanged && s.workCounts.layoutBuilds.Load() == layouts {
+		if err := s.Reflow(viewportW); err != nil {
+			return false
+		}
+		layouts = s.workCounts.layoutBuilds.Load()
 	}
 	if layoutPending && s.workCounts.layoutBuilds.Load() == layouts {
 		if err := s.Reflow(viewportW); err != nil {
@@ -3294,6 +3314,15 @@ func (s *Session) ActiveElement() *dom.Node {
 	return s.Doc.HTML
 }
 
+func (s *Session) tickCSSAnimations(now time.Time) bool {
+	if s.Animations == nil {
+		return false
+	}
+	revision := s.Animations.Revision()
+	s.TickAnimations(now)
+	return s.Animations.Revision() != revision
+}
+
 func (s *Session) TickAnimations(now time.Time) bool {
 	if s.Animations == nil {
 		return false
@@ -3361,6 +3390,9 @@ func (s *Session) startAnimations() {
 			css.AnimationFillMode(cs.AnimationFillMode),
 			now,
 		)
+		if cs.AnimationPlayState == "paused" {
+			s.Animations.SetPlayState(id, cs.AnimationName, "paused")
+		}
 	}
 }
 
