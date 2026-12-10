@@ -272,6 +272,7 @@ var supportedProperties = map[string]bool{
 	"overflow-wrap":                      true,
 	"overflow-x":                         true,
 	"overflow-y":                         true,
+	"touch-action":                       true,
 	"overscroll-behavior":                true,
 	"overscroll-behavior-block":          true,
 	"overscroll-behavior-inline":         true,

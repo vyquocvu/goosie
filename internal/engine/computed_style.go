@@ -150,6 +150,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("overflow", overflowKeyword(cs.Overflow))
 	put("overflow-x", overflowKeyword(cs.OverflowX))
 	put("overflow-y", overflowKeyword(cs.OverflowY))
+	put("touch-action", defaultKeyword(cs.TouchAction, "auto"))
 	put("scroll-behavior", defaultKeyword(cs.ScrollBehavior, "auto"))
 	put("scroll-snap-type", scrollSnapTypeValue(cs))
 	put("scroll-snap-align", defaultKeyword(cs.ScrollSnapAlign, "none"))

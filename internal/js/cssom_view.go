@@ -566,6 +566,16 @@ type scrollAnimation struct {
 	done    int
 }
 
+const touchFlingDecay = 0.9
+
+const touchFlingMinVelocity = 1.0
+
+type touchFling struct {
+	target *dom.Node
+	velX   float64
+	velY   float64
+}
+
 func smoothScrollSteps(distance float64) int {
 	if distance <= 0 {
 		return 0
@@ -742,6 +752,7 @@ func (r *Runtime) FlushScrollEvents() {
 	if r == nil {
 		return
 	}
+	r.advanceTouchFlings()
 	r.advanceScrollAnimations()
 	r.clampElementScrollOffsets()
 	r.scrollMu.Lock()
@@ -774,6 +785,7 @@ func (r *Runtime) FlushScrollEvents() {
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
 	}
 	r.scrollMu.Lock()
+	held := r.touchHolds > 0
 	var ending []*dom.Node
 	for _, node := range r.scrollTurnOrder {
 		if activeNow[node] {
@@ -781,6 +793,10 @@ func (r *Runtime) FlushScrollEvents() {
 		}
 		turn := r.scrollTurns[node]
 		if turn == nil {
+			continue
+		}
+		if held {
+			turn.quiet = 0
 			continue
 		}
 		turn.quiet++
@@ -1993,9 +2009,131 @@ func (r *Runtime) consumeWindowScroll(remX, remY float64) (float64, float64) {
 	return remX - (newX - curX), remY - (newY - curY)
 }
 
-func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
-	if r == nil || (dx == 0 && dy == 0) {
+func (r *Runtime) BeginTouchScroll() {
+	if r == nil {
 		return
+	}
+	r.scrollMu.Lock()
+	r.touchHolds++
+	r.scrollMu.Unlock()
+}
+
+func (r *Runtime) EndTouchScroll(target *dom.Node, velX, velY float64) {
+	if r == nil {
+		return
+	}
+	if target != nil {
+		allowX, allowY := r.touchActionAxes(target)
+		if !allowX {
+			velX = 0
+		}
+		if !allowY {
+			velY = 0
+		}
+	}
+	r.scrollMu.Lock()
+	if r.touchHolds > 0 {
+		r.touchHolds--
+	}
+	if target != nil && (math.Abs(velX) >= touchFlingMinVelocity || math.Abs(velY) >= touchFlingMinVelocity) {
+		if r.touchFlings == nil {
+			r.touchFlings = make(map[*dom.Node]*touchFling)
+		}
+		r.touchFlings[target] = &touchFling{target: target, velX: velX, velY: velY}
+	}
+	r.scrollMu.Unlock()
+}
+
+func (r *Runtime) advanceTouchFlings() {
+	if r == nil {
+		return
+	}
+	r.scrollMu.Lock()
+	if len(r.touchFlings) == 0 {
+		r.scrollMu.Unlock()
+		return
+	}
+	targets := make([]*dom.Node, 0, len(r.touchFlings))
+	for target := range r.touchFlings {
+		targets = append(targets, target)
+	}
+	r.scrollMu.Unlock()
+	for _, target := range targets {
+		r.scrollMu.Lock()
+		fling := r.touchFlings[target]
+		var velX, velY float64
+		if fling != nil {
+			velX, velY = fling.velX, fling.velY
+		}
+		r.scrollMu.Unlock()
+		if fling == nil {
+			continue
+		}
+		if !r.nodeConnectedToDocument(target) {
+			r.scrollMu.Lock()
+			if r.touchFlings[target] == fling {
+				delete(r.touchFlings, target)
+			}
+			r.scrollMu.Unlock()
+			continue
+		}
+		consumedX, consumedY := r.scrollChainBy(target, velX, velY)
+		r.scrollMu.Lock()
+		if r.touchFlings[target] == fling {
+			fling.velX *= touchFlingDecay
+			fling.velY *= touchFlingDecay
+			if (consumedX == 0 && consumedY == 0) || (math.Abs(fling.velX) < touchFlingMinVelocity && math.Abs(fling.velY) < touchFlingMinVelocity) {
+				delete(r.touchFlings, target)
+			}
+		}
+		r.scrollMu.Unlock()
+	}
+}
+
+func (r *Runtime) touchActionAxes(node *dom.Node) (bool, bool) {
+	allowX, allowY := true, true
+	for cur := node; cur != nil && cur.Element(); cur = cur.Parent {
+		for _, token := range strings.Fields(strings.ToLower(r.computedValues(cur)["touch-action"])) {
+			switch token {
+			case "none":
+				allowX, allowY = false, false
+			case "pan-x", "pan-left", "pan-right":
+				allowY = false
+			case "pan-y", "pan-up", "pan-down":
+				allowX = false
+			}
+		}
+		if r.isDocumentScrollingElement(cur) {
+			break
+		}
+		if canX, canY := r.userScrollableAxes(cur); canX || canY {
+			break
+		}
+	}
+	return allowX, allowY
+}
+
+func (r *Runtime) ScrollChainByTouch(node *dom.Node, dx, dy float64) {
+	if r == nil || node == nil {
+		return
+	}
+	allowX, allowY := r.touchActionAxes(node)
+	if !allowX {
+		dx = 0
+	}
+	if !allowY {
+		dy = 0
+	}
+	r.scrollChainBy(node, dx, dy)
+}
+
+func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
+	r.scrollChainBy(node, dx, dy)
+}
+
+func (r *Runtime) scrollChainBy(node *dom.Node, dx, dy float64) (float64, float64) {
+	if r == nil || (dx == 0 && dy == 0) {
+		return 0, 0
 	}
 	remX, remY := dx, dy
 	for cur := node; cur != nil && (remX != 0 || remY != 0); cur = cur.Parent {
@@ -2052,8 +2190,9 @@ func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
 		}
 	}
 	if remX != 0 || remY != 0 {
-		r.consumeWindowScroll(remX, remY)
+		remX, remY = r.consumeWindowScroll(remX, remY)
 	}
+	return dx - remX, dy - remY
 }
 
 func (r *Runtime) keyScrollClient(node *dom.Node) (float64, float64) {

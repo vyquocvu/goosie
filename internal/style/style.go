@@ -532,6 +532,7 @@ type ComputedStyle struct {
 
 	OverscrollBehaviorX string
 	OverscrollBehaviorY string
+	TouchAction         string
 
 	WordBreak    string
 	OverflowWrap string
@@ -689,6 +690,7 @@ func DefaultStyle() ComputedStyle {
 		CaretColor:             css.Color{},
 		OverscrollBehaviorX:    "auto",
 		OverscrollBehaviorY:    "auto",
+		TouchAction:            "auto",
 		WordBreak:              "normal",
 		OverflowWrap:           "normal",
 		Hyphens:                "manual",
@@ -4562,6 +4564,20 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.CaretColor = css.Color{}
 		} else if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
 			cs.CaretColor = c
+		}
+
+	case "touch-action":
+		tokens := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+		valid := len(tokens) > 0
+		for _, token := range tokens {
+			switch token {
+			case "auto", "none", "manipulation", "pan-x", "pan-y", "pan-left", "pan-right", "pan-up", "pan-down", "pinch-zoom":
+			default:
+				valid = false
+			}
+		}
+		if valid {
+			cs.TouchAction = strings.Join(tokens, " ")
 		}
 
 	case "overscroll-behavior":

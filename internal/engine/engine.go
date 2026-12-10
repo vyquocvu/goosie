@@ -164,8 +164,9 @@ type Session struct {
 	drag           *dragState
 	testDriverDrag *testDriverDragCandidate
 
-	touches  map[string]*dom.Touch
-	touchSeq int
+	touches       map[string]*dom.Touch
+	touchGestures map[string]*touchGesture
+	touchSeq      int
 
 	scriptErrMu        sync.Mutex
 	scriptErrs         []ScriptError

@@ -542,6 +542,8 @@ type Runtime struct {
 	scrollTurns        map[*dom.Node]*scrollTurn
 	scrollTurnOrder    []*dom.Node
 	scrollAnims        map[*dom.Node]*scrollAnimation
+	touchHolds         int
+	touchFlings        map[*dom.Node]*touchFling
 	snapStates         map[*dom.Node]*snapTargetState
 	snapInitialDoc     *dom.Document
 	snapInitialPending []*dom.Node
