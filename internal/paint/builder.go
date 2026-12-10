@@ -68,7 +68,7 @@ func (b *Builder) SetRootScroll(x, y float64) {
 }
 
 func (b *Builder) Build(root layout.ObjectID) {
-	b.paintBox(root, nil, 0, 1)
+	b.paintBox(root, nil, 0, 1, false)
 	b.paintValidationBubble()
 	b.paintSelectListBox()
 	b.paintInspectHighlight()

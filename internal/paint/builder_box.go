@@ -38,10 +38,13 @@ func (b *Builder) fragmentOwnsDecorations(obj *layout.Object) bool {
 	return st == nil || st.Display == style.DisplayInline
 }
 
-func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32) {
+func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32, fixedCB bool) {
 	obj := b.arena.Get(id)
 	if obj.Style != nil && (obj.Style.Display == style.DisplayNone || obj.Style.ContentVisibility == "hidden") {
 		return
+	}
+	if obj.Style != nil && obj.Style.Position == style.PositionFixed && !fixedCB {
+		inheritedClip = nil
 	}
 
 	effective := inheritedOpacity
@@ -101,7 +104,7 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
 	}
-	b.paintChildren(obj, childClip, effective)
+	b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
 	if recordThis {
 		b.groupHeadStack = b.groupHeadStack[:len(b.groupHeadStack)-1]
 		b.list.AddGroup(groupOpacity, b.list.Len()-commandStart)
@@ -349,7 +352,23 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame
 	return &intersected
 }
 
-func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity float32) {
+func establishesFixedContainingBlock(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
+		return true
+	}
+	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
+		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
+		return true
+	}
+	willChange := s.WillChange
+	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
+		strings.Contains(willChange, "perspective")
+}
+
+func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity float32, fixedCB bool) {
 	var scrollDX, scrollDY int32
 	if b.scrollOffset != nil && obj.Style != nil {
 		s := obj.Style
@@ -376,7 +395,7 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 			item++
 			ordinal = item
 		}
-		b.paintBox(kid, clip, ordinal, opacity)
+		b.paintBox(kid, clip, ordinal, opacity, fixedCB)
 	}
 	if scrollDX != 0 || scrollDY != 0 {
 		cmds := b.list.All()
