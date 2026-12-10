@@ -8,7 +8,7 @@ import (
 
 func wrapInlineRuns(a *Arena, id ObjectID) {
 	obj := a.Get(id)
-	if obj.flags&flagAnonymous != 0 {
+	if obj.flags&flagAnonymous != 0 && (obj.Style == nil || obj.Style.Display != style.DisplayTableCell) {
 		return
 	}
 	stacked := false

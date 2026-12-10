@@ -336,6 +336,11 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							floatLead += grown
 						}
 						placed = a.Get(kid)
+					} else if usedBoxW < boxW && placed.Style.Float == style.FloatRight {
+						shrunk := boxW - usedBoxW
+						shiftSubtree(a, kid, shrunk, 0)
+						floatTrail -= shrunk
+						placed = a.Get(kid)
 					}
 					bottom := floatY + placed.MarginTop + placed.BorderH() + placed.MarginBottom
 					if bottom > floatBottom {

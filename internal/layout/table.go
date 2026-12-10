@@ -1142,6 +1142,22 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			flush()
 			continue
 		}
+		if isReplacedElement(k) && !isBlock(k) {
+			w := k.W
+			if w <= 0 {
+				if rw, _, ok := replacedSize(a, k, a.ViewportW); ok {
+					w = rw
+				}
+			}
+			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
+				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
+			if w+chrome > minW {
+				minW = w + chrome
+			}
+			cur += pending + w + chrome
+			pending = 0
+			continue
+		}
 		var subMin, subMax float32
 		if isBlock(k) && flexWritingVertical(k.Style) && !flexWritingVertical(a.Get(id).Style) {
 			subMax = verticalMaxContentBlock(a, kid)

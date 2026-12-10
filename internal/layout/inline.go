@@ -1356,7 +1356,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		return
 	}
 	k = a.Get(nodeID)
-	if k.Node != nil && k.Node.Element() && (k.Node.Data == "img" || k.IsImageInput()) {
+	if k.Node != nil && k.Node.Element() && isReplacedElement(k) && (k.Node.Data == "img" || !isBlock(k)) {
 		atomicInlineReplaced(a, nodeID, lines, current, bc)
 		return
 	}
