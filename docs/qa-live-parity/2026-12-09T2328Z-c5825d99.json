@@ -1,0 +1,4096 @@
+{
+  "build": {
+    "binary_path": "bin/goosie",
+    "binary_sha256": "a33a8eaf29984c2b1833d125120b6d801f573ccc1cb70d583265ab03d60cf8a4",
+    "report_names_measured_build": true,
+    "report_sha8": "c5825d99",
+    "source_sha": "c5825d99993a29a574902958acc1005ec9e61318",
+    "source_sha8": "c5825d99",
+    "vcs_modified": false,
+    "vcs_revision": "c5825d99993a29a574902958acc1005ec9e61318"
+  },
+  "contract": {
+    "chromium": {
+      "animations": "disabled",
+      "full_page": false,
+      "page_strategy": "fresh-page-per-capture",
+      "timeout_ms": 30000,
+      "user_agent": "",
+      "wait_until": "load"
+    },
+    "dpr": 1,
+    "goosie": {
+      "deadline_seconds_hardcoded": 25.0,
+      "screenshot_floor_frames": 8,
+      "scrolls": false,
+      "structure_mode": [
+        "-gate",
+        "-frames",
+        "120"
+      ]
+    },
+    "spacing_ms": 150,
+    "viewport": [
+      1280,
+      1024
+    ]
+  },
+  "corpus": "live-sites.json",
+  "counts": {
+    "ADMISSION_CAPPED": 2,
+    "BLANK_OUTPUT": 3,
+    "CHROMIUM_FETCH_FAILED": 5,
+    "LOW_COVERAGE": 13,
+    "MISSING_REGIONS": 25,
+    "NOT_SETTLED": 4,
+    "REFUSED_BY_SOURCE": 7,
+    "STRUCTURE_MISSING": 1,
+    "UNFLAGGED": 40
+  },
+  "floor_met": true,
+  "noise_floor": {
+    "comparable": 10,
+    "detail": [
+      {
+        "delta_coverage": 0.412,
+        "delta_pct": 29.18,
+        "label_changed": false,
+        "url": "https://vnexpress.net/"
+      },
+      {
+        "delta_coverage": 0.125,
+        "delta_pct": 12.52,
+        "label_changed": false,
+        "url": "https://laodong.vn/"
+      },
+      {
+        "delta_coverage": null,
+        "delta_pct": null,
+        "label_changed": false,
+        "url": "https://www.bbc.com/news"
+      },
+      {
+        "delta_coverage": 0.0,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://www.theguardian.com/international"
+      },
+      {
+        "delta_coverage": 0.0,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://docs.python.org/3/library/os.html"
+      },
+      {
+        "delta_coverage": 0.0,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://www.php.net/docs.php"
+      },
+      {
+        "delta_coverage": 0.001,
+        "delta_pct": 0.01,
+        "label_changed": false,
+        "url": "https://en.wikipedia.org/wiki/List_of_Languages_by_Total_Number_of_Speakers"
+      },
+      {
+        "delta_coverage": 0.001,
+        "delta_pct": 0.01,
+        "label_changed": false,
+        "url": "https://simple.wikipedia.org/wiki/United_States"
+      },
+      {
+        "delta_coverage": 0.001,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://www.uniqlo.com/"
+      },
+      {
+        "delta_coverage": 0.0,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://htmldog.com/guides/html/beginner/"
+      },
+      {
+        "delta_coverage": null,
+        "delta_pct": null,
+        "label_changed": false,
+        "url": "https://www.moe.gov.vn/"
+      },
+      {
+        "delta_coverage": 0.0,
+        "delta_pct": 0.0,
+        "label_changed": false,
+        "url": "https://example.com/"
+      }
+    ],
+    "labels_that_flipped": 0,
+    "max_abs_delta_coverage": 0.412,
+    "max_abs_delta_pct": 29.18,
+    "sites": 12
+  },
+  "pages_in_corpus": 100,
+  "pages_scored": 85,
+  "rows": [
+    {
+      "blank_bands": [
+        [
+          760,
+          774
+        ],
+        [
+          782,
+          799
+        ]
+      ],
+      "category": "news-vn",
+      "chromium_secs": 1.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.664,
+      "doc_height": 4164,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.91,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 285669,
+      "ink_goosie": 250636,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 6,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 78.7,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vnexpress.net/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.84,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.198,
+      "doc_height": 2143,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://tuoitre.vn/; first: https://media1.admicro.vn/cms/Arf.min.js:1: TypeError: Cannot read property 'replace' of undefined or null at https://media1.admicro.vn/cms/Arf.min.js:8:2",
+      "goosie_rc": 0,
+      "goosie_secs": 23.0,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 751705,
+      "ink_goosie": 187852,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.198 < 0.6"
+      ],
+      "pct_exact": 51.09,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://tuoitre.vn/",
+      "worst_iou": 0.088
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 1.49,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.288,
+      "doc_height": 4342,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 3 uncaught script error(s) in https://thanhnien.vn/; first: https://fzip.thanhnien.vn/prebid.js:1: TypeError: Cannot read property 'push' of undefined or null at https://fzip.thanhnien.vn/prebid.js:12:73786(2) at",
+      "goosie_rc": 0,
+      "goosie_secs": 10.82,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 203431,
+      "ink_goosie": 63137,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.288 < 0.6"
+      ],
+      "pct_exact": 83.55,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://thanhnien.vn/",
+      "worst_iou": 0.148
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 4.64,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.275,
+      "doc_height": 29215,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 8.77,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 702413,
+      "ink_goosie": 204401,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.275 < 0.6"
+      ],
+      "pct_exact": 47.93,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vietnamnet.vn/",
+      "worst_iou": 0.046
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.26,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.897,
+      "doc_height": 22791,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://dantri.com.vn/; first: inline:1: TypeError: Cannot read property 'substr' of undefined or null at inline:1:9407(75) at track (inline:1:9959(5)) at inline:1:11147(20) at forEa",
+      "goosie_rc": 0,
+      "goosie_secs": 16.41,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 710690,
+      "ink_goosie": 668941,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 3,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 62.86% of pixels match within 30/channel, worst_iou 0.8 is the weakest reference-band overlap",
+        "coverage 0.897 is ink mass (goosie/chromium), not position, and 0 of 3 reference bands are empty"
+      ],
+      "pct_exact": 62.86,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://dantri.com.vn/",
+      "worst_iou": 0.8
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.1,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.018,
+      "doc_height": 8643,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 10.84,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 672830,
+      "ink_goosie": 705019,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 65.21% of pixels match within 30/channel, worst_iou 0.929 is the weakest reference-band overlap",
+        "coverage 1.018 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 65.21,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.24h.com.vn/",
+      "worst_iou": 0.929
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 3.73,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.204,
+      "doc_height": 1343,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://soha.vn/; first: https://media1.admicro.vn/cms/Arf.min.js:1: TypeError: Cannot read property 'replace' of undefined or null at https://media1.admicro.vn/cms/Arf.min.js:8:2033",
+      "goosie_rc": 0,
+      "goosie_secs": 2.42,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 853468,
+      "ink_goosie": 177352,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.204 < 0.6"
+      ],
+      "pct_exact": 44.97,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://soha.vn/",
+      "worst_iou": 0.097
+    },
+    {
+      "blank_bands": [
+        [
+          0,
+          279
+        ]
+      ],
+      "category": "news-vn",
+      "chromium_secs": 1.63,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.784,
+      "doc_height": 9688,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 4 uncaught script error(s) in https://znews.vn/; first: inline:1: TypeError: Value is not an object: undefined at value (inline:2:61721(4)) at t (inline:2:61565(11)) at inline:2:63022(21) at call (native) at e (i",
+      "goosie_rc": 0,
+      "goosie_secs": 13.63,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 671790,
+      "ink_goosie": 579658,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 6,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 44.81,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://zingnews.vn/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.07,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.485,
+      "doc_height": 4509,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://tuoitre.vn/tto-plo.htm; first: https://media1.admicro.vn/cms/Arf.min.js:1: TypeError: Cannot read property 'replace' of undefined or null at https://media1.admicro.vn/cms/Arf",
+      "goosie_rc": 0,
+      "goosie_secs": 6.99,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 497411,
+      "ink_goosie": 358694,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 3,
+      "notes": [
+        "coverage 0.485 < 0.6"
+      ],
+      "pct_exact": 64.29,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://plo.vn/",
+      "worst_iou": 0.251
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.13,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.93,
+      "doc_height": 293007,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 3 uncaught script error(s) in https://laodong.vn/; first: https://media-cdn-v2.laodong.vn/laodong/2.0.0.54/scripts/desktop-ldo.min.js?n=2.0.0.54:1: TypeError: Object has no member 'addEventListener' at it (https:",
+      "goosie_rc": 0,
+      "goosie_secs": 12.33,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 660853,
+      "ink_goosie": 651874,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 53.06% of pixels match within 30/channel, worst_iou 0.477 is the weakest reference-band overlap",
+        "coverage 0.93 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty",
+        "warning, not a gate: pct_exact 53.06 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 53.06,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 53.06 < 60 despite reaching the terminal rung",
+      "url": "https://laodong.vn/",
+      "worst_iou": 0.477
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.01,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.484,
+      "doc_height": 4606,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://tuoitre.vn/tto-nld.htm; first: https://media1.admicro.vn/cms/Arf.min.js:1: TypeError: Cannot read property 'replace' of undefined or null at https://media1.admicro.vn/cms/Arf",
+      "goosie_rc": 0,
+      "goosie_secs": 6.86,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 498551,
+      "ink_goosie": 358694,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 3,
+      "notes": [
+        "coverage 0.484 < 0.6"
+      ],
+      "pct_exact": 64.73,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://nld.com.vn/",
+      "worst_iou": 0.254
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 6.73,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.977,
+      "doc_height": 53550,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.sggp.org.vn/; first: https://static-cms-sggp.epicdn.me/v4/web/js/log.min.js?v=1.0:1: TypeError: Cannot read property 'length' of undefined at getLogUrl (https://static-cm",
+      "goosie_rc": 0,
+      "goosie_secs": 20.35,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 595048,
+      "ink_goosie": 598026,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 80.53% of pixels match within 30/channel, worst_iou 0.653 is the weakest reference-band overlap",
+        "coverage 0.977 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty"
+      ],
+      "pct_exact": 80.53,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://sggp.org.vn/",
+      "worst_iou": 0.653
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 0.87,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.725,
+      "doc_height": 6506,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 16.34,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 839778,
+      "ink_goosie": 621283,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 54.27% of pixels match within 30/channel, worst_iou 0.394 is the weakest reference-band overlap",
+        "coverage 0.725 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty",
+        "warning, not a gate: pct_exact 54.27 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 54.27,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 54.27 < 60 despite reaching the terminal rung",
+      "url": "https://cand.com.vn/",
+      "worst_iou": 0.394
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 2.01,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.215,
+      "doc_height": 10857,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 10.57,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 528495,
+      "ink_goosie": 639135,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 76.2% of pixels match within 30/channel, worst_iou 0.764 is the weakest reference-band overlap",
+        "coverage 1.215 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 76.2,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.vietnamplus.vn/",
+      "worst_iou": 0.764
+    },
+    {
+      "blank_bands": [
+        [
+          208,
+          232
+        ]
+      ],
+      "category": "news-vn",
+      "chromium_secs": 13.59,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.431,
+      "doc_height": 25472,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 13.21,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 600571,
+      "ink_goosie": 292112,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 6,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 69.8,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vneconomy.vn/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 1.16,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.257,
+      "doc_height": 1968,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://vtv.vn/; first: https://media1.admicro.vn/cms/Arf.min.js:1: TypeError: Cannot read property 'replace' of undefined or null at https://media1.admicro.vn/cms/Arf.min.js:8:20338",
+      "goosie_rc": 0,
+      "goosie_secs": 7.29,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 714059,
+      "ink_goosie": 186515,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.257 < 0.6"
+      ],
+      "pct_exact": 54.9,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vtv.vn/",
+      "worst_iou": 0.039
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 1.62,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.956,
+      "doc_height": 13005,
+      "expect": "media-heavy",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.82,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 762331,
+      "ink_goosie": 731067,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 81.74% of pixels match within 30/channel, worst_iou 0.168 is the weakest reference-band overlap",
+        "coverage 0.956 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty",
+        "warning, not a gate: worst_iou 0.168 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 81.74,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.168 < 0.2 despite reaching the terminal rung",
+      "url": "https://www.baomoi.com/",
+      "worst_iou": 0.168
+    },
+    {
+      "blank_bands": [],
+      "category": "news-vn",
+      "chromium_secs": 1.92,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.093,
+      "doc_height": 8484,
+      "expect": "tables",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://cafef.vn/; first: https://media1.admicro.vn/core/admcore.js:1: TypeError: Cannot read property 'indexOf' of undefined or null at https://media1.admicro.vn/core/admcore.js:43:",
+      "goosie_rc": 0,
+      "goosie_secs": 5.76,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 465942,
+      "ink_goosie": 537165,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 78.63% of pixels match within 30/channel, worst_iou 0.487 is the weakest reference-band overlap",
+        "coverage 1.093 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 78.63,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://cafef.vn/",
+      "worst_iou": 0.487
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 0.07,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": null,
+      "expect": "js-revealed",
+      "fetch_error": "Error: Page.goto: net::ERR_CONNECTION_REFUSED at https://www.bbc.com/news\nCall log:\n  - navigating to \"https://www.bbc.com/news\", waiting until \"load\"\n",
+      "goosie_diag": "goosie: fetch https://www.bbc.com/news: net: fetch https://www.bbc.com/news: Get \"https://www.bbc.com/news\": net: address blocked by policy: www.bbc.com resolves to ::1, 127.0.0.1",
+      "goosie_rc": 1,
+      "goosie_secs": 0.03,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "CHROMIUM_FETCH_FAILED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "Error: Page.goto: net::ERR_CONNECTION_REFUSED at https://www.bbc.com/news\nCall log:\n  - navigating to \"https://www.bbc.com/news\", waiting until \"load\"\n",
+        "goosie fetch also failed: goosie: fetch https://www.bbc.com/news: net: fetch https://www.bbc.com/news: Get \"https://www.bbc.com/news\": net: address blocked by policy: www.bbc.com resolves to ::1, 127.0.0.1"
+      ],
+      "pct_exact": null,
+      "structure_diag": "goosie: fetch https://www.bbc.com/news: net: fetch https://www.bbc.com/news: Get \"https://www.bbc.com/news\": net: address blocked by policy: www.bbc.com resolves to ::1, 127.0.0.1\n",
+      "terminal_warning": null,
+      "url": "https://www.bbc.com/news",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [
+        [
+          142,
+          174
+        ],
+        [
+          192,
+          214
+        ],
+        [
+          229,
+          244
+        ],
+        [
+          253,
+          266
+        ],
+        [
+          976,
+          1005
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 0.63,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": null,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 45.71,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15659,
+      "ink_goosie": 0,
+      "label": "STRUCTURE_MISSING",
+      "maybe_partial": false,
+      "n_blank_bands": 5,
+      "n_reference_bands": 5,
+      "notes": [
+        "-gate JSON had no doc_height"
+      ],
+      "pct_exact": 98.9,
+      "structure_diag": "timed out",
+      "terminal_warning": null,
+      "url": "https://apnews.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          174,
+          191
+        ],
+        [
+          200,
+          221
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 0.88,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.243,
+      "doc_height": 17466,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 9 uncaught script error(s) in https://www.nytimes.com/; first: inline:1: TypeError: object is not iterable at run (inline:28:31(27)) at inline:38:12(76) at inline:41:9(2)",
+      "goosie_rc": 0,
+      "goosie_secs": 13.81,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 68059,
+      "ink_goosie": 253526,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 5,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 83.51,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.nytimes.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 0.13,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": 11259,
+      "expect": "js-revealed",
+      "fetch_error": "Error: Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.washingtonpost.com/\nCall log:\n  - navigating to \"https://www.washingtonpost.com/\", waiting until \"load\"\n",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 15.69,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "CHROMIUM_FETCH_FAILED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "Error: Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.washingtonpost.com/\nCall log:\n  - navigating to \"https://www.washingtonpost.com/\", waiting until \"load\"\n"
+      ],
+      "pct_exact": null,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.washingtonpost.com/",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 30.06,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": 58819,
+      "expect": "js-revealed",
+      "fetch_error": "TimeoutError: Page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"https://edition.cnn.com/\", waiting until \"load\"\n",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://edition.cnn.com/; first: inline:1: TypeError: Value is not an object: undefined at 19 (inline:19:518(75)) at call (native) at t (inline:1605:187(33)) at 150 (inline:301:121(1",
+      "goosie_rc": 0,
+      "goosie_secs": 52.01,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "CHROMIUM_FETCH_FAILED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "TimeoutError: Page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"https://edition.cnn.com/\", waiting until \"load\"\n"
+      ],
+      "pct_exact": null,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://edition.cnn.com/",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 0.25,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.955,
+      "doc_height": 10678,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://www.usatoday.com/; first: inline:1: TypeError: Cannot read property 'indexOf' of undefined or null at inline:48:179(27) at inline:66:141(21) at inline:67:145(38) at inline:67",
+      "goosie_rc": 0,
+      "goosie_secs": 0.77,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 7026,
+      "ink_goosie": 73822,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 2,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 94.42% of pixels match within 30/channel, worst_iou 0.289 is the weakest reference-band overlap",
+        "coverage 0.955 is ink mass (goosie/chromium), not position, and 0 of 2 reference bands are empty"
+      ],
+      "pct_exact": 94.42,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.usatoday.com/",
+      "worst_iou": 0.289
+    },
+    {
+      "blank_bands": [
+        [
+          15,
+          264
+        ],
+        [
+          312,
+          335
+        ],
+        [
+          376,
+          423
+        ],
+        [
+          470,
+          486
+        ],
+        [
+          520,
+          1023
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 10.02,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 38002,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 3 uncaught script error(s) in https://www.straitstimes.com/global; first: https://cdp.sph.com.sg/activation/activation.js:1: [object Object] at github.com/vyquocvu/goosie/internal/js.(*Runtime).constructXHR.func1",
+      "goosie_rc": 0,
+      "goosie_secs": 11.88,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 337690,
+      "ink_goosie": 0,
+      "label": "BLANK_OUTPUT",
+      "maybe_partial": false,
+      "n_blank_bands": 5,
+      "n_reference_bands": 5,
+      "notes": [
+        "ink 0 of 337690"
+      ],
+      "pct_exact": 75.0,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.straitstimes.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          138,
+          174
+        ],
+        [
+          192,
+          214
+        ],
+        [
+          229,
+          244
+        ],
+        [
+          253,
+          266
+        ],
+        [
+          976,
+          1005
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 0.83,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://www.japantimes.co.jp/ with HTTP 403; rendered 5850 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 0.28,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 403,
+      "ink_chromium": 17711,
+      "ink_goosie": 0,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 5,
+      "n_reference_bands": 5,
+      "notes": [
+        "source answered HTTP 403 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://www.japantimes.co.jp/ with HTTP 403; rendered 5850 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 98.75,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.japantimes.co.jp/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          138,
+          158
+        ],
+        [
+          447,
+          460
+        ],
+        [
+          477,
+          554
+        ],
+        [
+          577,
+          590
+        ],
+        [
+          607,
+          618
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 0.72,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://www.reuters.com/ with HTTP 401; rendered 774 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 0.4,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 401,
+      "ink_chromium": 13064,
+      "ink_goosie": 0,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 5,
+      "n_reference_bands": 5,
+      "notes": [
+        "source answered HTTP 401 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://www.reuters.com/ with HTTP 401; rendered 774 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 99.11,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.reuters.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          24,
+          273
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 0.71,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.011,
+      "doc_height": 375447,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://www.theguardian.com/international; first: script:0: module \"https://assets.guim.co.uk/assets/frameworks.client.web.f8ef029e6be883402784.js\": CORS response refused",
+      "goosie_rc": 0,
+      "goosie_secs": 7.85,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 841237,
+      "ink_goosie": 860784,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 4,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 59.31,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.theguardian.com/international",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 2.76,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.376,
+      "doc_height": 32818,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 3.65,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 879169,
+      "ink_goosie": 368213,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 2,
+      "notes": [
+        "coverage 0.376 < 0.6"
+      ],
+      "pct_exact": 62.21,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.aljazeera.com/",
+      "worst_iou": 0.007
+    },
+    {
+      "blank_bands": [],
+      "category": "news-intl",
+      "chromium_secs": 0.74,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.934,
+      "doc_height": 80756,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.dw.com/en/top-stories/s-9097; first: https://www.dw.com/static/index-Y0OzC1WM.js:1: TypeError: Cannot read property 'bind' of undefined or null at https://www.dw.com/stat",
+      "goosie_rc": 0,
+      "goosie_secs": 13.48,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1017640,
+      "ink_goosie": 1004404,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 42.99% of pixels match within 30/channel, worst_iou 0.222 is the weakest reference-band overlap",
+        "coverage 0.934 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty",
+        "warning, not a gate: pct_exact 42.99 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 42.99,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 42.99 < 60 despite reaching the terminal rung",
+      "url": "https://www.dw.com/en/top-stories/s-9097",
+      "worst_iou": 0.222
+    },
+    {
+      "blank_bands": [
+        [
+          0,
+          443
+        ],
+        [
+          463,
+          476
+        ],
+        [
+          542,
+          1023
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 1.61,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 21474,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 7.7,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 814016,
+      "ink_goosie": 0,
+      "label": "BLANK_OUTPUT",
+      "maybe_partial": false,
+      "n_blank_bands": 3,
+      "n_reference_bands": 3,
+      "notes": [
+        "ink 0 of 814016"
+      ],
+      "pct_exact": 75.34,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.euronews.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          229,
+          318
+        ]
+      ],
+      "category": "news-intl",
+      "chromium_secs": 2.57,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.008,
+      "doc_height": 1287344,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 11.05,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 297720,
+      "ink_goosie": 306096,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 4,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 69.82,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.france24.com/en/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.51,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.933,
+      "doc_height": 7287,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.07,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 317842,
+      "ink_goosie": 319594,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 9,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 86.95% of pixels match within 30/channel, worst_iou 0.361 is the weakest reference-band overlap",
+        "coverage 0.933 is ink mass (goosie/chromium), not position, and 0 of 9 reference bands are empty"
+      ],
+      "pct_exact": 86.95,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://developer.mozilla.org/en-US/docs/Learn",
+      "worst_iou": 0.361
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.4,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.793,
+      "doc_height": 6523,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.68,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 114638,
+      "ink_goosie": 104252,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 13,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 89.11% of pixels match within 30/channel, worst_iou 0.15 is the weakest reference-band overlap",
+        "coverage 0.793 is ink mass (goosie/chromium), not position, and 0 of 13 reference bands are empty",
+        "warning, not a gate: worst_iou 0.15 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 89.11,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.15 < 0.2 despite reaching the terminal rung",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/CSS",
+      "worst_iou": 0.15
+    },
+    {
+      "blank_bands": [
+        [
+          870,
+          892
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 0.71,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.72,
+      "doc_height": 20629,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 0.95,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 94565,
+      "ink_goosie": 82108,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 12,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 92.65,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.37,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.879,
+      "doc_height": 1868,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.19,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 371602,
+      "ink_goosie": 327139,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 2,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 90.09% of pixels match within 30/channel, worst_iou 0.258 is the weakest reference-band overlap",
+        "coverage 0.879 is ink mass (goosie/chromium), not position, and 0 of 2 reference bands are empty"
+      ],
+      "pct_exact": 90.09,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://docs.python.org/3/",
+      "worst_iou": 0.258
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.48,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.919,
+      "doc_height": 104742,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://docs.python.org/3/library/os.html; first: script:0: js: script execution interrupted",
+      "goosie_rc": 0,
+      "goosie_secs": 57.34,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 466345,
+      "ink_goosie": 430478,
+      "label": "NOT_SETTLED",
+      "maybe_partial": true,
+      "n_blank_bands": 0,
+      "n_reference_bands": 3,
+      "notes": [
+        "screenshot ran 57.3s against the hardcoded 25s deadline"
+      ],
+      "pct_exact": 85.55,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://docs.python.org/3/library/os.html",
+      "worst_iou": 0.191
+    },
+    {
+      "blank_bands": [
+        [
+          50,
+          68
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 0.37,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.923,
+      "doc_height": 4930,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.23,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 454408,
+      "ink_goosie": 420361,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 3,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 79.81,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://docs.python.org/3/tutorial/index.html",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 1.43,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.042,
+      "doc_height": 28935,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 8.35,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 123811,
+      "ink_goosie": 520833,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 19,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 54.65% of pixels match within 30/channel, worst_iou 0.11 is the weakest reference-band overlap",
+        "coverage 1.042 is ink mass (goosie/chromium), not position, and 0 of 19 reference bands are empty",
+        "warning, not a gate: pct_exact 54.65 < 60; worst_iou 0.11 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 54.65,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 54.65 < 60; worst_iou 0.11 < 0.2 despite reaching the terminal rung",
+      "url": "https://go.dev/doc/effective_go",
+      "worst_iou": 0.11
+    },
+    {
+      "blank_bands": [
+        [
+          174,
+          187
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 1.35,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.885,
+      "doc_height": 66865,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 40.17,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 140596,
+      "ink_goosie": 613954,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 15,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 47.45,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://go.dev/ref/spec",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          452,
+          467
+        ],
+        [
+          580,
+          595
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 2.17,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.85,
+      "doc_height": 65940,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://pkg.go.dev/net/http; first: script:0: failed to fetch module \"https://www.googletagmanager.com/gtm.js?id=GTM-W8MVQXG\": net: request blocked by ad/tracker filter: https://www.",
+      "goosie_rc": 0,
+      "goosie_secs": 48.96,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 117883,
+      "ink_goosie": 111739,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 17,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 92.86,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://pkg.go.dev/net/http",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 1.49,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.924,
+      "doc_height": 20060,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.05,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 121712,
+      "ink_goosie": 121847,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 86.59% of pixels match within 30/channel, worst_iou 0.322 is the weakest reference-band overlap",
+        "coverage 0.924 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 86.59,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://doc.rust-lang.org/std/",
+      "worst_iou": 0.322
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 1.35,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.7,
+      "doc_height": 4266,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://man7.org/linux/man-pages/man2/write.2.html; first: https://www.statcounter.com/counter/counter.js:1: TypeError: Cannot read property 'replace' of undefined or null at lt (htt",
+      "goosie_rc": 0,
+      "goosie_secs": 1.66,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 98440,
+      "ink_goosie": 82783,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 17,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 92.73% of pixels match within 30/channel, worst_iou 0.14 is the weakest reference-band overlap",
+        "coverage 0.7 is ink mass (goosie/chromium), not position, and 0 of 17 reference bands are empty",
+        "warning, not a gate: worst_iou 0.14 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 92.73,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.14 < 0.2 despite reaching the terminal rung",
+      "url": "https://man7.org/linux/man-pages/man2/write.2.html",
+      "worst_iou": 0.14
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.43,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.289,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://docs.kernel.org/latest/ with HTTP 404; rendered 548 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 0.26,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 404,
+      "ink_chromium": 5079,
+      "ink_goosie": 3459,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 2,
+      "notes": [
+        "source answered HTTP 404 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://docs.kernel.org/latest/ with HTTP 404; rendered 548 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 99.51,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://docs.kernel.org/latest/",
+      "worst_iou": 0.045
+    },
+    {
+      "blank_bands": [
+        [
+          58,
+          69
+        ],
+        [
+          204,
+          220
+        ],
+        [
+          558,
+          572
+        ],
+        [
+          646,
+          657
+        ],
+        [
+          676,
+          690
+        ],
+        [
+          705,
+          719
+        ],
+        [
+          734,
+          745
+        ],
+        [
+          764,
+          775
+        ],
+        [
+          785,
+          796
+        ],
+        [
+          814,
+          828
+        ],
+        [
+          844,
+          858
+        ],
+        [
+          873,
+          905
+        ],
+        [
+          923,
+          955
+        ],
+        [
+          974,
+          1009
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 0.43,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.572,
+      "doc_height": 4378,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 0.76,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 146051,
+      "ink_goosie": 109708,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 14,
+      "n_reference_bands": 24,
+      "notes": [
+        "14 empty reference band(s)"
+      ],
+      "pct_exact": 91.32,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://doc.rust-lang.org/book/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 2.09,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.001,
+      "doc_height": 1660,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.02,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1307150,
+      "ink_goosie": 1308913,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 79.31% of pixels match within 30/channel, worst_iou 0.999 is the weakest reference-band overlap",
+        "coverage 1.001 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 79.31,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.php.net/docs.php",
+      "worst_iou": 0.999
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 1.42,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.81,
+      "doc_height": 16883,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.99,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 398978,
+      "ink_goosie": 323336,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 91.76% of pixels match within 30/channel, worst_iou 0.87 is the weakest reference-band overlap",
+        "coverage 0.81 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 91.76,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.typescriptlang.org/docs/handbook/intro.html",
+      "worst_iou": 0.87
+    },
+    {
+      "blank_bands": [
+        [
+          178,
+          188
+        ]
+      ],
+      "category": "docs",
+      "chromium_secs": 0.91,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 6.195,
+      "doc_height": 68440,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 4.34,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 105360,
+      "ink_goosie": 1004695,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 12,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 25.91,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://react.dev/learn",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 1.94,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.58,
+      "doc_height": 6592,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 5.39,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 236359,
+      "ink_goosie": 137464,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 2,
+      "notes": [
+        "coverage 0.58 < 0.6"
+      ],
+      "pct_exact": 86.99,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vuejs.org/guide/introduction.html",
+      "worst_iou": 0.564
+    },
+    {
+      "blank_bands": [],
+      "category": "docs",
+      "chromium_secs": 0.83,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.565,
+      "doc_height": 5080,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.94,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 180400,
+      "ink_goosie": 106142,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 6,
+      "notes": [
+        "coverage 0.565 < 0.6"
+      ],
+      "pct_exact": 82.35,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://getbootstrap.com/docs/5.3/getting-started/introduction/",
+      "worst_iou": 0.16
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 0.71,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.013,
+      "doc_height": 23021,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 5.68,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 216555,
+      "ink_goosie": 218658,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 80.28% of pixels match within 30/channel, worst_iou 0.546 is the weakest reference-band overlap",
+        "coverage 1.013 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 80.28,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wikipedia.org/wiki/Goat",
+      "worst_iou": 0.546
+    },
+    {
+      "blank_bands": [
+        [
+          850,
+          866
+        ]
+      ],
+      "category": "wiki",
+      "chromium_secs": 0.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.91,
+      "doc_height": 7939,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 4.01,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 149813,
+      "ink_goosie": 154342,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 10,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 83.42,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wikipedia.org/wiki/Web_browser",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 0.82,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.874,
+      "doc_height": 27675,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 14.76,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 200616,
+      "ink_goosie": 174647,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 88.16% of pixels match within 30/channel, worst_iou 0.577 is the weakest reference-band overlap",
+        "coverage 0.874 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty"
+      ],
+      "pct_exact": 88.16,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wikipedia.org/wiki/Cuneiform",
+      "worst_iou": 0.577
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 0.92,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.962,
+      "doc_height": 72287,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 21.19,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 186153,
+      "ink_goosie": 178310,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 88.4% of pixels match within 30/channel, worst_iou 0.577 is the weakest reference-band overlap",
+        "coverage 0.962 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 88.4,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wikipedia.org/wiki/Vietnam",
+      "worst_iou": 0.577
+    },
+    {
+      "blank_bands": [
+        [
+          768,
+          811
+        ]
+      ],
+      "category": "wiki",
+      "chromium_secs": 1.34,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.755,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://en.wikipedia.org/wiki/List_of_Languages_by_Total_Number_of_Speakers with HTTP 404; rendered 53973 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 1.87,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 404,
+      "ink_chromium": 81348,
+      "ink_goosie": 67447,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 6,
+      "notes": [
+        "source answered HTTP 404 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://en.wikipedia.org/wiki/List_of_Languages_by_Total_Number_of_Speakers with HTTP 404; rendered 53973 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 92.85,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wikipedia.org/wiki/List_of_Languages_by_Total_Number_of_Speakers",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 3.94,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.766,
+      "doc_height": 3009,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.89,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 109552,
+      "ink_goosie": 125760,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 19,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 85.48% of pixels match within 30/channel, worst_iou 0.058 is the weakest reference-band overlap",
+        "coverage 0.766 is ink mass (goosie/chromium), not position, and 0 of 19 reference bands are empty",
+        "warning, not a gate: worst_iou 0.058 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 85.48,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.058 < 0.2 despite reaching the terminal rung",
+      "url": "https://en.wikipedia.org/wiki/Help:Contents",
+      "worst_iou": 0.058
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 1.02,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.894,
+      "doc_height": 68950,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 25.36,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 180438,
+      "ink_goosie": 176823,
+      "label": "NOT_SETTLED",
+      "maybe_partial": true,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "screenshot ran 25.4s against the hardcoded 25s deadline"
+      ],
+      "pct_exact": 83.04,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://vi.wikipedia.org/wiki/Vi%E1%BB%87t_Nam",
+      "worst_iou": 0.006
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 1.64,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.426,
+      "doc_height": 92804,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 23.91,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 243663,
+      "ink_goosie": 103769,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "coverage 0.426 < 0.6"
+      ],
+      "pct_exact": 82.49,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://de.wikipedia.org/wiki/Deutschland",
+      "worst_iou": 0.419
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 5.11,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.905,
+      "doc_height": 93366,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://fr.wikipedia.org/wiki/France; first: script:0: js: script execution interrupted",
+      "goosie_rc": 0,
+      "goosie_secs": 29.78,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 166187,
+      "ink_goosie": 152312,
+      "label": "NOT_SETTLED",
+      "maybe_partial": true,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "screenshot ran 29.8s against the hardcoded 25s deadline"
+      ],
+      "pct_exact": 84.81,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://fr.wikipedia.org/wiki/France",
+      "worst_iou": 0.365
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 0.98,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.683,
+      "doc_height": 61678,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 14.74,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 158534,
+      "ink_goosie": 108375,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 86.25% of pixels match within 30/channel, worst_iou 0.383 is the weakest reference-band overlap",
+        "coverage 0.683 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 86.25,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://ja.wikipedia.org/wiki/%E6%97%A5%E6%9C%AC",
+      "worst_iou": 0.383
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 2.05,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.745,
+      "doc_height": 43673,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 8.28,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 247284,
+      "ink_goosie": 185128,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 83.9% of pixels match within 30/channel, worst_iou 0.518 is the weakest reference-band overlap",
+        "coverage 0.745 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty"
+      ],
+      "pct_exact": 83.9,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://zh.wikipedia.org/wiki/%E4%B8%AD%E5%9B%BD",
+      "worst_iou": 0.518
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 3.11,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.865,
+      "doc_height": 74576,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 16.65,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 266054,
+      "ink_goosie": 229431,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 4,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 81.3% of pixels match within 30/channel, worst_iou 0.581 is the weakest reference-band overlap",
+        "coverage 0.865 is ink mass (goosie/chromium), not position, and 0 of 4 reference bands are empty"
+      ],
+      "pct_exact": 81.3,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://ru.wikipedia.org/wiki/%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0",
+      "worst_iou": 0.581
+    },
+    {
+      "blank_bands": [
+        [
+          841,
+          857
+        ],
+        [
+          875,
+          891
+        ]
+      ],
+      "category": "wiki",
+      "chromium_secs": 0.66,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.618,
+      "doc_height": 3561,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 12.12,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 89053,
+      "ink_goosie": 69805,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 21,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 92.32,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://en.wiktionary.org/wiki/example",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "wiki",
+      "chromium_secs": 2.62,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.983,
+      "doc_height": 29198,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 7.49,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 172197,
+      "ink_goosie": 168877,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 88.09% of pixels match within 30/channel, worst_iou 0.541 is the weakest reference-band overlap",
+        "coverage 0.983 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty"
+      ],
+      "pct_exact": 88.09,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://simple.wikipedia.org/wiki/United_States",
+      "worst_iou": 0.541
+    },
+    {
+      "blank_bands": [],
+      "category": "commerce",
+      "chromium_secs": 0.28,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": null,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: build session: layout object 1602 geometry must be finite with absolute value <= 2097152 CSS pixels",
+      "goosie_rc": 1,
+      "goosie_secs": 9.59,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "ADMISSION_CAPPED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "rc=1",
+        "goosie: build session: layout object 1602 geometry must be finite with absolute value <= 2097152 CSS pixels"
+      ],
+      "pct_exact": null,
+      "structure_diag": "goosie: build session: layout object 1602 geometry must be finite with absolute value <= 2097152 CSS pixels\n",
+      "terminal_warning": null,
+      "url": "https://www.ebay.com/",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "commerce",
+      "chromium_secs": 2.49,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": null,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: build session: layout object 398 geometry must be finite with absolute value <= 2097152 CSS pixels",
+      "goosie_rc": 1,
+      "goosie_secs": 1.18,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "ADMISSION_CAPPED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "rc=1",
+        "goosie: build session: layout object 398 geometry must be finite with absolute value <= 2097152 CSS pixels"
+      ],
+      "pct_exact": null,
+      "structure_diag": "goosie: build session: layout object 398 geometry must be finite with absolute value <= 2097152 CSS pixels\n",
+      "terminal_warning": null,
+      "url": "https://www.walmart.com/",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "commerce",
+      "chromium_secs": 29.04,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.011,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.bestbuy.com/; first: https://www.bestbuy.com/b2UsjlkV1US4k/7etsTDu4Yo/r99Y/Jz9wSrNE3Q/XBYkTgo7RAE/c01qO/U45Wzp7AQ?v=33811697-9506-1785-eac6-798a8dac1724:1: TypeError: Val",
+      "goosie_rc": 0,
+      "goosie_secs": 5.89,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1281683,
+      "ink_goosie": 1295379,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 95.21% of pixels match within 30/channel, worst_iou 0.992 is the weakest reference-band overlap",
+        "coverage 1.011 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 95.21,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.bestbuy.com/",
+      "worst_iou": 0.992
+    },
+    {
+      "blank_bands": [
+        [
+          56,
+          128
+        ],
+        [
+          256,
+          276
+        ],
+        [
+          565,
+          578
+        ],
+        [
+          595,
+          672
+        ],
+        [
+          695,
+          708
+        ],
+        [
+          725,
+          736
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 1.38,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://www.etsy.com/ with HTTP 403; rendered 779 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 0.34,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 403,
+      "ink_chromium": 16530,
+      "ink_goosie": 0,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 6,
+      "n_reference_bands": 6,
+      "notes": [
+        "source answered HTTP 403 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://www.etsy.com/ with HTTP 403; rendered 779 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 98.86,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.etsy.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          192,
+          214
+        ],
+        [
+          229,
+          244
+        ],
+        [
+          253,
+          266
+        ],
+        [
+          976,
+          1005
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 0.85,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.656,
+      "doc_height": 10114,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://www.newegg.com/; first: script:0: module \"https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092\": CORS response refused",
+      "goosie_rc": 0,
+      "goosie_secs": 22.32,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 17370,
+      "ink_goosie": 236275,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 4,
+      "n_reference_bands": 5,
+      "notes": [
+        "4 empty reference band(s)"
+      ],
+      "pct_exact": 83.41,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.newegg.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "commerce",
+      "chromium_secs": 4.85,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.68,
+      "doc_height": 46545,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.77,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1141193,
+      "ink_goosie": 775481,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 0.51% of pixels match within 30/channel, worst_iou 0.646 is the weakest reference-band overlap",
+        "coverage 0.68 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty",
+        "warning, not a gate: pct_exact 0.51 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 0.51,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 0.51 < 60 despite reaching the terminal rung",
+      "url": "https://www.target.com/",
+      "worst_iou": 0.646
+    },
+    {
+      "blank_bands": [
+        [
+          946,
+          970
+        ],
+        [
+          989,
+          1023
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 0.82,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.858,
+      "doc_height": 5769,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 4 uncaught script error(s) in https://www.apple.com/; first: https://www.apple.com/autopush/us/fam-gallery/scripts/endless-entertainment-gallery.built.js:1: TypeError: Value is not an object: undefined at updateC",
+      "goosie_rc": 0,
+      "goosie_secs": 7.24,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1035377,
+      "ink_goosie": 894394,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 4,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 75.46,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.apple.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          106,
+          122
+        ],
+        [
+          132,
+          143
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 4.77,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.994,
+      "doc_height": 4091,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.nike.com/vn/; first: inline:1: TypeError: Value is not object coercible at startTrace (inline:2:2291(29)) at a (inline:2:2739(5)) at inline:2:8876(13) at inline:2:8880(28",
+      "goosie_rc": 0,
+      "goosie_secs": 19.99,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 908270,
+      "ink_goosie": 918670,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 7,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 39.33,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.nike.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          102,
+          114
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 0.18,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.093,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://www.uniqlo.com/us/ with HTTP 403; rendered 529 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 3.54,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 403,
+      "ink_chromium": 9144,
+      "ink_goosie": 8140,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 4,
+      "notes": [
+        "source answered HTTP 403 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://www.uniqlo.com/us/ with HTTP 403; rendered 529 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 98.85,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.uniqlo.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          14,
+          37
+        ],
+        [
+          68,
+          83
+        ],
+        [
+          102,
+          114
+        ],
+        [
+          136,
+          151
+        ]
+      ],
+      "category": "commerce",
+      "chromium_secs": 0.21,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.0,
+      "doc_height": 1024,
+      "expect": "js-revealed",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.zara.com/; first: inline:1: [object Object] at github.com/vyquocvu/goosie/internal/js.(*Runtime).constructXHR.func12 (native) at triggerInterstitialChallenge (inline:1:58",
+      "goosie_rc": 0,
+      "goosie_secs": 0.2,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 8934,
+      "ink_goosie": 0,
+      "label": "BLANK_OUTPUT",
+      "maybe_partial": false,
+      "n_blank_bands": 4,
+      "n_reference_bands": 4,
+      "notes": [
+        "ink 0 of 8934"
+      ],
+      "pct_exact": 99.38,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.zara.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          192,
+          214
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 0.72,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.229,
+      "doc_height": 4109,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.1,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15029,
+      "ink_goosie": 906976,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 5,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 38.11,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.w3.org/Style/CSS/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          229,
+          244
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 0.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.79,
+      "doc_height": 9597,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 0.71,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15037,
+      "ink_goosie": 471163,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 5,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 63.76,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.w3.org/MarkUp/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "web-standards",
+      "chromium_secs": 0.68,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.23,
+      "doc_height": 69743,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 5.08,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15042,
+      "ink_goosie": 112142,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "coverage 0.23 < 0.6"
+      ],
+      "pct_exact": 91.46,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.w3.org/TR/css-syntax-3/",
+      "worst_iou": 0.033
+    },
+    {
+      "blank_bands": [
+        [
+          253,
+          266
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 0.68,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.213,
+      "doc_height": 82137,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 7.43,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15066,
+      "ink_goosie": 107431,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 5,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 91.76,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.w3.org/TR/selectors-4/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          253,
+          266
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 0.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.184,
+      "doc_height": 72283,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 3.94,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 15079,
+      "ink_goosie": 111156,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 5,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 91.47,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.w3.org/TR/css-ui-4/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "web-standards",
+      "chromium_secs": 2.95,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.889,
+      "doc_height": 37999,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 4 uncaught script error(s) in https://css-tricks.com/complete-guide-css-grid-layout/; first: script:0: external module script limit exhausted",
+      "goosie_rc": 0,
+      "goosie_secs": 10.1,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 760480,
+      "ink_goosie": 675803,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 45.51% of pixels match within 30/channel, worst_iou 0.842 is the weakest reference-band overlap",
+        "coverage 0.889 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty",
+        "warning, not a gate: pct_exact 45.51 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 45.51,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 45.51 < 60 despite reaching the terminal rung",
+      "url": "https://css-tricks.com/snippets/css/complete-guide-grid/",
+      "worst_iou": 0.842
+    },
+    {
+      "blank_bands": [],
+      "category": "web-standards",
+      "chromium_secs": 2.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.02,
+      "doc_height": 1866,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 4.05,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1283232,
+      "ink_goosie": 1309061,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 49.95% of pixels match within 30/channel, worst_iou 0.994 is the weakest reference-band overlap",
+        "coverage 1.02 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty",
+        "warning, not a gate: pct_exact 49.95 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 49.95,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 49.95 < 60 despite reaching the terminal rung",
+      "url": "https://caniuse.com/css-grid",
+      "worst_iou": 0.994
+    },
+    {
+      "blank_bands": [
+        [
+          60,
+          155
+        ],
+        [
+          313,
+          358
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 3.04,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.853,
+      "doc_height": 2331,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 2.96,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 98268,
+      "ink_goosie": 87802,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 19,
+      "notes": [
+        "2 empty reference band(s)"
+      ],
+      "pct_exact": 93.19,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://htmldog.com/guides/html/beginner/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [
+        [
+          976,
+          1005
+        ]
+      ],
+      "category": "web-standards",
+      "chromium_secs": 0.69,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.8,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 1.93,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 16190,
+      "ink_goosie": 527920,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 5,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 83.06,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://validator.w3.org/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "web-standards",
+      "chromium_secs": 2.74,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.991,
+      "doc_height": 3258,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 3.73,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 754052,
+      "ink_goosie": 747061,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 83.05% of pixels match within 30/channel, worst_iou 0.974 is the weakest reference-band overlap",
+        "coverage 0.991 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 83.05,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.csszengarden.com/",
+      "worst_iou": 0.974
+    },
+    {
+      "blank_bands": [
+        [
+          897,
+          938
+        ]
+      ],
+      "category": "gov-org",
+      "chromium_secs": 0.51,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.009,
+      "doc_height": 5298,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 5.36,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 952349,
+      "ink_goosie": 1099610,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 1,
+      "n_reference_bands": 4,
+      "notes": [
+        "1 empty reference band(s)"
+      ],
+      "pct_exact": 78.85,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.gov.uk/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 2.57,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.739,
+      "doc_height": 3271,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 4.47,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 832058,
+      "ink_goosie": 644191,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 61.42% of pixels match within 30/channel, worst_iou 0.017 is the weakest reference-band overlap",
+        "coverage 0.739 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty",
+        "warning, not a gate: worst_iou 0.017 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 61.42,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.017 < 0.2 despite reaching the terminal rung",
+      "url": "https://www.usa.gov/",
+      "worst_iou": 0.017
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 2.89,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.945,
+      "doc_height": 7277,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 3 uncaught script error(s) in https://www.nasa.gov/; first: inline:1: TypeError: Cannot read property 'setLocaleData' of undefined or null at inline:2:4(2)",
+      "goosie_rc": 0,
+      "goosie_secs": 8.57,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1038127,
+      "ink_goosie": 1085078,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 3,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 46.79% of pixels match within 30/channel, worst_iou 0.062 is the weakest reference-band overlap",
+        "coverage 0.945 is ink mass (goosie/chromium), not position, and 0 of 3 reference bands are empty",
+        "warning, not a gate: pct_exact 46.79 < 60; worst_iou 0.062 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 46.79,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 46.79 < 60; worst_iou 0.062 < 0.2 despite reaching the terminal rung",
+      "url": "https://www.nasa.gov/",
+      "worst_iou": 0.062
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 4.7,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.014,
+      "doc_height": 1695,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://www.noaa.gov/; first: https://siteimproveanalytics.com/js/siteanalyze_6294131.js:1: TypeError: Value is not an object: (function() { \"use strict\"; var chars = \"ABCDEFGHIJKLMN",
+      "goosie_rc": 0,
+      "goosie_secs": 8.49,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 942606,
+      "ink_goosie": 955699,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 51.15% of pixels match within 30/channel, worst_iou 0.881 is the weakest reference-band overlap",
+        "coverage 1.014 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty",
+        "warning, not a gate: pct_exact 51.15 < 60 despite reaching the terminal rung"
+      ],
+      "pct_exact": 51.15,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 51.15 < 60 despite reaching the terminal rung",
+      "url": "https://www.noaa.gov/",
+      "worst_iou": 0.881
+    },
+    {
+      "blank_bands": [
+        [
+          823,
+          837
+        ],
+        [
+          960,
+          972
+        ]
+      ],
+      "category": "gov-org",
+      "chromium_secs": 1.28,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.004,
+      "doc_height": 2053,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: the source refused https://www.census.gov/ with HTTP 403; rendered 6026 bytes of that refusal, not the page",
+      "goosie_rc": 0,
+      "goosie_secs": 1.44,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": 403,
+      "ink_chromium": 326711,
+      "ink_goosie": 406303,
+      "label": "REFUSED_BY_SOURCE",
+      "maybe_partial": false,
+      "n_blank_bands": 2,
+      "n_reference_bands": 10,
+      "notes": [
+        "source answered HTTP 403 to goosie; the rendered refusal body is not the page",
+        "goosie: the source refused https://www.census.gov/ with HTTP 403; rendered 6026 bytes of that refusal, not the page"
+      ],
+      "pct_exact": 93.41,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.census.gov/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 1.84,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.079,
+      "doc_height": 1057,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://chinhphu.vn/; first: https://chinhphu.vn/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZBBWQa1sdp4hHpihSgFxd2yVqvcOlO4jcBt-7jLTrCu-Aars_G03FkFD2sOYjX5Zhw2&t=638902025280000000:1: Typ",
+      "goosie_rc": 0,
+      "goosie_secs": 9.23,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 510185,
+      "ink_goosie": 584933,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 5,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 50.37% of pixels match within 30/channel, worst_iou 0.048 is the weakest reference-band overlap",
+        "coverage 1.079 is ink mass (goosie/chromium), not position, and 0 of 5 reference bands are empty",
+        "warning, not a gate: pct_exact 50.37 < 60; worst_iou 0.048 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 50.37,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: pct_exact 50.37 < 60; worst_iou 0.048 < 0.2 despite reaching the terminal rung",
+      "url": "https://www.gov.vn/",
+      "worst_iou": 0.048
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 0.09,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": null,
+      "expect": "static",
+      "fetch_error": "Error: Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.moe.gov.vn/\nCall log:\n  - navigating to \"https://www.moe.gov.vn/\", waiting until \"load\"\n",
+      "goosie_diag": "goosie: fetch https://www.moe.gov.vn/: net: fetch https://www.moe.gov.vn/: Get \"https://www.moe.gov.vn/\": net: resolving www.moe.gov.vn: lookup www.moe.gov.vn: no such host",
+      "goosie_rc": 1,
+      "goosie_secs": 0.06,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "CHROMIUM_FETCH_FAILED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "Error: Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.moe.gov.vn/\nCall log:\n  - navigating to \"https://www.moe.gov.vn/\", waiting until \"load\"\n",
+        "goosie fetch also failed: goosie: fetch https://www.moe.gov.vn/: net: fetch https://www.moe.gov.vn/: Get \"https://www.moe.gov.vn/\": net: resolving www.moe.gov.vn: lookup www.moe.gov.vn: no such host"
+      ],
+      "pct_exact": null,
+      "structure_diag": "goosie: fetch https://www.moe.gov.vn/: net: fetch https://www.moe.gov.vn/: Get \"https://www.moe.gov.vn/\": net: resolving www.moe.gov.vn: lookup www.moe.gov.vn: no such host\n",
+      "terminal_warning": null,
+      "url": "https://www.moe.gov.vn/",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 2.18,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.727,
+      "doc_height": 4173,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://www.icann.org/; first: script:0: failed to fetch module \"https://www.icann.org/chunk-XKRWPTI4.js\": context deadline exceeded",
+      "goosie_rc": 0,
+      "goosie_secs": 9.32,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 622461,
+      "ink_goosie": 574263,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 6,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 67.8% of pixels match within 30/channel, worst_iou 0.192 is the weakest reference-band overlap",
+        "coverage 0.727 is ink mass (goosie/chromium), not position, and 0 of 6 reference bands are empty",
+        "warning, not a gate: worst_iou 0.192 < 0.2 despite reaching the terminal rung"
+      ],
+      "pct_exact": 67.8,
+      "structure_diag": "",
+      "terminal_warning": "warning, not a gate: worst_iou 0.192 < 0.2 despite reaching the terminal rung",
+      "url": "https://www.icann.org/",
+      "worst_iou": 0.192
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 1.49,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.765,
+      "doc_height": 161278,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 88.59,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 90854,
+      "ink_goosie": 82277,
+      "label": "NOT_SETTLED",
+      "maybe_partial": true,
+      "n_blank_bands": 0,
+      "n_reference_bands": 25,
+      "notes": [
+        "screenshot ran 88.6s against the hardcoded 25s deadline"
+      ],
+      "pct_exact": 90.54,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://rfc-editor.org/rfc/rfc9110.html",
+      "worst_iou": 0.002
+    },
+    {
+      "blank_bands": [],
+      "category": "gov-org",
+      "chromium_secs": 0.94,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.38,
+      "doc_height": 75793,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://datatracker.ietf.org/doc/html/rfc9114; first: script:0: module \"https://static.ietf.org/dt/12.85.1/assets/embedded-7d6f2e23.js\": CORS response refused",
+      "goosie_rc": 0,
+      "goosie_secs": 56.3,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 141177,
+      "ink_goosie": 54059,
+      "label": "LOW_COVERAGE",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "coverage 0.38 < 0.6"
+      ],
+      "pct_exact": 88.31,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://datatracker.ietf.org/doc/html/rfc9114",
+      "worst_iou": 0.325
+    },
+    {
+      "blank_bands": [],
+      "category": "minimal-legacy",
+      "chromium_secs": 0.88,
+      "chromium_shape": null,
+      "coverage": null,
+      "doc_height": null,
+      "expect": "static",
+      "fetch_error": "Error: Page.goto: net::ERR_CERT_DATE_INVALID at https://info.cern.ch/hypertext/WWW/TheProject.html\nCall log:\n  - navigating to \"https://info.cern.ch/hypertext/WWW/TheP",
+      "goosie_diag": "goosie: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: net: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: Get \"https://info.cern.ch/hypertext/WWW/TheProject.html\": tls: failed to verify certificate",
+      "goosie_rc": 1,
+      "goosie_secs": 0.6,
+      "goosie_shape": null,
+      "http_status": null,
+      "ink_chromium": null,
+      "ink_goosie": null,
+      "label": "CHROMIUM_FETCH_FAILED",
+      "maybe_partial": false,
+      "n_blank_bands": null,
+      "n_reference_bands": null,
+      "notes": [
+        "Error: Page.goto: net::ERR_CERT_DATE_INVALID at https://info.cern.ch/hypertext/WWW/TheProject.html\nCall log:\n  - navigating to \"https://info.cern.ch/hypertext/WWW/TheP",
+        "goosie fetch also failed: goosie: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: net: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: Get \"https://info.cern.ch/hypertext/WWW/TheProject.html\": tls: failed to verify certificate"
+      ],
+      "pct_exact": null,
+      "structure_diag": "goosie: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: net: fetch https://info.cern.ch/hypertext/WWW/TheProject.html: Get \"https://info.cern.ch/hypertext/WWW/TheProject.html\": tls: failed t",
+      "terminal_warning": null,
+      "url": "https://info.cern.ch/hypertext/WWW/TheProject.html",
+      "worst_iou": null
+    },
+    {
+      "blank_bands": [],
+      "category": "minimal-legacy",
+      "chromium_secs": 2.86,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.0,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 4.05,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1310503,
+      "ink_goosie": 1310714,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 85.07% of pixels match within 30/channel, worst_iou 1.0 is the weakest reference-band overlap",
+        "coverage 1.0 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 85.07,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://www.spacejam.com/1996/",
+      "worst_iou": 1.0
+    },
+    {
+      "blank_bands": [
+        [
+          380,
+          403
+        ],
+        [
+          423,
+          456
+        ],
+        [
+          476,
+          515
+        ]
+      ],
+      "category": "minimal-legacy",
+      "chromium_secs": 0.71,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.004,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 2 uncaught script error(s) in https://old.reddit.com/login/?reason=lor2&dest=https%3A%2F%2Fold.reddit.com%2F; first: script:0: cannot resolve module script \"data:text/javascript,%0A%20%20%20%20%20%20%20%20window.",
+      "goosie_rc": 0,
+      "goosie_secs": 6.72,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 49079,
+      "ink_goosie": 2126,
+      "label": "MISSING_REGIONS",
+      "maybe_partial": false,
+      "n_blank_bands": 3,
+      "n_reference_bands": 4,
+      "notes": [
+        "3 empty reference band(s)"
+      ],
+      "pct_exact": 96.71,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://old.reddit.com/",
+      "worst_iou": 0.0
+    },
+    {
+      "blank_bands": [],
+      "category": "minimal-legacy",
+      "chromium_secs": 3.59,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.002,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "goosie: 1 uncaught script error(s) in https://whatwg.org/; first: inline:1: GoError: https://whatwg.org/service-worker.js:1: GoError: goosie: cross-origin classic worker blocked at github.com/vyquocvu/goosie/internal/js.",
+      "goosie_rc": 0,
+      "goosie_secs": 3.29,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1193896,
+      "ink_goosie": 1195923,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 96.7% of pixels match within 30/channel, worst_iou 0.999 is the weakest reference-band overlap",
+        "coverage 1.002 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 96.7,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://whatwg.org/",
+      "worst_iou": 0.999
+    },
+    {
+      "blank_bands": [],
+      "category": "minimal-legacy",
+      "chromium_secs": 1.3,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 0.746,
+      "doc_height": 2627,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 0.98,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 107724,
+      "ink_goosie": 81907,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 27,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 92.27% of pixels match within 30/channel, worst_iou 0.529 is the weakest reference-band overlap",
+        "coverage 0.746 is ink mass (goosie/chromium), not position, and 0 of 27 reference bands are empty"
+      ],
+      "pct_exact": 92.27,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://commonmark.org/",
+      "worst_iou": 0.529
+    },
+    {
+      "blank_bands": [],
+      "category": "minimal-legacy",
+      "chromium_secs": 0.28,
+      "chromium_shape": [
+        1024,
+        1280
+      ],
+      "coverage": 1.0,
+      "doc_height": 1024,
+      "expect": "static",
+      "fetch_error": "",
+      "goosie_diag": "",
+      "goosie_rc": 0,
+      "goosie_secs": 0.24,
+      "goosie_shape": [
+        1024,
+        1280
+      ],
+      "http_status": null,
+      "ink_chromium": 1310720,
+      "ink_goosie": 1310720,
+      "label": "UNFLAGGED",
+      "maybe_partial": false,
+      "n_blank_bands": 0,
+      "n_reference_bands": 1,
+      "notes": [
+        "no rung above fired; this is not a claim that the render agrees",
+        "pct_exact 96.32% of pixels match within 30/channel, worst_iou 1.0 is the weakest reference-band overlap",
+        "coverage 1.0 is ink mass (goosie/chromium), not position, and 0 of 1 reference bands are empty"
+      ],
+      "pct_exact": 96.32,
+      "structure_diag": "",
+      "terminal_warning": null,
+      "url": "https://example.com/",
+      "worst_iou": 1.0
+    }
+  ],
+  "run_id": "2026-12-09T2328Z-c5825d99",
+  "thresholds": {
+    "coverage_ok": 0.6,
+    "max_blank_bands": 0,
+    "min_ink": 200,
+    "min_scored": 75,
+    "pixel_threshold": 30,
+    "terminal_warn_pct_exact_below": 60.0,
+    "terminal_warn_worst_iou_below": 0.2
+  },
+  "tool": "testdata/live-parity.py"
+}
