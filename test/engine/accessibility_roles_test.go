@@ -494,3 +494,119 @@ func TestAccessibilityNativeFileDateTimeAndColor(t *testing.T) {
 		t.Errorf("default color input = %+v, want value #000000", node)
 	}
 }
+
+func axCheckLabel(t *testing.T, tree []ax.Node, id, want string) {
+	t.Helper()
+	if node := axRequireByID(t, tree, id); node.Label != want {
+		t.Errorf("id=%s name = %q, want %q (Chromium 153 anchor)", id, node.Label, want)
+	}
+}
+
+func axForBothSessions(t *testing.T, html string, check func(t *testing.T, tree []ax.Node)) {
+	t.Helper()
+	t.Run("js", func(t *testing.T) {
+		s, _ := newJSSession(t, html)
+		check(t, s.AccessibilityTree())
+	})
+	t.Run("nojs", func(t *testing.T) {
+		s := newFocusSession(t, html)
+		check(t, s.AccessibilityTree())
+	})
+}
+
+func TestAccessibilityAccNameLabelledBy(t *testing.T) {
+	axForBothSessions(t, `<html><body style="margin: 0;">
+<button id="basic" aria-labelledby="l1">Ignored</button><span id="l1">Hello</span>
+<button id="multi" aria-labelledby="a b">Ignored</button><span id="a">A</span><span id="b">B</span>
+<button id="hiddenref" aria-labelledby="h">Ignored</button><span id="h" style="display:none">Hidden ref</span>
+<button id="hiddenchild" aria-labelledby="r">Ignored</button><span id="r">Keep<span style="display:none">Drop</span></span>
+<button id="reflabel" aria-labelledby="rl">Ignored</button><span id="rl" aria-label="RefLabel">RefText</span>
+<button id="missing" aria-labelledby="nope" aria-label="Fallback">Content</button>
+<button id="missingcontent" aria-labelledby="nope">Content</button>
+<button id="self" aria-labelledby="self">Content</button>
+<button id="chain" aria-labelledby="ca">C</button><span id="ca" aria-labelledby="cb">A</span><span id="cb">B</span>
+<button id="emptyref" aria-labelledby="empty a">Content</button><span id="empty"></span>
+</body></html>`, func(t *testing.T, tree []ax.Node) {
+		axCheckLabel(t, tree, "basic", "Hello")
+		axCheckLabel(t, tree, "multi", "A B")
+		axCheckLabel(t, tree, "hiddenref", "Hidden ref")
+		axCheckLabel(t, tree, "hiddenchild", "Keep")
+		axCheckLabel(t, tree, "reflabel", "RefLabel")
+		axCheckLabel(t, tree, "missing", "Fallback")
+		axCheckLabel(t, tree, "missingcontent", "Content")
+		axCheckLabel(t, tree, "self", "Content")
+		axCheckLabel(t, tree, "chain", "A")
+		axCheckLabel(t, tree, "emptyref", "A")
+	})
+}
+
+func TestAccessibilityAccNameNativeSources(t *testing.T) {
+	axForBothSessions(t, `<html><body style="margin: 0;">
+<label for="t1">ForLabel</label><input id="t1" type="text">
+<label>WrapLabel<input id="t2" type="text"></label>
+<label for="t3">One</label><label for="t3">Two</label><input id="t3" type="text">
+<input id="t4" type="text" title="Ti" placeholder="Ph">
+<input id="t5" type="text" placeholder="Ph">
+<input id="t6" type="submit">
+<input id="t7" type="reset">
+<label for="t8">Send label</label><input id="t8" type="submit">
+<input id="t9" type="button" value="Do">
+<select id="t10"><option>O</option></select>
+<label for="t11">Sel label</label><select id="t11"><option>O</option></select>
+<img id="t12" src="x.png" width="20" height="20" alt="Alt text">
+<img id="t13" src="x.png" width="20" height="20" title="Title text">
+<img id="t14" src="x.png" width="20" height="20" alt="" title="Ti">
+<fieldset id="t15"><legend>Leg</legend></fieldset>
+<table id="t16"><caption>Cap</caption><tr><td>X</td></tr></table>
+<label><input id="t17" type="checkbox">Check me</label>
+<label for="t18">ForL</label><label><input id="t18" type="radio">WrapL</label>
+<input id="t19" type="file">
+<label for="t20">File label</label><input id="t20" type="file">
+<label for="t21">Prog label</label><progress id="t21" value="5" max="10"></progress>
+</body></html>`, func(t *testing.T, tree []ax.Node) {
+		axCheckLabel(t, tree, "t1", "ForLabel")
+		axCheckLabel(t, tree, "t2", "WrapLabel")
+		axCheckLabel(t, tree, "t3", "One Two")
+		axCheckLabel(t, tree, "t4", "Ti")
+		axCheckLabel(t, tree, "t5", "Ph")
+		axCheckLabel(t, tree, "t6", "Submit")
+		axCheckLabel(t, tree, "t7", "Reset")
+		axCheckLabel(t, tree, "t8", "Send label")
+		axCheckLabel(t, tree, "t9", "Do")
+		axCheckLabel(t, tree, "t10", "")
+		axCheckLabel(t, tree, "t11", "Sel label")
+		axCheckLabel(t, tree, "t12", "Alt text")
+		axCheckLabel(t, tree, "t13", "Title text")
+		axCheckLabel(t, tree, "t14", "")
+		axCheckLabel(t, tree, "t15", "Leg")
+		axCheckLabel(t, tree, "t16", "Cap")
+		axCheckLabel(t, tree, "t17", "Check me")
+		axCheckLabel(t, tree, "t18", "ForL WrapL")
+		axCheckLabel(t, tree, "t19", "Choose File")
+		axCheckLabel(t, tree, "t20", "File label")
+		axCheckLabel(t, tree, "t21", "Prog label")
+	})
+}
+
+func TestAccessibilityAccNameAuthoredTooltip(t *testing.T) {
+	s, _ := newJSSession(t, `<html><body style="margin: 0;"><div id="tip" role="tooltip">Tip <span>text</span></div></body></html>`)
+	axCheckLabel(t, s.AccessibilityTree(), "tip", "Tip text")
+}
+
+func TestAccessibilityAccNameContentRules(t *testing.T) {
+	axForBothSessions(t, `<html><body style="margin: 0;">
+<button id="c1">Keep<span style="display:none">Drop</span></button>
+<button id="c2">Keep<span aria-hidden="true">Drop</span></button>
+<button id="c3"><img src="x.png" alt="Icon">Go</button>
+<h2 id="c4">Keep<span aria-hidden="true">Drop</span> Tail</h2>
+<table><tr><td id="c5"><img src="x.png" alt="Pic"></td></tr></table>
+<a id="c6" href="/x">Link <b>text</b></a>
+</body></html>`, func(t *testing.T, tree []ax.Node) {
+		axCheckLabel(t, tree, "c1", "Keep")
+		axCheckLabel(t, tree, "c2", "Keep")
+		axCheckLabel(t, tree, "c3", "Icon Go")
+		axCheckLabel(t, tree, "c4", "Keep Tail")
+		axCheckLabel(t, tree, "c5", "Pic")
+		axCheckLabel(t, tree, "c6", "Link text")
+	})
+}

@@ -234,6 +234,82 @@ const first = (flat, role, name) => byRole(flat, role).find((n) => n.name === na
     await page.close();
   }
 
+  {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><html><body>
+      <span id="lb">Hello</span><button id="n1" aria-labelledby="lb">Ignored</button>
+      <span id="lb2">A</span><span id="lb3">B</span><button id="n2" aria-labelledby="lb2 lb3">Ignored</button>
+      <span id="hidden-ref" style="display:none">Hidden ref</span><button id="n3" aria-labelledby="hidden-ref">Ignored</button>
+      <span id="ref-child">Keep<span style="display:none">Drop</span></span><button id="n4" aria-labelledby="ref-child">Ignored</button>
+      <span id="ref-aria" aria-label="RefLabel">RefText</span><button id="n5" aria-labelledby="ref-aria">Ignored</button>
+      <button id="n6" aria-labelledby="missing" aria-label="Fallback">Content</button>
+      <button id="n7" aria-labelledby="n7">Content</button>
+      <span id="chain-a" aria-labelledby="chain-b">A</span><span id="chain-b">B</span><button id="n8" aria-labelledby="chain-a">Ignored</button>
+      <button id="n9" aria-label="">Content</button>
+      <button id="n10">Press <b>Me</b></button>
+      <button id="n11">Keep<span aria-hidden="true">Drop</span></button>
+      <button id="n12"><img src="x.png" alt="Icon">Go</button>
+      <button id="n13" title="TitleName"></button>
+    </body></html>`);
+    await page.waitForTimeout(30);
+    const flat = await axOf(page);
+    check('labelledby, aria-label and content button names', names(flat, 'button'),
+      ['Hello', 'A B', 'Hidden ref', 'Keep', 'RefLabel', 'Fallback', 'Content', 'A', 'Content', 'Press Me', 'Keep', 'Icon Go', 'TitleName']);
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><html><body>
+      <label for="n14">ForLabel</label><input id="n14">
+      <label>WrapLabel<input id="n15"></label>
+      <input id="n16" title="Ti" placeholder="Ph">
+      <input id="n17" placeholder="Ph">
+      <input id="n18" type="submit">
+      <input id="n19" type="reset">
+      <input id="n20" type="button" value="Do">
+      <label><input id="n21" type="checkbox">Check me</label>
+      <label for="n22">ForL</label><label><input id="n22" type="radio">WrapL</label>
+      <label for="n23">Sel label</label><select id="n23"><option>O</option></select>
+      <select id="n24"><option>O</option></select>
+      <input id="n30" type="file">
+      <label for="n31">File label</label><input id="n31" type="file">
+      <label for="n32">Prog label</label><progress id="n32" value="5" max="10"></progress>
+    </body></html>`);
+    await page.waitForTimeout(30);
+    const flat = await axOf(page);
+    check('text control names (label, wrapper, title over placeholder, placeholder)', names(flat, 'textbox'), ['ForLabel', 'WrapLabel', 'Ti', 'Ph']);
+    check('submit/reset/button input names', names(flat, 'button').filter((n) => n !== 'Choose File' && n !== 'File label'), ['Submit', 'Reset', 'Do']);
+    check('checkbox name from wrapper label', names(flat, 'checkbox'), ['Check me']);
+    check('radio name joins for and wrapper labels', names(flat, 'radio'), ['ForL WrapL']);
+    check('select names (label, none from options)', names(flat, 'combobox'), ['Sel label', '']);
+    check('file input names', byRole(flat, 'button').filter((n) => n.value === 'No file chosen').map((n) => n.name), ['Choose File', 'File label']);
+    check('progress name from label[for]', names(flat, 'progressbar'), ['Prog label']);
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><html><body>
+      <img id="n25" src="x.png" width="10" height="10" alt="Alt text">
+      <img id="n26" src="x.png" width="10" height="10" title="Title text">
+      <img id="n27" src="x.png" width="10" height="10" alt="" title="Ti">
+      <fieldset id="n28"><legend>Leg</legend></fieldset>
+      <table id="n29"><caption>Cap</caption><tr><td><img src="x.png" alt="Pic"></td></tr></table>
+      <h2 id="n33">Keep<span aria-hidden="true">Drop</span> Tail</h2>
+      <div role="tooltip" id="n34">Tip <span>text</span></div>
+    </body></html>`);
+    await page.waitForTimeout(30);
+    const flat = await axOf(page);
+    check('image names (alt, title, empty alt suppresses title)', names(flat, 'image'), ['Alt text', 'Title text', '', 'Pic']);
+    check('fieldset name from legend', names(flat, 'group'), ['Leg']);
+    check('table name from caption', names(flat, 'table'), ['Cap']);
+    check('cell name includes image alt', names(flat, 'cell'), ['Pic']);
+    check('heading content skips aria-hidden child', names(flat, 'heading'), ['Keep Tail']);
+    check('tooltip name from content', names(flat, 'tooltip'), ['Tip text']);
+    await page.close();
+  }
+
   await browser.close();
   const failed = checks.filter((x) => !x.ok);
   failed.forEach((x) => console.log(`\nFAILED ${x.label}: got ${JSON.stringify(x.got)} want ${JSON.stringify(x.want)}`));

@@ -715,6 +715,10 @@ func (r *Runtime) ElementInternalsARIA(node *dom.Node, property string) string {
 	return value.String()
 }
 
+func (r *Runtime) HasElementInternals(node *dom.Node) bool {
+	return r != nil && node != nil && r.elementInternals[node] != nil
+}
+
 func (r *Runtime) ElementInternalsAccessibleName(node *dom.Node) (string, bool) {
 	if r == nil || node == nil {
 		return "", false
