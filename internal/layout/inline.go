@@ -64,7 +64,7 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 				}
 				continue
 			}
-			if prev != 0 && !startsNewFC(a, k) {
+			if prev != 0 && a.subtreeHasFloat(kid) && !startsNewFC(a, k) {
 				collectNestedFloats(a, kid, &out)
 			}
 		}
@@ -75,6 +75,28 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 		c = co.Parent
 	}
 	return out
+}
+
+func (a *Arena) subtreeHasFloat(id ObjectID) bool {
+	if v, ok := a.floatSubtree[id]; ok {
+		return v
+	}
+	res := false
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone {
+			continue
+		}
+		if isFlowFloat(k.Style) || a.subtreeHasFloat(kid) {
+			res = true
+			break
+		}
+	}
+	if a.floatSubtree == nil {
+		a.floatSubtree = make(map[ObjectID]bool)
+	}
+	a.floatSubtree[id] = res
+	return res
 }
 
 func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
@@ -88,6 +110,9 @@ func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
 			if fi, ok := floatIntrusionFor(a, kid); ok {
 				*out = append(*out, fi)
 			}
+			continue
+		}
+		if !a.subtreeHasFloat(kid) {
 			continue
 		}
 		if startsNewFC(a, k) {

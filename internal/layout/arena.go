@@ -176,6 +176,8 @@ type Arena struct {
 	PlaceholderStyles map[dom.NodeID]*style.ComputedStyle
 
 	inlineFragLines map[ObjectID]map[int]frame.RectF
+
+	floatSubtree map[ObjectID]bool
 }
 
 type NaturalSize struct {
