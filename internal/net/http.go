@@ -61,6 +61,18 @@ func NavigatorPlatform() string {
 
 const secCHUA = `"Google Chrome";v="` + chromeMajorVersion + `", "Chromium";v="` + chromeMajorVersion + `", "Not_A Brand";v="24"`
 
+const secCHUAFull = `"Google Chrome";v="` + chromeMajorVersion + `.0.8010.12", "Chromium";v="` + chromeMajorVersion + `.0.8010.12", "Not_A Brand";v="24.0.0.0"`
+
+func secCHUAArch() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x86"
+	case "arm64":
+		return "arm"
+	}
+	return ""
+}
+
 var ErrResponseTooLarge = errors.New("net: response exceeds 16 MiB limit")
 
 type HTTP interface {
@@ -212,10 +224,15 @@ func secCHUAPlatform() string {
 
 func setCommonRequestHeaders(req *http.Request) {
 	req.Header.Set("User-Agent", DefaultUserAgent())
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.Header.Set("Sec-CH-UA", secCHUA)
 	req.Header.Set("Sec-CH-UA-Mobile", "?0")
+	req.Header.Set("Sec-CH-UA-Full-Version-List", secCHUAFull)
+	req.Header.Set("Sec-CH-UA-Bitness", `"64"`)
+	if arch := secCHUAArch(); arch != "" {
+		req.Header.Set("Sec-CH-UA-Arch", strconv.Quote(arch))
+	}
 	if platform := secCHUAPlatform(); platform != "" {
 		req.Header.Set("Sec-CH-UA-Platform", strconv.Quote(platform))
 	}
