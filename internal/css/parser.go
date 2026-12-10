@@ -1194,6 +1194,16 @@ func (p *parser) mediaPartsTrue(group string) bool {
 			if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {
 				return false
 			}
+		case "pointer", "any-pointer":
+			if val == "coarse" {
+				return false
+			}
+		case "hover", "any-hover":
+			if val == "none" {
+				return false
+			}
+		case "-moz-touch-enabled":
+			return false
 		}
 	}
 	return true

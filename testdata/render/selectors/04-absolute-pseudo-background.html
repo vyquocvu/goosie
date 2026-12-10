@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Selectors - Absolutely positioned pseudo-element background</title>
+<style>
+body { margin: 20px; }
+.pseudo-host { position: relative; width: 600px; height: 400px; }
+.pseudo-host::after {
+  content: "";
+  position: absolute;
+  top: 40px;
+  left: 40px;
+  width: 400px;
+  height: 300px;
+  background: rgb(200, 60, 60);
+}
+</style>
+</head>
+<body>
+<div class="pseudo-host"></div>
+</body>
+</html>

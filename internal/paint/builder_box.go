@@ -180,7 +180,9 @@ func (b *Builder) paintContextFor(obj *layout.Object, opacity float32) boxPaintC
 
 func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, ordinal int) {
 	computed := obj.Style
-	paintsInlineFragments := computed.Display != style.DisplayInline || (obj.Node != nil && obj.Node.Text())
+	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
+		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
+	paintsInlineFragments := computed.Display != style.DisplayInline || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
 	if paintsInlineFragments {
 		owns := b.fragmentOwnsDecorations(obj)
 		if owns && len(computed.BoxShadow) > 0 {
@@ -197,6 +199,9 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	case computed.Display == style.DisplayInline:
 		if len(obj.InlineFragments) > 0 {
 			b.paintInlineBorderFragments(obj, paint.opacity)
+		} else if atomicPositionedInline {
+			b.paintBorders(obj, paint.rect, paint.radius, paint.opacity)
+			b.paintOutline(computed, paint.rect, paint.opacity)
 		}
 	case computed.Display != style.DisplayNone:
 		b.paintBorders(obj, paint.rect, paint.radius, paint.opacity)
