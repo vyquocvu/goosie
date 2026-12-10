@@ -67,6 +67,8 @@ type Object struct {
 	floatTop                   float32
 	floatSeedTop               float32
 	floatSeedHas               bool
+	lineBandTop                float32
+	lineBandHas                bool
 
 	Baseline     float32
 	LastBaseline float32

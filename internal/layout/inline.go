@@ -1044,12 +1044,14 @@ func inlineInto(a *Arena, id ObjectID) {
 	}
 	y := obj.Y + obj.PaddingTop + obj.BorderTop
 	lineH := float32(0)
+	lastLineTop := float32(-1)
 	contentW = obj.W
 	justifyExtra := float32(0)
 	for li, line := range lines {
 		if vertical {
 			break
 		}
+		lastLineTop = y
 		demands := runDemands(a, line.runs, sm)
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
@@ -1137,6 +1139,13 @@ func inlineInto(a *Arena, id ObjectID) {
 		}
 		y += line.h
 		lineH += line.h
+	}
+	if lastLineTop >= 0 {
+		rel := lastLineTop - (obj.Y + obj.PaddingTop + obj.BorderTop)
+		if !obj.lineBandHas || rel > obj.lineBandTop {
+			obj.lineBandTop = rel
+			obj.lineBandHas = true
+		}
 	}
 	if vertical && len(lines) > 0 {
 		obj = a.Get(id)

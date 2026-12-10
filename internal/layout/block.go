@@ -166,6 +166,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	hasInlineRuns := flowsInlineContent(a, obj)
 	var floatLead, floatTrail, floatBottom float32
 	floatTop := float32(-1)
+	lineBandTop := float32(-1)
 	if obj.floatSeedHas {
 		floatTop = obj.floatSeedTop
 	}
@@ -205,6 +206,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		rowKids = rowKids[:0]
 		if bottom := rowTop + fr.height; bottom > y {
 			y = bottom
+		}
+		if rowTop > lineBandTop {
+			lineBandTop = rowTop
 		}
 		rowActive = false
 		rowTop = 0
@@ -287,6 +291,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					}
 					outer := k.MarginLeft + boxW + k.MarginRight
 					floatY := y
+					if lineBandTop >= 0 {
+						floatY = lineBandTop
+					}
 					if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); f > floatY {
 						floatY = f
 						if f >= floatBottomL {
@@ -506,6 +513,16 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					inlineInto(a, kid)
 				}
 				k = a.Get(kid)
+				if k.flags&flagAnonymous != 0 {
+					if k.lineBandHas {
+						anonTop := k.Y + k.BorderTop + k.PaddingTop - contentY
+						if top := anonTop + k.lineBandTop; top > lineBandTop {
+							lineBandTop = top
+						}
+					}
+				} else {
+					lineBandTop = -1
+				}
 				if !startsNewFC(a, k) || blockifiedInline {
 					childTop := k.Y + k.BorderTop + k.PaddingTop - contentY
 					if b := childTop + k.floatBottomL; b > floatBottomL {
@@ -537,6 +554,8 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	obj.floatBottomL = floatBottomL
 	obj.floatBottomR = floatBottomR
 	obj.floatTop = floatTop
+	obj.lineBandTop = lineBandTop
+	obj.lineBandHas = lineBandTop >= 0
 	if verticalBlock {
 		clampHeight(a, obj, parentH)
 		return obj.BorderH() + obj.MarginTop + obj.MarginBottom

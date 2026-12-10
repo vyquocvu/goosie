@@ -97,7 +97,11 @@ func isFlowBlock(obj *Object) bool {
 	if isFlowFloat(obj.Style) {
 		return true
 	}
-	return obj.Style.Display != style.DisplayInlineBlock
+	switch obj.Style.Display {
+	case style.DisplayInlineBlock, style.DisplayInlineFlex, style.DisplayInlineGrid, style.DisplayInlineTable:
+		return false
+	}
+	return true
 }
 
 func spliceAnonymousBlock(a *Arena, parent ObjectID, kids []ObjectID, s *style.ComputedStyle) {
