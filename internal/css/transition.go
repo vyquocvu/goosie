@@ -228,7 +228,7 @@ func ParseTransitionShorthand(value string) []Transition {
 		return nil
 	}
 
-	parts := splitTransitionParts(value)
+	parts := splitCommaList(value)
 	var transitions []Transition
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
@@ -240,7 +240,7 @@ func ParseTransitionShorthand(value string) []Transition {
 	return transitions
 }
 
-func splitTransitionParts(s string) []string {
+func splitCommaList(s string) []string {
 	var parts []string
 	depth := 0
 	start := 0

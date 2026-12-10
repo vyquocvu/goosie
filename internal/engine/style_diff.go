@@ -91,6 +91,7 @@ type layoutStyleKey struct {
 	AnimationIterCount                            int
 	AnimationDirection                            css.AnimationDirection
 	AnimationFillMode                             css.AnimationFillMode
+	Animations                                    css.AnimationList
 	AnimationTimeline                             string
 }
 
@@ -146,7 +147,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		ContainerType: s.ContainerType, ContainerName: s.ContainerName,
 		AnimationName: s.AnimationName, AnimationDuration: s.AnimationDuration, AnimationDelay: s.AnimationDelay,
 		AnimationIterCount: s.AnimationIterCount, AnimationDirection: s.AnimationDirection,
-		AnimationFillMode: s.AnimationFillMode, AnimationTimeline: s.AnimationTimeline,
+		AnimationFillMode: s.AnimationFillMode, Animations: s.Animations, AnimationTimeline: s.AnimationTimeline,
 	}
 }
 

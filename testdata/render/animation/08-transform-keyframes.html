@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  #a { width: 120px; height: 80px; background: #3366cc; animation: move 2s linear -2s 1 forwards; }
+  #b { width: 80px; height: 80px; margin-top: 60px; margin-left: 40px; background: #cc3366; animation: grow 2s linear -2s 1 forwards; }
+  @keyframes move { from { transform: translate(0px, 0px); } to { transform: translate(240px, 100px); } }
+  @keyframes grow { from { transform: scale(1); } to { transform: scale(1.5); } }
+</style>
+</head>
+<body>
+  <div id="a"></div>
+  <div id="b"></div>
+</body>
+</html>

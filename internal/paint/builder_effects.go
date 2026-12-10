@@ -389,7 +389,7 @@ func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1
 	if elemW <= 0 || elemH <= 0 {
 		return
 	}
-	mat := ResolveTransform(s.Transform, s.TransformOrigin, elemW, elemH)
+	mat := ResolveTransformAt(s.Transform, s.TransformOrigin, bx0, by0, elemW, elemH)
 	if mat.IsIdentity() {
 		return
 	}

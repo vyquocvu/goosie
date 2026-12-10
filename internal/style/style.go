@@ -495,6 +495,7 @@ type ComputedStyle struct {
 
 	AspectRatio float32
 
+	Animations         css.AnimationList
 	AnimationName      string
 	AnimationDuration  time.Duration
 	AnimationTiming    css.TimingFunc
@@ -674,6 +675,7 @@ func DefaultStyle() ComputedStyle {
 		AnimationTimeline:      "auto",
 		AnimationIterCount:     1,
 		AnimationPlayState:     "running",
+		TransformOrigin:        css.DefaultTransformOrigin(),
 		FontPalette:            "normal",
 		OffsetPath:             "none",
 		OffsetDistance:         0,
@@ -703,6 +705,18 @@ func DefaultStyle() ComputedStyle {
 		FontVariantNumeric:     "normal",
 		MathStyle:              "normal",
 	}
+}
+
+func (cs *ComputedStyle) syncAnimationScalars() {
+	a := cs.Animations.At(0)
+	cs.AnimationName = a.Name
+	cs.AnimationDuration = a.Duration
+	cs.AnimationTiming = a.Timing
+	cs.AnimationDelay = a.Delay
+	cs.AnimationIterCount = a.IterCount
+	cs.AnimationDirection = a.Direction
+	cs.AnimationFillMode = a.FillMode
+	cs.AnimationPlayState = a.PlayState
 }
 
 func (s *ComputedStyle) UsedBorderWidths() [4]float32 {
@@ -4935,38 +4949,32 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.Filter = css.ParseFilter(value)
 
 	case "animation":
-		name, dur, timing, delay, iterCount, dir, fill := css.ParseAnimationShorthand(value)
-		cs.AnimationName = name
-		cs.AnimationDuration = dur
-		cs.AnimationTiming = timing
-		cs.AnimationDelay = delay
-		cs.AnimationIterCount = iterCount
-		cs.AnimationDirection = dir
-		cs.AnimationFillMode = fill
-		cs.AnimationPlayState = css.ParseAnimationPlayState(value)
+		cs.Animations = css.ParseAnimationShorthandList(value)
+		cs.syncAnimationScalars()
 	case "animation-name":
-		cs.AnimationName = value
+		cs.Animations.Names = css.ParseAnimationNameList(value)
+		cs.syncAnimationScalars()
 	case "animation-duration":
-		cs.AnimationDuration = css.ParseDuration(value)
+		cs.Animations.Durations = css.ParseAnimationDurationList(value)
+		cs.syncAnimationScalars()
 	case "animation-timing-function":
-		cs.AnimationTiming = css.ParseTimingFunc(value)
+		cs.Animations.Timings = css.ParseAnimationTimingList(value)
+		cs.syncAnimationScalars()
 	case "animation-delay":
-		cs.AnimationDelay = css.ParseDuration(value)
+		cs.Animations.Delays = css.ParseAnimationDelayList(value)
+		cs.syncAnimationScalars()
 	case "animation-iteration-count":
-		if strings.ToLower(strings.TrimSpace(value)) == "infinite" {
-			cs.AnimationIterCount = 0
-		} else {
-			p := css.ParseValue(value)
-			if p.Type == css.ValueNumber {
-				cs.AnimationIterCount = int(p.Num)
-			}
-		}
+		cs.Animations.IterCounts = css.ParseAnimationIterationList(value)
+		cs.syncAnimationScalars()
 	case "animation-direction":
-		cs.AnimationDirection = css.ParseAnimationDirection(value)
+		cs.Animations.Directions = css.ParseAnimationDirectionList(value)
+		cs.syncAnimationScalars()
 	case "animation-fill-mode":
-		cs.AnimationFillMode = css.ParseAnimationFillMode(value)
+		cs.Animations.FillModes = css.ParseAnimationFillModeList(value)
+		cs.syncAnimationScalars()
 	case "animation-play-state":
-		cs.AnimationPlayState = css.ParseAnimationPlayState(value)
+		cs.Animations.PlayStates = css.ParseAnimationPlayStateList(value)
+		cs.syncAnimationScalars()
 	case "backdrop-filter", "-webkit-backdrop-filter":
 		cs.BackdropFilter = css.ParseFilter(value)
 	case "quotes":
@@ -7480,6 +7488,33 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		return
 	}
 	switch prop {
+	case "animation":
+		cs.Animations = src.Animations
+		cs.syncAnimationScalars()
+	case "animation-name":
+		cs.Animations.Names = src.Animations.Names
+		cs.syncAnimationScalars()
+	case "animation-duration":
+		cs.Animations.Durations = src.Animations.Durations
+		cs.syncAnimationScalars()
+	case "animation-timing-function":
+		cs.Animations.Timings = src.Animations.Timings
+		cs.syncAnimationScalars()
+	case "animation-delay":
+		cs.Animations.Delays = src.Animations.Delays
+		cs.syncAnimationScalars()
+	case "animation-iteration-count":
+		cs.Animations.IterCounts = src.Animations.IterCounts
+		cs.syncAnimationScalars()
+	case "animation-direction":
+		cs.Animations.Directions = src.Animations.Directions
+		cs.syncAnimationScalars()
+	case "animation-fill-mode":
+		cs.Animations.FillModes = src.Animations.FillModes
+		cs.syncAnimationScalars()
+	case "animation-play-state":
+		cs.Animations.PlayStates = src.Animations.PlayStates
+		cs.syncAnimationScalars()
 	case "color":
 		cs.Color = src.Color
 		cs.ColorRaw = src.ColorRaw

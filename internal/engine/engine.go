@@ -3371,11 +3371,18 @@ func (s *Session) startAnimations() {
 	}
 	hasAnimations := false
 	for _, cs := range s.Styles {
-		if cs.AnimationName != "" {
-			if _, ok := kfMap[cs.AnimationName]; ok {
+		for i := 0; i < cs.Animations.Count(); i++ {
+			name := cs.Animations.At(i).Name
+			if name == "" || strings.EqualFold(name, "none") {
+				continue
+			}
+			if _, ok := kfMap[name]; ok {
 				hasAnimations = true
 				break
 			}
+		}
+		if hasAnimations {
+			break
 		}
 	}
 	if !hasAnimations {
@@ -3386,27 +3393,30 @@ func (s *Session) startAnimations() {
 	}
 	now := time.Now()
 	for id, cs := range s.Styles {
-		if cs.AnimationName == "" {
-			continue
-		}
-		stops, ok := kfMap[cs.AnimationName]
-		if !ok {
-			continue
-		}
-		s.Animations.Add(
-			id,
-			cs.AnimationName,
-			stops,
-			cs.AnimationDuration,
-			cs.AnimationDelay,
-			cs.AnimationTiming,
-			cs.AnimationIterCount,
-			css.AnimationDirection(cs.AnimationDirection),
-			css.AnimationFillMode(cs.AnimationFillMode),
-			now,
-		)
-		if cs.AnimationPlayState == "paused" {
-			s.Animations.SetPlayState(id, cs.AnimationName, "paused")
+		for i := 0; i < cs.Animations.Count(); i++ {
+			a := cs.Animations.At(i)
+			if a.Name == "" || strings.EqualFold(a.Name, "none") {
+				continue
+			}
+			stops, ok := kfMap[a.Name]
+			if !ok {
+				continue
+			}
+			s.Animations.Add(
+				id,
+				a.Name,
+				stops,
+				a.Duration,
+				a.Delay,
+				a.Timing,
+				a.IterCount,
+				a.Direction,
+				a.FillMode,
+				now,
+			)
+			if strings.EqualFold(a.PlayState, "paused") {
+				s.Animations.SetPlayState(id, a.Name, "paused")
+			}
 		}
 	}
 }

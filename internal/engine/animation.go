@@ -255,6 +255,8 @@ func (a *ActiveAnimation) applies() bool {
 }
 
 func (ac *AnimationController) GetInterpolatedValue(nodeID dom.NodeID, property string) (string, bool) {
+	value := ""
+	found := false
 	for i := range ac.active {
 		a := &ac.active[i]
 		if a.NodeID != nodeID || !a.applies() {
@@ -272,12 +274,13 @@ func (ac *AnimationController) GetInterpolatedValue(nodeID dom.NodeID, property 
 			}
 		}
 		if !hasProp {
-			return "", false
+			continue
 		}
 
-		return interpolateAtOffset(a, property, a.offset), true
+		value = interpolateAtOffset(a, property, a.offset)
+		found = true
 	}
-	return "", false
+	return value, found
 }
 
 func interpolateAtOffset(a *ActiveAnimation, property string, offset float32) string {
@@ -341,6 +344,14 @@ func interpolateAtOffset(a *ActiveAnimation, property string, offset float32) st
 		if toNum, toUnit, ok := parseNumericValue(toVal); ok && toUnit == fromUnit {
 			n := InterpolateNum(fromNum, toNum, segProgress)
 			return formatNumericValue(n, fromUnit)
+		}
+	}
+
+	if fromFuncs := css.ParseTransform(fromVal); len(fromFuncs) > 0 {
+		if toFuncs := css.ParseTransform(toVal); len(toFuncs) > 0 {
+			if blended, ok := css.InterpolateTransform(fromFuncs, toFuncs, segProgress); ok {
+				return css.FormatTransform(blended)
+			}
 		}
 	}
 

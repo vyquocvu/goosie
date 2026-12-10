@@ -62,6 +62,9 @@ func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool
 		return true
 	case "padding", "margin":
 		return applyAnimatedBoxShorthand(cs, property, value)
+	case "transform":
+		cs.Transform = css.ParseTransform(value)
+		return true
 	}
 	return false
 }
