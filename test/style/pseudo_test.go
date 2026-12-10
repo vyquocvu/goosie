@@ -47,3 +47,29 @@ func TestResolveFirstLetterPseudoElement(t *testing.T) {
 		t.Errorf("expected font-size 48, got %v", cs.FontSize)
 	}
 }
+
+func TestPseudoElementLineHeightRatioUsesItsOwnFontSize(t *testing.T) {
+	html := `<html><body><a id="anchor" href="#">Function properties</a></body></html>`
+	cssText := `body { font-size: 24px; line-height: 1.25; }
+		a::before { content: "#"; font-size: .75em; position: absolute; }`
+
+	doc := domtest.Parse(html)
+	sheets := []*css.Stylesheet{css.Parse(cssText)}
+	styles := style.Resolve(doc, sheets, nil)
+	pseudoStyles := style.ResolvePseudoElements(doc, sheets, styles, nil)
+
+	anchor := findByID(doc, "anchor")
+	if anchor == nil {
+		t.Fatal("anchor not found")
+	}
+	cs, ok := pseudoStyles[style.PseudoKey{NodeID: anchor.ID, Pseudo: "before"}]
+	if !ok {
+		t.Fatalf("expected ::before style for anchor, got map: %v", pseudoStyles)
+	}
+	if cs.FontSize != 18 {
+		t.Fatalf("::before font-size = %v, want 18", cs.FontSize)
+	}
+	if cs.LineHeight != 22.5 {
+		t.Errorf("::before line-height = %v, want 22.5 (1.25 x its own 18px font-size)", cs.LineHeight)
+	}
+}

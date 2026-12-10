@@ -270,13 +270,11 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	}
 	resolveBorderColors(&cs, parent, entries, nil, nil)
 	resolveCustomFont(&cs, fonts)
-	if pseudo == "first-line" {
-		if cs.LineHeightRatio > 0 {
-			cs.LineHeight = cs.LineHeightRatio * cs.FontSize
-		}
-		if cs.LineHeightEm > 0 {
-			cs.LineHeight = cs.LineHeightEm * cs.FontSize
-		}
+	if cs.LineHeightRatio > 0 {
+		cs.LineHeight = cs.LineHeightRatio * cs.FontSize
+	}
+	if cs.LineHeightEm > 0 {
+		cs.LineHeight = cs.LineHeightEm * cs.FontSize
 	}
 
 	return &cs
