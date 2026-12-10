@@ -91,6 +91,20 @@ func (r *Runtime) ViewportSize() (width, height float32) {
 	r.viewportMu.Lock()
 	width, height = r.viewportWidth, r.viewportHeight
 	r.viewportMu.Unlock()
+	if (width == 0 || height == 0) && r.iframeParent != nil && r.iframeParentFrame != nil {
+		if provider := r.iframeParent.layoutGeometryProvider(); provider != nil {
+			if info, ok := provider(r.iframeParentFrame); ok {
+				w := float32(info.Width - info.BorderLeft - info.BorderRight - info.PaddingLeft - info.PaddingRight)
+				h := float32(info.Height - info.BorderTop - info.BorderBottom - info.PaddingTop - info.PaddingBottom)
+				if width == 0 && w > 0 {
+					width = w
+				}
+				if height == 0 && h > 0 {
+					height = h
+				}
+			}
+		}
+	}
 	return width, height
 }
 

@@ -160,6 +160,16 @@ func (r *Runtime) wrapDetachedDocumentWithRegistry(doc *dom.Document, registry *
 		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = obj.DefineAccessorProperty("scrollingElement", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		root := documentElementOf(doc)
+		if doc.QuirksMode {
+			root = documentBodyOf(doc)
+		}
+		if root == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(root)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	impl := r.vm.NewObject()
 	r.installDOMImplementation(impl, doc)
 	_ = obj.Set("implementation", impl)

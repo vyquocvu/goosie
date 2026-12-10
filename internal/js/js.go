@@ -4250,6 +4250,19 @@ func (r *Runtime) tickIFrameChildren() bool {
 	return work
 }
 
+func (r *Runtime) TickIFrameRAF(timestamp time.Time) {
+	if r == nil {
+		return
+	}
+	r.eachIFrameChild(func(child *Runtime) bool {
+		if child.HasPendingRAF() {
+			child.TickRAF(timestamp)
+		}
+		child.TickIFrameRAF(timestamp)
+		return false
+	})
+}
+
 func (r *Runtime) runClassicScript(src, sourceURL string, node *dom.Node) error {
 	previous := r.currentScript
 	r.currentScript = node

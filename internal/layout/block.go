@@ -2865,7 +2865,7 @@ func isReplacedElement(obj *Object) bool {
 		return false
 	}
 	switch obj.Node.Data {
-	case "img", "input", "select", "textarea", "video", "audio", "canvas", "svg":
+	case "img", "input", "select", "textarea", "video", "audio", "canvas", "svg", "iframe":
 		return true
 	}
 	return false
@@ -3288,6 +3288,26 @@ func replacedSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok 
 			if parsedH, err := strconv.ParseFloat(strings.TrimSuffix(hAttr, "px"), 32); err == nil && parsedH > 0 {
 				h = float32(parsedH)
 			}
+		}
+		return w, h, true
+	}
+	if obj.Node.Data == "iframe" {
+		w, h = 300, 150
+		if wAttr := obj.Node.GetAttribute("width"); wAttr != "" {
+			if parsedW, err := strconv.ParseFloat(strings.TrimSuffix(wAttr, "px"), 32); err == nil && parsedW > 0 {
+				w = float32(parsedW)
+			}
+		}
+		if hAttr := obj.Node.GetAttribute("height"); hAttr != "" {
+			if parsedH, err := strconv.ParseFloat(strings.TrimSuffix(hAttr, "px"), 32); err == nil && parsedH > 0 {
+				h = float32(parsedH)
+			}
+		}
+		if s.Width >= 0 {
+			w = pctLen(a, s.Width, containingW)
+		}
+		if s.Height >= 0 && !isPctLength(s.Height) {
+			h = s.Height
 		}
 		return w, h, true
 	}

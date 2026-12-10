@@ -641,3 +641,10 @@ func (r *Runtime) mutationStamp() int64 {
 	defer r.mu.Unlock()
 	return r.mutations
 }
+
+func (r *Runtime) MutationStamp() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.mutationStamp()
+}

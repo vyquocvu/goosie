@@ -1355,6 +1355,37 @@ func (r *Runtime) iframeForDocument(doc *dom.Document) *dom.Node {
 	return r.iframeFormerDocuments[doc]
 }
 
+func (r *Runtime) RuntimeForDocument(doc *dom.Document) *Runtime {
+	return r.runtimeForDocument(doc)
+}
+
+func (r *Runtime) IFrameDocument(frame *dom.Node) *dom.Document {
+	if r == nil || frame == nil {
+		return nil
+	}
+	return r.iframeDocuments[frame]
+}
+
+func (r *Runtime) FrameElementForDocument(doc *dom.Document) *dom.Node {
+	if r == nil || doc == nil {
+		return nil
+	}
+	if owner := r.runtimeForDocument(doc); owner != nil && owner.iframeParent != nil {
+		return owner.iframeParent.iframeForDocument(doc)
+	}
+	return r.iframeForDocument(doc)
+}
+
+func (r *Runtime) EnsureIFrameRuntime(frame *dom.Node) *Runtime {
+	if r == nil || frame == nil {
+		return nil
+	}
+	if child := r.iframeChildRuntimes[frame]; child != nil {
+		return child
+	}
+	return r.ensureIFrameInitialRuntime(frame, r.iframeLocations[frame])
+}
+
 func (r *Runtime) installWindowFrameProperties() {
 	if r.domDoc == nil || r.vm == nil {
 		return

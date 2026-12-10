@@ -155,6 +155,8 @@ type Session struct {
 	parserExecutedScripts map[*dom.Node]bool
 	parserExternalCount   int
 	runtimeBound          bool
+	iframeLayouts         map[*dom.Document]*iframeDocumentLayout
+	iframeLayoutMu        sync.Mutex
 	onViewportScroll      func(x, y float64)
 	scrollCbMu            sync.Mutex
 	onPrint               func()
@@ -3145,6 +3147,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	if s.jsRT.HasPendingRAF() {
 		s.jsRT.TickRAF(time.Now())
 	}
+	s.jsRT.TickIFrameRAF(time.Now())
 	s.noteScriptTimeout()
 	s.jsRT.FlushIFrameLoads()
 	s.fixupDisabledFocus()

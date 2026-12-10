@@ -17,6 +17,9 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		return js.LayoutBoxInfo{}, false
 	}
 	s.refreshLayoutForCSSOMRead()
+	if n.Doc != nil && n.Doc != s.Doc {
+		return s.iframeLayoutBoxInfo(n)
+	}
 	s.opMu.Lock()
 	arena := s.Arena
 	computed := s.Styles[n.ID]

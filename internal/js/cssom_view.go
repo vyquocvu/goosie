@@ -195,8 +195,12 @@ func (r *Runtime) clientRectFromNodeInfo(node *dom.Node, info LayoutBoxInfo) [4]
 
 func (r *Runtime) layoutGeometryProvider() LayoutGeometryProvider {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.layoutGeometry
+	provider := r.layoutGeometry
+	r.mu.Unlock()
+	if provider == nil && r.iframeParent != nil {
+		return r.iframeParent.layoutGeometryProvider()
+	}
+	return provider
 }
 
 func (r *Runtime) offsetParentProvider() OffsetParentProvider {
@@ -393,7 +397,22 @@ func (r *Runtime) installElementGeometryMethods() {
 	}
 }
 
+func (r *Runtime) scrollOwnerRuntime(node *dom.Node) *Runtime {
+	if r == nil || node == nil || node.Doc == nil || node.Doc == r.domDoc {
+		return nil
+	}
+	owner := r.runtimeForDocument(node.Doc)
+	if owner == r {
+		return nil
+	}
+	return owner
+}
+
 func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value float64) {
+	if owner := r.scrollOwnerRuntime(node); owner != nil {
+		owner.setElementScrollOffset(node, prop, value)
+		return
+	}
 	max, scrollable, bounded := r.elementScrollBounds(node, prop)
 	if bounded && !scrollable {
 		return
@@ -425,6 +444,9 @@ func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value floa
 func (r *Runtime) ElementScrollOffset(node *dom.Node, prop string) float64 {
 	if r == nil || node == nil {
 		return 0
+	}
+	if owner := r.scrollOwnerRuntime(node); owner != nil {
+		return owner.ElementScrollOffset(node, prop)
 	}
 	if r.isDocumentScrollingElement(node) {
 		r.scrollMu.Lock()
@@ -2131,10 +2153,55 @@ func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
 	r.scrollChainBy(node, dx, dy)
 }
 
-func (r *Runtime) scrollChainBy(node *dom.Node, dx, dy float64) (float64, float64) {
-	if r == nil || (dx == 0 && dy == 0) {
-		return 0, 0
+func (r *Runtime) consumeElementScroll(cur *dom.Node, remX, remY float64) (float64, float64) {
+	canX, canY := r.userScrollableAxes(cur)
+	if !canX && !canY {
+		return remX, remY
 	}
+	if canX && remX != 0 {
+		if max, _, bounded := r.elementScrollBounds(cur, "scrollLeft"); bounded {
+			old := r.ElementScrollOffset(cur, "scrollLeft")
+			value := old + remX
+			if value < 0 {
+				value = 0
+			}
+			if value > max {
+				value = max
+			}
+			if value != old {
+				r.cancelScrollAnimation(cur)
+				r.setElementScrollOffset(cur, "scrollLeft", value)
+				remX -= value - old
+			}
+		}
+	}
+	if canY && remY != 0 {
+		if max, _, bounded := r.elementScrollBounds(cur, "scrollTop"); bounded {
+			old := r.ElementScrollOffset(cur, "scrollTop")
+			value := old + remY
+			if value < 0 {
+				value = 0
+			}
+			if value > max {
+				value = max
+			}
+			if value != old {
+				r.cancelScrollAnimation(cur)
+				r.setElementScrollOffset(cur, "scrollTop", value)
+				remY -= value - old
+			}
+		}
+	}
+	if remX != 0 && canX && r.overscrollChainingBlocked(cur, true) {
+		remX = 0
+	}
+	if remY != 0 && canY && r.overscrollChainingBlocked(cur, false) {
+		remY = 0
+	}
+	return remX, remY
+}
+
+func (r *Runtime) consumeDocumentScroll(node *dom.Node, dx, dy float64) (float64, float64) {
 	remX, remY := dx, dy
 	for cur := node; cur != nil && (remX != 0 || remY != 0); cur = cur.Parent {
 		if !cur.Element() {
@@ -2144,50 +2211,38 @@ func (r *Runtime) scrollChainBy(node *dom.Node, dx, dy float64) (float64, float6
 			remX, remY = r.consumeWindowScroll(remX, remY)
 			break
 		}
-		canX, canY := r.userScrollableAxes(cur)
-		if !canX && !canY {
+		remX, remY = r.consumeElementScroll(cur, remX, remY)
+	}
+	return remX, remY
+}
+
+func (r *Runtime) scrollChainBy(node *dom.Node, dx, dy float64) (float64, float64) {
+	if r == nil || (dx == 0 && dy == 0) {
+		return 0, 0
+	}
+	remX, remY := dx, dy
+	for cur := node; cur != nil && (remX != 0 || remY != 0); {
+		if cur.Element() && cur.Doc != nil && cur.Doc != r.domDoc {
+			if owner := r.runtimeForDocument(cur.Doc); owner != nil && owner != r {
+				remX, remY = owner.consumeDocumentScroll(cur, remX, remY)
+				frame := r.iframeForDocument(cur.Doc)
+				if frame == nil {
+					return dx - remX, dy - remY
+				}
+				cur = frame
+				continue
+			}
+		}
+		if !cur.Element() {
+			cur = cur.Parent
 			continue
 		}
-		if canX && remX != 0 {
-			if max, _, bounded := r.elementScrollBounds(cur, "scrollLeft"); bounded {
-				old := r.ElementScrollOffset(cur, "scrollLeft")
-				value := old + remX
-				if value < 0 {
-					value = 0
-				}
-				if value > max {
-					value = max
-				}
-				if value != old {
-					r.cancelScrollAnimation(cur)
-					r.setElementScrollOffset(cur, "scrollLeft", value)
-					remX -= value - old
-				}
-			}
+		if r.isDocumentScrollingElement(cur) {
+			remX, remY = r.consumeWindowScroll(remX, remY)
+			break
 		}
-		if canY && remY != 0 {
-			if max, _, bounded := r.elementScrollBounds(cur, "scrollTop"); bounded {
-				old := r.ElementScrollOffset(cur, "scrollTop")
-				value := old + remY
-				if value < 0 {
-					value = 0
-				}
-				if value > max {
-					value = max
-				}
-				if value != old {
-					r.cancelScrollAnimation(cur)
-					r.setElementScrollOffset(cur, "scrollTop", value)
-					remY -= value - old
-				}
-			}
-		}
-		if remX != 0 && canX && r.overscrollChainingBlocked(cur, true) {
-			remX = 0
-		}
-		if remY != 0 && canY && r.overscrollChainingBlocked(cur, false) {
-			remY = 0
-		}
+		remX, remY = r.consumeElementScroll(cur, remX, remY)
+		cur = cur.Parent
 	}
 	if remX != 0 || remY != 0 {
 		remX, remY = r.consumeWindowScroll(remX, remY)
@@ -2205,6 +2260,11 @@ func (r *Runtime) keyScrollClient(node *dom.Node) (float64, float64) {
 	for cur := node; cur != nil; cur = cur.Parent {
 		if !cur.Element() {
 			continue
+		}
+		if cur.Doc != nil && cur.Doc != r.domDoc {
+			if owner := r.runtimeForDocument(cur.Doc); owner != nil && owner != r {
+				return owner.keyScrollClient(cur)
+			}
 		}
 		if r.isDocumentScrollingElement(cur) {
 			return defW, defH

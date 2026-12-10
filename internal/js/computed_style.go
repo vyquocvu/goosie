@@ -90,8 +90,12 @@ func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
 
 func (r *Runtime) computedStyleProvider() ComputedStyleFunc {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.computedStyle
+	provider := r.computedStyle
+	r.mu.Unlock()
+	if provider == nil && r.iframeParent != nil {
+		return r.iframeParent.computedStyleProvider()
+	}
+	return provider
 }
 
 func (r *Runtime) SetPseudoStyleProvider(fn PseudoStyleFunc) {
