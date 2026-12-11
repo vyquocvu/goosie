@@ -111,6 +111,13 @@ type Node struct {
 	RangeLimited                  bool
 
 	Doc *Document
+
+	classCache *classCacheEntry
+}
+
+type classCacheEntry struct {
+	value string
+	names []string
 }
 
 type ShadowRoot struct {
@@ -1762,7 +1769,16 @@ func ClassNamesMatch(have, want []string) bool {
 }
 
 func (n *Node) ClassList() []string {
-	return SplitClassNames(n.GetAttribute("class"))
+	value := n.GetAttribute("class")
+	if value == "" {
+		return nil
+	}
+	if e := n.classCache; e != nil && e.value == value {
+		return e.names
+	}
+	names := SplitClassNames(value)
+	n.classCache = &classCacheEntry{value: value, names: names}
+	return names
 }
 
 func (n *Node) ChildElements() []*Node {
