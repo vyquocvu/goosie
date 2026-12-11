@@ -357,9 +357,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 		_ = location.DefineAccessorProperty(property, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	}
 	_ = win.Set("location", location)
-	_ = win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
-		return r.jsGetComputedStyle(call)
-	})
+	_ = win.Set("getComputedStyle", r.nativeNamedFunction("getComputedStyle", "getComputedStyle", 1, r.jsGetComputedStyle))
 	_ = win.Set("open", func(call goja.FunctionCall) goja.Value {
 		if child := r.iframeChildRuntimes[frame]; child != nil {
 			opened := child.openWindowCall(call)
@@ -2125,6 +2123,16 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 		return value
 	}
 	if object, ok := value.(*goja.Object); ok {
+		if depth == 0 && len(seen) == 0 {
+			if r.importingChildValues[object] {
+				return value
+			}
+			if r.importingChildValues == nil {
+				r.importingChildValues = map[*goja.Object]bool{}
+			}
+			r.importingChildValues[object] = true
+			defer delete(r.importingChildValues, object)
+		}
 		if parentValue, exists := child.iframeParentObjects[object]; exists {
 			return parentValue
 		}

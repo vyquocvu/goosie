@@ -88,6 +88,10 @@ type StreamingHTTP interface {
 	GetStream(ctx context.Context, url string) (*StreamResponse, error)
 }
 
+type MethodHTTP interface {
+	Do(ctx context.Context, method, url string, headers map[string]string, body io.Reader) (*Response, error)
+}
+
 type RangeStreamingHTTP interface {
 	GetStreamRange(ctx context.Context, url string, start int64) (*StreamResponse, error)
 }
@@ -776,7 +780,15 @@ func (c *httpClient) Post(ctx context.Context, raw, contentType string, body io.
 	return c.request(ctx, http.MethodPost, raw, contentType, body)
 }
 
+func (c *httpClient) Do(ctx context.Context, method, raw string, headers map[string]string, body io.Reader) (*Response, error) {
+	return c.requestHeaders(ctx, method, raw, "", headers, body)
+}
+
 func (c *httpClient) request(ctx context.Context, method, raw, contentType string, body io.Reader) (*Response, error) {
+	return c.requestHeaders(ctx, method, raw, contentType, nil, body)
+}
+
+func (c *httpClient) requestHeaders(ctx context.Context, method, raw, contentType string, headers map[string]string, body io.Reader) (*Response, error) {
 	start := time.Now()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -843,12 +855,17 @@ func (c *httpClient) request(ctx context.Context, method, raw, contentType strin
 		return nil, fmt.Errorf("net: request %s: %w", RedactURL(normalized), scrubURLError(err))
 	}
 	setCommonRequestHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	if cookiesAllowedForURL(ctx, u) {
 		if cookie := c.jar.HeaderFor(u); cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
 	}
-	if method == http.MethodPost {
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	} else if method == http.MethodPost {
 		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := c.client.Do(req)

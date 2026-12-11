@@ -192,6 +192,13 @@ func fallbackFontSize(value string) string {
 	}
 	return ""
 }
+func (r *Runtime) nativeNamedFunction(fnName, displayName string, argCount int, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	fn := r.vm.ToValue(impl).(*goja.Object)
+	_ = fn.DefineDataProperty("name", r.vm.ToValue(displayName), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = fn.DefineDataProperty("length", r.vm.ToValue(argCount), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	return fn
+}
+
 func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 1 {
 		panic(r.vm.NewTypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'."))
@@ -226,6 +233,10 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) *goja.Object {
 	obj := r.vm.NewObject()
+	if r.cssStyleDeclarationProto != nil {
+		_ = obj.SetPrototype(r.cssStyleDeclarationProto)
+	}
+	_ = obj.Set("cssText", "")
 	names := make([]string, 0, len(values))
 	for name, value := range values {
 		if value != "" {

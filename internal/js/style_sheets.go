@@ -88,7 +88,9 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		r.setCSSStyleRuleSelector(call.This, call.Argument(0).String())
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	r.cssStyleDeclarationProto = r.vm.NewObject()
+	if r.cssStyleDeclarationProto == nil {
+		r.cssStyleDeclarationProto = r.vm.NewObject()
+	}
 	r.defineInterfaceToStringTag("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 	_ = r.cssStyleDeclarationProto.DefineDataPropertySymbol(goja.SymIterator, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		self, ok := call.This.(*goja.Object)

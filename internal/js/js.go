@@ -319,6 +319,8 @@ type Runtime struct {
 	tagProtos                          map[string]*goja.Object
 	ifaceCtors                         map[string]*goja.Object
 	tokenListObjects                   map[domTokenListKey]*goja.Object
+	domTokenListProto                  *goja.Object
+	domTokenListStates                 map[*goja.Object]*domTokenList
 	attributesObjects                  map[*dom.Node]*goja.Object
 	attributesNodes                    map[*goja.Object]*dom.Node
 	namedNodeMapProto                  *goja.Object
@@ -439,6 +441,7 @@ type Runtime struct {
 	reportingWindowError               bool
 	iframeParentObjects                map[*goja.Object]goja.Value
 	iframeImportedParentValues         map[*goja.Object]*goja.Object
+	importingChildValues               map[*goja.Object]bool
 	liveRanges                         map[*jsRange]struct{}
 	iframePendingEvents                map[*dom.Node][]iframePendingListener
 	iframePendingOnMsg                 map[*dom.Node]goja.Value
@@ -899,9 +902,7 @@ func (r *Runtime) setupWindow() {
 	r.installWindowIdentity(win)
 	r.setupWindowOpen(win)
 	r.setupWindowDialogAndFind()
-	_ = win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
-		return r.jsGetComputedStyle(call)
-	})
+	_ = win.Set("getComputedStyle", r.nativeNamedFunction("getComputedStyle", "getComputedStyle", 1, r.jsGetComputedStyle))
 }
 
 const (
@@ -1923,6 +1924,7 @@ func (r *Runtime) setupDOM() {
 	r.wrapCache = make(map[*dom.Node]int)
 	r.styleObjects = make(map[*dom.Node]*goja.Object)
 	r.tokenListObjects = make(map[domTokenListKey]*goja.Object)
+	r.domTokenListStates = make(map[*goja.Object]*domTokenList)
 	r.attributesObjects = make(map[*dom.Node]*goja.Object)
 	r.attributesNodes = make(map[*goja.Object]*dom.Node)
 	r.childNodeLists = make(map[*dom.Node]goja.Value)
@@ -4603,6 +4605,7 @@ func (r *Runtime) SetDOM(doc *dom.Document) {
 	r.associateNullRegistryAttributesInDocument(doc)
 	r.setupDOM()
 	r.installAnimationElementAPI(getAnimRegistry(r))
+	_ = r.ensureDOMTokenListProto()
 	r.setupStyleSheetInterfaces()
 	r.setupElementInternals()
 	r.setupRange()

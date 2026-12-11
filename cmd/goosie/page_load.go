@@ -81,7 +81,11 @@ func (t jsTransport) Fetch(ctx context.Context, url, method string, headers map[
 		}
 		resp, err = t.client.Post(ctx, resolvedURL, contentType, bytes.NewReader(body))
 	default:
-		return nil, fmt.Errorf("goosie: fetch method %q is not supported", method)
+		if methodHTTP, ok := t.client.(net.MethodHTTP); ok {
+			resp, err = methodHTTP.Do(ctx, method, resolvedURL, headers, bytes.NewReader(body))
+		} else {
+			return nil, fmt.Errorf("goosie: fetch method %q is not supported", method)
+		}
 	}
 	if err != nil {
 		return nil, err
