@@ -128,11 +128,12 @@ func (s *Session) buildIFrameDocumentLayout(doc *dom.Document, width, height flo
 	}
 	styles := style.NewResolver(sheets).ResolveViewport(doc, style.Viewport{W: width, H: height, DarkMode: s.darkMode}, s.customFonts)
 	arena := layout.Build(doc, styles, nil)
-	arena.Metrics = s.metrics
+	arena.Metrics = newCachedMetrics(s.metrics)
 	arena.NaturalSizes = s.natural
 	layout.Block(arena, layout.ObjectID(1), width, height)
 	layout.Inline(arena, layout.ObjectID(1))
 	layout.Positioning(arena, layout.ObjectID(1), width, height)
+	arena.Metrics = s.metrics
 	return &iframeDocumentLayout{arena: arena, styles: styles, width: width, height: height, mutationStamp: stamp}
 }
 

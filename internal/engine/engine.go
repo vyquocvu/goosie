@@ -1614,7 +1614,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
 	candidate := layout.Build(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles)
-	candidate.Metrics = s.metrics
+	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
 	if err := validateArena(candidate); err != nil {
@@ -1714,6 +1714,7 @@ func (s *Session) Reflow(viewportW float32) error {
 		s.jsRT.CheckIntersections()
 		s.jsRT.DrainResizeObservers()
 	}
+	candidate.Metrics = s.metrics
 	s.Arena = candidate
 	s.layoutDirty.Store(false)
 	s.selActive = false
