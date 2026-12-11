@@ -3229,8 +3229,10 @@ func isIntrinsicSizedControl(n *dom.Node) bool {
 		return false
 	}
 	switch n.Data {
-	case "input", "textarea", "select", "button":
+	case "input", "textarea", "select":
 		return true
+	case "button":
+		return !controlHasElementChild(n)
 	default:
 		return false
 	}
