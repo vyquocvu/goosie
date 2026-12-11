@@ -21,7 +21,7 @@ Roadmap này thay thế bản P0–P3 cũ. Thứ tự làm việc giờ do **t�
 | T7 Input không tin cậy | `closed` | Đóng lại 2026-12-09 trên code commit `b817bd32`: 5/5 gate passed, `skipped_external: []`, fuzz soak 300s × 4 entry point không panic (1211s). Report: [`standards/reports/T7/20261209T175915Z.json`](standards/reports/T7/20261209T175915Z.json). |
 | T8 Phát hành | `unmeasured` | T0–T7 đã `closed` trên cùng `b817bd32` và `plan T8 --strict-commits` exit 0 (kiểm chứng lại 2026-12-09); còn thiếu ký CUA native `T8-G5` của người thật trên commit đó. Không đóng T8 khi chưa có chữ ký đó. |
 
-T0–T7 đóng lại ngày 2026-12-09 trên cùng code commit `b817bd32563c0080d871fb084ad0eccc906f2a01` theo `status.json` (lần đóng trước trên `5c343557` ngày 2026-12-07). Mọi con số dưới đây là bằng chứng nội bộ, không phải chứng nhận chuẩn.
+T0–T7 đóng lại lần nữa ngày 2026-12-11 trên cùng code commit `72480f999ade` theo `status.json` (các lần đóng trước: `b817bd32` ngày 2026-12-09, `5c343557` ngày 2026-12-07): T1 WPT document **89.45%** (687/831), T2 WPT CSS **86.35%** (3721/4635), T3 scripting **98.09%** (359/368), T5 parity **148/148** fixture trung bình **97.08%**, T7 fuzz soak 300s × 4 sạch (1215s); T8 vẫn `unmeasured` vì thiếu chữ ký CUA native của người thật. Các dòng bảng phía trên giữ số đo của lần đóng `b817bd32`; `status.json` là thẩm quyền. Mọi con số là bằng chứng nội bộ, không phải chứng nhận chuẩn.
 
 Số liệu đếm trực tiếp từ repo, cập nhật 2026-12-09 (catalog đếm ngày 2026-11-28, registry đếm lại 2026-12-09 sau khi đóng `GOOSIE-QUIRKSLAYOUT-001`, `GOOSIE-SCRIPTCSS-001`, `GOOSIE-CSSIMPORTRULE-001`, `GOOSIE-STYLETEXTRULES-001`, `GOOSIE-LINKSHEET-001`, `GOOSIE-WIKIHEADER-001`, `GOOSIE-LIVE-005`, `GOOSIE-LIVE-007`, `GOOSIE-SCROLLRANGE-001`):
 
