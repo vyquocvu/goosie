@@ -224,6 +224,55 @@ func TestIntersectionObserverObserveOfPlainObjectNeverFires(t *testing.T) {
 	}
 }
 
+// qc:BR-234
+func TestIntersectionObserverTakeRecordsDrainsPendingEntries(t *testing.T) {
+	out := runUnderWatchdog(t, "takeRecords on a pending IntersectionObserver", func() (string, error) {
+		doc := domtest.Parse(`<!DOCTYPE html><html><body><div id="target" style="width:100px;height:100px"></div></body></html>`)
+		target := doc.ElementByID("target")
+		if target == nil {
+			return "", fmt.Errorf("fixture did not parse #target")
+		}
+		rt, err := js.New(js.Options{URL: "https://example.test/io", DOM: doc})
+		if err != nil {
+			return "", fmt.Errorf("js.New: %w", err)
+		}
+		if err := rt.Run(`
+			window.__target = document.getElementById("target");
+			window.__log = [];
+			window.__observer = new IntersectionObserver(function (entries) {
+				window.__log.push(entries.length);
+			});
+			window.__observer.observe(window.__target);
+		`, "io-take-records.js"); err != nil {
+			return "", fmt.Errorf("Run: %w", err)
+		}
+		rt.SetViewportRect(0, 0, 200, 150)
+		rt.SetElementRect(int(target.ID), 0, 0, 100, 100)
+		rt.CheckIntersections()
+		records, err := rt.Evaluate(`(function () {
+			var pending = window.__observer.takeRecords();
+			return JSON.stringify(pending.map(function (entry) {
+				return [entry.target === window.__target, entry.isIntersecting, entry.intersectionRatio];
+			}));
+		})()`)
+		if err != nil {
+			return "", fmt.Errorf("takeRecords: %w", err)
+		}
+		remaining, err := rt.Evaluate(`JSON.stringify([window.__log, window.__observer.takeRecords().length])`)
+		if err != nil {
+			return "", fmt.Errorf("after flush: %w", err)
+		}
+		if err := rt.Close(); err != nil {
+			return "", fmt.Errorf("Close: %w", err)
+		}
+		return records + "|" + remaining, nil
+	})
+	const want = `[[true,true,1]]|[[],0]`
+	if out != want {
+		t.Fatalf("takeRecords = %s, want %s: pending entries are returned and cleared, so the queued callback sees nothing", out, want)
+	}
+}
+
 // qc:BR-234 BR-235
 func TestNewSessionWithIntersectionObserverReturns(t *testing.T) {
 	out := runUnderWatchdog(t, "engine.NewSession with an IntersectionObserver", func() (string, error) {

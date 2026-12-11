@@ -27,6 +27,7 @@ type resizeObserver struct {
 	r            *Runtime
 	disconnected bool
 	obj          *goja.Object
+	box          string
 }
 
 const resizeStateKey = "__resizeState__"
@@ -75,8 +76,22 @@ func (r *Runtime) setupResizeObserver() {
 			targets:   make(map[*dom.Node]bool),
 			lastSizes: make(map[*dom.Node][2]float64),
 			r:         r,
+			box:       "content-box",
 		}
 		obs.obj = call.This
+		if len(call.Arguments) >= 2 {
+			if options, ok := call.Arguments[1].(*goja.Object); ok {
+				if value := options.Get("box"); value != nil && !goja.IsUndefined(value) {
+					box := value.String()
+					switch box {
+					case "content-box", "border-box", "device-pixel-content-box":
+						obs.box = box
+					default:
+						panic(r.vm.NewTypeError("ResizeObserver box must be 'content-box', 'border-box' or 'device-pixel-content-box'"))
+					}
+				}
+			}
+		}
 		_ = obs.obj.Set("observe", func(call goja.FunctionCall) goja.Value {
 			if len(call.Arguments) < 1 {
 				panic(r.vm.NewTypeError("observe requires a target argument"))
@@ -168,6 +183,9 @@ func (r *Runtime) setupResizeObserver() {
 			state.mu.Unlock()
 			return goja.Undefined()
 		})
+		_ = obs.obj.Set("takeRecords", func(call goja.FunctionCall) goja.Value {
+			return r.resizeTakeRecords(obs)
+		})
 		return nil
 	}
 	ctor := r.vm.ToValue(constructor)
@@ -249,37 +267,11 @@ func (r *Runtime) deliverResizeObservers() {
 	state.mu.Unlock()
 	provider := r.layoutGeometryProvider()
 	for _, obs := range observers {
-		obs.mu.Lock()
-		if obs.disconnected || len(obs.targets) == 0 {
-			obs.mu.Unlock()
-			continue
-		}
-		targets := make([]*dom.Node, 0, len(obs.targets))
-		for target := range obs.targets {
-			targets = append(targets, target)
-		}
-		sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })
-		var entries []resizeEntry
-		for _, target := range targets {
-			contentRect, borderSize, contentSize, ok := r.resizeBoxForTarget(target, provider, rects)
-			if !ok {
-				continue
-			}
-			if last, seen := obs.lastSizes[target]; seen && last == contentSize {
-				continue
-			}
-			obs.lastSizes[target] = contentSize
-			entries = append(entries, resizeEntry{
-				target:         target,
-				contentRect:    contentRect,
-				borderBoxSize:  borderSize,
-				contentBoxSize: contentSize,
-			})
-		}
+		entries := r.collectResizeEntries(obs, provider, rects)
 		if len(entries) == 0 {
-			obs.mu.Unlock()
 			continue
 		}
+		obs.mu.Lock()
 		callback := obs.callback
 		obs.mu.Unlock()
 		array := r.vm.NewArray()
@@ -290,6 +282,64 @@ func (r *Runtime) deliverResizeObservers() {
 			r.reportWindowException(err)
 		}
 	}
+}
+
+func (r *Runtime) collectResizeEntries(obs *resizeObserver, provider LayoutGeometryProvider, rects map[*dom.Node][2]float64) []resizeEntry {
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if obs.disconnected || len(obs.targets) == 0 {
+		return nil
+	}
+	targets := make([]*dom.Node, 0, len(obs.targets))
+	for target := range obs.targets {
+		targets = append(targets, target)
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })
+	var entries []resizeEntry
+	for _, target := range targets {
+		contentRect, borderSize, contentSize, ok := r.resizeBoxForTarget(target, provider, rects)
+		if !ok {
+			continue
+		}
+		observedSize := resizeObservedSize(obs.box, borderSize, contentSize)
+		if last, seen := obs.lastSizes[target]; seen && last == observedSize {
+			continue
+		}
+		obs.lastSizes[target] = observedSize
+		entries = append(entries, resizeEntry{
+			target:         target,
+			contentRect:    contentRect,
+			borderBoxSize:  borderSize,
+			contentBoxSize: contentSize,
+		})
+	}
+	return entries
+}
+
+func resizeObservedSize(box string, borderSize, contentSize [2]float64) [2]float64 {
+	if box == "border-box" {
+		return borderSize
+	}
+	return contentSize
+}
+
+func (r *Runtime) resizeTakeRecords(obs *resizeObserver) goja.Value {
+	array := r.vm.NewArray()
+	state := resizeStateOf(r)
+	if state == nil {
+		return array
+	}
+	state.mu.Lock()
+	rects := make(map[*dom.Node][2]float64, len(state.rects))
+	for node, size := range state.rects {
+		rects[node] = size
+	}
+	state.mu.Unlock()
+	entries := r.collectResizeEntries(obs, r.layoutGeometryProvider(), rects)
+	for i, entry := range entries {
+		_ = array.Set(intToString(i), r.wrapResizeEntry(entry))
+	}
+	return array
 }
 
 func (r *Runtime) resizeBoxForTarget(target *dom.Node, provider LayoutGeometryProvider, rects map[*dom.Node][2]float64) (resizeBox, [2]float64, [2]float64, bool) {

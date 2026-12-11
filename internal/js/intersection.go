@@ -197,6 +197,9 @@ func (r *Runtime) constructIntersectionObserver(call goja.ConstructorCall) *goja
 	_ = obs.obj.Set("disconnect", func(call goja.FunctionCall) goja.Value {
 		return r.intersectionDisconnect(call, obs)
 	})
+	_ = obs.obj.Set("takeRecords", func(call goja.FunctionCall) goja.Value {
+		return r.intersectionTakeRecords(obs)
+	})
 	if is := intersectionOf(r); is != nil {
 		is.mu.Lock()
 		is.observers = append(is.observers, obs)
@@ -399,62 +402,86 @@ func (r *Runtime) deliverIntersections() {
 	provider := r.layoutGeometryProvider()
 	for _, obs := range observers {
 		obs.mu.Lock()
-		entries := append([]*IntersectionEntry(nil), obs.entries...)
 		callback := obs.callback
-		root := obs.root
-		margin := obs.rootMargin
 		obs.mu.Unlock()
-		if callback == nil || len(entries) == 0 {
+		if callback == nil {
 			continue
 		}
-		rootRect, rootOK := r.intersectionRootRect(root, viewportRect, margin, provider, elementRects)
-		var changed []intersectionResult
-		for _, entry := range entries {
-			info, ok := r.intersectionInfo(entry.targetNode, provider, elementRects)
-			if !ok {
-				continue
-			}
-			targetRect := r.clientRectFromNodeInfo(entry.targetNode, info)
-			intersectionRect, isIntersecting := intersectClientRects(rootRect, targetRect)
-			ratio := float32(clientIntersectionRatio(rootRect, targetRect))
-			thresholdIndex := 0
-			for _, threshold := range entry.threshold {
-				if ratio < threshold {
-					break
-				}
-				thresholdIndex++
-			}
-			obs.mu.Lock()
-			present := false
-			for _, current := range obs.entries {
-				if current == entry {
-					present = true
-					break
-				}
-			}
-			if !present {
-				obs.mu.Unlock()
-				continue
-			}
-			shouldNotify := !entry.initialized || entry.isIntersecting != isIntersecting || entry.thresholdIndex != thresholdIndex
-			entry.initialized = true
-			entry.isIntersecting = isIntersecting
-			entry.thresholdIndex = thresholdIndex
-			obs.mu.Unlock()
-			if shouldNotify {
-				changed = append(changed, intersectionResult{
-					entry:              entry,
-					ratio:              ratio,
-					isIntersecting:     isIntersecting,
-					boundingClientRect: targetRect,
-					intersectionRect:   intersectionRect,
-				})
-			}
-		}
+		changed, rootRect, rootOK := r.pendingIntersectionResults(obs, viewportRect, provider, elementRects)
 		if len(changed) > 0 {
 			r.fireIntersectionCallback(obs, callback, changed, rootRect, rootOK)
 		}
 	}
+}
+
+func (r *Runtime) pendingIntersectionResults(obs *IntersectionObserver, viewportRect [4]float64, provider LayoutGeometryProvider, elementRects map[int][4]float32) ([]intersectionResult, [4]float64, bool) {
+	obs.mu.Lock()
+	entries := append([]*IntersectionEntry(nil), obs.entries...)
+	root := obs.root
+	margin := obs.rootMargin
+	obs.mu.Unlock()
+	if len(entries) == 0 {
+		return nil, [4]float64{}, false
+	}
+	rootRect, rootOK := r.intersectionRootRect(root, viewportRect, margin, provider, elementRects)
+	var changed []intersectionResult
+	for _, entry := range entries {
+		info, ok := r.intersectionInfo(entry.targetNode, provider, elementRects)
+		if !ok {
+			continue
+		}
+		targetRect := r.clientRectFromNodeInfo(entry.targetNode, info)
+		intersectionRect, isIntersecting := intersectClientRects(rootRect, targetRect)
+		ratio := float32(clientIntersectionRatio(rootRect, targetRect))
+		thresholdIndex := 0
+		for _, threshold := range entry.threshold {
+			if ratio < threshold {
+				break
+			}
+			thresholdIndex++
+		}
+		obs.mu.Lock()
+		present := false
+		for _, current := range obs.entries {
+			if current == entry {
+				present = true
+				break
+			}
+		}
+		if !present {
+			obs.mu.Unlock()
+			continue
+		}
+		shouldNotify := !entry.initialized || entry.isIntersecting != isIntersecting || entry.thresholdIndex != thresholdIndex
+		entry.initialized = true
+		entry.isIntersecting = isIntersecting
+		entry.thresholdIndex = thresholdIndex
+		obs.mu.Unlock()
+		if shouldNotify {
+			changed = append(changed, intersectionResult{
+				entry:              entry,
+				ratio:              ratio,
+				isIntersecting:     isIntersecting,
+				boundingClientRect: targetRect,
+				intersectionRect:   intersectionRect,
+			})
+		}
+	}
+	return changed, rootRect, rootOK
+}
+
+func (r *Runtime) intersectionTakeRecords(obs *IntersectionObserver) goja.Value {
+	var elementRects map[int][4]float32
+	if is := intersectionOf(r); is != nil {
+		is.mu.Lock()
+		elementRects = make(map[int][4]float32, len(is.elementRects))
+		for id, rect := range is.elementRects {
+			elementRects[id] = rect
+		}
+		is.mu.Unlock()
+	}
+	changed, rootRect, rootOK := r.pendingIntersectionResults(obs, r.currentViewportRect(), r.layoutGeometryProvider(), elementRects)
+	return r.intersectionEntriesArray(changed, rootRect, rootOK)
 }
 
 func (r *Runtime) intersectionRootRect(root *dom.Node, viewport [4]float64, margin [4]rootMarginValue, provider LayoutGeometryProvider, rects map[int][4]float32) ([4]float64, bool) {
@@ -536,6 +563,12 @@ func (r *Runtime) fireIntersectionCallback(obs *IntersectionObserver, callback g
 	if !ok {
 		return
 	}
+	if _, err := fn(obs.obj, r.intersectionEntriesArray(entries, rootRect, rootOK), obs.obj); err != nil {
+		r.reportWindowException(err)
+	}
+}
+
+func (r *Runtime) intersectionEntriesArray(entries []intersectionResult, rootRect [4]float64, rootOK bool) *goja.Object {
 	array := r.vm.NewArray()
 	for i, result := range entries {
 		entry := r.vm.NewObject()
@@ -551,9 +584,7 @@ func (r *Runtime) fireIntersectionCallback(obs *IntersectionObserver, callback g
 		}
 		_ = array.Set(intToString(i), entry)
 	}
-	if _, err := fn(obs.obj, array, obs.obj); err != nil {
-		r.reportWindowException(err)
-	}
+	return array
 }
 
 func intToString(i int) string {
