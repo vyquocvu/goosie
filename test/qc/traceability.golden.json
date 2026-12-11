@@ -3174,6 +3174,7 @@
       "test/js/intersection_observer_test.go:TestIntersectionObserverDoesNotFireForOffscreenTarget",
       "test/js/intersection_observer_test.go:TestIntersectionObserverEmptyTargetHasFullRatio",
       "test/js/intersection_observer_test.go:TestIntersectionObserverObserveOfPlainObjectNeverFires",
+      "test/js/intersection_observer_test.go:TestIntersectionObserverTakeRecordsDrainsPendingEntries",
       "test/js/intersection_observer_test.go:TestNewSessionWithIntersectionObserverReturns"
     ],
     "enforced": false
