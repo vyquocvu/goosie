@@ -4143,7 +4143,7 @@ func outOfFlowForCollapse(k *Object) bool {
 }
 
 func carryMargin(v float32) float32 {
-	if v <= style.MarginAuto {
+	if v == style.MarginAuto || isPctLength(v) {
 		return 0
 	}
 	return v

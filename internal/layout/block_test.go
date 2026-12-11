@@ -2,6 +2,8 @@ package layout
 
 import (
 	"testing"
+
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 func TestClampReplaced(t *testing.T) {
@@ -34,6 +36,12 @@ func TestCollapseMargin(t *testing.T) {
 	}
 	if got := carryMargin(10); got != 10 {
 		t.Errorf("carryMargin(10) = %f, want 10", got)
+	}
+	if got := carryMargin(-16); got != -16 {
+		t.Errorf("carryMargin(-16) = %f, want -16 (a negative margin is not the auto sentinel)", got)
+	}
+	if got := carryMargin(style.MarginAuto); got != 0 {
+		t.Errorf("carryMargin(auto) = %f, want 0", got)
 	}
 }
 
