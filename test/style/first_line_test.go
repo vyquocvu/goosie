@@ -269,6 +269,25 @@ func TestFirstLineMetricOverlayPreservesNestedOwnDeclarations(t *testing.T) {
 	}
 }
 
+func TestFirstLineFontSizeRescalesInheritedLineHeightRatio(t *testing.T) {
+	doc := domtest.Parse(`<html><body><p id="target">Alpha beta</p></body></html>`)
+	sheets := []*css.Stylesheet{css.Parse(`
+		p { font-size: 16px; line-height: 1.6; }
+		p::first-line { font-size: 20px; }
+	`)}
+	styles := style.Resolve(doc, sheets, nil)
+	pseudoStyles := style.ResolvePseudoElements(doc, sheets, styles, nil)
+	target := doc.ElementByID("target")
+	firstLine := pseudoStyles[style.PseudoKey{NodeID: target.ID, Pseudo: "first-line"}]
+	got := style.FirstLineMetrics(styles[target.FirstChild.ID], firstLine)
+	if got.FontSize != 20 {
+		t.Fatalf("font-size = %v, want 20", got.FontSize)
+	}
+	if got.LineHeight != 32 {
+		t.Fatalf("line-height = %v, want 32 (1.6 x 20px), base rule gives 25.6 at 16px", got.LineHeight)
+	}
+}
+
 func TestFirstLineMetricOverlayReturnsOriginalWhenUnchanged(t *testing.T) {
 	cases := []struct {
 		name  string

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -127,6 +128,92 @@ type moduleLinker struct {
 	importMap        map[string]string
 	importMapScanned bool
 	loadStarted      bool
+	fetchMu          sync.Mutex
+	fetchCache       map[string]*moduleFetchResult
+}
+
+type moduleFetchResult struct {
+	body       []byte
+	headers    map[string]string
+	finalURL   string
+	statusCode int
+	fromModule bool
+	err        error
+	done       chan struct{}
+}
+
+const maxModulePrefetchWorkers = 8
+
+func (l *moduleLinker) fetchCached(base, abs string) *moduleFetchResult {
+	l.fetchMu.Lock()
+	if l.fetchCache == nil {
+		l.fetchCache = make(map[string]*moduleFetchResult)
+	}
+	if res, ok := l.fetchCache[abs]; ok {
+		l.fetchMu.Unlock()
+		<-res.done
+		return res
+	}
+	res := &moduleFetchResult{done: make(chan struct{})}
+	l.fetchCache[abs] = res
+	l.fetchMu.Unlock()
+	res.body, res.headers, res.finalURL, res.statusCode, res.fromModule, res.err = l.fetchModuleUncached(base, abs)
+	close(res.done)
+	return res
+}
+
+func (l *moduleLinker) fetchModuleUncached(base, abs string) ([]byte, map[string]string, string, int, bool, error) {
+	if l.session.moduleFetch != nil {
+		result, err := l.session.moduleFetch(base, abs)
+		if err != nil {
+			return nil, nil, "", 0, true, err
+		}
+		return result.Body, result.Headers, result.URL, result.StatusCode, true, nil
+	}
+	if l.session.scriptFetch == nil {
+		return nil, nil, "", 0, false, errors.New("no script fetcher")
+	}
+	data, err := l.session.scriptFetch(base, abs)
+	if err != nil {
+		return nil, nil, "", 0, false, err
+	}
+	return data, nil, "", 200, false, nil
+}
+
+func (l *moduleLinker) prefetchRequests(record *moduleRecord) {
+	if len(record.requests) == 0 {
+		return
+	}
+	targets := make([]string, 0, len(record.requests))
+	seen := make(map[string]bool)
+	for i := range record.requests {
+		abs, ok := l.resolveModuleSpecifier(record.base, record.requests[i].spec)
+		if !ok || seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		targets = append(targets, abs)
+	}
+	if len(targets) == 0 {
+		return
+	}
+	if remaining := maxModuleScripts - l.moduleCount; remaining <= 0 {
+		return
+	} else if len(targets) > remaining {
+		targets = targets[:remaining]
+	}
+	sem := make(chan struct{}, maxModulePrefetchWorkers)
+	var wg sync.WaitGroup
+	for _, abs := range targets {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(abs string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			l.fetchCached(record.base, abs)
+		}(abs)
+	}
+	wg.Wait()
 }
 
 func isModuleScript(n *dom.Node) bool {
@@ -383,28 +470,20 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	var body []byte
 	var headers map[string]string
 	finalURL := abs
-	if l.session.moduleFetch != nil {
-		result, err := l.session.moduleFetch(base, abs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch module %q: %w", abs, err)
-		}
-		body = result.Body
-		headers = result.Headers
-		if result.URL != "" {
-			finalURL = result.URL
-		}
-		if result.StatusCode >= 400 {
-			return nil, fmt.Errorf("module %q returned HTTP %d", abs, result.StatusCode)
-		}
-	} else {
-		if l.session.scriptFetch == nil {
+	fetched := l.fetchCached(base, abs)
+	if fetched.err != nil {
+		if l.session.moduleFetch == nil && l.session.scriptFetch == nil {
 			return nil, fmt.Errorf("failed to fetch module %q", abs)
 		}
-		data, err := l.session.scriptFetch(base, abs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch module %q: %w", abs, err)
-		}
-		body = data
+		return nil, fmt.Errorf("failed to fetch module %q: %w", abs, fetched.err)
+	}
+	body = fetched.body
+	headers = fetched.headers
+	if fetched.finalURL != "" {
+		finalURL = fetched.finalURL
+	}
+	if fetched.fromModule && fetched.statusCode >= 400 {
+		return nil, fmt.Errorf("module %q returned HTTP %d", abs, fetched.statusCode)
 	}
 	if time.Now().After(l.deadline) {
 		return nil, errors.New("module graph fetch budget exhausted")
@@ -618,6 +697,7 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 	}
 	record.running = true
 	defer func() { record.running = false }()
+	l.prefetchRequests(record)
 	for i := range record.requests {
 		if time.Now().After(l.deadline) {
 			return errors.New("module graph fetch budget exhausted")

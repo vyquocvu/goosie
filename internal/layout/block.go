@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"image"
 	"math"
 	"sort"
 	"strconv"
@@ -225,6 +226,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	} else if pass, kind, ok := lookupPass(obj.Style); ok {
 		a.PassCounts[kind]++
 		y = pass(a, id, containingW)
+	} else if cards := multicolCards(a, obj, childH); len(cards) > 0 && multicolColumnWidth(a, obj.Style, contentW) > 0 {
+		a.PassCounts[FCBlockFlow]++
+		y = layoutMulticolCards(a, id, cards, contentX, contentY, contentW)
 	} else if verticalBlockEligible(a, id, obj) {
 		a.PassCounts[FCBlockFlow]++
 		y = layoutVerticalBlockFlow(a, id, containingW, childH)
@@ -1683,16 +1687,26 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			} else if kind == flexBaselineNone {
 				if spare := cross - it.BorderH() - mTop - mBottom; spare != 0 {
+					var targetY float32
+					apply := false
 					switch normalizeAxis(align) {
 					case "flex-end":
 						if !wrapReverse {
-							shiftSubtree(a, items[i].id, 0, spare)
+							targetY = lineY[l] + mTop + spare
+							apply = true
 						}
 					case "center":
-						shiftSubtree(a, items[i].id, 0, spare/2)
+						targetY = lineY[l] + mTop + spare/2
+						apply = true
 					default:
 						if wrapReverse && !flexWritingVertical(obj.Style) {
-							shiftSubtree(a, items[i].id, 0, spare)
+							targetY = lineY[l] + mTop + spare
+							apply = true
+						}
+					}
+					if apply {
+						if dy := targetY - it.Y; dy != 0 {
+							shiftSubtree(a, items[i].id, 0, dy)
 						}
 					}
 				}
@@ -2017,6 +2031,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		id            ObjectID
 		basis         float32
 		grow          float32
+		minAutoMain   float32
 		mTop, mBottom float32
 		mLeft, mRight float32
 		autoTop       bool
@@ -2174,6 +2189,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		if items[i].declared {
+			s := it.Style
+			if items[i].basis == 0 && items[i].grow > 0 && s != nil && s.Height == -1 && !s.HeightCalc.Set &&
+				s.MinHeightAuto && !isReplacedElement(it) && s.Overflow == style.OverflowVisible &&
+				s.OverflowX == style.OverflowVisible && s.OverflowY == style.OverflowVisible {
+				items[i].minAutoMain = it.BorderH()
+			}
 			continue
 		}
 		items[i].basis = it.BorderH()
@@ -2452,6 +2473,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			if items[i].grow > 0 && lineGrow > 0 {
 				items[i].basis += free * items[i].grow / lineGrow
 			}
+			items[i].basis = max(items[i].basis, items[i].minAutoMain)
 		}
 		remaining := avail
 		for _, i := range line {
@@ -2704,9 +2726,45 @@ func fitContentCrossW(a *Arena, id ObjectID, contentX, contentY, avail float32, 
 	return probeCrossW(a, id, contentX, contentY, avail)
 }
 
+type savedBoxPos struct {
+	id     ObjectID
+	x, y   float32
+	sx, sy float32
+}
+
+func saveSubtreePositions(a *Arena, id ObjectID) []savedBoxPos {
+	var saved []savedBoxPos
+	var walk func(ObjectID)
+	walk = func(cur ObjectID) {
+		obj := a.Get(cur)
+		if obj == nil {
+			return
+		}
+		saved = append(saved, savedBoxPos{id: cur, x: obj.X, y: obj.Y, sx: obj.StaticX, sy: obj.StaticY})
+		for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			walk(kid)
+		}
+	}
+	walk(id)
+	return saved
+}
+
+func restoreSubtreePositions(a *Arena, saved []savedBoxPos) {
+	for _, s := range saved {
+		obj := a.Get(s.id)
+		if obj == nil {
+			continue
+		}
+		obj.X, obj.Y = s.x, s.y
+		obj.StaticX, obj.StaticY = s.sx, s.sy
+	}
+}
+
 func probeCrossW(a *Arena, id ObjectID, contentX, contentY, avail float32) (float32, bool) {
 	state := setPctBase(a, -1, -1)
 	defer restorePctBase(a, state)
+	saved := saveSubtreePositions(a, id)
+	defer restoreSubtreePositions(a, saved)
 	it := a.Get(id)
 	it.X, it.Y = contentX, contentY
 	blockInto(a, id, maxFlexMeasureWidth)
@@ -2737,6 +2795,8 @@ func probeCrossW(a *Arena, id ObjectID, contentX, contentY, avail float32) (floa
 func blockMaxContentW(a *Arena, id ObjectID) float32 {
 	state := setPctBase(a, -1, -1)
 	defer restorePctBase(a, state)
+	saved := saveSubtreePositions(a, id)
+	defer restoreSubtreePositions(a, saved)
 	blockInto(a, id, maxFlexMeasureWidth)
 	if !blockifiesChildren(a.Get(id).Style) {
 		inlineInto(a, id)
@@ -3535,6 +3595,12 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 			} else {
 				natW, natH = ns.W, ns.H
 			}
+		}
+	}
+	if obj.GeneratedImage {
+		if src, ok := obj.Image.(image.Image); ok {
+			bounds := src.Bounds()
+			natW, natH = float32(bounds.Dx()), float32(bounds.Dy())
 		}
 	}
 	attrW := attrPx(obj.Node.GetAttribute("width"))

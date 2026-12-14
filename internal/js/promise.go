@@ -40,6 +40,30 @@ func (r *Runtime) setupPromise() {
 	if prototype, ok := promiseCtorObj.Get("prototype").(*goja.Object); ok {
 		r.promiseProto = prototype
 		_ = prototype.Set("constructor", promiseCtorObj)
+		protoPromise := func(which string) func(goja.FunctionCall) goja.Value {
+			return func(call goja.FunctionCall) goja.Value {
+				thisObj, ok := call.This.(*goja.Object)
+				if !ok {
+					panic(r.vm.NewTypeError("Method Promise.prototype." + which + " called on incompatible receiver"))
+				}
+				p := getInternalPromise(thisObj)
+				if p == nil {
+					panic(r.vm.NewTypeError("Method Promise.prototype." + which + " called on incompatible receiver"))
+				}
+				switch which {
+				case "catch":
+					return r.promiseCatch(call, p)
+				case "finally":
+					return r.promiseFinally(call, p)
+				default:
+					return r.promiseThen(call, p)
+				}
+			}
+		}
+		_ = prototype.Set("then", protoPromise("then"))
+		_ = prototype.Set("catch", protoPromise("catch"))
+		_ = prototype.Set("finally", protoPromise("finally"))
+		_ = prototype.SetSymbol(goja.SymToStringTag, "Promise")
 		_ = r.vm.Set("__promiseConstructor__", promiseCtorObj)
 		_, _ = r.vm.RunString(`Object.defineProperty(__promiseConstructor__, "name", { value: "Promise", configurable: true })`)
 		_ = r.vm.Set("__promiseConstructor__", nil)

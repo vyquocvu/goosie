@@ -198,6 +198,15 @@ func (s *Scheduler) Viewport() frame.Viewport {
 	return s.resolveLocked()
 }
 
+func (s *Scheduler) ViewportForLayer(layer *frame.Layer) frame.Viewport {
+	s.vpMu.RLock()
+	defer s.vpMu.RUnlock()
+	if layer == nil {
+		return s.resolveLocked()
+	}
+	return frame.Viewport{Offset: clampScroll(s.scroll, layer.Bounds, s.size), Size: s.size}
+}
+
 func (s *Scheduler) ScrollOffset() frame.Point {
 	s.vpMu.RLock()
 	defer s.vpMu.RUnlock()

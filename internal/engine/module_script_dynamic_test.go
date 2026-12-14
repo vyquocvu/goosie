@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/vyquocvu/goosie/internal/js"
@@ -184,8 +185,11 @@ func TestImportMapBareSpecifierAndPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetches := map[string]int{}
+	var fetchMu sync.Mutex
 	fetch := func(base, target string) ([]byte, error) {
+		fetchMu.Lock()
 		fetches[target]++
+		fetchMu.Unlock()
 		switch target {
 		case "https://example.test/vendor/bare.js":
 			return []byte(`export const v = "bare-value";`), nil

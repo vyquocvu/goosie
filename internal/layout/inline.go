@@ -1780,6 +1780,27 @@ func demandOfRun(a *Arena, r textRun, sm strutMetrics) runDemand {
 	}
 	asc, desc, lineH := fontHeights(a.Metrics, r.size, r.slot, r.lineH)
 	k := a.Get(r.obj)
+	if rm, ok := a.Metrics.(RuneMetrics); ok {
+		declaredLineHeight := k.Style != nil && (k.Style.LineHeight > 0 || k.Style.LineHeightRatio > 0 || k.Style.LineHeightEm > 0)
+		runes := []rune(r.text)
+		probed := make(map[rune]bool, len(runes))
+		for i, rn := range runes {
+			if i+1 < len(runes) && runes[i+1] == '\ufe0f' {
+				continue
+			}
+			if probed[rn] {
+				continue
+			}
+			probed[rn] = true
+			_, _, rh, rok := rm.RuneLineMetrics(int32(r.size), rn, r.slot)
+			if !rok {
+				continue
+			}
+			if !declaredLineHeight && float32(rh) > lineH {
+				lineH = float32(rh)
+			}
+		}
+	}
 	va := ""
 	if k.Style != nil {
 		va = k.Style.VerticalAlign

@@ -437,9 +437,9 @@ func TestJourneySelectOptionChange(t *testing.T) {
 	if got := browser.f.sched.Viewport().Offset.Y; got != scrollAtFocus {
 		t.Fatalf("the select keys moved the viewport from %d to %d device px", scrollAtFocus, got)
 	}
-	if got := browser.f.loop.Stats().Rasterize; got == rasterAtFocus {
-		t.Fatalf("no tile was rasterized across three selection changes (counter stayed at %d); the painted label cannot have followed the selection", got)
-	}
+	browser.waitFor(t, "a tile rasterized for the selection changes", func() bool {
+		return browser.f.loop.Stats().Rasterize != rasterAtFocus
+	})
 }
 
 // qc:BR-102

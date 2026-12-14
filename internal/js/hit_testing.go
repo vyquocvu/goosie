@@ -25,8 +25,11 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 		order int
 	}
 	var hits []hit
-	var walk func(*dom.Node)
-	walk = func(n *dom.Node) {
+	r.scrollMu.Lock()
+	rootX, rootY := r.windowScrollX, r.windowScrollY
+	r.scrollMu.Unlock()
+	var walk func(*dom.Node, float64, float64, bool)
+	walk = func(n *dom.Node, scrollX, scrollY float64, inScrollClip bool) {
 		if n == nil {
 			return
 		}
@@ -38,24 +41,35 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 		}
 		if n.Element() {
 			box, ok := provider(n)
-			if ok && box.Width > 0 && box.Height > 0 && x >= box.X && y >= box.Y && x < box.X+box.Width && y < box.Y+box.Height {
+			if ok && box.FixedPosition {
+				scrollX, scrollY, inScrollClip = 0, 0, true
+			}
+			viewportX, viewportY := box.X-scrollX, box.Y-scrollY
+			if ok && inScrollClip && box.Width > 0 && box.Height > 0 && x >= viewportX && y >= viewportY && x < viewportX+box.Width && y < viewportY+box.Height {
 				key := box.PaintOrder
 				if box.Positioned {
 					key += 1 << 20
 				}
 				hits = append(hits, hit{node: n, order: key})
 			}
+			if ok && box.ScrollContainer && !r.isDocumentScrollingElement(n) {
+				inScrollClip = inScrollClip &&
+					x >= viewportX+box.BorderLeft && x < viewportX+box.Width-box.BorderRight &&
+					y >= viewportY+box.BorderTop && y < viewportY+box.Height-box.BorderBottom
+				scrollX += r.ElementScrollOffset(n, "scrollLeft")
+				scrollY += r.ElementScrollOffset(n, "scrollTop")
+			}
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
+			walk(child, scrollX, scrollY, inScrollClip)
 		}
 		if n.ShadowRoot != nil {
 			for child := n.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
-				walk(child)
+				walk(child, scrollX, scrollY, inScrollClip)
 			}
 		}
 	}
-	walk(&r.domDoc.Node)
+	walk(&r.domDoc.Node, rootX, rootY, true)
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].order < hits[j].order })
 	values := make([]goja.Value, len(hits))
 	for i := range hits {

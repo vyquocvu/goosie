@@ -81,6 +81,7 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	}
 	info := js.LayoutBoxInfo{
 		Positioned:    positioned,
+		FixedPosition: computed != nil && computed.Position == style.PositionFixed,
 		PaintOrder:    paintOrder,
 		X:             float64(bx0),
 		Y:             float64(by0),
@@ -346,7 +347,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 	}
-	candidate := layout.Build(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles)
+	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
 	candidate.Metrics = s.metrics
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)

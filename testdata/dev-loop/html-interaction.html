@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+html,body{margin:0;background:white}
+button{width:80px;height:30px}
+</style>
+<button id="open" type="button">Start</button>
+<input id="flag" type="checkbox" aria-label="Enable">
+<script>
+const events = [];
+document.getElementById("open").addEventListener("click", () => events.push("button:click"));
+document.getElementById("flag").addEventListener("focus", () => events.push("flag:focus"));
+document.getElementById("flag").addEventListener("change", () => events.push("flag:change"));
+window.qaState = () => [document.activeElement.id, String(document.getElementById("flag").checked), events.join(",")].join("|");
+</script>
