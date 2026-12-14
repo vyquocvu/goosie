@@ -1,0 +1,37 @@
+[
+  {
+    "id": "HTML-001",
+    "fixture": "html-hidden.html",
+    "description": "A hidden element must not paint or consume block space.",
+    "points": [[8, 8], [8, 48]],
+    "expected": [[0, 128, 0], [255, 255, 255]]
+  },
+  {
+    "id": "CSS-001",
+    "fixture": "css-layout.html",
+    "description": "Grid places the second item in its second fixed-width track.",
+    "points": [[8, 8], [48, 8], [88, 8]],
+    "expected": [[255, 0, 0], [0, 0, 255], [255, 255, 255]]
+  },
+  {
+    "id": "JS-001",
+    "fixture": "js-navigation-clock.html",
+    "description": "The legacy navigation timestamp is an integer on the same clock.",
+    "points": [[8, 8], [48, 8]],
+    "expected": [[0, 128, 0], [255, 255, 255]]
+  },
+  {
+    "id": "CSS-002",
+    "fixture": "css-generated-image.html",
+    "description": "A pseudo-element paints an image from content: url(), not URL text.",
+    "points": [[8, 8], [90, 70]],
+    "expected": [[255, 0, 0], [255, 255, 255]]
+  },
+  {
+    "id": "CSS-003",
+    "fixture": "css-multicol-go-docs.html",
+    "description": "Balanced full-width cards fill two columns in DOM order.",
+    "points": [[20,20], [20,60], [200,20], [200,60], [170,20], [20,100]],
+    "expected": [[255,0,0], [0,128,0], [0,0,255], [255,165,0], [255,255,255], [255,255,255]]
+  }
+]

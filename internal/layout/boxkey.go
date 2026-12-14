@@ -23,6 +23,8 @@ const (
 	BoxKindListItem
 	BoxKindPseudoFirstLetter
 	BoxKindWord
+	BoxKindGeneratedBeforeItem
+	BoxKindGeneratedAfterItem
 )
 
 const (

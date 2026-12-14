@@ -54,6 +54,8 @@ type Session struct {
 
 	imgBase                 string
 	imgFetch                ImageFetcher
+	generatedImageAllowed   func(string) bool
+	generatedImages         map[string]stdimage.Image
 	natural                 map[dom.NodeID]layout.NaturalSize
 	decodedNatural          map[dom.NodeID]layout.NaturalSize
 	sourceNatural           map[dom.NodeID]layout.NaturalSize
@@ -119,6 +121,9 @@ type Session struct {
 	focusValue             string
 	focusUserChanged       bool
 	focusStylePending      bool
+	lastRestyleStart       time.Time
+	lastRestyleDuration    time.Duration
+	restyleDeferredAt      time.Time
 	submittedForm          *FormSubmission
 	navigationMu           sync.Mutex
 	pendingNavigations     []js.NavigationRequest
@@ -267,7 +272,13 @@ type FontRegistry interface {
 type Option func(*Session)
 
 func WithMetrics(m layout.Metrics) Option {
-	return func(s *Session) { s.metrics = m }
+	return func(s *Session) {
+		if isNilMetrics(m) {
+			s.metrics = nil
+			return
+		}
+		s.metrics = m
+	}
 }
 
 func WithViewportH(h float32) Option {
@@ -1166,6 +1177,7 @@ type imgRef struct {
 	hasPseudo bool
 	border    bool
 	mask      bool
+	generated string
 }
 
 func (s *Session) loadImages() {
@@ -1189,6 +1201,7 @@ func (s *Session) initImageMaps() {
 	s.decodedNatural = make(map[dom.NodeID]layout.NaturalSize)
 	s.sourceNatural = make(map[dom.NodeID]layout.NaturalSize)
 	s.images = make(map[dom.NodeID]stdimage.Image)
+	s.generatedImages = make(map[string]stdimage.Image)
 	s.scriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.pendingScriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.bgImages = make(map[dom.NodeID]stdimage.Image)
@@ -1229,7 +1242,9 @@ func (s *Session) LoadDeferredImages(onReady func(loaded int)) {
 
 func (s *Session) collectImageRefs() []imgRef {
 	s.updateImgSourceSizes()
-	var refs []imgRef
+	var refs, generatedRefs []imgRef
+	seenGeneratedStyles := make(map[string]bool)
+	seenGeneratedURLs := make(map[string]bool)
 	var uniq []string
 	seen := make(map[string]bool)
 	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
@@ -1275,7 +1290,14 @@ func (s *Session) collectImageRefs() []imgRef {
 		for _, pseudo := range []string{"before", "after", "first-letter"} {
 			key := style.PseudoKey{NodeID: n.ID, Pseudo: pseudo}
 			ps, ok := s.PseudoStyles[key]
-			if !ok || ps.BackgroundImage == "" {
+			if !ok {
+				continue
+			}
+			if pseudo != "first-letter" && ps.Display != style.DisplayNone && !seenGeneratedStyles[ps.ContentRaw] {
+				seenGeneratedStyles[ps.ContentRaw] = true
+				generatedRefs = s.appendGeneratedImageRefs(generatedRefs, ps, seenGeneratedURLs)
+			}
+			if ps.BackgroundImage == "" {
 				continue
 			}
 			bg := ps.BackgroundImage
@@ -1327,7 +1349,7 @@ func (s *Session) collectImageRefs() []imgRef {
 		}
 		return nil
 	})
-	return refs
+	return append(refs, generatedRefs...)
 }
 
 func (s *Session) fetchImageBytes(u string) ([]byte, error) {
@@ -1441,6 +1463,12 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 	s.imgMu.Lock()
 	defer s.imgMu.Unlock()
 	for _, r := range refs {
+		if r.generated != "" {
+			if img, ok := byURL[r.abs]; ok {
+				s.generatedImages[r.generated] = img
+			}
+			continue
+		}
 		if r.mask {
 			if img, ok := byURL[r.abs]; ok {
 				s.masks[r.id] = img
@@ -1613,11 +1641,11 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
-	candidate := layout.Build(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles)
+	candidate := layout.BuildWithGeneratedImages(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages)
 	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
-	if err := validateArena(candidate); err != nil {
+	if err := validateArenaPrePositioning(candidate); err != nil {
 		return err
 	}
 	layout.Inline(candidate, layout.ObjectID(1))
@@ -3196,11 +3224,24 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		s.focusStylePending = true
 		return false
 	}
+	if s.lastRestyleDuration > 50*time.Millisecond && time.Since(s.lastRestyleStart) < 250*time.Millisecond {
+		if s.restyleDeferredAt.IsZero() {
+			s.restyleDeferredAt = time.Now()
+		}
+		if time.Since(s.restyleDeferredAt) < 100*time.Millisecond {
+			s.focusStylePending = true
+			return canvasChanged
+		}
+	}
+	s.restyleDeferredAt = time.Time{}
 	s.focusStylePending = false
+	restyleStart := time.Now()
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {
 		return false
 	}
+	s.lastRestyleStart = restyleStart
+	s.lastRestyleDuration = time.Since(restyleStart)
 	if animChanged && s.workCounts.layoutBuilds.Load() == layouts {
 		if err := s.Reflow(viewportW); err != nil {
 			return false

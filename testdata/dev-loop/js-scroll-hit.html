@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+html,body{margin:0}
+main{height:1600px}
+.root-link{position:absolute;display:block;left:10px;width:100px;height:24px}
+#upper{top:30px}
+#lower{top:330px}
+#fixed{position:fixed;left:180px;top:20px;width:54px;height:24px}
+#fixed-child{display:block;width:54px;height:24px}
+#scroller{position:absolute;top:440px;left:10px;width:100px;height:65px;overflow:auto}
+#scroller a{display:block;height:24px}
+.spacer{height:100px}
+</style>
+<main>
+  <a class="root-link" id="upper" href="#upper">Upper</a>
+  <a class="root-link" id="lower" href="#lower">Lower</a>
+  <div id="fixed"><span id="fixed-child">Fixed</span></div>
+  <div id="scroller"><a id="nested-upper">First</a><div class="spacer"></div><a id="nested-lower">Second</a><div class="spacer"></div></div>
+</main>
+<script>
+window.qaHitState = (rootY, nestedY) => {
+  window.scrollTo(0, rootY);
+  const scroller = document.getElementById("scroller");
+  scroller.scrollTop = nestedY;
+  return [
+    Math.round(window.scrollY),
+    Math.round(scroller.scrollTop),
+    document.elementFromPoint(16, 40)?.id,
+    document.elementsFromPoint(184, 25)[0]?.id,
+    document.elementFromPoint(16, 148)?.id
+  ].join("|");
+};
+</script>

@@ -115,6 +115,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			return permsMgr.IsAllowed(perms.NormalizeOrigin(u.String()), perms.PermissionCookies)
 		})
 	}
+	navigationStart := time.Now()
 	fetchCtx := subresourceCtx(ctx, fetchURL)
 	var resp *net.Response
 	var stream *net.StreamResponse
@@ -376,8 +377,6 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		fontCtx, fontCancel = context.WithTimeout(ctx, engine.FontFetchBudget)
 		defer fontCancel()
 	}
-	scriptCtx, scriptCancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
-	defer scriptCancel()
 	origin := perms.NormalizeOrigin(resp.URL)
 	jsAllowed := permsMgr == nil || permsMgr.IsAllowed(origin, perms.PermissionJavaScript)
 	imgAllowed := permsMgr == nil || permsMgr.IsAllowed(origin, perms.PermissionImages)
@@ -391,7 +390,9 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		if !csp.AllowsScript(resolvedURL, resp.URL) {
 			return nil, fmt.Errorf("goosie: script blocked by Content-Security-Policy")
 		}
-		resp, err := client.Get(subresourceCtx(scriptCtx, base), resolvedURL)
+		fetchCtx, cancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
+		defer cancel()
+		resp, err := client.Get(subresourceCtx(fetchCtx, base), resolvedURL)
 		if err != nil {
 			return nil, err
 		}
@@ -636,6 +637,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			HighContrast:             appMode.highContrast,
 			Timeout:                  policy.timeout,
 			CSP:                      csp,
+			NavigationStart:          navigationStart,
 		})
 		if contexts != nil {
 			rt.SetWindowMessageSink(contexts.deliver)
@@ -666,6 +668,9 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		engine.WithHighContrast(appMode.highContrast),
 		engine.WithInvalidation(&engine.Invalidation{}),
 		imageOption(deferImages, resp.URL, imageFetcher),
+		engine.WithGeneratedContentImagePolicy(func(source string) bool {
+			return imgAllowed && csp.AllowsImage(source, resp.URL)
+		}),
 		fontOption(deferFonts, resp.URL, fontFetcher, fonts),
 	}
 	if userscriptMgr != nil && jsAllowed && !policy.disabled {

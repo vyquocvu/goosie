@@ -95,7 +95,9 @@ type framePath struct {
 	imgResults            chan imgResult
 	windowContexts        *browsingContextRegistry
 	drainWG               sync.WaitGroup
+	navDrainDone          chan struct{}
 	zoom                  float64
+	deferredAssetWG       sync.WaitGroup
 	runCtx                context.Context
 	runCancel             context.CancelFunc
 	navWg                 sync.WaitGroup
@@ -230,8 +232,10 @@ func buildWindow(c config, p *profile) (*framePath, error) {
 	}
 	if !c.paced() {
 		f.drainWG.Add(2)
+		f.navDrainDone = make(chan struct{})
 		go func() {
 			defer f.drainWG.Done()
+			defer close(f.navDrainDone)
 			f.drainNavResults()
 		}()
 		go func() {
@@ -721,7 +725,7 @@ func (f *framePath) openWindow() error {
 		f.window = w
 	}
 	f.publishAccessibility()
-	f.loop = surface.NewLoop(f.window, f.sched, f.composer, f.rec)
+	f.loop = surface.NewLoop(f.window, &accessibilityFrameScheduler{Scheduler: f.sched, path: f}, f.composer, f.rec)
 	return nil
 }
 
@@ -866,6 +870,7 @@ func run(args []string) (runErr error) {
 	}
 
 	var d *driver
+	var sd *steadyDriver
 	var finish chan struct{}
 	if c.gate || c.bench {
 		d = newDriver(f, c.frames)
@@ -873,7 +878,7 @@ func run(args []string) (runErr error) {
 		d.watchVsync(f.pumpJS)
 		finish = d.done
 	} else if c.screenshot || c.screenshotSeq != "" {
-		sd := newSteadyDriver(f, steadyFloorFrames)
+		sd = newSteadyDriver(f, steadyFloorFrames)
 		f.loop = surface.NewLoop(sd, f.sched, f.composer, f.rec)
 		sd.watchVsync(f.pumpJS)
 		sd.watchReveal(f.pendingReveal)
@@ -1002,7 +1007,10 @@ func run(args []string) (runErr error) {
 	if err := <-loopErr; err != nil {
 		return fmt.Errorf("goosie: %w", err)
 	}
-	if c.screenshot || c.screenshotSeq != "" {
+	if sd != nil {
+		if reason := sd.partialStopReason(); reason != "" {
+			fmt.Fprintln(os.Stderr, "goosie: screenshot did not settle:", reason)
+		}
 		return nil
 	}
 	return f.report(d)

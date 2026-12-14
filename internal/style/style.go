@@ -435,20 +435,23 @@ type ComputedStyle struct {
 	FontLanguageOverride   string
 	MathStyle              string
 
-	FlexDirection  FlexDirection
-	FlexWrap       FlexWrap
-	JustifyContent string
-	JustifySelf    string
-	AlignItems     string
-	AlignSelf      string
-	FlexGrow       float32
-	FlexShrink     float32
-	FlexBasis      float32
-	FlexBasisRaw   string
-	RowGap         float32
-	ColumnGap      float32
-	ObjectFit      string
-	Order          int
+	FlexDirection    FlexDirection
+	FlexWrap         FlexWrap
+	JustifyContent   string
+	JustifySelf      string
+	AlignItems       string
+	AlignSelf        string
+	FlexGrow         float32
+	FlexShrink       float32
+	FlexBasis        float32
+	FlexBasisRaw     string
+	RowGap           float32
+	ColumnGap        float32
+	ColumnGapNormal  bool
+	ColumnCount      int
+	BreakInsideAvoid bool
+	ObjectFit        string
+	Order            int
 
 	GridTemplateColumns string
 	GridTemplateRows    string
@@ -701,6 +704,7 @@ func DefaultStyle() ComputedStyle {
 		Hyphens:                "manual",
 		TabSize:                8,
 		WritingMode:            "horizontal-tb",
+		ColumnGapNormal:        true,
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
 		MathStyle:              "normal",
@@ -2464,6 +2468,10 @@ func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 		cs.HeightCalc, cs.Height = d, -1
 	} else {
 		cs.HeightCalc = DeferredLength{}
+		if strings.EqualFold(strings.TrimSpace(value), "max-content") {
+			cs.Height = -1
+			return
+		}
 		cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
 	}
 }
@@ -4841,14 +4849,30 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if len(parts) == 1 {
 			g := resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize, cs.rootFontSize)
 			cs.RowGap, cs.ColumnGap = g, g
+			cs.ColumnGapNormal = parts[0] == "normal"
 		} else if len(parts) >= 2 {
 			cs.RowGap = resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize, cs.rootFontSize)
 			cs.ColumnGap = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize, cs.rootFontSize)
+			cs.ColumnGapNormal = parts[1] == "normal"
 		}
 	case "row-gap", "grid-row-gap":
 		cs.RowGap = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 	case "column-gap", "grid-column-gap":
 		cs.ColumnGap = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+		cs.ColumnGapNormal = value == "normal"
+	case "column-count":
+		if value == "auto" {
+			cs.ColumnCount = 0
+		} else if parsed.Type == css.ValueNumber && parsed.Num >= 1 && parsed.Num <= 2147483647 && math.Trunc(parsed.Num) == parsed.Num {
+			cs.ColumnCount = int(parsed.Num)
+		}
+	case "break-inside":
+		switch value {
+		case "avoid", "avoid-column":
+			cs.BreakInsideAvoid = true
+		case "auto", "avoid-page", "avoid-region":
+			cs.BreakInsideAvoid = false
+		}
 	case "grid-template-columns":
 		cs.GridTemplateColumns = value
 	case "grid-template-rows":
@@ -7644,10 +7668,14 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "row-gap", "gap":
 		cs.RowGap = src.RowGap
 		if prop == "gap" {
-			cs.ColumnGap = src.ColumnGap
+			cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
 		}
-	case "column-gap":
-		cs.ColumnGap = src.ColumnGap
+	case "column-gap", "grid-column-gap":
+		cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
+	case "column-count":
+		cs.ColumnCount = src.ColumnCount
+	case "break-inside":
+		cs.BreakInsideAvoid = src.BreakInsideAvoid
 	case "position":
 		cs.Position = src.Position
 	case "top":

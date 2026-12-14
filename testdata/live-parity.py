@@ -185,6 +185,9 @@ DECADE_SECTION_TITLE = ("Terminal-labelled pages by pct_exact decade — "
 REFUSAL_SECTION_TITLE = "Pages that are not engine measurements"
 REFUSAL_DIAG = re.compile(r"goosie: the source (?:refused|returned) .* with HTTP (\d{3})")
 FETCH_DIAG_RE = re.compile(r"goosie: (?:goosie: )?fetch ")
+PARTIAL_SCREENSHOT_DIAG = re.compile(
+    r"^goosie: screenshot did not settle: (deadline|frame-ceiling|raster-stall)$", re.M)
+
 TERMINAL_WARN_PCT_EXACT = 60.0
 TERMINAL_WARN_WORST_IOU = 0.2
 
@@ -335,6 +338,9 @@ def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     if m["ink_chromium"] < LIVE_MIN_INK:
         return "REFERENCE_EMPTY", [f"Chromium itself painted {m['ink_chromium']} ink px; "
                                    "this page cannot test the engine"]
+    partial = PARTIAL_SCREENSHOT_DIAG.search(stderr)
+    if partial:
+        return "NOT_SETTLED", ["screenshot ended before settling: " + partial.group(1)]
     if caps["doc_height"] <= 0:
         if m["ink_goosie"] >= LIVE_MIN_INK:
             # Measured on nytimes.com and usatoday.com: the structure run

@@ -111,6 +111,84 @@ func TestSteadyRevealEnteringTheHorizonRestartsTheSettleCount(t *testing.T) {
 	}
 }
 
+func TestSteadyWaitsForOverdueStartupTimer(t *testing.T) {
+	due, pending := -time.Second, true
+	d := revealDriver(func() (time.Duration, bool) { return due, pending })
+	d.mu.Lock()
+	d.revealStart = time.Now().Add(-2 * steadyRevealHorizon)
+	d.mu.Unlock()
+	started := time.Now().Add(-time.Hour)
+	for i := 0; i < 40; i++ {
+		if tickReady(d, started) {
+			t.Fatalf("the run settled at frame %d while an overdue startup timer was still queued", d.sent)
+		}
+	}
+	d.mu.Lock()
+	d.revealPumps = steadyRevealPumpBudget - 1
+	d.mu.Unlock()
+	if tickReady(d, started) {
+		t.Fatal("the run settled while an overdue startup timer was still queued inside the pump budget")
+	}
+	pending = false
+	if !tickReady(d, started) {
+		t.Fatalf("the run did not settle once the overdue reveal fired, settled=%d", d.settled)
+	}
+}
+
+func TestSteadyDeadlineWaitsWhileJsProgresses(t *testing.T) {
+	d := revealDriver(func() (time.Duration, bool) { return 0, false })
+	d.mu.Lock()
+	d.lastProgressAt = time.Now()
+	d.mu.Unlock()
+	started := time.Now().Add(-d.deadline - time.Second)
+	for i := 0; i < 20; i++ {
+		if tickReady(d, started) {
+			t.Fatalf("the run settled at frame %d past the deadline while script work was still landing", d.sent)
+		}
+	}
+	d.mu.Lock()
+	d.lastProgressAt = time.Now().Add(-d.stallBudget - time.Second)
+	d.mu.Unlock()
+	if !tickReady(d, started) {
+		t.Fatalf("the run did not settle past the deadline once script work stopped, settled=%d", d.settled)
+	}
+}
+
+func TestSteadyDeadlineDeferralIsBounded(t *testing.T) {
+	d := revealDriver(func() (time.Duration, bool) { return 0, false })
+	d.mu.Lock()
+	d.lastProgressAt = time.Now()
+	d.mu.Unlock()
+	started := time.Now().Add(-3*d.deadline - time.Second)
+	for i := 0; i < 7; i++ {
+		if tickReady(d, started) {
+			t.Fatalf("the run ended before the floor, at frame %d", d.sent)
+		}
+	}
+	if !tickReady(d, started) {
+		t.Fatalf("the run refused to settle past three deadlines, settled=%d sent=%d", d.settled, d.sent)
+	}
+}
+
+func TestSteadyOverdueStartupTimerSpendsPumpBudget(t *testing.T) {
+	d := revealDriver(func() (time.Duration, bool) { return -time.Second, true })
+	d.mu.Lock()
+	d.revealPumps = steadyRevealPumpBudget
+	d.mu.Unlock()
+	started := time.Now()
+	for i := 0; i < 7; i++ {
+		if tickReady(d, started) {
+			t.Fatalf("the run ended before the floor, at frame %d", d.sent)
+		}
+	}
+	if tickReady(d, started) {
+		t.Fatal("the run settled on one idle frame")
+	}
+	if !tickReady(d, started) {
+		t.Fatalf("the run refused to settle after the pump budget was spent, settled=%d sent=%d", d.settled, d.sent)
+	}
+}
+
 func writeRevealPage(t *testing.T, delayMS int) string {
 	t.Helper()
 	page := `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">` +
@@ -169,6 +247,26 @@ func TestScreenshotDoesNotWaitForLateReveal(t *testing.T) {
 	}
 	if got := ink(t, out); got != 0 {
 		t.Fatalf("ink = %d px, want a blank page captured before a 3s reveal", got)
+	}
+}
+
+func TestScreenshotCapturesQueuedStartupReveal(t *testing.T) {
+	page := `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">` +
+		`<div id="d" style="display:none"><div style="width:400px;height:300px;margin:20px;background:rgb(200,0,0)"></div></div>` +
+		`<script>for(var i=0;i<300;i++){setTimeout(function(){},0);}` +
+		`setTimeout(function(){document.getElementById('d').style.display='block'},0);</script>` +
+		`</body></html>`
+	path := filepath.Join(t.TempDir(), "queued.html")
+	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
+		t.Fatalf("write page: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "queued.png")
+	if err := run([]string{"-screenshot", "-url", "file://" + path, "-out", out,
+		"-backend", "headless", "-width", "600", "-height", "400", "-dpr", "1"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if got := ink(t, out); got < 100_000 {
+		t.Fatalf("ink = %d px, want the revealed 400x300 box behind 300 queued timers", got)
 	}
 }
 

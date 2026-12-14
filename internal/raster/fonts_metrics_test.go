@@ -38,6 +38,54 @@ func TestRoundedLineMetricsDescentCarriesRemainder(t *testing.T) {
 	}
 }
 
+func TestNilFontsMetricsDoNotPanic(t *testing.T) {
+	var f *Fonts
+	slot := frame.FontSlot{}
+	if got := f.Glyph(16, 'a', slot); got.Ok || got.Advance != 0 {
+		t.Fatalf("nil Fonts Glyph = %+v, want zero glyph", got)
+	}
+	if got := f.GlyphAdvance(16, 'a', slot); got != 0 {
+		t.Fatalf("nil Fonts GlyphAdvance = %d, want 0", got)
+	}
+	if got := f.GlyphAdvanceFixed(16, 'a', slot); got != 0 {
+		t.Fatalf("nil Fonts GlyphAdvanceFixed = %d, want 0", got)
+	}
+	if a, d, h := f.LineMetrics(16, slot); a != 0 || d != 0 || h != 0 {
+		t.Fatalf("nil Fonts LineMetrics = %d/%d/%d, want 0/0/0", a, d, h)
+	}
+	if got := f.XHeightFixed(16, slot); got != 0 {
+		t.Fatalf("nil Fonts XHeightFixed = %d, want 0", got)
+	}
+	if face, ok := f.FaceForRune(16, 'a', slot); face != nil || ok {
+		t.Fatalf("nil Fonts FaceForRune = %v/%v, want nil/false", face, ok)
+	}
+	if face := f.Face(16, slot); face != nil {
+		t.Fatalf("nil Fonts Face = %v, want nil", face)
+	}
+	if a, d, h, ok := f.RuneLineMetrics(16, 'a', slot); a != 0 || d != 0 || h != 0 || ok {
+		t.Fatalf("nil Fonts RuneLineMetrics = %d/%d/%d/%v, want 0/0/0/false", a, d, h, ok)
+	}
+}
+
+func TestRuneLineMetricsPrimaryAndStarFallback(t *testing.T) {
+	f, err := NewFonts()
+	if err != nil {
+		t.Fatalf("NewFonts: %v", err)
+	}
+	slot := frame.FontSlot{}
+	a, d, h, ok := f.RuneLineMetrics(20, 'X', slot)
+	if !ok || a <= 0 || d < 0 || h < a {
+		t.Fatalf("primary RuneLineMetrics(X) = %d/%d/%d/%v, want ok with positive ascent", a, d, h, ok)
+	}
+	_, _, starH, starOK := f.RuneLineMetrics(20, '★', slot)
+	if !starOK {
+		t.Skip("no fallback face for star on this host")
+	}
+	if starH != 30 {
+		t.Fatalf("star fallback height at 20px = %d, want 30 (Hiragino-family face, as Chromium cascades)", starH)
+	}
+}
+
 func TestLineMetricsAscentPlusDescentEqualsHeight(t *testing.T) {
 	f, err := NewFonts()
 	if err != nil {

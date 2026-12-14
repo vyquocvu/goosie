@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html,body{margin:0;background:white}#verdict{width:32px;height:32px;background:red}</style>
+<div id="verdict"></div>
+<script>
+const start=performance.timing.navigationStart;
+if(Number.isInteger(start)&&start>0&&Math.abs(start-performance.timeOrigin)<2&&performance.now()>=0) {
+  document.getElementById("verdict").style.backgroundColor="green";
+}
+</script>

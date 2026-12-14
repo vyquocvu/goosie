@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,8 +133,11 @@ func moduleStarImports(prefix string, deps int) (string, string) {
 func moduleStarFetch(t *testing.T, prefix string, deps int, counts map[string]int) func(string, string) ([]byte, error) {
 	t.Helper()
 	base := "https://example.test/"
+	var mu sync.Mutex
 	return func(_ string, target string) ([]byte, error) {
+		mu.Lock()
 		counts[target]++
+		mu.Unlock()
 		text := strings.TrimSuffix(strings.TrimPrefix(target, base+prefix), ".js")
 		index, err := strconv.Atoi(text)
 		if err != nil || index < 0 || index >= deps {
@@ -214,8 +218,11 @@ func TestModuleGraphAdmissionRejects129thDynamicModule(t *testing.T) {
 	counts := map[string]int{}
 	bigImports, sum := moduleStarImports("d", deps)
 	big := bigImports + "export const total = " + sum + ";"
+	var fetchMu sync.Mutex
 	fetch := func(_ string, target string) ([]byte, error) {
+		fetchMu.Lock()
 		counts[target]++
+		fetchMu.Unlock()
 		if target == "https://example.test/big.js" {
 			return []byte(big), nil
 		}
@@ -264,8 +271,11 @@ import("./big.js").then(function(){ window.dynOK = true; }, function(e){ window.
 func TestModuleDynamicImportExecutesLoadedModuleAfterStaticFailure(t *testing.T) {
 	const pageURL = "https://example.test/index.html"
 	counts := map[string]int{}
+	var fetchMu sync.Mutex
 	fetch := func(_ string, target string) ([]byte, error) {
+		fetchMu.Lock()
 		counts[target]++
+		fetchMu.Unlock()
 		switch target {
 		case "https://example.test/a.js":
 			return []byte(`throw new Error("a-boom");`), nil

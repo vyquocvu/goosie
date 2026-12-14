@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"image"
 	"strings"
 	"unicode"
 
@@ -46,7 +47,8 @@ type Object struct {
 	GridColSpan int
 	GridRowSpan int
 
-	Image any
+	Image          any
+	GeneratedImage bool
 
 	BgImage any
 
@@ -139,6 +141,10 @@ type Metrics interface {
 	XHeightFixed(sizePx int32, slot frame.FontSlot) int32
 }
 
+type RuneMetrics interface {
+	RuneLineMetrics(sizePx int32, r rune, slot frame.FontSlot) (ascent, descent, normalLineHeight int32, ok bool)
+}
+
 type Arena struct {
 	Objects []Object
 	byNode  map[dom.NodeID]ObjectID
@@ -153,7 +159,10 @@ type Arena struct {
 
 	QuirksMode bool
 
-	NaturalSizes map[dom.NodeID]NaturalSize
+	NaturalSizes    map[dom.NodeID]NaturalSize
+	generatedImages map[string]image.Image
+	generatedParts  map[string][]style.GeneratedImagePart
+	generatedBoxes  int
 
 	ViewportH float32
 
@@ -302,7 +311,13 @@ func (a *Arena) Link(parent, kid ObjectID) {
 }
 
 func Build(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle) *Arena {
+	return BuildWithGeneratedImages(doc, styles, pseudoStyles, nil)
+}
+
+func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image) *Arena {
 	a := NewArena()
+	a.generatedImages = images
+	defer func() { a.generatedImages, a.generatedParts = nil, nil }()
 	if doc != nil {
 		a.QuirksMode = doc.QuirksMode
 		if n := countLayoutNodes(&doc.Node); n > 0 {
@@ -558,6 +573,12 @@ func buildPseudoElement(a *Arena, doc *dom.Document, nodeID dom.NodeID, kind Box
 	obj.Style = pseudoStyle
 	a.setKey(id, NewBoxKey(uint32(nodeID), kind, 0))
 
+	if strings.Contains(strings.ToLower(pseudoStyle.ContentRaw), "url(") {
+		if parts := a.generatedImageParts(pseudoStyle.ContentRaw); len(parts) != 0 {
+			a.buildGeneratedImageContent(doc, id, nodeID, kind, pseudoStyle, parts)
+			return id
+		}
+	}
 	text := pseudoStyle.Content
 	if len(pseudoStyle.ContentParts) > 0 {
 		text = style.EvaluateContentWithQuotes(pseudoStyle.ContentParts, scope, pseudoStyle.Quotes, &a.QuoteDepth)

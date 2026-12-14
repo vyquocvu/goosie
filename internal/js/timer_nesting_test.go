@@ -65,6 +65,46 @@ func TestNestedIntervalClampsTo4ms(t *testing.T) {
 	}
 }
 
+func TestTickFiresAllDueTimersInOneTick(t *testing.T) {
+	r := newTimerTestRuntime(t)
+	if err := r.Run(`
+		window.__order = [];
+		setTimeout(function() { window.__order.push('a'); }, 0);
+		setTimeout(function() { window.__order.push('b'); }, 0);
+		setTimeout(function() {
+			window.__order.push('c');
+			setTimeout(function() { window.__order.push('late'); }, 0);
+		}, 0);
+		var iv = setInterval(function() { window.__order.push('i'); clearInterval(iv); }, 5);
+	`, "inline"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if !r.Tick() {
+		t.Fatal("Tick fired no timer")
+	}
+	order := windowOrder(t, r)
+	want := "a,b,c,i"
+	if order != want {
+		t.Fatalf("one Tick fired %q, want %q (all due timers in schedule order, interval once, callback-scheduled timer held)", order, want)
+	}
+	if !r.Tick() {
+		t.Fatal("second Tick fired no timer")
+	}
+	if order := windowOrder(t, r); order != "a,b,c,i,late" {
+		t.Fatalf("after second Tick order = %q, want the callback-scheduled timer last", order)
+	}
+}
+
+func windowOrder(t *testing.T, r *Runtime) string {
+	t.Helper()
+	v, err := r.vm.RunString(`window.__order.join(',')`)
+	if err != nil {
+		t.Fatalf("read order: %v", err)
+	}
+	return v.String()
+}
+
 func TestTimerCallbackPropagatesNestingLevel(t *testing.T) {
 	r := newTimerTestRuntime(t)
 
