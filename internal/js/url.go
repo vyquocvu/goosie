@@ -36,18 +36,21 @@ func (r *Runtime) setupURLAPI() {
 			switch v := arg.Export().(type) {
 			case string:
 				v = strings.TrimPrefix(v, "?")
-				if parsed, err := url.ParseQuery(v); err == nil {
-					keys := make([]string, 0, len(parsed))
-					for k := range parsed {
-						keys = append(keys, k)
+				for _, part := range strings.Split(v, "&") {
+					if part == "" {
+						continue
 					}
-					sort.Strings(keys)
-					for _, k := range keys {
-						for _, val := range parsed[k] {
-							entries = append(entries, entry{k, val})
-							params[k] = append(params[k], val)
-						}
+					rawKey, rawVal, _ := strings.Cut(part, "=")
+					key, err := url.QueryUnescape(rawKey)
+					if err != nil {
+						key = rawKey
 					}
+					val, err := url.QueryUnescape(rawVal)
+					if err != nil {
+						val = rawVal
+					}
+					entries = append(entries, entry{key, val})
+					params[key] = append(params[key], val)
 				}
 			case map[string]interface{}:
 				keys := make([]string, 0, len(v))
@@ -167,32 +170,51 @@ func (r *Runtime) setupURLAPI() {
 			return goja.Undefined()
 		})
 
+		makeIterator := func(kind int) *goja.Object {
+			it := r.vm.NewObject()
+			idx := 0
+			_ = it.Set("next", func(call goja.FunctionCall) goja.Value {
+				res := r.vm.NewObject()
+				if idx >= len(entries) {
+					_ = res.Set("done", true)
+					_ = res.Set("value", goja.Undefined())
+					return res
+				}
+				e := entries[idx]
+				idx++
+				_ = res.Set("done", false)
+				switch kind {
+				case 0:
+					pair := r.vm.NewArray()
+					_ = pair.Set("0", e.key)
+					_ = pair.Set("1", e.val)
+					_ = res.Set("value", pair)
+				case 1:
+					_ = res.Set("value", e.key)
+				default:
+					_ = res.Set("value", e.val)
+				}
+				return res
+			})
+			_ = it.DefineDataPropertySymbol(goja.SymIterator, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				return it
+			}), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+			return it
+		}
+
 		_ = obj.Set("keys", func(call goja.FunctionCall) goja.Value {
-			arr := r.vm.NewArray()
-			for i, e := range entries {
-				_ = arr.Set(fmt.Sprintf("%d", i), e.key)
-			}
-			return arr
+			return makeIterator(1)
 		})
 
 		_ = obj.Set("values", func(call goja.FunctionCall) goja.Value {
-			arr := r.vm.NewArray()
-			for i, e := range entries {
-				_ = arr.Set(fmt.Sprintf("%d", i), e.val)
-			}
-			return arr
+			return makeIterator(2)
 		})
 
-		_ = obj.Set("entries", func(call goja.FunctionCall) goja.Value {
-			arr := r.vm.NewArray()
-			for i, e := range entries {
-				entry := r.vm.NewArray()
-				_ = entry.Set("0", e.key)
-				_ = entry.Set("1", e.val)
-				_ = arr.Set(fmt.Sprintf("%d", i), entry)
-			}
-			return arr
-		})
+		entriesFn := func(call goja.FunctionCall) goja.Value {
+			return makeIterator(0)
+		}
+		_ = obj.Set("entries", entriesFn)
+		_ = obj.DefineDataPropertySymbol(goja.SymIterator, r.vm.ToValue(entriesFn), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 		_ = obj.Set("sort", func(call goja.FunctionCall) goja.Value {
 			sort.SliceStable(entries, func(i, j int) bool {

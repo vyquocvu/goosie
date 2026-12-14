@@ -272,3 +272,48 @@ func TestURLSearchParamsSpecialCharactersRoundTrip(t *testing.T) {
 		t.Errorf("URL query = %q, want %q", val.Str, "a b&c=d")
 	}
 }
+
+// qc:BR-124
+func TestURLSearchParamsIteration(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second, URL: "https://example.com"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Close()
+	err = r.Run(`
+		var params = new URL("https://example.com/?a=1&b=2&a=3").searchParams;
+		var pairs = "";
+		for (const [k, v] of params) { pairs += k + "=" + v + ";"; }
+		var viaEntries = "";
+		for (const [k, v] of params.entries()) { viaEntries += k + "=" + v + ";"; }
+		var keys = "";
+		for (const k of params.keys()) { keys += k + ","; }
+		var vals = "";
+		for (const v of params.values()) { vals += v + ","; }
+		var spread = [...params].length;
+		var direct = new URLSearchParams("x=9");
+		var directPairs = "";
+		for (const [k, v] of direct) { directPairs += k + "=" + v + ";"; }
+	`, "test.js")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if val, _ := r.Global("pairs"); val.Str != "a=1;b=2;a=3;" {
+		t.Errorf("for-of pairs = %q, want %q", val.Str, "a=1;b=2;a=3;")
+	}
+	if val, _ := r.Global("viaEntries"); val.Str != "a=1;b=2;a=3;" {
+		t.Errorf("entries pairs = %q, want %q", val.Str, "a=1;b=2;a=3;")
+	}
+	if val, _ := r.Global("keys"); val.Str != "a,b,a," {
+		t.Errorf("keys = %q, want %q", val.Str, "a,b,a,")
+	}
+	if val, _ := r.Global("vals"); val.Str != "1,2,3," {
+		t.Errorf("values = %q, want %q", val.Str, "1,2,3,")
+	}
+	if val, _ := r.Global("spread"); val.Num != 3 {
+		t.Errorf("spread length = %v, want 3", val.Num)
+	}
+	if val, _ := r.Global("directPairs"); val.Str != "x=9;" {
+		t.Errorf("direct pairs = %q, want %q", val.Str, "x=9;")
+	}
+}

@@ -2694,12 +2694,14 @@
     ],
     "status": "PASS",
     "tests": [
+      "test/js/document_write_test.go:TestDocumentWriteAfterParsingExecutesWrittenScript",
       "test/js/formdata_test.go:TestFormDataAppend",
       "test/js/formdata_test.go:TestFormDataGetAll",
       "test/js/formdata_test.go:TestFormDataSet",
       "test/js/formdata_test.go:TestFormDataSpecialCharactersPreserved",
       "test/js/url_test.go:TestURLConstructor",
       "test/js/url_test.go:TestURLSearchParams",
+      "test/js/url_test.go:TestURLSearchParamsIteration",
       "test/js/url_test.go:TestURLSearchParamsSpecialCharactersRoundTrip",
       "test/js/url_test.go:TestURLWithBase"
     ],

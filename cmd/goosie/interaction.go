@@ -136,7 +136,7 @@ func (f *framePath) middleRelease(contentX, contentY int32) bool {
 	tab.Session().SetUserActivation(false)
 	if completed && !prevented && info.href != "" {
 		if targetURL := resolveHref(tab.URL(), info.href); targetURL != "" {
-			f.openLinkInNewTab(tab, targetURL, "")
+			f.openLinkInBackgroundTab(tab, targetURL)
 		}
 	}
 	f.drainSessionNavigation(tab)
@@ -1248,6 +1248,22 @@ func (f *framePath) openLinkInNewTab(source *tabs.Tab, targetURL, name string) {
 	}
 	active.SetName(name)
 	f.navigateTabTransitionWithTrust(targetURL, history.TransitionLink, f.navigationTrustForTarget(source, targetURL))
+}
+
+func (f *framePath) openLinkInBackgroundTab(source *tabs.Tab, targetURL string) {
+	if f.tabMgr == nil {
+		return
+	}
+	var tab *tabs.Tab
+	if source.Incognito() {
+		tab = f.tabMgr.NewIncognitoTab()
+	} else {
+		tab = f.tabMgr.NewTab()
+	}
+	_, layer := blankLayer(f.devSize())
+	tab.SetLayer(layer)
+	tab.SetBGColor(frame.RGB(255, 255, 255))
+	f.navigateSpecificTabRequestWithTrustAndHistoryMode(tab, targetURL, history.TransitionLink, navRequest{}, f.navigationTrustForTarget(source, targetURL), false, false)
 }
 
 func (f *framePath) handleLinkClick(href string) {

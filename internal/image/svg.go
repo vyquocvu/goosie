@@ -54,10 +54,42 @@ func isSVGData(data []byte) bool {
 
 func rejectSVGAttackSurface(data []byte) error {
 	lower := bytes.ToLower(data)
-	if bytes.Contains(lower, []byte("<!doctype")) || bytes.Contains(lower, []byte("<!entity")) {
-		return fmt.Errorf("image: svg with DOCTYPE/ENTITY declarations refused")
+	if bytes.Contains(lower, []byte("<!entity")) {
+		return fmt.Errorf("image: svg with ENTITY declarations refused")
 	}
-	return nil
+	for i := 0; ; {
+		idx := bytes.Index(lower[i:], []byte("<!doctype"))
+		if idx < 0 {
+			return nil
+		}
+		j := i + idx + len("<!doctype")
+		var quote byte
+		closed := false
+		for ; j < len(lower); j++ {
+			c := lower[j]
+			if quote != 0 {
+				if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '"' || c == '\'' {
+				quote = c
+				continue
+			}
+			if c == '[' {
+				return fmt.Errorf("image: svg with DOCTYPE internal subset refused")
+			}
+			if c == '>' {
+				closed = true
+				break
+			}
+		}
+		if !closed {
+			return fmt.Errorf("image: svg with unterminated DOCTYPE refused")
+		}
+		i = j + 1
+	}
 }
 
 func svgLength(s string, pctBase float64) (float64, bool) {

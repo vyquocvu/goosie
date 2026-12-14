@@ -247,9 +247,13 @@ def case_stale_baseline_fails():
 # (93.36% PASS, rows []), so its entry left render-known-gaps.json in the same
 # commit. The emoji tofu itself (GOOSIE-COVERAGE-001) is unchanged; only the
 # band's physical ink count moved, exactly like selectors/03 above.
-MEASURED = {
-    "selectors/03-pseudo-elements.png": 2,
-}
+#
+# selectors/03 left the same way after the per-rune fallback metrics fix:
+# layout demand now takes each run's fallback face (Hiragino, the cascade
+# Chromium uses for U+2605) into the line box, so the two 20px star
+# paragraphs measure 30px and the content below stops sitting 14px high -
+# re-measured 1 -> 0 on the full 148-fixture corpus (94.85% PASS, rows []).
+MEASURED = {}
 
 
 # --- case 3: measured == declared passes; keyed off the REAL baseline file so
@@ -260,7 +264,7 @@ def case_baseline_matches_passes():
     h = Harness()
     try:
         kg = h.mod.load_known_gaps(REAL_GAPS)
-        check("real baseline loaded (expected 1 entries)", len(kg) == 1,
+        check("real baseline loaded (entries match measured)", len(kg) == len(MEASURED),
               f"{len(kg)} entries: {kg}")
         check("baseline and measured cover the same fixtures", set(kg) == set(MEASURED),
               f"declared={sorted(kg)} measured={sorted(MEASURED)}")

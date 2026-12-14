@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,6 +102,7 @@ type Options struct {
 	Timeout           time.Duration
 	Console           io.Writer
 	URL               string
+	NavigationStart   time.Time
 	Title             string
 	DOM               *dom.Document
 
@@ -4159,32 +4161,49 @@ func (r *Runtime) Tick() bool {
 		return true
 	}
 	now := time.Now()
-	var next *timer
+	var due []*timer
 	for _, candidate := range r.timers {
 		if now.Before(candidate.nextFire) {
 			continue
 		}
-		if next == nil || candidate.nextFire.Before(next.nextFire) ||
-			(candidate.nextFire.Equal(next.nextFire) && candidate.id < next.id) {
-			next = candidate
-		}
+		due = append(due, candidate)
 	}
-	if next == nil {
+	if len(due) == 0 {
 		return false
 	}
-	if next.repeat {
-		next.nextFire = now.Add(next.interval)
-	} else {
-		delete(r.timers, next.id)
+	slices.SortFunc(due, func(a, b *timer) int {
+		if a.nextFire.Before(b.nextFire) {
+			return -1
+		}
+		if b.nextFire.Before(a.nextFire) {
+			return 1
+		}
+		switch {
+		case a.id < b.id:
+			return -1
+		case a.id > b.id:
+			return 1
+		}
+		return 0
+	})
+	for _, next := range due {
+		if r.timers[next.id] != next {
+			continue
+		}
+		if next.repeat {
+			next.nextFire = now.Add(next.interval)
+		} else {
+			delete(r.timers, next.id)
+		}
+		next.beforeLoad = false
+		if err := r.runTimerCallback(next); err != nil {
+			return true
+		}
+		if err := r.drainMicrotasks(); err != nil {
+			return true
+		}
+		r.flushIFrameLoads()
 	}
-	next.beforeLoad = false
-	if err := r.runTimerCallback(next); err != nil {
-		return true
-	}
-	if err := r.drainMicrotasks(); err != nil {
-		return true
-	}
-	r.flushIFrameLoads()
 	return true
 }
 

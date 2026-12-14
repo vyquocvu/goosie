@@ -159,7 +159,10 @@ func (r *Runtime) performanceNow() float64 {
 }
 
 func (r *Runtime) setupPerformance() {
-	startTime := time.Now()
+	startTime := r.opts.NavigationStart
+	if startTime.IsZero() {
+		startTime = time.Now()
+	}
 	r.performanceOrigin = startTime
 
 	perfObj := r.vm.NewObject()
@@ -181,6 +184,10 @@ func (r *Runtime) setupPerformance() {
 	})
 
 	_ = perfObj.Set("timeOrigin", startTime.UnixMilli())
+
+	timingObj := r.vm.NewObject()
+	_ = timingObj.DefineDataProperty("navigationStart", r.vm.ToValue(startTime.UnixMilli()), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = perfObj.DefineDataProperty("timing", timingObj, goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	_ = perfObj.Set("mark", func(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()

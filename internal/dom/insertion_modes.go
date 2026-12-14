@@ -529,6 +529,9 @@ func (tb *treeBuilder) adoptionAgency(tag string) {
 				continue
 			}
 
+			if !tb.allowNode(nodeAbove) {
+				return
+			}
 			newElem := tb.doc.NewElement(nodeAbove.Data)
 			newElem.Attr = make([]Attribute, len(nodeAbove.Attr))
 			copy(newElem.Attr, nodeAbove.Attr)
@@ -557,6 +560,9 @@ func (tb *treeBuilder) adoptionAgency(tag string) {
 			insertAtFosterLocation(insertParent, insertBefore, lastNode)
 		}
 
+		if !tb.allowNode(furthestBlock) {
+			return
+		}
 		newFmt := tb.doc.NewElement(tag)
 		if fmtNode != nil {
 			newFmt.Attr = make([]Attribute, len(fmtNode.Attr))
@@ -657,6 +663,9 @@ func (tb *treeBuilder) handleInitial(tokenType int, tag string, attrs []Attribut
 		tb.quirksMode = true
 		tb.doc.QuirksMode = true
 	case tokenComment:
+		if !tb.allowNode(&tb.doc.Node) {
+			return false
+		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false
@@ -697,6 +706,9 @@ func (tb *treeBuilder) handleBeforeHTML(tokenType int, tag string, attrs []Attri
 	case tokenDoctype:
 		return false
 	case tokenComment:
+		if !tb.allowNode(&tb.doc.Node) {
+			return false
+		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false
@@ -1955,6 +1967,9 @@ func (tb *treeBuilder) handleAfterBody(tokenType int, tag string, attrs []Attrib
 		return true
 	case tokenComment:
 		if tb.htmlElem != nil {
+			if !tb.allowNode(tb.htmlElem) {
+				return false
+			}
 			n := tb.doc.NewComment(data)
 			tb.htmlElem.AppendChild(n)
 		}
@@ -2050,6 +2065,9 @@ func (tb *treeBuilder) handleAfterFrameset(tokenType int, tag string, attrs []At
 func (tb *treeBuilder) handleAfterAfterBody(tokenType int, tag string, attrs []Attribute, selfClose bool, data string) bool {
 	switch tokenType {
 	case tokenComment:
+		if !tb.allowNode(&tb.doc.Node) {
+			return false
+		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false
@@ -2080,6 +2098,9 @@ func (tb *treeBuilder) handleAfterAfterBody(tokenType int, tag string, attrs []A
 func (tb *treeBuilder) handleAfterAfterFrameset(tokenType int, tag string, attrs []Attribute, selfClose bool, data string) bool {
 	switch tokenType {
 	case tokenComment:
+		if !tb.allowNode(&tb.doc.Node) {
+			return false
+		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false

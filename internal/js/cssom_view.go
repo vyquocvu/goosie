@@ -19,6 +19,7 @@ type LayoutBoxInfo struct {
 	ScrollWidth, ScrollHeight                            float64
 	ScrollContainer                                      bool
 	Positioned                                           bool
+	FixedPosition                                        bool
 	PaintOrder                                           int
 }
 

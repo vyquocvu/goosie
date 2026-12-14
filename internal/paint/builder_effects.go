@@ -408,5 +408,17 @@ func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1
 		)
 		transformed := mat.TransformRect(lr)
 		cmds[i].Rect = transformed.ToDevice(b.scale)
+
+		if cmds[i].Kind == CmdText && len(cmds[i].Text.Glyphs) > 0 && mat.A == 1 && mat.B == 0 && mat.C == 0 && mat.D == 1 {
+			for j := range cmds[i].Text.Glyphs {
+				gl := &cmds[i].Text.Glyphs[j]
+				glyphXCSS := float32(gl.X) * invScale
+				glyphYCSS := float32(gl.Y) * invScale
+				newXCSS, newYCSS := mat.TransformPoint(glyphXCSS, glyphYCSS)
+				df := frame.PointF{X: newXCSS, Y: newYCSS}.ToDevice(b.scale)
+				gl.X = df.X
+				gl.Y = df.Y
+			}
+		}
 	}
 }

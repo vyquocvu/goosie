@@ -423,6 +423,14 @@ func validateStyle(s *style.ComputedStyle) error {
 }
 
 func validateArena(a *layout.Arena) error {
+	return validateArenaMode(a, false)
+}
+
+func validateArenaPrePositioning(a *layout.Arena) error {
+	return validateArenaMode(a, true)
+}
+
+func validateArenaMode(a *layout.Arena, prePositioning bool) error {
 	if a == nil || len(a.Objects) < 2 {
 		return fmt.Errorf("missing layout arena")
 	}
@@ -434,10 +442,42 @@ func validateArena(a *layout.Arena) error {
 		if err := validateStyle(o.Style); err != nil {
 			return fmt.Errorf("object %d: %w", i, err)
 		}
+		if prePositioning && o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
+			continue
+		}
 		if !safeGeometry(o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
 			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, o.LastBaseline) ||
 			!safeGeometry(o.ContentRect()) || !safeGeometry(o.BorderRect()) {
-			return fmt.Errorf("layout object %d geometry must be finite with absolute value <= %d CSS pixels", i, MaxGeometry)
+			tag := ""
+			if o.Node != nil {
+				tag = o.Node.Data
+			}
+			ancestry := ""
+			for p, depth := o.Parent, 0; p != 0 && depth < 6; depth++ {
+				po := &a.Objects[p]
+				pt := ""
+				if po.Node != nil {
+					pt = po.Node.Data
+				}
+				disp := ""
+				if po.Style != nil {
+					disp = fmt.Sprintf(" disp=%v pos=%v gridRows=%v", po.Style.Display, po.Style.Position, len(po.GridRows))
+				}
+				ancestry += fmt.Sprintf(" <- %q(obj %d y=%v h=%v mt=%v mb=%v%s)", pt, p, po.Y, po.H, po.MarginTop, po.MarginBottom, disp)
+				p = po.Parent
+			}
+			styleBits := ""
+			if o.Style != nil {
+				styleBits = fmt.Sprintf(" pos=%v top=%v bottom=%v left=%v right=%v hasT=%v hasB=%v hasL=%v hasR=%v height=%v minH=%v maxH=%v fontSize=%v lineHeight=%v staticX=%v staticY=%v definiteH=%v transform=%v",
+					o.Style.Position, o.Style.Top, o.Style.Bottom, o.Style.Left, o.Style.Right, o.Style.HasTop, o.Style.HasBottom, o.Style.HasLeft, o.Style.HasRight,
+					o.Style.Height, o.Style.MinHeight, o.Style.MaxHeight, o.Style.FontSize, o.Style.LineHeight, o.StaticX, o.StaticY, o.DefiniteH, o.Style.Transform)
+			}
+			if o.Node != nil && o.Node.Element() {
+				styleBits += fmt.Sprintf(" id=%q class=%q", o.Node.GetAttribute("id"), o.Node.GetAttribute("class"))
+			}
+			return fmt.Errorf("layout object %d geometry must be finite with absolute value <= %d CSS pixels: tag=%q x=%v y=%v w=%v h=%v mt=%v mr=%v mb=%v ml=%v pt=%v pr=%v pb=%v pl=%v bt=%v br=%v bb=%v bl=%v baseline=%v%s%s",
+				i, MaxGeometry, tag, o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
+				o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, styleBits, ancestry)
 		}
 	}
 	return nil

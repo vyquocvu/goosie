@@ -346,7 +346,10 @@ func (f *framePath) navigateScriptTabRequest(rawURL string, replaceHistory bool)
 }
 
 func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, transition history.Transition, req navRequest, trust navigationTrust, replaceHistory, scriptNavigation bool, seeds ...windowSeed) {
-	tab := f.tabMgr.Active()
+	f.navigateSpecificTabRequestWithTrustAndHistoryMode(f.tabMgr.Active(), rawURL, transition, req, trust, replaceHistory, scriptNavigation, seeds...)
+}
+
+func (f *framePath) navigateSpecificTabRequestWithTrustAndHistoryMode(tab *tabs.Tab, rawURL string, transition history.Transition, req navRequest, trust navigationTrust, replaceHistory, scriptNavigation bool, seeds ...windowSeed) {
 	if tab == nil {
 		return
 	}
@@ -371,8 +374,10 @@ func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, tra
 	f.clearTrustedNavigationPrompt(tab.ID())
 	tab.History().SetCurrentScroll(f.currentHistoryScroll(tab))
 	f.dropResubmit(tab.ID())
-	f.closeFind()
-	if f.toolbar != nil {
+	if f.tabMgr.Active() == tab {
+		f.closeFind()
+	}
+	if f.toolbar != nil && f.tabMgr.Active() == tab {
 		f.toolbar.CloseSuggestions()
 	}
 	u := normalizeAddress(rawURL, f.currentPreferences().SearchURLTemplate)
@@ -403,7 +408,7 @@ func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, tra
 
 	tab.SetLoading(true)
 	tab.SetError("")
-	if f.toolbar != nil {
+	if f.toolbar != nil && f.tabMgr.Active() == tab {
 		f.toolbar.SetLoading(true)
 		f.toolbar.SetError("")
 	}
@@ -416,7 +421,7 @@ func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, tra
 	}
 	go func() {
 		defer f.navWg.Done()
-		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, docSeed, req)
+		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), docSeed, req)
 		res := navResult{tabID: tab.ID(), serial: serial, url: u, transition: transition, request: req, requestedURL: u, replaceHistory: replaceHistory}
 		if finalURL != "" {
 			res.url = finalURL
@@ -436,10 +441,16 @@ func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, tra
 }
 
 func (f *framePath) loadDocumentCtx(ctx context.Context, client net.HTTP, u string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, reqs ...navRequest) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
-	return f.loadDocumentCtxWithHistory(ctx, client, u, viewportW, viewportH, scale, downloadDir, deferImages, deferFonts, historySeed{}, reqs...)
+	ownerTabID := uint64(0)
+	if f.tabMgr != nil {
+		if active := f.tabMgr.Active(); active != nil {
+			ownerTabID = active.ID()
+		}
+	}
+	return f.loadDocumentCtxWithHistory(ctx, client, u, viewportW, viewportH, scale, downloadDir, deferImages, deferFonts, ownerTabID, historySeed{}, reqs...)
 }
 
-func (f *framePath) loadDocumentCtxWithHistory(ctx context.Context, client net.HTTP, u string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, seed historySeed, reqs ...navRequest) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
+func (f *framePath) loadDocumentCtxWithHistory(ctx context.Context, client net.HTTP, u string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, ownerTabID uint64, seed historySeed, reqs ...navRequest) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
 	if navigationTrustFromContext(ctx) == untrustedNavigation {
 		if isInternalNavigationURL(u) {
 			return nil, paint.SceneSpec{}, frame.Color(0), nil, "", errInternalNavigationFromContent
@@ -470,10 +481,8 @@ func (f *framePath) loadDocumentCtxWithHistory(ctx context.Context, client net.H
 	}
 	broadcastHub := f.broadcastHubFor(client)
 	tabID := ""
-	if f.tabMgr != nil {
-		if active := f.tabMgr.Active(); active != nil {
-			tabID = strconv.FormatUint(active.ID(), 10)
-		}
+	if ownerTabID != 0 {
+		tabID = strconv.FormatUint(ownerTabID, 10)
 	}
 	appMode := appearanceMode{dark: f.isDarkMode(), highContrast: f.isHighContrast()}
 	extra := []any{f.downloads, storage, tabID, appMode, f.userscripts, f.perms, broadcastHub, f.mediaBackend, policy, f.windowContexts}
@@ -703,28 +712,43 @@ func (f *framePath) applyNavResult(result navResult) {
 
 	if sess := result.session; sess != nil {
 		sess.SetViewportScrollCallback(func(x, y float64) {
+			if f.tabMgr.Active() != tab || tab.Session() != sess {
+				return
+			}
 			vp := f.sched.Viewport()
 			vp.Offset = frame.Point{X: int32(x), Y: int32(y)}
 			f.sched.SetViewport(vp)
 		})
-		sess.SetPrintCallback(func() { f.printActiveTabToPDF() })
+		sess.SetPrintCallback(func() {
+			if f.tabMgr.Active() == tab && tab.Session() == sess {
+				f.printActiveTabToPDF()
+			}
+		})
 		tabID, serial := result.tabID, result.serial
 		if sess.DeferredFontsPending() > 0 {
-			go sess.LoadDeferredFonts(func(loaded int) {
-				if loaded == 0 {
-					return
-				}
-				sess.RefreshAfterFonts()
-				f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
-			})
+			f.deferredAssetWG.Add(1)
+			go func() {
+				defer f.deferredAssetWG.Done()
+				sess.LoadDeferredFonts(func(loaded int) {
+					if loaded == 0 {
+						return
+					}
+					sess.RefreshAfterFonts()
+					f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
+				})
+			}()
 		}
 		if sess.DeferredImagesPending() > 0 {
-			go sess.LoadDeferredImages(func(loaded int) {
-				if loaded == 0 {
-					return
-				}
-				f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
-			})
+			f.deferredAssetWG.Add(1)
+			go func() {
+				defer f.deferredAssetWG.Done()
+				sess.LoadDeferredImages(func(loaded int) {
+					if loaded == 0 {
+						return
+					}
+					f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
+				})
+			}()
 		}
 		if manifestURL != "" {
 			go func(mURL string, t *tabs.Tab) {
@@ -962,7 +986,7 @@ func (f *framePath) navigateTabNoHistoryTraverseRequestWithTrustMode(rawURL stri
 	client := f.clientForTab(tab)
 	go func() {
 		defer f.navWg.Done()
-		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, seed, req)
+		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), seed, req)
 		res := navResult{tabID: tab.ID(), serial: serial, url: u, noHistory: true, traverse: delta, traverseBase: base, traverseScroll: restoreScroll, transition: transition, request: req, requestedURL: u, historySeed: seed}
 		if finalURL != "" {
 			res.url = finalURL

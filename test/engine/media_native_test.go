@@ -227,6 +227,8 @@ func TestNativeEndToEndPlaysARealVideo(t *testing.T) {
 }
 
 func TestNativeEndToEndLeavesNothingBehind(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	sess, c, _ := nativeMediaSession(t)
 	sess.SetMediaActivation(true)
 	if _, err := c.Play(); err != nil {
@@ -235,7 +237,7 @@ func TestNativeEndToEndLeavesNothingBehind(t *testing.T) {
 	sess.SetMediaActivation(false)
 	pumpNative(t, sess, "playback", func() bool { return c.Snapshot().State == media.StatePlaying })
 
-	dirs, err := filepath.Glob(filepath.Join(os.TempDir(), "goosie-media-*"))
+	dirs, err := filepath.Glob(filepath.Join(tmp, "goosie-media-*"))
 	if err != nil {
 		t.Fatalf("glob the media directories: %v", err)
 	}
