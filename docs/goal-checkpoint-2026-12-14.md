@@ -1,5 +1,11 @@
 # Goal checkpoint 2026-12-14 (T8 track)
 
+## Status 2026-12-15 (candidate 8c686d8c)
+- T0-T7 closed on 8c686d8c; release-gate PASS; qc PASS; T8 plan --strict-commits exit 0. T8-G5/G6 remain external/human.
+- Euronews RESOLVED (content renders, ink 48.77% vs 0% before) via three engine fixes: (1) URLSearchParams spec iterators + ordered parsing (checker no longer throws); (2) Promise.prototype.then/catch/finally installed on prototype (goosie custom Promise only set per-instance methods; Preact in Didomi SDK crashed on Promise.prototype.then.bind -> SDK onerror -> never ready -> Geoedge blocked -> OptiDigital degraded load of grumi-ip without window.grumi -> integrity modal); (3) post-load document.write executes written inline scripts (writeAfterParsing path never ran them).
+- Remaining euronews issue: perf - screenshot takes ~114s (live-parity labels GOOSIE_TIMEOUT at 120s) due to per-frame full restyle/reflow churn from JS mutations rejecting the incremental path. Content correct; NOT_SETTLED/perf work remains for the group.
+- DOM admission fuzz fix: adoption-agency clones + five comment sites gated by allowNode (51>50 nodes). Screenshot drain (15s) on partial-stop exit; PumpJS restyle throttle capped at 100ms deferral.
+
 Baseline: HEAD 5b5a4a9d; 56 uncommitted changes preserved (no commit/push/reset).
 T0-T7 closed on 72480f99 per docs/standards/status.json; T8 unmeasured (needs human CUA native signature T8-G5).
 
