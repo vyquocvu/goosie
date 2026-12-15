@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "tier": "T2",
+  "state": "closed",
+  "commit": "dc4fbfdbe37fea4aa44cdfff58320381ea11d2ec",
+  "head": "dc4fbfdbe37fea4aa44cdfff58320381ea11d2ec",
+  "dirty": false,
+  "metadata_dirty": true,
+  "started": "2026-12-15T10:06:07Z",
+  "finished": "2026-12-15T10:13:02Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    },
+    "testdata/parity.py": {
+      "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+      "values": {
+        "parity_channel_tolerance": 30.0,
+        "parity_pass_at": 90.0,
+        "parity_corpus_floor": 127.0
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T2-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.376,
+      "log": "artifacts/standards/T2/20261215T100607Z/T2-G1.log",
+      "log_sha256": "c27189c353da316b683c8f41639c225a4d6f651679b2894b724b51768ff8961f"
+    },
+    {
+      "id": "T2-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.503,
+      "log": "artifacts/standards/T2/20261215T100607Z/T2-G2.log",
+      "log_sha256": "468b246aa6386b9f1b0be4b381797f553b559350f3b7ea45a6eb7fce41a3aee2"
+    },
+    {
+      "id": "T2-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 360.658,
+      "log": "artifacts/standards/T2/20261215T100607Z/T2-G3.log",
+      "log_sha256": "ecc05488a8351df3cc481fdf4811faaf280f3a581e2c5cc646309b116aa88796"
+    },
+    {
+      "id": "T2-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 49.591,
+      "log": "artifacts/standards/T2/20261215T100607Z/T2-G4.log",
+      "log_sha256": "0a311cb8acf4df456d3fbb81320a01624df8ad4a90bd6835d4fa8bd2f7e60e79"
+    }
+  ]
+}
