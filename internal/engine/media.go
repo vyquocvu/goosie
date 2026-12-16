@@ -51,6 +51,16 @@ func WithMedia(backend media.Backend, fetch MediaFetcher, base string) Option {
 	}
 }
 
+func WithMediaTempDir(dir string) Option {
+	return func(s *Session) {
+		if s.media != nil {
+			if dl, ok := s.media.loader.(*mediaDownloader); ok {
+				dl.dir0 = dir
+			}
+		}
+	}
+}
+
 type mediaRegistry struct {
 	mu     sync.Mutex
 	list   []*mediaController

@@ -558,6 +558,10 @@ var rawTextEndTags = map[string]string{
 func (tb *treeBuilder) mergeAttrs(n *Node, attrs []Attribute) {
 	for _, a := range attrs {
 		if n.GetAttribute(a.Name) == "" && !n.HasAttribute(a.Name) {
+			if tb.limits.Attributes > 0 && len(n.Attr) >= tb.limits.Attributes {
+				tb.err = fmt.Errorf("HTML attribute count limit exceeded (%d)", tb.limits.Attributes)
+				return
+			}
 			n.Attr = append(n.Attr, a)
 		}
 	}

@@ -123,3 +123,27 @@ func TestSteadyVsyncHookRunsBeforeReadyAndRestartsSettling(t *testing.T) {
 	}
 	close(win.events)
 }
+
+func TestSteadyTileStableExitAfterDeadline(t *testing.T) {
+	d := newTestDriver()
+	d.watchIdle(func() bool { return false })
+	d.watchProgress(func() (int64, int64) { return 10, 0 })
+	d.mu.Lock()
+	d.sent = 100
+	d.lastProgressAt = time.Now().Add(-2 * time.Second)
+	d.mu.Unlock()
+	started := time.Now().Add(-d.deadline - time.Second)
+
+	if d.ready(started) {
+		t.Fatal("run exited before tiles were stable")
+	}
+	d.mu.Lock()
+	d.lastMove = time.Now().Add(-2 * time.Second)
+	d.mu.Unlock()
+	if !d.ready(started) {
+		t.Fatal("run did not exit on tile stability after the deadline")
+	}
+	if got := d.partialStopReason(); got != "" {
+		t.Fatalf("tile-stable exit partial stop = %q, want settled", got)
+	}
+}

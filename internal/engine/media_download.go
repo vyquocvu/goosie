@@ -25,6 +25,7 @@ var errMediaRefused = errors.New("media: source refused")
 type mediaDownloader struct {
 	fetch MediaFetcher
 	sub   *subBudget
+	dir0  string
 
 	mu        sync.Mutex
 	dir       string
@@ -161,7 +162,7 @@ func (d *mediaDownloader) writeFile(data []byte) (string, error) {
 		return "", errors.New("media: the document is gone")
 	}
 	if d.dir == "" {
-		dir, err := os.MkdirTemp("", "goosie-media-")
+		dir, err := os.MkdirTemp(d.dir0, "goosie-media-")
 		if err != nil {
 			return "", err
 		}

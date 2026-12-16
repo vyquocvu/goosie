@@ -4,43 +4,43 @@
       "family": "block",
       "fixture": "basic/01-headings-paragraphs.html",
       "file": "block.png",
-      "sha256": "df3561f85f189f33702131f5c68c30af959228adbe3e3a4a47b7703228edcf3a"
+      "sha256": "90215202a24ff277e575e2c206b59801197d0eabd578fa7005bd1558358f6ab1"
     },
     {
       "family": "inline",
       "fixture": "basic/02-inline-elements.html",
       "file": "inline.png",
-      "sha256": "39b0bd7e4b848b643328af3b363559db2cd35d5af998a42745883e30ba4aa3b0"
+      "sha256": "91abb0c449e6fecbee241dc1c241e8268933266fd8c3c3539452acb216d41549"
     },
     {
       "family": "float",
       "fixture": "floats/01-clear-directions.html",
       "file": "float.png",
-      "sha256": "8d2da877c5c66e8843033710c7c3132370f51d63db8e52cd9273326a25e03a0a"
+      "sha256": "a84a670c3c677d9853ecbb9d3f1db6997806e32275a60b46d1c9b0625ebdaed8"
     },
     {
       "family": "flex",
       "fixture": "flex/01-flex-row.html",
       "file": "flex.png",
-      "sha256": "cc6e2077fad8a13267eb9892f103f144dbad1b770142afd6ecb4d6702e40d086"
+      "sha256": "bd64c05f9e4b3f5b35f929f98cd3b9a21b27038f2bb615c13a57101e2ea3735d"
     },
     {
       "family": "grid",
       "fixture": "grid/01-basic-grid.html",
       "file": "grid.png",
-      "sha256": "bf87fd6b76be5d23e67ba0febe1d9fea8b086632047d09dba5a34c432ffc340e"
+      "sha256": "0c81797bccf017a4e644b9df67f141520e74b53b75233608f75dd71ecbf2b878"
     },
     {
       "family": "table",
       "fixture": "tables/01-basic-table.html",
       "file": "table.png",
-      "sha256": "6c507efa219a6111c041e17546b4b61921a2f1809b3a4f245384238cd1f99998"
+      "sha256": "57bf02698a949f3c910dc09fe70393e8b649842f01795da6c0cf4247763b7670"
     },
     {
       "family": "positioning",
       "fixture": "positioning/02-absolute.html",
       "file": "positioning.png",
-      "sha256": "44ae8bdab5782b8605fef9ab313e7cb2080c4d92c43ce9023e89ff3ef1686568"
+      "sha256": "02d910cfcd9c7e9a684ce2e4bd431a0018c7dc882055b3e42536d81b1fbc4da8"
     }
   ],
   "render": {

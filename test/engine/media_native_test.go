@@ -228,8 +228,7 @@ func TestNativeEndToEndPlaysARealVideo(t *testing.T) {
 
 func TestNativeEndToEndLeavesNothingBehind(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	sess, c, _ := nativeMediaSession(t)
+	sess, c, _ := nativeMediaSession(t, engine.WithMediaTempDir(tmp))
 	sess.SetMediaActivation(true)
 	if _, err := c.Play(); err != nil {
 		t.Fatalf("Play: %v", err)

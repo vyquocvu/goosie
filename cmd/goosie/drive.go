@@ -271,7 +271,8 @@ func (d *steadyDriver) frameReady(started time.Time) bool {
 	if d.sent < d.n {
 		return false
 	}
-	if d.progressFn != nil {
+	hasProgress := d.progressFn != nil
+	if hasProgress {
 		done, outstanding := d.progressFn()
 		if d.lastMove.IsZero() || done != d.lastProgress {
 			d.lastProgress = done
@@ -287,6 +288,9 @@ func (d *steadyDriver) frameReady(started time.Time) bool {
 	}
 	if d.revealPending() {
 		return false
+	}
+	if hasProgress && !d.lastMove.IsZero() && time.Since(d.lastMove) >= time.Second && time.Since(started) >= d.deadline && (d.lastProgressAt.IsZero() || time.Since(d.lastProgressAt) >= time.Second) {
+		return true
 	}
 	if d.settledFn == nil {
 		return true

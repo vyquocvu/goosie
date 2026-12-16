@@ -2231,7 +2231,7 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	if n == 0 {
 		return 0
 	}
-	extra := float32(n-1) * letterSpacing
+	extra := float32(n) * letterSpacing
 	if m == nil {
 		return float32(n)*fontSize*0.5 + extra
 	}

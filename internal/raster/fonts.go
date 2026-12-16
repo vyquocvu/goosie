@@ -3,6 +3,7 @@ package raster
 import (
 	"encoding/binary"
 	"image"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -1082,6 +1083,26 @@ func renderGlyph(face font.Face, r rune) Glyph {
 			}
 		}
 	}
+	for i, a := range m.Pix {
+		m.Pix[i] = glyphGammaLUT[a]
+	}
 	g.Mask = m
 	return g
+}
+
+var glyphGammaLUT [256]byte
+
+func init() {
+	for i := range glyphGammaLUT {
+		c := float64(i) / 255.0
+		v := 1 - math.Pow(1-c, 1.4)
+		v = (v-0.5)*1.1 + 0.5
+		if v < 0 {
+			v = 0
+		}
+		if v > 1 {
+			v = 1
+		}
+		glyphGammaLUT[i] = byte(v*255.0 + 0.5)
+	}
 }
