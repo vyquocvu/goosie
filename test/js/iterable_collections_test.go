@@ -32,5 +32,16 @@ func TestCollectionInterfacesAreIterable(t *testing.T) {
 		{"formData spread", `[...new FormData()].length`, "0"},
 		{"headers spread", `[...new Headers()].length`, "0"},
 		{"urlSearchParams spread", `[...new URLSearchParams('a=1')].length`, "1"},
+		{"getClientRects spread", `[...document.createElement('div').getClientRects()].length`, "0"},
+		{"getClientRects iterator identity", `document.createElement('div').getClientRects()[Symbol.iterator] === Array.prototype[Symbol.iterator]`, "true"},
+		{"select options spread", `(function(){var s=document.createElement('select');s.innerHTML='<option>1</option><option>2</option>';document.body.appendChild(s);return [...s.options].length})()`, "2"},
+		{"dataTransfer items spread", `[...new DataTransfer().items].length`, "0"},
+		{"fonts spread", `[...document.fonts].length`, "0"},
+		{"fonts size", `document.fonts.size`, "0"},
+		{"fonts values is iterator", `document.fonts.values().next().done`, "true"},
+		{"fonts keys is iterator", `document.fonts.keys().next().done`, "true"},
+		{"fonts entries is iterator", `document.fonts.entries().next().done`, "true"},
+		{"fonts forEach", `document.fonts.forEach(function(){}), 'ran'`, "ran"},
+		{"fonts iterator identity", `document.fonts[Symbol.iterator] === document.fonts.values`, "true"},
 	})
 }

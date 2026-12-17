@@ -2358,6 +2358,9 @@ func (r *Runtime) newDOMRectList(rects []*goja.Object) *goja.Object {
 		}
 		return rects[idx]
 	})
+	if iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]"); err == nil {
+		_ = list.DefineDataPropertySymbol(goja.SymIterator, iterator, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	return list
 }
 

@@ -5844,6 +5844,9 @@ func (r *Runtime) setupDragDrop() {
 		return r.vm.ToValue(len(r.ensureDataTransferItemOrder(binding.dt)))
 	}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_FALSE)
 	r.defineInterfaceToStringTag("DataTransferItemList", itemsProto)
+	if iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]"); err == nil {
+		_ = itemsProto.DefineDataPropertySymbol(goja.SymIterator, iterator, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	_ = r.vm.Set("DataTransferItemList", itemListCtorVal)
 
 	dtProto := r.vm.NewObject()

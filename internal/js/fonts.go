@@ -102,6 +102,47 @@ func (r *Runtime) setupFonts() {
 		return goja.Undefined()
 	})
 
+	_ = fonts.DefineAccessorProperty("size", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(len(faces))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+
+	valuesFn := func(goja.FunctionCall) goja.Value {
+		values := make([]interface{}, len(faces))
+		for i, f := range faces {
+			values[i] = f
+		}
+		arr := r.vm.NewArray(values...)
+		method := arr.Get("values")
+		fn, _ := goja.AssertFunction(method)
+		out, _ := fn(arr)
+		return out
+	}
+	valuesVal := r.vm.ToValue(valuesFn)
+	_ = fonts.Set("values", valuesVal)
+	_ = fonts.Set("keys", valuesVal)
+	_ = fonts.DefineDataPropertySymbol(goja.SymIterator, valuesVal, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = fonts.Set("entries", func(goja.FunctionCall) goja.Value {
+		pairs := make([]interface{}, 0, len(faces))
+		for _, f := range faces {
+			pairs = append(pairs, r.vm.NewArray(f, f))
+		}
+		arr := r.vm.NewArray(pairs...)
+		method := arr.Get("values")
+		fn, _ := goja.AssertFunction(method)
+		out, _ := fn(arr)
+		return out
+	})
+	_ = fonts.Set("forEach", func(call goja.FunctionCall) goja.Value {
+		cb, ok := goja.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(r.vm.NewTypeError("FontFaceSet.forEach: argument is not a function"))
+		}
+		thisArg := call.Argument(1)
+		for _, f := range faces {
+			_, _ = cb(thisArg, f, f, fonts)
+		}
+		return goja.Undefined()
+	})
 	_ = doc.Set("fonts", fonts)
 }
 
