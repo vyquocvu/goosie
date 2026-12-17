@@ -60,3 +60,10 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Euronews with gamma: renders, ink 47.32%, ~120s deadline-bound screenshot (drive deadline semantics, not raster cost).
 - Standards: T0-T7 re-closed at 92ae9005 (docs commit 5da91402); T1 first run failed only on a GitHub-429-corrupted WPT tarball, clean re-download passed. Release-gate PASS, test/qc PASS, journeys PASS, plan T8 --strict-commits exit 0.
 - T8-G5 (human native CUA sign-off on exact candidate) and T8-G6 (nightly quiet-host) remain outstanding; T8 not claimed. No push.
+
+## Worst-fixture diagnosis: typography/04-text-align (90.48%)
+- Rendered goosie vs Chromium (800x600): match reproduces 90.48%. Border boxes align x=20..443 both; box tops drift +2,+3,+4,+5px cumulatively (Chromium lower). Line pitch identical 18px; glyph rows 1px taller in Chromium, shifted down 1-2px.
+- Global dy shift test: dy=+3 -> 92.94% (from 90.48), dy=-1 -> 89.89: cumulative fractional-offset drift is the dominant term, not per-fixture CSS bugs. Same architectural root as fractional glyph positioning (integer layout/glyph origins in Goosie vs Blink LayoutUnit fractions).
+- Fonts: Chromium 'Times'/'Times New Roman' canvas widths identical (19.555px for "Ag" @16px) - not a font substitution bug; Goosie loads system Times New Roman.ttf.
+- Decision: no code change. Fractional layout is a cross-cutting arena change (prior fractional/ceiling line-metrics experiment reverted); expected average gain ~+0.02 does not justify regression risk. Revisit only as dedicated architecture project with full-parity gating.
+- Live spot checks on gamma binary (goosie-parity8): nasa.gov UNFLAGGED, caniuse.com/css-grid UNFLAGGED (rerender stable). Old sweep2 reports were lost in tmp wipe; full re-sweep deferred.
