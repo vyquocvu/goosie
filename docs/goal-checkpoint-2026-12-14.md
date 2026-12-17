@@ -106,3 +106,9 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Found by T7 fuzzing at 5a75d9eb: FuzzParseStylesheet seed hangs >600s (unbalanced `:not(` args re-parse into themselves via precompile -> ParseSelector -> parseCondition -> precompile, growing pseudo text each level).
 - Fix (commit 69c8113c): selBudget threaded through parseSelector/parseCondition/precompile and validation helpers; charges parsed bytes (cap 1MB) and nesting depth (cap 32), no globals. Regression seed committed at test/css/testdata/fuzz/FuzzParseStylesheet/a0299e123bc156bd.
 - Before: >600s hang (killed). After: 0.468s. 60s fuzz run PASS; internal/css + test/css PASS; parity 148/148 avg 97.16 unchanged.
+
+## Browser-feature batch: WebIDL collection iterability (2026-12-17)
+- Probed goosie vs Chromium for standard collection interfaces. Fixed to match Chromium exactly: NamedNodeMap (attrs) got Symbol.iterator only (commit 989093b9); DOMRectList (getClientRects) got Symbol.iterator only; DataTransferItemList.items got Symbol.iterator only; FontFaceSet (document.fonts) got full setlike surface - Symbol.iterator === values, keys, entries, forEach, size accessor (commit 39c6b5e4).
+- Tests: test/js/iterable_collections_test.go (29 sub-cases). internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
+- Already conformant, no change: NodeList, HTMLCollection, DOMTokenList, FormData, Headers, URLSearchParams, StyleSheetList, CSSRuleList, HTMLFormControlsCollection, HTMLOptionsCollection, FileList.
+- Backlog next features: FontFace constructor absent (needs woff2 decoder for real loading - repo has none; most sites serve woff2, so CSS @font-face is also woff2-limited); getComputedStyle indexed enumeration verified only in engine-wired runtime (unit runtime has no computed-style provider, so the earlier 0-vs-384 probe was a test artifact, not a gap).
