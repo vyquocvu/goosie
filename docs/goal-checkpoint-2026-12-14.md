@@ -101,3 +101,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
   plain_rows  22.09ms/op  28.5MB  31296 allocs -> 15.21ms/op  20.8MB  31296 allocs (-31.1% time, -27.0% bytes)
 - Parity 148/148 avg 97.163 unchanged (report parity-report-layouteq.json). internal/engine (incl -race), test/engine, internal/style, gate suite PASS. gofmt-clean.
 - T0-T7 re-run at 5a75d9eb required (new code commit); results in tiers-5a75d9eb.log.
+
+## P0 fix: CSS pseudo-class precompile hang (2026-12-17)
+- Found by T7 fuzzing at 5a75d9eb: FuzzParseStylesheet seed hangs >600s (unbalanced `:not(` args re-parse into themselves via precompile -> ParseSelector -> parseCondition -> precompile, growing pseudo text each level).
+- Fix (commit 69c8113c): selBudget threaded through parseSelector/parseCondition/precompile and validation helpers; charges parsed bytes (cap 1MB) and nesting depth (cap 32), no globals. Regression seed committed at test/css/testdata/fuzz/FuzzParseStylesheet/a0299e123bc156bd.
+- Before: >600s hang (killed). After: 0.468s. 60s fuzz run PASS; internal/css + test/css PASS; parity 148/148 avg 97.16 unchanged.
