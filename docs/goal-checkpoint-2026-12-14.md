@@ -75,3 +75,11 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Full parity: 148/148, 97.16 -> 97.17 (+0.01, noise); per-fixture deltas within +/-0.21; text-align fixture +0.03 (its diff is Y-drift, unaffected). Goldens fail as expected for any glyph change.
 - Decision: REVERTED all 5 files (107 insertions). +0.01 average does not justify golden re-record churn + unbounded per-face phase cache. Y-phase cannot be recovered at paint time because layout rects are already integer-rounded upstream; both axes need fractional layout. Race + raster/paint tests passed before revert.
 - Candidate remains 92ae9005; tree clean after revert.
+
+## Full live sweep on candidate 92ae9005 (2026-12-17)
+- Ran 100-site corpus with binary built from HEAD 57da9e86 (docs commit on candidate 92ae9005, clean tree at start). Report: opencode tmp live-sweep-92ae/2026-12-17T1022Z-57da9e86.json.
+- Counts: UNFLAGGED 30, NOT_SETTLED 28, MISSING_REGIONS 12, LOW_COVERAGE 8, CHROMIUM_FETCH_FAILED 8, REFUSED_BY_SOURCE 7, GOOSIE_TIMEOUT 4, STRUCTURE_MISSING 2, BLANK_OUTPUT 1. 79/100 scored, floor met.
+- NOT_SETTLED split: 23 have coverage >=0.5 (render fine; reasons frame-ceiling 13, deadline 8, raster-stall 3, 4 over-deadline) -> settle-criteria group. 5 have real low coverage: walmart 0.083, thanhnien 0.231, nld 0.25, plo 0.264, tuoitre 0.423.
+- tuoitre investigation: Chromium colorful ink 546k vs goosie 95k - missing media sections, no vertical shift (best corr at shift 0). Page is JS-built (only 18 static <img>); isolated CDN images DO render in full browser (6400 ink px fixture). goosie-headless binary never wires image fetching - minimal-fixture test through it is invalid for images.
+- Asset-wait experiment (count in-flight deferred image/font loads in steadyDriver, extend ceiling +64 after they finish): tuoitre 29.6s -> 33.8s, coverage 0.405 -> 0.408, same NOT_SETTLED. REVERTED (latency regression, no content gain).
+- Remaining root-cause leads: JS-built sections not materializing on tuoitre-family; per-site JS error classes (nytimes "object is not iterable", admicro Arf.min.js, apple, reddit, straitstimes). Each needs runtime tracing; no shared fix confirmed yet.
