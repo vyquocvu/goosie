@@ -30,9 +30,6 @@ type layoutStyleKey struct {
 	Width, Height, MinWidth, MinHeight            float32
 	MinWidthAuto                                  bool
 	MaxWidth, MaxHeight                           float32
-	WidthCalc, HeightCalc                         style.DeferredLength
-	MinWidthCalc, MinHeightCalc                   style.DeferredLength
-	MaxWidthCalc, MaxHeightCalc                   style.DeferredLength
 	MarginTop, MarginRight                        float32
 	MarginBottom, MarginLeft                      float32
 	MarginLeftAuto, MarginRightAuto               bool
@@ -74,10 +71,6 @@ type layoutStyleKey struct {
 	BorderCollapse                                bool
 	BorderSpacingH, BorderSpacingV                float32
 	Content                                       string
-	ContentParts                                  []style.ContentPart
-	CounterReset, CounterSet                      map[string]int
-	CounterIncrement                              map[string]int
-	Quotes                                        []string
 	AspectRatio                                   float32
 	OffsetPath, OffsetRotate                      string
 	OffsetDistance                                float32
@@ -91,8 +84,60 @@ type layoutStyleKey struct {
 	AnimationIterCount                            int
 	AnimationDirection                            css.AnimationDirection
 	AnimationFillMode                             css.AnimationFillMode
-	Animations                                    css.AnimationList
 	AnimationTimeline                             string
+}
+
+type layoutStyleRefs struct {
+	ContentParts     []style.ContentPart
+	CounterReset     map[string]int
+	CounterSet       map[string]int
+	CounterIncrement map[string]int
+	Quotes           []string
+	Animations       css.AnimationList
+	WidthCalc        style.DeferredLength
+	HeightCalc       style.DeferredLength
+	MinWidthCalc     style.DeferredLength
+	MinHeightCalc    style.DeferredLength
+	MaxWidthCalc     style.DeferredLength
+	MaxHeightCalc    style.DeferredLength
+}
+
+func layoutRefsOf(s *style.ComputedStyle) layoutStyleRefs {
+	if s == nil {
+		return layoutStyleRefs{}
+	}
+	return layoutStyleRefs{
+		ContentParts:     s.ContentParts,
+		CounterReset:     s.CounterReset,
+		CounterSet:       s.CounterSet,
+		CounterIncrement: s.CounterIncrement,
+		Quotes:           s.Quotes,
+		Animations:       s.Animations,
+		WidthCalc:        s.WidthCalc,
+		HeightCalc:       s.HeightCalc,
+		MinWidthCalc:     s.MinWidthCalc,
+		MinHeightCalc:    s.MinHeightCalc,
+		MaxWidthCalc:     s.MaxWidthCalc,
+		MaxHeightCalc:    s.MaxHeightCalc,
+	}
+}
+
+func (r layoutStyleRefs) empty() bool {
+	return len(r.ContentParts) == 0 && len(r.CounterReset) == 0 && len(r.CounterSet) == 0 &&
+		len(r.CounterIncrement) == 0 && len(r.Quotes) == 0 && r.Animations.Count() == 0 &&
+		!r.WidthCalc.Set && !r.HeightCalc.Set && !r.MinWidthCalc.Set &&
+		!r.MinHeightCalc.Set && !r.MaxWidthCalc.Set && !r.MaxHeightCalc.Set
+}
+
+func layoutStyleEqual(a, b *style.ComputedStyle) bool {
+	if makeLayoutStyleKey(a) != makeLayoutStyleKey(b) {
+		return false
+	}
+	ra, rb := layoutRefsOf(a), layoutRefsOf(b)
+	if ra.empty() && rb.empty() {
+		return true
+	}
+	return reflect.DeepEqual(ra, rb)
 }
 
 func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
@@ -112,9 +157,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		LineClamp: s.LineClamp, ShapeMargin: s.ShapeMargin,
 		Width: s.Width, Height: s.Height, MinWidth: s.MinWidth, MinHeight: s.MinHeight, MaxWidth: s.MaxWidth, MaxHeight: s.MaxHeight,
 		MinWidthAuto: s.MinWidthAuto,
-		WidthCalc:    s.WidthCalc, HeightCalc: s.HeightCalc, MinWidthCalc: s.MinWidthCalc, MinHeightCalc: s.MinHeightCalc,
-		MaxWidthCalc: s.MaxWidthCalc, MaxHeightCalc: s.MaxHeightCalc,
-		MarginTop: s.MarginTop, MarginRight: s.MarginRight, MarginBottom: s.MarginBottom, MarginLeft: s.MarginLeft,
+		MarginTop:    s.MarginTop, MarginRight: s.MarginRight, MarginBottom: s.MarginBottom, MarginLeft: s.MarginLeft,
 		MarginLeftAuto: s.MarginLeftAuto, MarginRightAuto: s.MarginRightAuto,
 		PaddingTop: s.PaddingTop, PaddingRight: s.PaddingRight, PaddingBottom: s.PaddingBottom, PaddingLeft: s.PaddingLeft,
 		BorderTopWidth: s.BorderTopWidth, BorderRightWidth: s.BorderRightWidth,
@@ -137,8 +180,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		GridColumn: s.GridColumn, GridRow: s.GridRow, GridColumnSpan: s.GridColumnSpan, GridRowSpan: s.GridRowSpan,
 		JustifyItems: s.JustifyItems, TableLayout: s.TableLayout, BorderCollapse: s.BorderCollapse,
 		BorderSpacingH: s.BorderSpacingH, BorderSpacingV: s.BorderSpacingV,
-		Content: s.Content, ContentParts: s.ContentParts, CounterReset: s.CounterReset, CounterSet: s.CounterSet,
-		CounterIncrement: s.CounterIncrement, Quotes: s.Quotes, AspectRatio: s.AspectRatio,
+		Content: s.Content, AspectRatio: s.AspectRatio,
 		OffsetPath: s.OffsetPath, OffsetRotate: s.OffsetRotate, OffsetDistance: s.OffsetDistance,
 		ScrollPaddingTop: s.ScrollPaddingTop, ScrollPaddingRight: s.ScrollPaddingRight,
 		ScrollPaddingBottom: s.ScrollPaddingBottom, ScrollPaddingLeft: s.ScrollPaddingLeft,
@@ -147,7 +189,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		ContainerType: s.ContainerType, ContainerName: s.ContainerName,
 		AnimationName: s.AnimationName, AnimationDuration: s.AnimationDuration, AnimationDelay: s.AnimationDelay,
 		AnimationIterCount: s.AnimationIterCount, AnimationDirection: s.AnimationDirection,
-		AnimationFillMode: s.AnimationFillMode, Animations: s.Animations, AnimationTimeline: s.AnimationTimeline,
+		AnimationFillMode: s.AnimationFillMode, AnimationTimeline: s.AnimationTimeline,
 	}
 }
 
@@ -157,7 +199,7 @@ func sameLayoutStyles(before, after map[dom.NodeID]*style.ComputedStyle) bool {
 	}
 	for id, oldStyle := range before {
 		newStyle, ok := after[id]
-		if !ok || !reflect.DeepEqual(makeLayoutStyleKey(oldStyle), makeLayoutStyleKey(newStyle)) {
+		if !ok || !layoutStyleEqual(oldStyle, newStyle) {
 			return false
 		}
 	}
@@ -170,7 +212,7 @@ func sameLayoutPseudoStyles(before, after map[style.PseudoKey]*style.ComputedSty
 	}
 	for key, oldStyle := range before {
 		newStyle, ok := after[key]
-		if !ok || !reflect.DeepEqual(makeLayoutStyleKey(oldStyle), makeLayoutStyleKey(newStyle)) {
+		if !ok || !layoutStyleEqual(oldStyle, newStyle) {
 			return false
 		}
 	}
