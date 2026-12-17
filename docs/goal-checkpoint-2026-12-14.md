@@ -67,3 +67,11 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Fonts: Chromium 'Times'/'Times New Roman' canvas widths identical (19.555px for "Ag" @16px) - not a font substitution bug; Goosie loads system Times New Roman.ttf.
 - Decision: no code change. Fractional layout is a cross-cutting arena change (prior fractional/ceiling line-metrics experiment reverted); expected average gain ~+0.02 does not justify regression risk. Revisit only as dedicated architecture project with full-parity gating.
 - Live spot checks on gamma binary (goosie-parity8): nasa.gov UNFLAGGED, caniuse.com/css-grid UNFLAGGED (rerender stable). Old sweep2 reports were lost in tmp wipe; full re-sweep deferred.
+
+## Fractional X-phase glyph spike (2026-12-17) - REVERTED (neutral)
+- Probe: x/image Face.Glyph at fractional dot (dx=16/32/48 = .25/.5/.75px) shapes mask within same integer bounds; dr widens only at .75 fringe. Existing renderGlyph copy logic handles it.
+- Spike: paint.GlyphRun.Phase (pen>>4)&3 with X=pen>>6 floor; Fonts.GlyphPhase per-faceEntry cache (renderGlyphDot); GlyphAtlas.GetPhase keyed by phase; tile.drawText phased fetch. Vertical/rot paths untouched.
+- Minimal fixture: 88.16 -> 88.57 match, MAE 12.34 -> 11.44 (real glyph-shape gain).
+- Full parity: 148/148, 97.16 -> 97.17 (+0.01, noise); per-fixture deltas within +/-0.21; text-align fixture +0.03 (its diff is Y-drift, unaffected). Goldens fail as expected for any glyph change.
+- Decision: REVERTED all 5 files (107 insertions). +0.01 average does not justify golden re-record churn + unbounded per-face phase cache. Y-phase cannot be recovered at paint time because layout rects are already integer-rounded upstream; both axes need fractional layout. Race + raster/paint tests passed before revert.
+- Candidate remains 92ae9005; tree clean after revert.
