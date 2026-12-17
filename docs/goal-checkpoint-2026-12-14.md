@@ -92,3 +92,12 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Live sweep: UNFLAGGED 30, NOT_SETTLED 28, MISSING_REGIONS 12, LOW_COVERAGE 8, CHROMIUM_FETCH_FAILED 8, REFUSED 7, GOOSIE_TIMEOUT 4, STRUCTURE_MISSING 2, BLANK_OUTPUT 1.
 - Blocked, not engine-fixable in this session: T8-G5 needs a human native CUA sign-off on the exact candidate; T8-G6 needs nightly quiet-host evidence; per-site live failures need visual capture diffing or in-browser runtime tracing (nytimes is bot-walled); >=99% parity needs fractional layout as a dedicated architecture project.
 - Do not claim T8 complete. Candidate 92ae9005, docs tip 85f02fc6, nothing pushed.
+
+## P3 win: layout-style comparison without key boxing (2026-12-17)
+- Profile (mem, test/engine BenchmarkMutationRestyle/gate_scroll 4x): sameLayoutStyles 352MB alloc_space, inheritStyle 336MB, computeStyle 212MB. Cause: layoutStyleKey (~3.6KB) boxed into reflect.DeepEqual per node twice.
+- Fix: split reference fields (ContentParts, counter maps, Quotes, Animations, six DeferredLength) out of the key into layoutStyleRefs; scalar key now compares with == (zero alloc, exact), refs compared by DeepEqual only when scalars match (skipped when both empty). Code commit 5a75d9eb.
+- BenchmarkMutationRestyle before -> after (4x, M1 Pro):
+  gate_scroll 105.16ms/op 136.5MB 152758 allocs -> 74.68ms/op 105.8MB 152757 allocs (-29.0% time, -22.5% bytes)
+  plain_rows  22.09ms/op  28.5MB  31296 allocs -> 15.21ms/op  20.8MB  31296 allocs (-31.1% time, -27.0% bytes)
+- Parity 148/148 avg 97.163 unchanged (report parity-report-layouteq.json). internal/engine (incl -race), test/engine, internal/style, gate suite PASS. gofmt-clean.
+- T0-T7 re-run at 5a75d9eb required (new code commit); results in tiers-5a75d9eb.log.
