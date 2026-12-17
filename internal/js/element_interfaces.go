@@ -3839,6 +3839,9 @@ func (r *Runtime) ensureNamedNodeMapProto() *goja.Object {
 	define("setNamedItemNS", r.vm.ToValue(r.namedNodeMapSetNamedItemNS))
 	define("removeNamedItem", r.vm.ToValue(r.namedNodeMapRemoveNamedItem))
 	define("removeNamedItemNS", r.vm.ToValue(r.namedNodeMapRemoveNamedItemNS))
+	if iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]"); err == nil {
+		_ = proto.DefineDataPropertySymbol(goja.SymIterator, iterator, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	r.namedNodeMapProto = proto
 	return proto
 }
