@@ -90,15 +90,17 @@ type hasArg struct {
 	sel        Selector
 }
 
-func (c *Condition) precompile() {
-	if c.Type != CondPseudoClass || c.Pseudo == "" {
+func (c *Condition) precompile(b *selBudget) {
+	if c.Type != CondPseudoClass || c.Pseudo == "" || !b.spend(len(c.Pseudo)) {
 		return
 	}
+	b.depth++
+	defer func() { b.depth-- }()
 	switch c.Value {
 	case "is", "where":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
-			if sel, ok := parseSelector(selStr); ok && !hasPseudoElement(sel) {
+			if sel, ok := parseSelector(selStr, b); ok && !hasPseudoElement(sel) {
 				sels = append(sels, sel)
 			}
 		}
@@ -106,24 +108,28 @@ func (c *Condition) precompile() {
 	case "not", "host":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
-			sels = append(sels, ParseSelector(selStr))
+			if sel, ok := parseSelector(selStr, b); ok {
+				sels = append(sels, sel)
+			}
 		}
 		c.compiled = &pseudoCompiled{sels: sels}
 	case "has":
-		c.compiled = &pseudoCompiled{has: compileHasArgs(c.Pseudo)}
+		c.compiled = &pseudoCompiled{has: compileHasArgs(c.Pseudo, b)}
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
 		if _, of := splitNthOf(c.Pseudo); len(of) > 0 {
 			pc := &pseudoCompiled{hasNth: true}
 			pc.nthExpr, _ = splitNthOf(c.Pseudo)
 			for _, selStr := range of {
-				pc.of = append(pc.of, ParseSelector(selStr))
+				if sel, ok := parseSelector(selStr, b); ok {
+					pc.of = append(pc.of, sel)
+				}
 			}
 			c.compiled = pc
 		}
 	}
 }
 
-func compileHasArgs(arg string) []hasArg {
+func compileHasArgs(arg string, b *selBudget) []hasArg {
 	var out []hasArg
 	for _, selStr := range splitSelectorList(arg) {
 		selStr = strings.TrimSpace(selStr)
@@ -204,7 +210,7 @@ func (s Selector) Specificity() (a, b, c int) {
 					if cond.compiled != nil && len(cond.compiled.has) > 0 {
 						args = cond.compiled.has
 					} else if cond.Pseudo != "" {
-						args = compileHasArgs(cond.Pseudo)
+						args = compileHasArgs(cond.Pseudo, &selBudget{})
 					}
 					maxA, maxB, maxC := 0, 0, 0
 					for _, arg := range args {
@@ -265,8 +271,26 @@ func CompareSpecificity(a1, b1, c1, a2, b2, c2 int) int {
 	return 0
 }
 
+type selBudget struct {
+	depth int
+	work  int
+}
+
+const (
+	maxSelectorDepth = 32
+	maxSelectorWork  = 1 << 14
+)
+
+func (b *selBudget) spend(n int) bool {
+	if b == nil {
+		return true
+	}
+	b.work += n
+	return b.work <= maxSelectorWork && b.depth <= maxSelectorDepth
+}
+
 func ParseSelector(s string) Selector {
-	sel, _ := parseSelector(s)
+	sel, _ := parseSelector(s, &selBudget{})
 	return sel
 }
 
@@ -280,7 +304,7 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	}
 	out := make([]Selector, 0, len(alts))
 	for _, alt := range alts {
-		sel, ok := parseSelector(alt)
+		sel, ok := parseSelector(alt, &selBudget{})
 		if !ok {
 			return nil, fmt.Errorf("css: %q is not a valid selector", s)
 		}
@@ -289,7 +313,10 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	return out, nil
 }
 
-func parseSelector(s string) (Selector, bool) {
+func parseSelector(s string, b *selBudget) (Selector, bool) {
+	if !b.spend(len(s)) {
+		return Selector{}, false
+	}
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return Selector{}, false
@@ -343,13 +370,13 @@ func parseSelector(s string) (Selector, bool) {
 		}
 
 		condStart := i
-		cond, newI := parseCondition(s, i)
+		cond, newI := parseCondition(s, i, b)
 		if newI == i {
 			ok = false
 			break
 		}
 		i = newI
-		if !validCondition(cond, s[condStart:newI]) {
+		if !validCondition(cond, s[condStart:newI], b) {
 			ok = false
 		}
 		if lastPseudoElement != "" && cond.Type == CondPseudoClass {
@@ -373,7 +400,7 @@ func parseSelector(s string) (Selector, bool) {
 	return Selector{Parts: parts}, ok
 }
 
-func validCondition(c Condition, raw string) bool {
+func validCondition(c Condition, raw string, b *selBudget) bool {
 	switch c.Type {
 	case CondUniversal:
 		return c.Namespace == "" || c.Namespace == "*" || c.Namespace == "|"
@@ -396,9 +423,9 @@ func validCondition(c Condition, raw string) bool {
 	case CondAttr:
 		return validAttrCondition(c, raw)
 	case CondPseudoClass:
-		return validPseudoClass(c)
+		return validPseudoClass(c, b)
 	case CondPseudoElement:
-		return validPseudoElement(c)
+		return validPseudoElement(c, b)
 	}
 	return true
 }
@@ -555,7 +582,7 @@ func validUnquotedAttrValue(val string) bool {
 	return !escaped
 }
 
-func validPseudoClass(c Condition) bool {
+func validPseudoClass(c Condition, b *selBudget) bool {
 	switch strings.ToLower(c.Value) {
 	case "first-child", "last-child", "only-child", "first-of-type",
 		"last-of-type", "only-of-type", "root", "empty",
@@ -577,14 +604,14 @@ func validPseudoClass(c Condition) bool {
 			return false
 		}
 		for _, alt := range alts {
-			sel, ok := parseSelector(strings.TrimSpace(alt))
+			sel, ok := parseSelector(strings.TrimSpace(alt), b)
 			if !ok || len(sel.Parts) != 1 {
 				return false
 			}
 			for _, cond := range sel.Parts[0].Conditions {
 				if cond.Type == CondPseudoClass && strings.EqualFold(cond.Value, "not") {
 					for _, nested := range splitSelectorList(cond.Pseudo) {
-						if inner, ok := parseSelector(strings.TrimSpace(nested)); !ok || len(inner.Parts) != 1 {
+						if inner, ok := parseSelector(strings.TrimSpace(nested), b); !ok || len(inner.Parts) != 1 {
 							return false
 						}
 					}
@@ -609,14 +636,14 @@ func validPseudoClass(c Condition) bool {
 		if hasTopLevelChildCombinator(arg) {
 			return false
 		}
-		_, ok := parseSelector(arg)
+		_, ok := parseSelector(arg, b)
 		return ok
 	case "not":
-		return validSelectorList(c.Pseudo, false)
+		return validSelectorList(c.Pseudo, false, b)
 	case "is", "where":
 		return validForgivingSelectorList(c.Pseudo)
 	case "has":
-		return validSelectorList(c.Pseudo, true)
+		return validSelectorList(c.Pseudo, true, b)
 	case "heading":
 		return validHeadingLevels(c.Pseudo, c.HasArg)
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
@@ -627,7 +654,7 @@ func validPseudoClass(c Condition) bool {
 		if len(of) == 0 {
 			return !nthHasOfClause(c.Pseudo)
 		}
-		return validSelectorList(strings.Join(of, ","), false)
+		return validSelectorList(strings.Join(of, ","), false, b)
 	}
 	return false
 }
@@ -696,7 +723,7 @@ func hasTopLevelChildCombinator(value string) bool {
 	return false
 }
 
-func validPseudoElement(c Condition) bool {
+func validPseudoElement(c Condition, b *selBudget) bool {
 	switch strings.ToLower(c.Value) {
 	case "before", "after", "first-line", "first-letter", "marker",
 		"placeholder", "backdrop", "file-selector-button", "cue",
@@ -707,7 +734,7 @@ func validPseudoElement(c Condition) bool {
 		if strings.TrimSpace(c.Pseudo) == "" {
 			return false
 		}
-		sel, ok := parseSelector(strings.TrimSpace(c.Pseudo))
+		sel, ok := parseSelector(strings.TrimSpace(c.Pseudo), b)
 		return ok && len(sel.Parts) == 1
 	case "part", "highlight":
 		return strings.TrimSpace(c.Pseudo) != ""
@@ -730,13 +757,13 @@ func PseudoElementName(token string) (string, bool) {
 	if !validIdent(name) {
 		return "", false
 	}
-	if !validPseudoElement(Condition{Value: name, Pseudo: argument}) {
+	if !validPseudoElement(Condition{Value: name, Pseudo: argument}, &selBudget{}) {
 		return "", false
 	}
 	return name, true
 }
 
-func validSelectorList(s string, relative bool) bool {
+func validSelectorList(s string, relative bool, b *selBudget) bool {
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
 		return false
@@ -751,7 +778,7 @@ func validSelectorList(s string, relative bool) bool {
 				return false
 			}
 		}
-		if sel, ok := parseSelector(alt); !ok || hasPseudoElement(sel) {
+		if sel, ok := parseSelector(alt, b); !ok || hasPseudoElement(sel) {
 			return false
 		}
 	}
@@ -833,7 +860,7 @@ func attrConditionEnd(s string, i int) int {
 	return len(s)
 }
 
-func parseCondition(s string, i int) (Condition, int) {
+func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 	if i >= len(s) {
 		return Condition{}, i
 	}
@@ -962,7 +989,7 @@ func parseCondition(s string, i int) (Condition, int) {
 				i++
 			}
 			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg, HasArg: true}
-			cond.precompile()
+			cond.precompile(b)
 			return cond, i
 		}
 		switch strings.ToLower(name) {
