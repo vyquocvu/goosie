@@ -18,3 +18,7 @@ For each future unresolved flaky test, record:
 - Human approval reference and removal date.
 
 A record is not authorization to alter protected checks. Remove the test only through the approved policy process described in [README.md](README.md).
+
+## 2026-12-17 — TestManagerSaveRestartRestoresEveryWindow (cmd/goosie)
+
+Observed once during a background full-suite run at candidate 39c6b5e4: `saved window 0 tab 1 ScrollY = 0, want 320` and `timed out waiting for active viewport restoration`, plus a TempDir cleanup unlink race. Standalone rerun 2/2 PASS and full `go test ./cmd/goosie/` 2/2 PASS immediately after; T0 re-run closed. Not reproducible; no skip, sleep or retry workaround was added and the test is unchanged. If it recurs, the investigation starts from the viewport-restore timeout under load.
