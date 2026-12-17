@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "tier": "T1",
+  "state": "closed",
+  "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+  "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
+  "dirty": false,
+  "metadata_dirty": true,
+  "started": "2026-12-17T17:06:32Z",
+  "finished": "2026-12-17T17:08:56Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.3.0 Darwin Kernel Version 27.3.0: Sat Nov 14 17:11:08 PST 2026; root:xnu-13432.61.2~6/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T1-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.259,
+      "log": "artifacts/standards/T1/20261217T170632Z/T1-G1.log",
+      "log_sha256": "256f49d625debe8e109fc56e931517633c998aa55e9b33d448f1b391bda5ec41"
+    },
+    {
+      "id": "T1-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.449,
+      "log": "artifacts/standards/T1/20261217T170632Z/T1-G2.log",
+      "log_sha256": "fcdd60df94f574f2e334175baedbb545996ad9d104afca941c6ff6415088ad76"
+    },
+    {
+      "id": "T1-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 139.086,
+      "log": "artifacts/standards/T1/20261217T170632Z/T1-G3.log",
+      "log_sha256": "17306ab6c69c84e7700ee175b0be632fb283f4d8415d4e2b8a2fcfacbf5c1c74"
+    }
+  ]
+}

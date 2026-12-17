@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-17T02:22:49Z",
+  "updated": "2026-12-17T17:50:52Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -28,13 +28,13 @@
   "tiers": {
     "T0": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "69c8113cb5970b212b22764b14429645589b67cf",
       "dirty": false,
       "metadata_dirty": false,
-      "updated": "2026-12-17T01:46:34Z",
-      "report": "docs/standards/reports/T0/20261217T014113Z.json",
-      "report_sha256": "a1dca679cb42f59e002eb1eccab46f91d9c4b4a278c8b9442885dbea3de875e9",
+      "updated": "2026-12-17T17:06:32Z",
+      "report": "docs/standards/reports/T0/20261217T170013Z.json",
+      "report_sha256": "b2159b864628ae2f53915e137d2e094dc9246ba2fd6cf6cd92ed68bbdd85efbe",
       "policy": {},
       "gates": [
         {
@@ -63,17 +63,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T01:46:34Z"
+      "closed_at": "2026-12-17T17:06:32Z"
     },
     "T1": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T01:50:20Z",
-      "report": "docs/standards/reports/T1/20261217T014840Z.json",
-      "report_sha256": "e50c45923b6ac307fa96baa1e1fe41b6feb90c70fccc3e0b191cceab8c777a5a",
+      "updated": "2026-12-17T17:08:56Z",
+      "report": "docs/standards/reports/T1/20261217T170632Z.json",
+      "report_sha256": "cb470d7afc04902c87f2b4f3e6d8eefe49f3f5d73e66ea6ce608fd695c36c122",
       "policy": {
         "testdata/wpt-config.json": {
           "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -100,17 +100,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T01:50:20Z"
+      "closed_at": "2026-12-17T17:08:56Z"
     },
     "T2": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T01:57:26Z",
-      "report": "docs/standards/reports/T2/20261217T015020Z.json",
-      "report_sha256": "97f1158662f084efbda039d323d10938efee1892f3a59b27e65d9afd252aec52",
+      "updated": "2026-12-17T17:16:24Z",
+      "report": "docs/standards/reports/T2/20261217T170856Z.json",
+      "report_sha256": "6c0bc9d47f94532c7dd78ff4cb27a572a713ea52dabd8235bfa212e7ed87af55",
       "policy": {
         "testdata/wpt-config.json": {
           "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -150,17 +150,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T01:57:26Z"
+      "closed_at": "2026-12-17T17:16:24Z"
     },
     "T3": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T01:59:40Z",
-      "report": "docs/standards/reports/T3/20261217T015727Z.json",
-      "report_sha256": "d3f74de8cf9fd7e8616c4b2fca5f9c58eae97712608e6d8ca3921080f9ac5313",
+      "updated": "2026-12-17T17:18:46Z",
+      "report": "docs/standards/reports/T3/20261217T171624Z.json",
+      "report_sha256": "a4cf5eb9fa6207b53a10c64b076a23467898f2aaafcc21a80b0303197d05b97a",
       "policy": {
         "testdata/wpt-config.json": {
           "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
@@ -192,17 +192,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T01:59:40Z"
+      "closed_at": "2026-12-17T17:18:46Z"
     },
     "T4": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T02:00:01Z",
-      "report": "docs/standards/reports/T4/20261217T015946Z.json",
-      "report_sha256": "7e40e46b916be8683f4c9cd9ac01ca9bef3b434b208ef63b01a357996f433fb4",
+      "updated": "2026-12-17T17:19:02Z",
+      "report": "docs/standards/reports/T4/20261217T171846Z.json",
+      "report_sha256": "cbb860586d34e7fd53bdbdc87d60bb62cae66f4b3335c1ca1a908b146bb45a29",
       "policy": {},
       "gates": [
         {
@@ -216,17 +216,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T02:00:01Z"
+      "closed_at": "2026-12-17T17:19:02Z"
     },
     "T5": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T02:02:07Z",
-      "report": "docs/standards/reports/T5/20261217T020001Z.json",
-      "report_sha256": "f1f9c9b17dd4e28fd043ddc559e7e98c9cf99d631992ad9428dc61bbf803c945",
+      "updated": "2026-12-17T17:21:11Z",
+      "report": "docs/standards/reports/T5/20261217T171902Z.json",
+      "report_sha256": "5df1e198d5e2f822a4c99bbb87b67e7f8c67ab791034db3fb761d5b5bdbb1cef",
       "policy": {
         "testdata/parity.py": {
           "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
@@ -254,17 +254,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T02:02:07Z"
+      "closed_at": "2026-12-17T17:21:11Z"
     },
     "T6": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T02:02:20Z",
-      "report": "docs/standards/reports/T6/20261217T020207Z.json",
-      "report_sha256": "d597db93e8360754118a0cbebcd64f1c258ae4c3a57175827d214c6dd14394da",
+      "updated": "2026-12-17T17:21:24Z",
+      "report": "docs/standards/reports/T6/20261217T172112Z.json",
+      "report_sha256": "c1ad86e1ba6e206b1503856082052017ca1ff264ec34e1de068765285ec72529",
       "policy": {},
       "gates": [
         {
@@ -288,17 +288,17 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T02:02:20Z"
+      "closed_at": "2026-12-17T17:21:24Z"
     },
     "T7": {
       "state": "closed",
-      "commit": "92ae900572c74ded783a488707442c8879ab53e6",
-      "head": "92ae900572c74ded783a488707442c8879ab53e6",
+      "commit": "69c8113cb5970b212b22764b14429645589b67cf",
+      "head": "381f515ab5a97ef42697aa0c9340bb9bf2f80709",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-17T02:22:49Z",
-      "report": "docs/standards/reports/T7/20261217T020225Z.json",
-      "report_sha256": "e1629154bfcad1edc2bb7cadd96c091a39837a1cae26ab6f8b2ce5949f9b96bb",
+      "updated": "2026-12-17T17:50:52Z",
+      "report": "docs/standards/reports/T7/20261217T173023Z.json",
+      "report_sha256": "c08bbe2fe484bff58a00baf1b7369b5fcdbe16d391429a0db4ab4d488c49b912",
       "policy": {},
       "gates": [
         {
@@ -327,7 +327,7 @@
           "exit": 0
         }
       ],
-      "closed_at": "2026-12-17T02:22:49Z"
+      "closed_at": "2026-12-17T17:50:52Z"
     },
     "T8": {
       "state": "unmeasured"
