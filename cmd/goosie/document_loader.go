@@ -659,6 +659,20 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			Timeout:                  policy.timeout,
 			CSP:                      csp,
 			NavigationStart:          navigationStart,
+			StreamFetcher: func(streamCtx context.Context, url string) (*js.StreamResponse, error) {
+				streamer, ok := client.(net.StreamingHTTP)
+				if !ok {
+					return nil, fmt.Errorf("goosie: streaming transport unavailable")
+				}
+				if csp != nil && !csp.AllowsConnect(url, resp.URL) {
+					return nil, fmt.Errorf("goosie: stream blocked by Content-Security-Policy")
+				}
+				res, err := streamer.GetStream(subresourceCtx(streamCtx, resp.URL), url)
+				if err != nil {
+					return nil, err
+				}
+				return &js.StreamResponse{Body: res.Body, Status: res.StatusCode, Headers: res.Headers, URL: res.URL}, nil
+			},
 			FontFaceLoader: func(family, source string, data []byte, descriptors map[string]string) error {
 				if jsFontSession == nil {
 					return fmt.Errorf("goosie: font loading is not ready")

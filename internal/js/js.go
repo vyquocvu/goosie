@@ -174,6 +174,8 @@ type Options struct {
 	ImagePixelSink func(node *dom.Node, rawSrc string, pixels any)
 
 	FontFaceLoader func(family, source string, data []byte, descriptors map[string]string) error
+
+	StreamFetcher StreamFetcher
 }
 
 type Kind uint8
@@ -267,6 +269,9 @@ type Runtime struct {
 	perfObservers []*perfObserver
 	perfMu        sync.Mutex
 	pendingPerf   []perfEntry
+
+	eventSourceMu sync.Mutex
+	eventSources  []*eventSource
 
 	domDoc                             *dom.Document
 	history                            *historyObj
@@ -717,6 +722,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupIdleCallback()
 	r.setupExtras()
 	r.setupIteratorHelpers()
+	r.setupEventSource()
 	r.setupAnimations()
 	r.setupStorage()
 	r.setupURLAPI()
@@ -4152,6 +4158,7 @@ func (r *Runtime) Tick() bool {
 		return false
 	}
 	r.drainPendingPerf()
+	r.drainEventSources()
 	r.DrainFetchCallbacks()
 	r.DrainWSEvents()
 	r.DrainWorkerMessages()
