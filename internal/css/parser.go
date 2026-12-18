@@ -1112,101 +1112,281 @@ func (p *parser) mediaGroupTrue(group string) bool {
 		return true
 	}
 	negate := false
-	if strings.HasPrefix(group, "not") {
+	if strings.HasPrefix(group, "not") && !mediaIdentContinues(group, len("not")) && !mediaFunctionAt(group, len("not")) {
 		negate = true
-		group = strings.TrimSpace(strings.TrimPrefix(group, "not"))
+		group = strings.TrimSpace(group[len("not"):])
 	}
-	result := p.mediaPartsTrue(group)
+	result := p.mediaPartsValue(group)
 	if negate {
-		return !result
+		result = mediaInvert(result)
 	}
-	return result
+	return result == mediaTrue
 }
 
-func (p *parser) mediaPartsTrue(group string) bool {
-	if alts := splitOutsideParens(group, " or "); len(alts) > 1 {
-		for _, a := range alts {
-			if p.mediaPartsTrue(strings.TrimSpace(a)) {
-				return true
-			}
-		}
-		return false
+type mediaTruth int
+
+const (
+	mediaFalse mediaTruth = iota
+	mediaTrue
+	mediaUnknown
+)
+
+func mediaInvert(v mediaTruth) mediaTruth {
+	switch v {
+	case mediaTrue:
+		return mediaFalse
+	case mediaFalse:
+		return mediaTrue
 	}
-	for _, part := range splitTopLevel(group, ' ') {
-		if holds, ok := p.mediaRangeHolds(part); ok {
-			if !holds {
-				return false
+	return mediaUnknown
+}
+
+func mediaConjoin(a, b mediaTruth) mediaTruth {
+	if a == mediaFalse || b == mediaFalse {
+		return mediaFalse
+	}
+	if a == mediaUnknown || b == mediaUnknown {
+		return mediaUnknown
+	}
+	return mediaTrue
+}
+
+func mediaDisjoin(a, b mediaTruth) mediaTruth {
+	if a == mediaTrue || b == mediaTrue {
+		return mediaTrue
+	}
+	if a == mediaUnknown || b == mediaUnknown {
+		return mediaUnknown
+	}
+	return mediaFalse
+}
+
+func (p *parser) mediaPartsValue(group string) mediaTruth {
+	value := mediaUnknown
+	connected := false
+	operator := byte(0)
+	kind := byte(0)
+	for _, part := range splitMediaParts(group) {
+		switch part {
+		case "and", "or":
+			if !connected || operator != 0 {
+				return mediaUnknown
 			}
+			operator = part[0]
+			if kind != 0 && kind != operator {
+				return mediaUnknown
+			}
+			kind = operator
+			continue
+		case "only":
+			continue
+		case "not":
+			return mediaUnknown
+		}
+		next := p.mediaPartValue(part)
+		if !connected {
+			value = next
+			connected = true
 			continue
 		}
-		part = strings.TrimSpace(part)
-		if part == "" || part == "and" || part == "only" {
-			continue
+		if operator == 0 {
+			return mediaUnknown
 		}
-		if !strings.Contains(part, "(") {
-			if part == "print" {
-				return false
-			}
-			continue
+		if operator == 'o' {
+			value = mediaDisjoin(value, next)
+		} else {
+			value = mediaConjoin(value, next)
 		}
-		name, val, ok := mediaFeature(part)
-		if !ok {
-			continue
+		operator = 0
+	}
+	if !connected || operator != 0 {
+		return mediaUnknown
+	}
+	return value
+}
+
+func (p *parser) mediaPartValue(part string) mediaTruth {
+	if holds, ok := p.mediaRangeHolds(part); ok {
+		if holds {
+			return mediaTrue
 		}
-		switch name {
-		case "min-width", "min-device-width":
-			if px, ok := cssPx(val); ok && p.mediaWidth < px {
-				return false
+		return mediaFalse
+	}
+	if part == "" {
+		return mediaUnknown
+	}
+	if !strings.Contains(part, "(") {
+		if part == "print" {
+			return mediaFalse
+		}
+		return mediaTrue
+	}
+	name, val, ok := mediaFeature(part)
+	if !ok {
+		return mediaUnknown
+	}
+	switch name {
+	case "all":
+		if val == "" {
+			return mediaTrue
+		}
+	case "min-width", "min-device-width":
+		if px, isLen := cssPx(val); isLen {
+			if p.mediaWidth < px {
+				return mediaFalse
 			}
-		case "max-width", "max-device-width":
-			if px, ok := cssPx(val); ok && p.mediaWidth > px {
-				return false
+			return mediaTrue
+		}
+		return mediaUnknown
+	case "max-width", "max-device-width":
+		if px, isLen := cssPx(val); isLen {
+			if p.mediaWidth > px {
+				return mediaFalse
 			}
-		case "orientation":
-			if val == "portrait" {
-				return false
+			return mediaTrue
+		}
+		return mediaUnknown
+	case "orientation":
+		if val == "portrait" {
+			return mediaFalse
+		}
+	case "prefers-color-scheme":
+		if p.darkMode {
+			if val == "light" {
+				return mediaFalse
 			}
-		case "prefers-color-scheme":
-			if p.darkMode {
-				if val == "light" {
-					return false
+		} else {
+			if val == "dark" {
+				return mediaFalse
+			}
+		}
+	case "prefers-reduced-motion":
+		if val == "reduce" {
+			return mediaFalse
+		}
+	case "prefers-contrast":
+		if p.highContrast {
+			if val != "" && val != "more" && val != "custom" {
+				return mediaFalse
+			}
+		} else {
+			if val != "" && val != "no-preference" {
+				return mediaFalse
+			}
+		}
+	case "min-device-pixel-ratio", "-webkit-min-device-pixel-ratio":
+		if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {
+			return mediaFalse
+		}
+	case "pointer", "any-pointer":
+		if val == "coarse" {
+			return mediaFalse
+		}
+	case "hover", "any-hover":
+		if val == "none" {
+			return mediaFalse
+		}
+	case "-moz-touch-enabled":
+		return mediaFalse
+	}
+	if mediaFeatureKnown(name) {
+		return mediaTrue
+	}
+	return mediaUnknown
+}
+
+func mediaFeatureKnown(name string) bool {
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "min-"), "max-")
+	switch name {
+	case "width", "height", "device-width", "device-height", "aspect-ratio", "device-aspect-ratio",
+		"orientation", "overflow-block", "overflow-inline", "display-mode",
+		"color", "color-index", "monochrome", "color-gamut", "dynamic-range", "video-dynamic-range",
+		"resolution", "scan", "grid", "update", "script", "forced-colors", "invert-colors",
+		"prefers-color-scheme", "prefers-contrast", "prefers-reduced-motion", "prefers-reduced-transparency",
+		"pointer", "hover", "any-pointer", "any-hover", "device-posture",
+		"horizontal-viewport-segments", "vertical-viewport-segments", "nav-controls",
+		"device-pixel-ratio", "-webkit-device-pixel-ratio", "-webkit-min-device-pixel-ratio",
+		"-webkit-max-device-pixel-ratio", "-moz-touch-enabled":
+		return true
+	}
+	return false
+}
+
+func splitMediaParts(group string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(group); {
+		switch group[i] {
+		case '(':
+			depth++
+			i++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		default:
+			if depth > 0 {
+				i++
+				continue
+			}
+			if isMediaSpace(group[i]) {
+				if i > start {
+					parts = append(parts, group[start:i])
 				}
-			} else {
-				if val == "dark" {
-					return false
-				}
+				i++
+				start = i
+				continue
 			}
-		case "prefers-reduced-motion":
-			if val == "reduce" {
-				return false
+			kw, n := mediaOperatorAt(group, i)
+			if n == 0 {
+				i++
+				continue
 			}
-		case "prefers-contrast":
-			if p.highContrast {
-				if val != "" && val != "more" && val != "custom" {
-					return false
-				}
-			} else {
-				if val != "" && val != "no-preference" {
-					return false
-				}
+			if i > start {
+				parts = append(parts, group[start:i])
 			}
-		case "min-device-pixel-ratio", "-webkit-min-device-pixel-ratio":
-			if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {
-				return false
-			}
-		case "pointer", "any-pointer":
-			if val == "coarse" {
-				return false
-			}
-		case "hover", "any-hover":
-			if val == "none" {
-				return false
-			}
-		case "-moz-touch-enabled":
-			return false
+			parts = append(parts, kw)
+			i += n
+			start = i
 		}
 	}
-	return true
+	if start < len(group) {
+		parts = append(parts, group[start:])
+	}
+	return parts
+}
+
+func mediaOperatorAt(s string, i int) (string, int) {
+	for _, kw := range []string{"and", "or", "not", "only"} {
+		if i+len(kw) > len(s) || !strings.EqualFold(s[i:i+len(kw)], kw) {
+			continue
+		}
+		if i > 0 && isMediaIdentByte(s[i-1]) {
+			continue
+		}
+		if mediaIdentContinues(s, i+len(kw)) || mediaFunctionAt(s, i+len(kw)) {
+			continue
+		}
+		return kw, len(kw)
+	}
+	return "", 0
+}
+
+func mediaIdentContinues(s string, i int) bool {
+	return i < len(s) && isMediaIdentByte(s[i])
+}
+
+func mediaFunctionAt(s string, i int) bool {
+	return i < len(s) && s[i] == '('
+}
+
+func isMediaIdentByte(c byte) bool {
+	return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isMediaSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
 func cssPx(v string) (float32, bool) {
