@@ -444,9 +444,16 @@ func (r *Runtime) setupProtoChain() {
 			}
 			return r.wrapNode(r.domDoc.NewElement("img"))
 		})
+		_ = doc.Set("__createAudio__", func(call goja.FunctionCall) goja.Value {
+			if r.domDoc == nil {
+				return goja.Null()
+			}
+			return r.wrapNode(r.domDoc.NewElement("audio"))
+		})
 	}
 
 	r.installImageConstructor()
+	r.installAudioConstructor()
 }
 
 func (r *Runtime) installCharacterDataAccessors() {
@@ -4189,6 +4196,30 @@ func (r *Runtime) installImageConstructor() {
 	_ = r.vm.Set("__imgProto__", nil)
 	if err == nil && v != nil {
 		_ = r.vm.Set("Image", v)
+	}
+}
+
+func (r *Runtime) installAudioConstructor() {
+	audioProto := r.protoForTag("audio")
+	_ = r.vm.Set("__audioProto__", audioProto)
+	v, err := r.vm.RunString(`(function(proto) {
+		function Audio(src) {
+			if (!(this instanceof Audio)) throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			var el = document.__createAudio__();
+			if (arguments.length > 0) el.src = src;
+			return el;
+		}
+		Object.defineProperty(Audio, 'prototype', { value: proto, writable: false, enumerable: false, configurable: false });
+		return Audio;
+	})(__audioProto__)`)
+	_ = r.vm.Set("__audioProto__", nil)
+	if err == nil && v != nil {
+		_ = r.vm.Set("Audio", v)
+		if win := r.vm.Get("window"); win != nil {
+			if winObj, ok := win.(*goja.Object); ok {
+				_ = winObj.Set("Audio", v)
+			}
+		}
 	}
 }
 
