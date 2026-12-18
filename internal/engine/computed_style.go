@@ -6099,6 +6099,10 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 		text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
 		all = append(all, cssSource{text: text})
 	}
+	return parseCSSOMSources(all, stats, budget, s.mediaOptions())
+}
+
+func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions) ([]*css.Stylesheet, error) {
 	sheets := make([]*css.Stylesheet, 0, len(all))
 	work := int64(0)
 	declarations := 0
@@ -6109,7 +6113,7 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 			}
 			return nil, err
 		}
-		sheet := css.ParseWithOptions(source.text, s.mediaOptions())
+		sheet := css.ParseWithOptions(source.text, mediaOpts)
 		kept := sheet.Rules[:0]
 		reject := false
 		for _, rule := range sheet.Rules {
@@ -6160,6 +6164,32 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 		sheets = append(sheets, sheet)
 	}
 	return sheets, nil
+}
+
+func (s *Session) appendAdoptedSheets(sheets []*css.Stylesheet, overlay js.CSSOMOverlay) ([]*css.Stylesheet, error) {
+	adopted := make([]cssSource, 0, len(overlay.Sheets))
+	for _, sheet := range overlay.Sheets {
+		if !sheet.Constructed || !sheet.Apply || sheet.Disabled || !css.MatchMediaWithOptions(sheet.Media, s.mediaOptions()) {
+			continue
+		}
+		base := strings.TrimSpace(sheet.BaseURL)
+		if base == "" {
+			base = s.linkBase
+		}
+		adopted = append(adopted, cssSource{text: absolutizeCSSURLs(sheet.Text, base)})
+	}
+	if len(adopted) == 0 {
+		return sheets, nil
+	}
+	stats, err := walkDocument(s.Doc, nil)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions())
+	if err != nil {
+		return nil, err
+	}
+	return append(sheets, extra...), nil
 }
 
 func (s *Session) cssomCSSLinker(deadline time.Time) CSSLinker {

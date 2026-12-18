@@ -241,7 +241,13 @@ func (s *Session) WorkCounts() WorkCounts {
 
 func (s *Session) collectSheets(doc *dom.Document, authorCSS []string) ([]*css.Stylesheet, error) {
 	s.workCounts.cssCollections.Add(1)
-	return checkedSheets(doc, authorCSS, s.linkBase, s.linker, s.mediaOptions(), s.sub, s.cssText, s.reportMixed)
+	sheets, err := checkedSheets(doc, authorCSS, s.linkBase, s.linker, s.mediaOptions(), s.sub, s.cssText, s.reportMixed)
+	if err != nil || s.jsRT == nil {
+		return sheets, err
+	}
+	overlay := s.cssomOverlaySnapshot()
+	s.cssomRevision = overlay.Revision
+	return s.appendAdoptedSheets(sheets, overlay)
 }
 
 func (s *Session) LayoutPassCounts() [5]uint64 {
@@ -487,6 +493,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		return nil, err
 	}
 	s.viewportW = viewportW
+	s.authorCSS = append([]string(nil), authorCSS...)
 	if s.dpr <= 0 {
 		s.dpr = 1.0
 	}
@@ -541,7 +548,6 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	}
 	s.Doc = doc
 	doc.ContentLanguage = s.contentLanguage
-	s.authorCSS = append([]string(nil), authorCSS...)
 	s.bindJSRuntime(doc)
 	s.initImageMaps()
 	preScriptSheets, err := s.collectSheets(doc, authorCSS)
@@ -555,13 +561,22 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.layoutDirty.Store(true)
 	s.runScripts()
 	s.clearDetachedFocus()
-	sheets := preScriptSheets
+	sheets := s.sheets
 	if sig := s.installSignature(doc); sig != s.styleInstalled {
 		sheets, err = s.collectSheets(doc, authorCSS)
 		if err != nil {
 			return nil, err
 		}
 		s.styleInstalled = sig
+	}
+	if s.jsRT != nil {
+		if overlay := s.cssomOverlaySnapshot(); overlay.Revision != s.cssomRevision {
+			sheets, err = s.collectCSSOMSheets(overlay)
+			if err != nil {
+				return nil, err
+			}
+			s.cssomRevision = overlay.Revision
+		}
 	}
 	s.loadFonts(sheets)
 	s.sheets = sheets
@@ -573,9 +588,6 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(doc, s.Styles, s.customFonts)
 	s.styleDirty.Store(false)
-	if s.jsRT != nil {
-		s.cssomRevision = s.cssomOverlaySnapshot().Revision
-	}
 	s.loadSheetsInstalled = true
 	s.startAnimations()
 	s.loadImages()
