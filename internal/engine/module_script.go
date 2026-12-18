@@ -96,6 +96,7 @@ type moduleRecord struct {
 	failErr        error
 	entryReport    bool
 	nonce          string
+	dynamic        bool
 	waiters        []*moduleRecord
 }
 
@@ -145,20 +146,24 @@ type moduleFetchResult struct {
 
 const maxModulePrefetchWorkers = 8
 
-func (l *moduleLinker) fetchCached(base, abs string) *moduleFetchResult {
+func (l *moduleLinker) fetchCached(base, abs string, dynamic bool) *moduleFetchResult {
+	key := abs
+	if dynamic {
+		key = "\x00dynamic\x00" + abs
+	}
 	l.fetchMu.Lock()
 	if l.fetchCache == nil {
 		l.fetchCache = make(map[string]*moduleFetchResult)
 	}
-	if res, ok := l.fetchCache[abs]; ok {
+	if res, ok := l.fetchCache[key]; ok {
 		l.fetchMu.Unlock()
 		<-res.done
 		return res
 	}
 	res := &moduleFetchResult{done: make(chan struct{})}
-	l.fetchCache[abs] = res
+	l.fetchCache[key] = res
 	l.fetchMu.Unlock()
-	res.body, res.headers, res.finalURL, res.statusCode, res.fromModule, res.err = l.fetchModuleUncached(base, abs)
+	res.body, res.headers, res.finalURL, res.statusCode, res.fromModule, res.err = l.fetchModuleUncached(base, abs, dynamic)
 	close(res.done)
 	return res
 }
@@ -167,7 +172,7 @@ func isDataURL(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(raw), "data:")
 }
 
-func (l *moduleLinker) fetchModuleUncached(base, abs string) ([]byte, map[string]string, string, int, bool, error) {
+func (l *moduleLinker) fetchModuleUncached(base, abs string, dynamic bool) ([]byte, map[string]string, string, int, bool, error) {
 	if isDataURL(abs) {
 		source, ok := decodeDataScriptURL(abs)
 		if !ok {
@@ -182,10 +187,7 @@ func (l *moduleLinker) fetchModuleUncached(base, abs string) ([]byte, map[string
 		}
 		return result.Body, result.Headers, result.URL, result.StatusCode, true, nil
 	}
-	if l.session.scriptFetch == nil {
-		return nil, nil, "", 0, false, errors.New("no script fetcher")
-	}
-	data, err := l.session.scriptFetch(base, abs)
+	data, err := l.session.fetchScript(ScriptFetchContext{Dynamic: dynamic}, base, abs)
 	if err != nil {
 		return nil, nil, "", 0, false, err
 	}
@@ -222,7 +224,7 @@ func (l *moduleLinker) prefetchRequests(record *moduleRecord) {
 		go func(abs string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			l.fetchCached(record.base, abs)
+			l.fetchCached(record.base, abs, record.dynamic)
 		}(abs)
 	}
 	wg.Wait()
@@ -321,7 +323,7 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 		s.recordScriptError(fmt.Errorf("cannot resolve module script %q", src))
 		return
 	}
-	record, err := linker.loadURL(baseURL, abs, 1, nonce)
+	record, err := linker.loadURL(baseURL, abs, 1, nonce, false)
 	if err != nil {
 		s.recordScriptError(err)
 		return
@@ -392,7 +394,7 @@ func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string
 	if referrerRecord := l.byURL[referrer]; referrerRecord != nil {
 		nonce = referrerRecord.nonce
 	}
-	record, err := l.loadURL(base, abs, 1, nonce)
+	record, err := l.loadURL(base, abs, 1, nonce, true)
 	if err != nil {
 		return "", err
 	}
@@ -474,7 +476,7 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 	return record, nil
 }
 
-func (l *moduleLinker) loadURL(base, target string, depth int, nonce string) (*moduleRecord, error) {
+func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dynamic bool) (*moduleRecord, error) {
 	if depth > maxModuleGraphDepth {
 		return nil, errors.New("module graph exceeds the 8-level depth limit")
 	}
@@ -500,9 +502,9 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string) (*m
 	var body []byte
 	var headers map[string]string
 	finalURL := abs
-	fetched := l.fetchCached(base, abs)
+	fetched := l.fetchCached(base, abs, dynamic)
 	if fetched.err != nil {
-		if l.session.moduleFetch == nil && l.session.scriptFetch == nil {
+		if l.session.moduleFetch == nil && l.session.scriptFetch == nil && l.session.scriptFetchContext == nil {
 			return nil, fmt.Errorf("failed to fetch module %q", abs)
 		}
 		return nil, fmt.Errorf("failed to fetch module %q: %w", abs, fetched.err)
@@ -534,6 +536,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string) (*m
 		return nil, err
 	}
 	record.nonce = nonce
+	record.dynamic = dynamic
 	return record, nil
 }
 
@@ -748,7 +751,7 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 			return fmt.Errorf("cannot resolve module import %q", request.spec)
 		}
 		request.target = abs
-		target, err := l.loadURL(record.base, abs, depth+1, record.nonce)
+		target, err := l.loadURL(record.base, abs, depth+1, record.nonce, record.dynamic)
 		if err != nil {
 			return err
 		}

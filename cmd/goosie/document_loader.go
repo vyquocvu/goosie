@@ -395,23 +395,30 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		}
 		rt.RecordResourceTiming(initiator, resolvedURL, startedAt, len(body), true)
 	}
-	scriptFetcher := func(base, url string) ([]byte, error) {
+	fetchScript := func(fetchCtx engine.ScriptFetchContext, base, url string) ([]byte, error) {
 		if !jsAllowed {
 			return nil, fmt.Errorf("goosie: scripts blocked by site permissions")
 		}
 		resolvedURL := resolveHref(base, url)
-		if !csp.AllowsScript(resolvedURL, resp.URL) {
+		admitted := csp.AllowsScript(resolvedURL, resp.URL)
+		if fetchCtx.Dynamic {
+			admitted = csp.AllowsDynamicScript(resolvedURL, resp.URL)
+		}
+		if !admitted {
 			return nil, fmt.Errorf("goosie: script blocked by Content-Security-Policy")
 		}
-		fetchCtx, cancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
+		requestCtx, cancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
 		defer cancel()
 		startedAt := resourceStart()
-		resp, err := client.Get(subresourceCtx(fetchCtx, base), resolvedURL)
+		scriptResp, err := client.Get(subresourceCtx(requestCtx, base), resolvedURL)
 		if err != nil {
 			return nil, err
 		}
-		resourceDone("script", resolvedURL, startedAt, resp.Body, nil)
-		return resp.Body, nil
+		resourceDone("script", resolvedURL, startedAt, scriptResp.Body, nil)
+		return scriptResp.Body, nil
+	}
+	scriptFetcher := func(base, url string) ([]byte, error) {
+		return fetchScript(engine.ScriptFetchContext{}, base, url)
 	}
 	jsFetch := jsTransport{client: client, ctx: subresourceCtx(ctx, resp.URL), csp: csp, documentURL: resp.URL}
 	linker := func(base, href string) (string, error) {
@@ -703,6 +710,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		engine.WithDevicePixelRatio(scale),
 		engine.WithLinkedCSS(resp.URL, linker),
 		engine.WithScripts(resp.URL, scriptFetcher),
+		engine.WithScriptFetchContext(fetchScript),
 		engine.WithIFrameDocumentLoader(iframeFetcher),
 		engine.WithIFrameFormSubmitter(iframeFormSubmitter),
 		engine.WithJS(rt),

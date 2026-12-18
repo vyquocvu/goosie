@@ -38,13 +38,14 @@ type Session struct {
 	linker      CSSLinker
 	documentURL string
 
-	scriptBase       string
-	scriptFetch      ScriptFetcher
-	moduleFetch      ModuleFetcher
-	contentLanguage  string
-	documentEncoding string
-	iframeLoader     IFrameDocumentLoader
-	iframeFormSubmit IFrameFormSubmitter
+	scriptBase         string
+	scriptFetch        ScriptFetcher
+	scriptFetchContext ContextScriptFetcher
+	moduleFetch        ModuleFetcher
+	contentLanguage    string
+	documentEncoding   string
+	iframeLoader       IFrameDocumentLoader
+	iframeFormSubmit   IFrameFormSubmitter
 
 	sheets        []*css.Stylesheet
 	authorCSS     []string
@@ -407,6 +408,10 @@ func WithScripts(base string, fetch ScriptFetcher) Option {
 	}
 }
 
+func WithScriptFetchContext(fetch ContextScriptFetcher) Option {
+	return func(s *Session) { s.scriptFetchContext = fetch }
+}
+
 func WithModuleFetcher(fetch ModuleFetcher) Option {
 	return func(s *Session) { s.moduleFetch = fetch }
 }
@@ -658,6 +663,16 @@ func (s *Session) installSignature(doc *dom.Document) styleInstall {
 	return styleInstall{dom: stylesheetDOMSignature(doc), media: s.mediaOptions()}
 }
 
+func (s *Session) fetchScript(fetchCtx ScriptFetchContext, base, url string) ([]byte, error) {
+	if s.scriptFetchContext != nil {
+		return s.scriptFetchContext(fetchCtx, base, url)
+	}
+	if s.scriptFetch == nil {
+		return nil, errors.New("script fetcher unavailable")
+	}
+	return s.scriptFetch(base, url)
+}
+
 func (s *Session) bindJSRuntime(doc *dom.Document) {
 	s.Doc = doc
 	s.initImageMaps()
@@ -677,30 +692,34 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		if s.iframeFormSubmit != nil {
 			s.jsRT.SetIFrameFormSubmitter(s.iframeFormSubmit)
 		}
-		if s.scriptFetch != nil {
-			s.jsRT.SetIFrameScriptFetcher(s.scriptFetch)
+		if s.scriptFetch != nil || s.scriptFetchContext != nil {
+			if s.scriptFetch != nil {
+				s.jsRT.SetIFrameScriptFetcher(s.scriptFetch)
+			}
 			s.jsRT.SetDynamicScriptLimit(maxExternalScripts)
 			s.jsRT.SetDynamicScriptFetcher(func(base, src string) ([]byte, error) {
 				abs, ok := s.resolveScriptURL(base, src)
 				if !ok || !s.jsRT.AllowsScriptURL(abs, base) {
 					return nil, errors.New("external script blocked")
 				}
-				return s.scriptFetch(base, abs)
+				return s.fetchScript(ScriptFetchContext{Dynamic: true}, base, abs)
 			})
-			workerBase := s.scriptBase
-			s.jsRT.SetWorkerScriptFetcherIfUnset(func(scriptURL string) ([]byte, error) {
-				abs, ok := s.resolveScriptURL(workerBase, scriptURL)
-				if !ok || !s.jsRT.AllowsWorkerURL(abs, workerBase) {
-					return nil, errors.New("worker script blocked")
-				}
-				if baseURL, baseErr := url.Parse(workerBase); baseErr == nil && isWebScheme(baseURL.Scheme) {
-					targetURL, targetErr := url.Parse(abs)
-					if targetErr != nil || !isWebScheme(targetURL.Scheme) || !sameOrigin(baseURL, targetURL) {
-						return nil, errors.New("worker script must be same-origin")
+			if s.scriptFetch != nil {
+				workerBase := s.scriptBase
+				s.jsRT.SetWorkerScriptFetcherIfUnset(func(scriptURL string) ([]byte, error) {
+					abs, ok := s.resolveScriptURL(workerBase, scriptURL)
+					if !ok || !s.jsRT.AllowsWorkerURL(abs, workerBase) {
+						return nil, errors.New("worker script blocked")
 					}
-				}
-				return s.scriptFetch(workerBase, abs)
-			})
+					if baseURL, baseErr := url.Parse(workerBase); baseErr == nil && isWebScheme(baseURL.Scheme) {
+						targetURL, targetErr := url.Parse(abs)
+						if targetErr != nil || !isWebScheme(targetURL.Scheme) || !sameOrigin(baseURL, targetURL) {
+							return nil, errors.New("worker script must be same-origin")
+						}
+					}
+					return s.scriptFetch(workerBase, abs)
+				})
+			}
 		}
 		s.jsRT.SetIFrameModuleRunner(func(runtime *js.Runtime, childDoc *dom.Document, documentURL string) {
 			if childDoc == nil {
@@ -1260,6 +1279,12 @@ const FontFetchBudget = 6 * time.Second
 const maxLoadedImages = 256
 
 type ScriptFetcher func(base, url string) ([]byte, error)
+
+type ScriptFetchContext struct {
+	Dynamic bool
+}
+
+type ContextScriptFetcher func(fetchCtx ScriptFetchContext, base, url string) ([]byte, error)
 
 type ModuleFetchResult struct {
 	Body       []byte
