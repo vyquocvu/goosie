@@ -138,3 +138,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - e3c77962: CompressionStream/DecompressionStream for gzip, deflate, deflate-raw. Go helpers (compress/gzip, compress/zlib, compress/flate) exposed as __goosie* functions; JS shims build on the existing TransformStream. Compression is incremental (flush per chunk); decompression buffers until close (documented limit). Unknown format throws TypeError; no `format` own property (matches Chromium).
 - Verified: Go decompresses goosie's gzip/deflate/deflate-raw output back to the input; goosie decompresses a Go-gzipped payload; parity 148/148 avg 97.163 and internal/js, test/js, archtest PASS.
 - Finding (not fixed, third_party/goja): Uint8Array.from(binaryString, mapFn) throws instead of iterating the string's code units; tests use an explicit charCodeAt loop.
+
+## Feature loop batch 4 (2026-12-18)
+- d9a0f457: Iterator helpers. The shim finds the shared %IteratorPrototype% by intersecting the prototype chains of array/map/set/string/generator iterators, then installs map/filter/take/drop/flatMap/toArray/forEach/some/every/find/reduce, Symbol.iterator returning this, and the Iterator global with from/concat. Helper-returned iterators inherit the same prototype so chaining works.
+- Cross-checked against Chromium 131: take(-1) RangeError, map(1) TypeError, empty reduce TypeError, Iterator.from, new Iterator() TypeError, self-iterable, flatMap all match. Iterator.concat is forward-compat (Chromium 131 lacks it; it is in the current spec).
+- Tests: test/js/iterator_helpers_test.go (31 cases). internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
