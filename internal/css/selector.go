@@ -241,8 +241,16 @@ func (s Selector) Specificity() (a, b, c int) {
 						c += maxC
 					}
 				}
-			case CondType, CondPseudoElement:
+			case CondType:
 				c++
+			case CondPseudoElement:
+				c++
+				if cond.Value == "slotted" {
+					sa, sb, sc := ParseSelector(strings.TrimSpace(cond.Pseudo)).Specificity()
+					a += sa
+					b += sb
+					c += sc
+				}
 			}
 		}
 	}
@@ -735,7 +743,15 @@ func validPseudoElement(c Condition, b *selBudget) bool {
 			return false
 		}
 		sel, ok := parseSelector(strings.TrimSpace(c.Pseudo), b)
-		return ok && len(sel.Parts) == 1
+		if !ok || len(sel.Parts) != 1 {
+			return false
+		}
+		for _, cond := range sel.Parts[0].Conditions {
+			if cond.Type == CondPseudoElement {
+				return false
+			}
+		}
+		return true
 	case "part", "highlight":
 		return strings.TrimSpace(c.Pseudo) != ""
 	}
@@ -1075,6 +1091,39 @@ func (s Selector) MatchesPart(host, target *dom.Node) bool {
 		return false
 	}
 	return matchConditions(s.Parts[partPart].Conditions[partCond+1:], target, nil)
+}
+
+func (s Selector) MatchesSlotted(n *dom.Node, ix *SiblingIndex) bool {
+	if n == nil || len(s.Parts) == 0 {
+		return false
+	}
+	slot := n.AssignedSlot()
+	if slot == nil {
+		return false
+	}
+	slottedPart, slottedCond, argument := -1, -1, ""
+	for i, part := range s.Parts {
+		for j, cond := range part.Conditions {
+			if cond.Type == CondPseudoElement && cond.Value == "slotted" {
+				slottedPart, slottedCond, argument = i, j, cond.Pseudo
+				break
+			}
+		}
+	}
+	if slottedPart < 0 {
+		return false
+	}
+	arg := ParseSelector(strings.TrimSpace(argument))
+	if len(arg.Parts) != 1 || !arg.MatchesIndexed(n, ix) {
+		return false
+	}
+	before := Selector{Parts: make([]SelectorPart, slottedPart+1)}
+	copy(before.Parts, s.Parts[:slottedPart+1])
+	before.Parts[slottedPart].Conditions = append([]Condition(nil), s.Parts[slottedPart].Conditions[:slottedCond]...)
+	if len(before.Parts[slottedPart].Conditions) == 0 {
+		before.Parts[slottedPart].Conditions = []Condition{{Type: CondUniversal}}
+	}
+	return before.MatchesIndexed(slot, ix)
 }
 
 func (s Selector) WithScope(root *dom.Node) Selector {

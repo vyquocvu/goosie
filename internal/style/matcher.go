@@ -14,6 +14,7 @@ type ruleIndex struct {
 	byTag      map[string][]*indexedSelector
 	unkeyed    []*indexedSelector
 	part       []*indexedSelector
+	slotted    []*indexedSelector
 	declCount  int
 	stamp      int
 	properties map[string]dom.PropertyDefinition
@@ -92,6 +93,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 				if selectorHasPart(e.sel) {
 					ix.part = append(ix.part, e)
 				}
+				if selectorHasSlotted(e.sel) {
+					ix.slotted = append(ix.slotted, e)
+				}
 			}
 		}
 	}
@@ -114,6 +118,17 @@ func selectorHasPart(sel css.Selector) bool {
 	for _, part := range sel.Parts {
 		for _, cond := range part.Conditions {
 			if cond.Type == css.CondPseudoElement && cond.Value == "part" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectorHasSlotted(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoElement && cond.Value == "slotted" {
 				return true
 			}
 		}

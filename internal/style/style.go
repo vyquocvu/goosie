@@ -1480,7 +1480,7 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	result := make(map[dom.NodeID]*ComputedStyle)
 	six := css.NewSiblingIndex()
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
-		resolveNode(c, r.index, result, vp, fonts, six)
+		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
 	if r.incrementalInteractiveSafe {
 		r.snapshotInteractiveState(doc, vp)
@@ -1501,13 +1501,13 @@ func ResolveViewport(doc *dom.Document, sheets []*css.Stylesheet, vp Viewport, f
 	return NewResolver(sheets).ResolveViewport(doc, vp, fonts)
 }
 
-func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
+func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
 	if n == nil {
 		return
 	}
 	if n.Element() {
 		parentStyle := findParentStyle(n, result)
-		cs := computeStyle(n, index, parentStyle, vp, fonts, six, result)
+		cs := computeStyle(n, index, slotted, parentStyle, vp, fonts, six, result)
 		result[n.ID] = cs
 	} else if n.Text() {
 		parentStyle := findParentStyle(n, result)
@@ -1534,10 +1534,12 @@ func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedS
 			}
 		}
 		shadowIndex := index
+		var slottedRules []*indexedSelector
 		if len(shadowSheets) > 0 {
 			allShadowSheets := []*css.Stylesheet{UserAgentStylesheet()}
 			allShadowSheets = append(allShadowSheets, shadowSheets...)
 			shadowIndex = buildRuleIndex(allShadowSheets)
+			slottedRules = shadowIndex.slotted
 			if n.Doc != nil {
 				shadowIndex.loadDocumentProperties(n.Doc)
 			}
@@ -1549,12 +1551,33 @@ func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedS
 			applyHostStyles(n, shadowSheets, result[n.ID], pSize, vp, fonts, six)
 		}
 		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
-			resolveNode(sc, shadowIndex, result, vp, fonts, six)
+			resolveNode(sc, shadowIndex, nil, result, vp, fonts, six)
 		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			resolveNode(c, index, slottedRules, result, vp, fonts, six)
+		}
+		return
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		resolveNode(c, index, result, vp, fonts, six)
+		resolveNode(c, index, nil, result, vp, fonts, six)
 	}
+}
+
+func slottedRulesFor(n *dom.Node) []*indexedSelector {
+	if n == nil || n.Parent == nil || n.Parent.ShadowRoot == nil || n.AssignedSlot() == nil {
+		return nil
+	}
+	var sheets []*css.Stylesheet
+	collectShadowStyleSheets(n.Parent.ShadowRoot.FirstChild, &sheets)
+	for _, text := range n.Parent.ShadowRoot.AdoptedStyleSheetTexts {
+		if strings.TrimSpace(text) != "" {
+			sheets = append(sheets, css.Parse(text))
+		}
+	}
+	if len(sheets) == 0 {
+		return nil
+	}
+	return buildRuleIndex(sheets).slotted
 }
 
 func collectShadowStyleSheets(root *dom.Node, sheets *[]*css.Stylesheet) {
@@ -1704,7 +1727,7 @@ func sortCascade(entries []cascadeEntry) {
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].before(entries[j]) })
 }
 
-func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
+func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
 	cs := DefaultStyle()
 	if parent != nil {
 		inheritFromParent(&cs, parent)
@@ -1814,6 +1837,25 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 		for _, d := range cand.rule.Declarations {
 			d = inContainerUnits(inViewport(d, vp), cqW, cqH)
 			e := cascadeEntry{decl: d, origin: cand.origin, layerOrder: cand.layerOrder, scopeDist: dist, a: cand.a, b: cand.b, c: cand.c, order: cand.rank}
+			if d.Important {
+				important = append(important, e)
+			} else {
+				normal = append(normal, e)
+			}
+		}
+	}
+
+	for i, cand := range slotted {
+		if !cand.sel.MatchesSlotted(n, six) {
+			continue
+		}
+		if cand.rule.ContainerQuery != "" && !matchesContainerQuery(n, cand.rule.ContainerQuery, result, vp) {
+			continue
+		}
+		dist := computeScopeDist(n, cand.rule.ScopeRoot)
+		for _, d := range cand.rule.Declarations {
+			d = inContainerUnits(inViewport(d, vp), cqW, cqH)
+			e := cascadeEntry{decl: d, origin: cand.origin, layerOrder: cand.layerOrder, scopeDist: dist, a: cand.a, b: cand.b, c: cand.c, order: index.declCount + i}
 			if d.Important {
 				important = append(important, e)
 			} else {

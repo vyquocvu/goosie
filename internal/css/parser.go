@@ -1503,7 +1503,8 @@ func (p *parser) parseRule() (Rule, []Rule) {
 		}
 		parsed, ok := parseSelector(sel, &selBudget{})
 		if !ok {
-			if strings.Contains(strings.ToLower(sel), "::x-") {
+			lower := strings.ToLower(sel)
+			if strings.Contains(lower, "::x-") || strings.Contains(lower, "::slotted") {
 				selectorValid = false
 				break
 			}
