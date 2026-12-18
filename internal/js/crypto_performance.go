@@ -189,24 +189,7 @@ func (r *Runtime) setupPerformance() {
 	_ = timingObj.DefineDataProperty("navigationStart", r.vm.ToValue(startTime.UnixMilli()), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = perfObj.DefineDataProperty("timing", timingObj, goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
-	_ = perfObj.Set("mark", func(call goja.FunctionCall) goja.Value {
-		return goja.Undefined()
-	})
-	_ = perfObj.Set("measure", func(call goja.FunctionCall) goja.Value {
-		return goja.Undefined()
-	})
-	_ = perfObj.Set("getEntriesByName", func(call goja.FunctionCall) goja.Value {
-		return r.vm.NewArray()
-	})
-	_ = perfObj.Set("getEntriesByType", func(call goja.FunctionCall) goja.Value {
-		return r.vm.NewArray()
-	})
-	_ = perfObj.Set("clearMarks", func(call goja.FunctionCall) goja.Value {
-		return goja.Undefined()
-	})
-	_ = perfObj.Set("clearMeasures", func(call goja.FunctionCall) goja.Value {
-		return goja.Undefined()
-	})
+	r.setupPerfEntries(perfObj)
 
 	_ = r.vm.Set("performance", perfObj)
 	if win := r.vm.Get("window"); win != nil {

@@ -263,6 +263,9 @@ type Runtime struct {
 	fontsReadyResolved bool
 	fontFaceStates     map[*goja.Object]*fontFaceState
 
+	perfEntries   []perfEntry
+	perfObservers []*perfObserver
+
 	domDoc                             *dom.Document
 	history                            *historyObj
 	selection                          *jsSelection
