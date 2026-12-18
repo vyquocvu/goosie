@@ -41,11 +41,22 @@ func isSimpleContentType(ct string) bool {
 		strings.HasPrefix(lower, "text/plain")
 }
 
+func isUserAgentHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "origin", "referer", "user-agent", "accept-encoding", "connection", "host":
+		return true
+	}
+	return false
+}
+
 func NeedsPreflight(method string, headers map[string]string) bool {
 	if !IsSimpleMethod(method) {
 		return true
 	}
 	for name, value := range headers {
+		if isUserAgentHeader(name) {
+			continue
+		}
 		if !isSimpleHeader(name) {
 			return true
 		}
@@ -117,7 +128,7 @@ func CheckPreflightResponse(origin, method string, reqHeaders map[string]string,
 
 	allowHeaders := GetHeader(respHeaders, "access-control-allow-headers")
 	for name := range reqHeaders {
-		if isSimpleHeader(name) {
+		if isSimpleHeader(name) || isUserAgentHeader(name) {
 			continue
 		}
 		if allowHeaders == "" {
