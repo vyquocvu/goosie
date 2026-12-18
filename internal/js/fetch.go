@@ -439,7 +439,7 @@ func (r *Runtime) runFetch(fs *fetchState, fetchURL string, opts FetchOptions, t
 		return fs.client.Fetch(ctx, fetchURL, opts.Method, opts.Headers, body)
 	})
 	if err == nil && resp != nil {
-		r.noteResourceTiming("fetch", fetchURL, fetchStarted, len(resp.Body), true)
+		r.RecordResourceTiming("fetch", fetchURL, fetchStarted, len(resp.Body), true)
 	}
 	if aborted {
 		fs.rejectFetch(t, abort.reasonValue())

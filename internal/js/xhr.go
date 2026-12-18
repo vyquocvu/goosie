@@ -473,7 +473,7 @@ func (r *Runtime) xhrSend(x *xhrObject, call goja.FunctionCall) goja.Value {
 		xhrStarted := r.performanceNow()
 		resp, err := st.client.Fetch(ctx, reqURL, method, headers, body)
 		if err == nil && resp != nil {
-			r.noteResourceTiming("xmlhttprequest", reqURL, xhrStarted, len(resp.Body), true)
+			r.RecordResourceTiming("xmlhttprequest", reqURL, xhrStarted, len(resp.Body), true)
 		}
 		if err == nil && budget != nil && !budget.Take(len(resp.Body)) {
 			err = fmt.Errorf("XHR response exceeds the document subresource budget")

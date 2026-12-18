@@ -143,7 +143,7 @@ func sameOriginURL(a, b string) bool {
 	return ua.Scheme == ub.Scheme && ua.Host == ub.Host
 }
 
-func (r *Runtime) noteResourceTiming(initiatorType, name string, startedAt float64, bodyLen int, ok bool) {
+func (r *Runtime) RecordResourceTiming(initiatorType, name string, startedAt float64, bodyLen int, ok bool) {
 	if !ok {
 		return
 	}
@@ -172,6 +172,13 @@ func (r *Runtime) drainPendingPerf() {
 	for _, e := range pending {
 		r.addPerfEntry(e)
 	}
+}
+
+func (r *Runtime) PerformanceNow() float64 {
+	if r == nil {
+		return 0
+	}
+	return r.performanceNow()
 }
 
 func (r *Runtime) perfMarkByName(name string) (perfEntry, bool) {

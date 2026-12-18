@@ -41,7 +41,7 @@ func (r *Runtime) setupBeacon() {
 			startedAt := r.performanceNow()
 			resp, err := client.Fetch(context.Background(), target, "POST", headers, body)
 			if err == nil && resp != nil {
-				r.noteResourceTiming("beacon", target, startedAt, len(resp.Body), true)
+				r.RecordResourceTiming("beacon", target, startedAt, len(resp.Body), true)
 			}
 		}()
 		return r.vm.ToValue(true)
