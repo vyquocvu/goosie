@@ -202,3 +202,10 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - e5187d4e settle: wall-clock 500ms settle hold plus unwinding stranded layout animations; tuoitre re-measured live at cov 0.384 (was 0.176) ink 337,640 in 28.1s frame-ceiling, nld bench 7.0 -> 18.5 presents/s.
 - Verified by the orchestrator: cmd/goosie, internal/engine, test/engine, internal/raster, internal/archtest PASS; parity 148/148 avg 97.16 after the full batch.
 - Standards status: code head e5187d4e; T0-T6 last closed at 4eb1fdc5, T7 at 69c8113c (fuzz not re-run per user request).
+
+## Orchestrated subagent batch 3 (2026-12-18)
+- c46a25a6 js: DOMMatrix(ReadOnly), DOMPoint(ReadOnly), DOMQuad (108 Chromium-verified subtests); apple gallery DOMMatrix TypeError gone.
+- 395053ea js: document.referrer readonly accessor, default "", fed by the navigation source for top-level and iframe documents (typed navigations, window.open and per-history-entry referrers remain unplumbed; no Referer header yet). Arf.min.js `replace` crash pattern covered by test.
+- 1589fd04 goja: memoized constant folding - left-deep `&&`/`||`/`??` chains were exponential in the compiler (106 terms hung >300s). tuoitre now captures in ~33-36s, thanhnien 15-16s. Correction: the .708 coverage figure earlier attributed to tuoitre is 24h.com.vn's row (docs/qa-live-parity/2026-12-11T0210Z-d1ea7684.md); tuoitre's own history is 0.198-0.236 (Dec) and 0.44-0.49 (Oct).
+- adc9d549 gatecheck: brotli v1.2.7 audited (MIT) in dependency-licenses.txt and the per-target module lists; test/gatecheck green.
+- Verified: goja package tests, internal/js, internal/engine, test/engine, cmd/goosie, archtest PASS; parity 148/148 avg 97.16.
