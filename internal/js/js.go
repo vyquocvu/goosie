@@ -5753,14 +5753,11 @@ func (r *Runtime) dataTransferStringItem(dt *dom.DataTransfer, format string) *g
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = entry.Set("getAsFile", func(goja.FunctionCall) goja.Value { return goja.Null() })
 	_ = entry.Set("getAsString", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 || goja.IsNull(call.Arguments[0]) || goja.IsUndefined(call.Arguments[0]) {
+		callback, ok := r.dataTransferItemGetAsStringCallback(call)
+		if !ok {
 			return goja.Undefined()
 		}
 		if (dt.Mode() != dom.DataTransferReadWrite && dt.Mode() != dom.DataTransferReadOnly) || !dt.HasItemID(format, id) {
-			return goja.Undefined()
-		}
-		callback, ok := goja.AssertFunction(call.Arguments[0])
-		if !ok {
 			return goja.Undefined()
 		}
 		data := dt.GetData(format)
@@ -5810,7 +5807,10 @@ func (r *Runtime) dataTransferFileItem(dt *dom.DataTransfer, file *goja.Object, 
 		}
 		return r.vm.ToValue("")
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = entry.Set("getAsString", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+	_ = entry.Set("getAsString", func(call goja.FunctionCall) goja.Value {
+		_, _ = r.dataTransferItemGetAsStringCallback(call)
+		return goja.Undefined()
+	})
 	_ = entry.Set("getAsFile", func(goja.FunctionCall) goja.Value {
 		if (dt.Mode() != dom.DataTransferReadWrite && dt.Mode() != dom.DataTransferReadOnly) || !containsFile() {
 			return goja.Null()
@@ -5823,6 +5823,21 @@ func (r *Runtime) dataTransferFileItem(dt *dom.DataTransfer, file *goja.Object, 
 	})
 	cache[key] = entry
 	return entry
+}
+
+func (r *Runtime) dataTransferItemGetAsStringCallback(call goja.FunctionCall) (goja.Callable, bool) {
+	if len(call.Arguments) == 0 {
+		panic(r.vm.NewTypeError("Failed to execute 'getAsString' on 'DataTransferItem': 1 argument required, but only 0 present."))
+	}
+	argument := call.Arguments[0]
+	if goja.IsNull(argument) || goja.IsUndefined(argument) {
+		return nil, false
+	}
+	callback, ok := goja.AssertFunction(argument)
+	if !ok {
+		panic(r.vm.NewTypeError("Failed to execute 'getAsString' on 'DataTransferItem': parameter 1 is not of type 'Function'."))
+	}
+	return callback, true
 }
 
 func (r *Runtime) setupDragDrop() {
