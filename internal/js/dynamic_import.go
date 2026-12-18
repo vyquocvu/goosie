@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/vyquocvu/goosie/internal/dom"
 )
 
 type DynamicImportHandler func(spec, referrer string) (string, error)
@@ -13,6 +14,7 @@ type pendingDynamicImport struct {
 	promise  *promiseObj
 	spec     string
 	referrer string
+	script   *dom.Node
 }
 
 const dynamicImportHostName = "__goosieDynamicImport__"
@@ -70,7 +72,10 @@ func (r *Runtime) tickDynamicImports() bool {
 		if handler == nil {
 			work = true
 			deferred = 0
-			r.rejectPromise(job.promise, r.vm.NewTypeError("dynamic import is not available"))
+			if job.promise != nil {
+				r.rejectPromise(job.promise, r.vm.NewTypeError("dynamic import is not available"))
+			}
+			r.settleDynamicModuleScript(job.script, false)
 			continue
 		}
 		expr, err := handler(job.spec, job.referrer)
@@ -88,17 +93,37 @@ func (r *Runtime) tickDynamicImports() bool {
 		work = true
 		deferred = 0
 		if err != nil {
-			r.rejectPromise(job.promise, r.vm.NewTypeError(err.Error()))
+			if job.promise != nil {
+				r.rejectPromise(job.promise, r.vm.NewTypeError(err.Error()))
+			}
+			r.settleDynamicModuleScript(job.script, false)
 			continue
 		}
 		value, runErr := r.vm.RunString(expr)
 		if runErr != nil {
-			r.rejectPromise(job.promise, r.vm.NewTypeError(runErr.Error()))
+			if job.promise != nil {
+				r.rejectPromise(job.promise, r.vm.NewTypeError(runErr.Error()))
+			}
+			r.settleDynamicModuleScript(job.script, false)
 			continue
 		}
-		r.resolvePromise(job.promise, value)
+		if job.promise != nil {
+			r.resolvePromise(job.promise, value)
+		}
+		r.settleDynamicModuleScript(job.script, true)
 	}
 	return work
+}
+
+func (r *Runtime) settleDynamicModuleScript(node *dom.Node, ok bool) {
+	if node == nil {
+		return
+	}
+	kind := "load"
+	if !ok {
+		kind = "error"
+	}
+	r.dispatchWithWindowStep(node, dom.NewTrustedEvent(kind, false, false))
 }
 
 type dynScanFrame struct {
