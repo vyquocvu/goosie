@@ -443,7 +443,7 @@ func currentWindowSessionState(f *framePath) session.State {
 	if active == nil || active.Incognito() {
 		return st
 	}
-	offset := f.sched.Viewport().Offset
+	offset := f.sched.ScrollOffset()
 	savedIndex := 0
 	for _, tab := range f.tabMgr.Tabs() {
 		if tab.Incognito() {
