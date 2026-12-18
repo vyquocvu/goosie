@@ -1241,14 +1241,17 @@ func (s *Session) executeDefaultImportModule(runtime *js.Runtime, source, baseUR
 func parseModule(record *moduleRecord) error {
 	tokens := record.tokens
 	var edits []moduleEdit
+	depth := 0
 	for i := 0; i < len(tokens); {
 		token := tokens[i]
-		if token.kind != moduleTokenIdentifier || (token.value != "import" && token.value != "export") || !moduleTopLevelAt(tokens, i) {
+		if depth != 0 || token.kind != moduleTokenIdentifier || (token.value != "import" && token.value != "export") {
+			depth += moduleDepthDelta(token)
 			i++
 			continue
 		}
 		if token.value == "import" {
 			if i+1 < len(tokens) && (tokens[i+1].value == "(" || tokens[i+1].value == ".") {
+				depth += moduleDepthDelta(token)
 				i++
 				continue
 			}
@@ -1258,6 +1261,7 @@ func parseModule(record *moduleRecord) error {
 			}
 			edits = append(edits, moduleEdit{start: token.start, end: tokens[end-1].end, text: ""})
 			record.imports = append(record.imports, imports...)
+			depth += moduleDepthRange(tokens, i, end)
 			i = end
 			continue
 		}
@@ -1267,6 +1271,7 @@ func parseModule(record *moduleRecord) error {
 		}
 		edits = append(edits, declarationEdits...)
 		record.exports = append(record.exports, exports...)
+		depth += moduleDepthRange(tokens, i, end)
 		i = end
 	}
 	if err := collectModuleLocals(record); err != nil {
@@ -1525,12 +1530,12 @@ func moduleBraceDelta(token moduleToken) int {
 	return 0
 }
 
-func moduleTopLevelAt(tokens []moduleToken, index int) bool {
+func moduleDepthRange(tokens []moduleToken, start, end int) int {
 	depth := 0
-	for i := 0; i < index; i++ {
+	for i := start; i < end; i++ {
 		depth += moduleDepthDelta(tokens[i])
 	}
-	return depth == 0
+	return depth
 }
 
 func parseModuleImport(record *moduleRecord, tokens []moduleToken, start int) (int, []moduleImport, []moduleRequest, error) {
@@ -2056,37 +2061,44 @@ func moduleStatementStarts(token moduleToken) bool {
 
 func collectModuleLocals(record *moduleRecord) error {
 	tokens := record.tokens
+	depth := 0
 	for i := 0; i < len(tokens); i++ {
-		if !moduleTopLevelAt(tokens, i) || tokens[i].kind != moduleTokenIdentifier || !moduleDeclarationStartAt(tokens, i) {
-			continue
-		}
-		switch tokens[i].value {
-		case "const", "let", "var":
-			names, next, err := parseVariableDeclaration(tokens, i)
-			if err != nil {
-				return err
-			}
-			for _, name := range names {
-				record.locals[name] = true
-			}
-			i = next - 1
-		case "function", "class":
-			name, next, err := parseNamedFunctionOrClass(tokens, i)
-			if err != nil {
-				return err
-			}
-			record.locals[name] = true
-			i = next - 1
-		case "async":
-			if i+1 < len(tokens) && tokens[i+1].value == "function" {
-				name, next, err := parseNamedFunctionOrClass(tokens, i+1)
+		if depth == 0 && tokens[i].kind == moduleTokenIdentifier && moduleDeclarationStartAt(tokens, i) {
+			next := i
+			switch tokens[i].value {
+			case "const", "let", "var":
+				names, end, err := parseVariableDeclaration(tokens, i)
+				if err != nil {
+					return err
+				}
+				for _, name := range names {
+					record.locals[name] = true
+				}
+				next = end
+			case "function", "class":
+				name, end, err := parseNamedFunctionOrClass(tokens, i)
 				if err != nil {
 					return err
 				}
 				record.locals[name] = true
+				next = end
+			case "async":
+				if i+1 < len(tokens) && tokens[i+1].value == "function" {
+					name, end, err := parseNamedFunctionOrClass(tokens, i+1)
+					if err != nil {
+						return err
+					}
+					record.locals[name] = true
+					next = end
+				}
+			}
+			if next > i {
+				depth += moduleDepthRange(tokens, i, next)
 				i = next - 1
+				continue
 			}
 		}
+		depth += moduleDepthDelta(tokens[i])
 	}
 	return nil
 }
