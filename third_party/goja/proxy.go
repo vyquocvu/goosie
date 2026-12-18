@@ -276,11 +276,15 @@ func (h *jsProxyHandler) ownKeys(target *Object) (*Object, bool) {
 }
 
 func (h *jsProxyHandler) apply(target *Object, this Value, args []Value) (Value, bool) {
-	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(args))
+	argsCopy := make([]Value, len(args))
+	copy(argsCopy, args)
+	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(argsCopy))
 }
 
 func (h *jsProxyHandler) construct(target *Object, args []Value, newTarget *Object) (Value, bool) {
-	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(args), newTarget)
+	argsCopy := make([]Value, len(args))
+	copy(argsCopy, args)
+	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(argsCopy), newTarget)
 }
 
 type proxyObject struct {

@@ -1147,6 +1147,55 @@ func TestProxy_proxy_new(t *testing.T) {
 	testScript(SCRIPT, asciiString("caught-test"), t)
 }
 
+func TestProxy_apply_args_not_aliased(t *testing.T) {
+	const SCRIPT = `
+	function test() {
+		var savedArgs;
+		var proxy = new Proxy(function() {}, {
+			apply: function(target, thisArg, args) {
+				if (!savedArgs) {
+					savedArgs = args;
+				}
+			}
+		});
+		proxy(1, 2, 3);
+		function outer(a, b, c) {
+			(function inner() {})();
+		}
+		outer("a", "b", "c");
+		return Object.prototype.toString.call(savedArgs[0]) + ":" + savedArgs.length + ":" + savedArgs.join(",");
+	}
+	test();
+	`
+
+	testScript(SCRIPT, asciiString("[object Number]:3:1,2,3"), t)
+}
+
+func TestProxy_construct_args_not_aliased(t *testing.T) {
+	const SCRIPT = `
+	function test() {
+		var savedArgs;
+		var proxy = new Proxy(function() {}, {
+			construct: function(target, args, newTarget) {
+				if (!savedArgs) {
+					savedArgs = args;
+				}
+				return {};
+			}
+		});
+		new proxy(1, 2, 3);
+		function outer(a, b, c) {
+			return [a, b, c];
+		}
+		outer("a", "b", "c");
+		return Object.prototype.toString.call(savedArgs[0]) + ":" + savedArgs.length + ":" + savedArgs.join(",");
+	}
+	test();
+	`
+
+	testScript(SCRIPT, asciiString("[object Number]:3:1,2,3"), t)
+}
+
 func TestProxy_Object_native_proxy_ownKeys(t *testing.T) {
 	headers := map[string][]string{
 		"k0": {},
