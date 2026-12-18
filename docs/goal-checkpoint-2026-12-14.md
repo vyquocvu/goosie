@@ -143,3 +143,9 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - d9a0f457: Iterator helpers. The shim finds the shared %IteratorPrototype% by intersecting the prototype chains of array/map/set/string/generator iterators, then installs map/filter/take/drop/flatMap/toArray/forEach/some/every/find/reduce, Symbol.iterator returning this, and the Iterator global with from/concat. Helper-returned iterators inherit the same prototype so chaining works.
 - Cross-checked against Chromium 131: take(-1) RangeError, map(1) TypeError, empty reduce TypeError, Iterator.from, new Iterator() TypeError, self-iterable, flatMap all match. Iterator.concat is forward-compat (Chromium 131 lacks it; it is in the current spec).
 - Tests: test/js/iterator_helpers_test.go (31 cases). internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
+
+## Feature loop batch 5 (2026-12-18)
+- Audio constructor (commit above): window.Audio(src) creates an <audio> element through document.__createAudio__, prototype is HTMLAudioElement.prototype (Chromium-verified), calling without new throws TypeError. 11 test cases.
+- Divergence found, NOT changed: HTMLMediaElement.src returns the raw attribute in Goosie (media.go JS accessor overrides the URL reflection, and existing tests assert that deliberately) while Chromium returns the resolved absolute URL. Fixing it would change three existing behavior tests, so it stays a recorded gap for a separate approved change.
+- EventSource deferred: it needs real streaming HTTP; the current HTTPFetcher returns whole bodies only, so an SSE connection would block until the server closes.
+- internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
