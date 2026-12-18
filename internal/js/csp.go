@@ -3,12 +3,14 @@ package js
 import (
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 type CSPPolicy struct {
-	Directives map[string][]string
-	ReportOnly bool
-	Policies   []*CSPPolicy
+	Directives     map[string][]string
+	ReportOnly     bool
+	Policies       []*CSPPolicy
+	trustedDynamic atomic.Bool
 }
 
 func ComposeCSP(policies ...*CSPPolicy) *CSPPolicy {
@@ -59,7 +61,10 @@ func (p *CSPPolicy) AllowsScript(src string, documentURL string) bool {
 }
 
 func (r *Runtime) AllowsScriptURL(src, documentURL string) bool {
-	return r != nil && r.opts.CSP.AllowsScript(src, documentURL)
+	if r == nil {
+		return false
+	}
+	return r.opts.CSP.AllowsDynamicScript(src, documentURL)
 }
 
 func (r *Runtime) AllowsWorkerURL(src, documentURL string) bool {
@@ -70,10 +75,43 @@ func (r *Runtime) AllowsInlineScriptWithNonce(nonce string) bool {
 	return r != nil && r.opts.CSP.AllowsInlineScriptWithNonce(nonce)
 }
 
-func (p *CSPPolicy) AllowsScriptWithNonce(src, nonce, documentURL string) bool {
+func (p *CSPPolicy) AllowsDynamicScript(src, documentURL string) bool {
+	return p.AllowsScript(src, documentURL) || p.trustedDynamicScripts()
+}
+
+func (p *CSPPolicy) trustedDynamicScripts() bool {
+	if p == nil || !p.strictDynamicScripts() {
+		return false
+	}
+	return p.trustedDynamic.Load()
+}
+
+func (p *CSPPolicy) strictDynamicScripts() bool {
 	return p.all(func(policy *CSPPolicy) bool {
+		return policy.hasSource("script-src", "'strict-dynamic'")
+	})
+}
+
+func (p *CSPPolicy) markTrustedDynamic() {
+	if p != nil {
+		p.trustedDynamic.Store(true)
+	}
+}
+
+func (p *CSPPolicy) nonceMatchesScript(nonce string) bool {
+	return nonce != "" && p.all(func(policy *CSPPolicy) bool {
+		return policy.hasNonce("script-src", nonce)
+	})
+}
+
+func (p *CSPPolicy) AllowsScriptWithNonce(src, nonce, documentURL string) bool {
+	allowed := p.all(func(policy *CSPPolicy) bool {
 		return nonce != "" && policy.hasNonce("script-src", nonce) || policy.allows("script-src", src, documentURL)
 	})
+	if allowed && p.nonceMatchesScript(nonce) {
+		p.markTrustedDynamic()
+	}
+	return allowed
 }
 
 func (p *CSPPolicy) AllowsStyle(src string, documentURL string) bool {
@@ -131,9 +169,13 @@ func (p *CSPPolicy) AllowsInlineScript() bool {
 }
 
 func (p *CSPPolicy) AllowsInlineScriptWithNonce(nonce string) bool {
-	return p.all(func(policy *CSPPolicy) bool {
+	allowed := p.all(func(policy *CSPPolicy) bool {
 		return nonce != "" && policy.hasNonce("script-src", nonce) || policy.allowsInline("script-src")
 	})
+	if allowed && p.nonceMatchesScript(nonce) {
+		p.markTrustedDynamic()
+	}
+	return allowed
 }
 
 func (p *CSPPolicy) AllowsInlineStyle() bool {
@@ -185,6 +227,9 @@ func (p *CSPPolicy) allows(directive, src, documentURL string) bool {
 	if len(sources) == 0 {
 		return true
 	}
+	if directive == "script-src" && hasSourceValue(sources, "'strict-dynamic'") {
+		return false
+	}
 
 	for _, source := range sources {
 		if source == "'none'" {
@@ -215,8 +260,20 @@ func (p *CSPPolicy) allowsInline(directive string) bool {
 	if len(sources) == 0 {
 		return true
 	}
+	if directive == "script-src" && hasSourceValue(sources, "'strict-dynamic'") {
+		return false
+	}
 	for _, source := range sources {
 		if source == "'unsafe-inline'" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSourceValue(sources []string, wanted string) bool {
+	for _, source := range sources {
+		if source == wanted {
 			return true
 		}
 	}
