@@ -1183,11 +1183,12 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	lineCount := 0
 	used := float32(0)
 	lineOpen := false
+	wrapTolerance := float32(len(items)) * contentW * 5e-6
 	for i := range items {
 		m := a.Get(items[i].id).Style
 		outer := items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 		if lineOpen {
-			if used+gap+outer > contentW && wrap != style.FlexNowrap {
+			if used+gap+outer > contentW+wrapTolerance && wrap != style.FlexNowrap {
 				lineCount++
 				lineOpen = false
 				used = 0
@@ -1345,9 +1346,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	if !definiteCross && lineCount == 1 && contentH > lineCross[0] {
-		lineCross[0] = contentH
-	}
 	wrapReverse := wrap == style.FlexWrapReverse
 	firstGroups := make([]baselineGroup, lineCount)
 	lastGroups := make([]baselineGroup, lineCount)
@@ -1381,6 +1379,15 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					lineCross[l] = ext
 				}
 			}
+		}
+	}
+	if !definiteCross && lineCount == 1 && contentH > lineCross[0] {
+		minH := resolveBoxMinHeight(a, obj.Style, definiteH(a, obj.Parent))
+		if obj.Style != nil && obj.Style.BoxSizing == style.BoxSizingBorderBox {
+			minH -= obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+		}
+		if minH > 0 && contentH <= minH+0.5 {
+			lineCross[0] = contentH
 		}
 	}
 	crossGap := resolveGapV(a, obj.Style.RowGap, contentH, definiteCross)
@@ -1791,7 +1798,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		it := a.Get(items[rightmost].id)
 		targetX := contentX + contentW - flexMarginRight(a, it.Style, contentW)
-		if dx := targetX - (it.X + it.W); dx != 0 {
+		if dx := targetX - (it.X + it.BorderW()); dx != 0 {
 			shiftSubtree(a, items[rightmost].id, dx, 0)
 		}
 	}
@@ -2140,11 +2147,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	mainDefinite := flexDefiniteCross(a, obj, contentH)
 	availForItems := contentH - vMargins - gap*float32(n-1)
 	if availForItems < 0 {
 		availForItems = 0
 	}
-	if contentH <= 0 {
+	if contentH <= 0 || !mainDefinite {
 		availForItems = 0
 	}
 	for i := range items {
@@ -2245,6 +2253,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	lineOf := make([]int, n)
 	lineCount := 1
 	effMainH := contentH
+	if !mainDefinite {
+		effMainH = 0
+	}
 	if effMainH <= 0 && n > 0 {
 		natural := gap * float32(n-1)
 		for i := range items {
@@ -2472,9 +2483,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			lineMargins += items[i].mTop + items[i].mBottom
 			lineGrow += items[i].grow
 		}
-		avail := contentH - lineMargins - gap*float32(len(line)-1)
-		if avail < 0 {
-			avail = 0
+		avail := float32(0)
+		if mainDefinite {
+			avail = contentH - lineMargins - gap*float32(len(line)-1)
+			if avail < 0 {
+				avail = 0
+			}
 		}
 		free := avail - lineBasis
 		if free < 0 {

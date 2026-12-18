@@ -650,6 +650,19 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 				obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
 			}
 			obj = a.Get(id)
+			wantW := obj.W
+			if finalW := wantW + obj.MarginLeft + obj.MarginRight + extra; finalW != measureW && finalW > 0 {
+				clearInlineLaidOut(a, id)
+				state := setPctBase(a, pctBase(a, cb.w), cb.h)
+				blockInto(a, id, finalW)
+				restorePctBase(a, state)
+				inlineInto(a, id)
+				obj = a.Get(id)
+				obj.W = wantW
+				if s.HasRight && !s.HasLeft {
+					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
+				}
+			}
 		}
 	}
 	if explicitH {
