@@ -319,6 +319,47 @@ globalThis.TransformStream = class TransformStream {
 		});
 	}
 };
+function __goosieStreamBytes(chunk) {
+	if (chunk instanceof Uint8Array) return chunk;
+	if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+	if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+	if (typeof chunk === "string") return new TextEncoder().encode(chunk);
+	return new TextEncoder().encode(String(chunk));
+}
+globalThis.CompressionStream = class CompressionStream {
+	constructor(format) {
+		const id = __goosieNewCompressor(String(format));
+		const transform = new TransformStream({
+			transform(chunk, controller) {
+				const out = new Uint8Array(__goosieCompressChunk(id, __goosieStreamBytes(chunk)));
+				if (out.length > 0) controller.enqueue(out);
+			},
+			flush(controller) {
+				const out = new Uint8Array(__goosieCompressEnd(id));
+				if (out.length > 0) controller.enqueue(out);
+			}
+		});
+		this.readable = transform.readable;
+		this.writable = transform.writable;
+	}
+};
+globalThis.DecompressionStream = class DecompressionStream {
+	constructor(format) {
+		const id = __goosieNewDecompressor(String(format));
+		const transform = new TransformStream({
+			transform(chunk, controller) {
+				const out = new Uint8Array(__goosieCompressChunk(id, __goosieStreamBytes(chunk)));
+				if (out.length > 0) controller.enqueue(out);
+			},
+			flush(controller) {
+				const out = new Uint8Array(__goosieCompressEnd(id));
+				if (out.length > 0) controller.enqueue(out);
+			}
+		});
+		this.readable = transform.readable;
+		this.writable = transform.writable;
+	}
+};
 globalThis.TextEncoderStream = class TextEncoderStream {
 	constructor() {
 		const transform = new TransformStream({

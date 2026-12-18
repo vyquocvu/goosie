@@ -12,6 +12,7 @@ import (
 )
 
 func (r *Runtime) setupTextEncoding() {
+	r.setupCompressionStreams()
 	r.setupStreams()
 	encoderCtor := func(call goja.ConstructorCall) *goja.Object {
 		obj := call.This
