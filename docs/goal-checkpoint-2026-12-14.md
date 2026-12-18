@@ -183,3 +183,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - 9ff8e5ff engine: paint-only animation ticks refresh arena styles and repaint instead of a full Reflow; a first version regressed parity fixture js-dom/04-raf-style-and-classlist 100->92.5 (completed transition left the arena at the last interpolated color), caught by orchestrator parity, fixed by tracking every arena-applied animated style and restoring base styles on exit, with a new completion test. Final: parity 148/148 avg 97.16, fixture 100.0.
 - Measured perf: nld 14->87 presents/s and 15.6->10.3s; plo 22.1->11.9s; tuoitre 30.3->18.8s (single runs, frame-ceiling still applies on nld).
 - All batches: go test cmd/goosie, internal/engine, test/engine, internal/raster, internal/archtest PASS; -race on raster/engine groups PASS; gofmt/vet clean.
+
+## Post-batch live re-measure (subagent, 2026-12-18, build 114d2183)
+- walmart .082->.083 NOT_SETTLED; thanhnien .338->.344 NOT_SETTLED; nld .265->.267 NOT_SETTLED; plo .269->.261 MISSING_REGIONS; tuoitre .397->.176 LOW_COVERAGE; apple .027 unchanged; old.reddit .004 unchanged.
+- Wall time fell 20-60% on 6/7 (paint-only fix), but no coverage gain: WOFF2 and data: modules did not move ink on these sites.
+- Two regressions/leads raised to new agents: (1) tuoitre coverage halved with an earlier "settled" exit - possible premature settle from the paint-only path; (2) old.reddit still reports a data: module runtime error after 969a1b90.
