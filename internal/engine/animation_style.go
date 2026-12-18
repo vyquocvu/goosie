@@ -64,6 +64,10 @@ func (s *Session) refreshPaintOnlyAnimationStyles(now time.Time) bool {
 	s.opMu.Lock()
 	for id, layoutAnimated := range s.animatedArena {
 		if _, ok := current[id]; ok {
+			if layoutAnimated {
+				s.opMu.Unlock()
+				return false
+			}
 			continue
 		}
 		if layoutAnimated {

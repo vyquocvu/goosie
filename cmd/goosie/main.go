@@ -879,6 +879,7 @@ func run(args []string) (runErr error) {
 		finish = d.done
 	} else if c.screenshot || c.screenshotSeq != "" {
 		sd = newSteadyDriver(f, steadyFloorFrames)
+		sd.watchSettleHold(steadySettleHold)
 		f.loop = surface.NewLoop(sd, f.sched, f.composer, f.rec)
 		sd.watchVsync(f.pumpJS)
 		sd.watchReveal(f.pendingReveal)

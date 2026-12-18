@@ -121,6 +121,8 @@ const steadyRevealHorizon = 500 * time.Millisecond
 
 const steadyRevealPumpBudget = 512
 
+const steadySettleHold = 500 * time.Millisecond
+
 type steadyDriver struct {
 	surface.Window
 	out  chan surface.Event
@@ -142,6 +144,10 @@ type steadyDriver struct {
 	revealStart    time.Time
 	revealPumps    int
 	lastProgressAt time.Time
+
+	settleHold  time.Duration
+	settleSince time.Time
+	now         func() time.Time
 
 	seqFn func(time.Time) bool
 
@@ -187,6 +193,19 @@ func (d *steadyDriver) watchVsync(pump func() bool) {
 	d.mu.Lock()
 	d.vsyncFn = pump
 	d.mu.Unlock()
+}
+
+func (d *steadyDriver) watchSettleHold(hold time.Duration) {
+	d.mu.Lock()
+	d.settleHold = hold
+	d.mu.Unlock()
+}
+
+func (d *steadyDriver) clock() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
 }
 
 func (d *steadyDriver) turn() bool {
@@ -303,11 +322,14 @@ func (d *steadyDriver) frameReady(started time.Time) bool {
 		return true
 	}
 	if d.settledFn() {
+		if d.settled == 0 {
+			d.settleSince = d.clock()
+		}
 		d.settled++
 	} else {
 		d.settled = 0
 	}
-	if d.settled >= 2 {
+	if d.settled >= 2 && d.clock().Sub(d.settleSince) >= d.settleHold {
 		return true
 	}
 	if d.sent >= d.ceiling {
