@@ -882,6 +882,7 @@ func (r *Runtime) setupWindow() {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = nav.Set("userActivation", activation)
 	_ = win.Set("navigator", nav)
+	r.setupBeacon()
 	r.setupScreen(win)
 
 	_ = win.Set("matchMedia", func(call goja.FunctionCall) goja.Value {
