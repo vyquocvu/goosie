@@ -52,9 +52,9 @@ func (b *Builder) paintPlaceholder(obj *layout.Object, opacity float32, clip *fr
 		b.appendPlaceholderBorder(ps, content, borderTop, borderBottom, borderLeft, borderRight, op)
 	}
 	b.appendRunGlyphs(text, ink, s, col, op, nil, nil, false)
-	b.appendTextDecoration(text, ink, s, b.runBaseline(ink, s), col, op, &content)
+	b.appendTextDecoration(text, ink, s, b.runBaseline(ink, s), col, op, &content, true)
 	if ps != nil && !decorationMatchesHost(ps, s) {
-		b.appendTextDecoration(text, ink, ps, b.runBaseline(ink, ps), col, op, &content)
+		b.appendTextDecoration(text, ink, ps, b.runBaseline(ink, ps), col, op, &content, true)
 	}
 }
 

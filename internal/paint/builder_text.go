@@ -199,7 +199,7 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		Opacity: opacity,
 	})
 	if decorate {
-		b.appendTextDecoration(text, rect, s, baseline, color, opacity, nil)
+		b.appendTextDecoration(text, rect, s, baseline, color, opacity, nil, true)
 	}
 }
 
@@ -212,7 +212,7 @@ func (b *Builder) runBaseline(rect frame.Rect, s *style.ComputedStyle) int32 {
 	return rect.Y0 + int32(s.FontSize*b.scale*0.8)
 }
 
-func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.ComputedStyle, baseline int32, color frame.Color, opacity float32, clip *frame.Rect) {
+func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.ComputedStyle, baseline int32, color frame.Color, opacity float32, clip *frame.Rect, declaredColor bool) {
 	if s == nil || s.TextDecoration == style.TextDecorationNone || isBlankText(text) || b.scale <= 0 {
 		return
 	}
@@ -271,7 +271,7 @@ func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.Co
 		}
 	}
 	deco := color
-	if s.TextDecorationColor.A > 0 {
+	if declaredColor && s.TextDecorationColor.A > 0 {
 		deco = convertColor(s.TextDecorationColor)
 	}
 	appendLine := func(top, doubleHeight, doubleGap int32) {
@@ -544,7 +544,8 @@ func (b *Builder) verticalGlyphs(runes []rune, rect frame.Rect, s *style.Compute
 }
 
 func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.ComputedStyle, opacity float32, order []int, levels []byte) {
-	for _, sh := range s.TextShadow {
+	for i := len(s.TextShadow) - 1; i >= 0; i-- {
+		sh := s.TextShadow[i]
 		dx := int32(sh.OffsetX * b.scale)
 		dy := int32(sh.OffsetY * b.scale)
 		shadowRect := frame.Rect4(
@@ -561,5 +562,6 @@ func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.Compute
 			color = convertColor(s.Color)
 		}
 		b.appendRunGlyphs(text, shadowRect, s, color, opacity, order, levels, false)
+		b.appendTextDecoration(text, shadowRect, s, b.runBaseline(shadowRect, s), color, opacity, nil, false)
 	}
 }
