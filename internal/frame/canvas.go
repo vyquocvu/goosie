@@ -443,13 +443,11 @@ func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []flo
 	}
 	defer func() { _ = face.Close() }()
 	measured := float64(font.MeasureString(face, text)) / 64
-	advanceRatio := scaleX / scaleY
-	deviceWidth := measured * advanceRatio
-	maxScale := 1.0
-	if maxWidth > 0 && deviceWidth > maxWidth && deviceWidth > 0 {
-		maxScale = maxWidth / deviceWidth
+	hx := scaleX / scaleY
+	if maxWidth > 0 && measured*hx > maxWidth && measured > 0 {
+		hx = maxWidth / measured
 	}
-	drawWidth := deviceWidth * maxScale
+	drawWidth := measured * hx
 	startX := originX
 	switch strings.ToLower(strings.TrimSpace(align)) {
 	case "center":
@@ -460,6 +458,11 @@ func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []flo
 	metrics := face.Metrics()
 	ascent := float64(metrics.Ascent) / 64
 	descent := float64(metrics.Descent) / 64
+	if ascent+descent > 0 {
+		emScale := fontSpec.size / (ascent + descent)
+		ascent *= emScale
+		descent *= emScale
+	}
 	var dotY float64
 	switch strings.ToLower(strings.TrimSpace(baseline)) {
 	case "top", "hanging":
@@ -477,21 +480,14 @@ func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []flo
 	inverse, inverseOK := canvasInverseMatrix(matrix)
 	alpha = canvasClampAlpha(alpha)
 	basePacked := canvasPackedColor(rgba, alpha)
-	advanceFactor := advanceRatio * maxScale
-	offsets := [][2]int{{0, 0}}
+	strokeRadius := 0
 	if stroke {
-		radius := int(math.Ceil(lineWidth / 2))
-		if radius < 1 {
-			radius = 1
+		strokeRadius = int(math.Ceil(lineWidth / 2))
+		if strokeRadius < 1 {
+			strokeRadius = 1
 		}
-		if radius > 8 {
-			radius = 8
-		}
-		offsets = offsets[:0]
-		for dy := -radius; dy <= radius; dy++ {
-			for dx := -radius; dx <= radius; dx++ {
-				offsets = append(offsets, [2]int{dx, dy})
-			}
+		if strokeRadius > 8 {
+			strokeRadius = 8
 		}
 	}
 	blendPixel := func(dstX, dstY int, coverage float64) {
@@ -528,7 +524,7 @@ func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []flo
 		}
 		b.Set(dstX, dstY, BlendOver(b.At(dstX, dstY), scaled))
 	}
-	currentX := startX
+	penX := startX
 	var previous rune
 	hasPrevious := false
 	for _, current := range text {
@@ -536,33 +532,169 @@ func canvasDrawTextBitmap(b *Bitmap, rgba []float64, alpha float64, matrix []flo
 			continue
 		}
 		if hasPrevious {
-			currentX += float64(face.Kern(previous, current)) / 64 * advanceFactor
+			penX += float64(face.Kern(previous, current)) / 64
 		}
-		dot := fixed.Point26_6{X: fixed.Int26_6(math.Round(currentX * 64)), Y: fixed.Int26_6(math.Round(dotY * 64))}
+		dot := fixed.Point26_6{X: fixed.Int26_6(math.Round(penX * 64)), Y: fixed.Int26_6(math.Round(dotY * 64))}
 		dr, mask, maskPoint, advance, glyphOK := face.Glyph(dot, current)
 		if glyphOK && mask != nil && !dr.Empty() {
-			for _, offset := range offsets {
-				for dstY := dr.Min.Y; dstY < dr.Max.Y; dstY++ {
-					for dstX := dr.Min.X; dstX < dr.Max.X; dstX++ {
-						maskX := dstX - dr.Min.X + maskPoint.X
-						maskY := dstY - dr.Min.Y + maskPoint.Y
-						bounds := mask.Bounds()
-						if maskX < bounds.Min.X || maskX >= bounds.Max.X || maskY < bounds.Min.Y || maskY >= bounds.Max.Y {
-							continue
-						}
-						_, _, _, maskAlpha := mask.At(maskX, maskY).RGBA()
-						if maskAlpha == 0 {
-							continue
-						}
-						blendPixel(dstX+offset[0], dstY+offset[1], float64(maskAlpha)/65535)
-					}
-				}
-			}
+			canvasBlendGlyph(blendPixel, dr, mask, maskPoint, startX, hx, strokeRadius, width, height)
 		}
-		currentX += float64(advance) / 64 * advanceFactor
+		penX += float64(advance) / 64
 		previous = current
 		hasPrevious = true
 	}
+}
+
+func canvasBlendGlyph(blend func(int, int, float64), dr image.Rectangle, mask image.Image, maskPoint image.Point, startX, hx float64, radius, width, height int) {
+	grid, gridW, gridH, originX, originY := canvasGlyphCoverage(mask, radius)
+	if gridW <= 0 || gridH <= 0 {
+		return
+	}
+	baseX := dr.Min.X - maskPoint.X + originX
+	baseY := dr.Min.Y - maskPoint.Y + originY
+	if hx == 1 {
+		for gy := 0; gy < gridH; gy++ {
+			dstY := baseY + gy
+			if dstY < 0 || dstY >= height {
+				continue
+			}
+			for gx := 0; gx < gridW; gx++ {
+				dstX := baseX + gx
+				if dstX < 0 || dstX >= width {
+					continue
+				}
+				if coverage := grid[gy*gridW+gx]; coverage > 0 {
+					blend(dstX, dstY, coverage)
+				}
+			}
+		}
+		return
+	}
+	if hx <= 0 || !canvasFinite(hx) {
+		return
+	}
+	for gy := 0; gy < gridH; gy++ {
+		dstY := baseY + gy
+		if dstY < 0 || dstY >= height {
+			continue
+		}
+		row := grid[gy*gridW : (gy+1)*gridW]
+		cumulative := make([]float64, gridW+1)
+		for gx := 0; gx < gridW; gx++ {
+			cumulative[gx+1] = cumulative[gx] + row[gx]
+		}
+		sample := func(position float64) float64 {
+			if position <= 0 {
+				return 0
+			}
+			if position >= float64(gridW) {
+				return cumulative[gridW]
+			}
+			index := int(position)
+			return cumulative[index] + (position-float64(index))*row[index]
+		}
+		left := startX + (float64(baseX)-startX)*hx
+		right := startX + (float64(baseX+gridW)-startX)*hx
+		if right <= left {
+			continue
+		}
+		dstX0 := max(0, int(math.Floor(left)))
+		dstX1 := min(width, int(math.Ceil(right)))
+		for dstX := dstX0; dstX < dstX1; dstX++ {
+			m0 := startX + (float64(dstX)-startX)/hx - float64(baseX)
+			m1 := startX + (float64(dstX+1)-startX)/hx - float64(baseX)
+			if m1 <= 0 || m0 >= float64(gridW) {
+				continue
+			}
+			span := m1 - m0
+			if span <= 0 {
+				continue
+			}
+			coverage := (sample(m1) - sample(m0)) / span
+			if coverage <= 0 {
+				continue
+			}
+			if coverage > 1 {
+				coverage = 1
+			}
+			blend(dstX, dstY, coverage)
+		}
+	}
+}
+
+func canvasGlyphCoverage(mask image.Image, radius int) ([]float64, int, int, int, int) {
+	bounds := mask.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	if w <= 0 || h <= 0 {
+		return nil, 0, 0, 0, 0
+	}
+	grid := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			_, _, _, a := mask.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			grid[y*w+x] = float64(a) / 65535
+		}
+	}
+	if radius <= 0 {
+		return grid, w, h, bounds.Min.X, bounds.Min.Y
+	}
+	dilated := canvasMorph(grid, w, h, radius, true)
+	eroded := canvasMorph(grid, w, h, radius, false)
+	paddedW, paddedH := w+2*radius, h+2*radius
+	out := make([]float64, paddedW*paddedH)
+	for y := 0; y < paddedH; y++ {
+		for x := 0; x < paddedW; x++ {
+			out[y*paddedW+x] = math.Max(0, dilated[y*paddedW+x]-eroded[y*paddedW+x])
+		}
+	}
+	return out, paddedW, paddedH, bounds.Min.X - radius, bounds.Min.Y - radius
+}
+
+func canvasMorph(grid []float64, w, h, radius int, dilate bool) []float64 {
+	paddedW, paddedH := w+2*radius, h+2*radius
+	padded := make([]float64, paddedW*paddedH)
+	for y := 0; y < h; y++ {
+		copy(padded[(y+radius)*paddedW+radius:], grid[y*w:(y+1)*w])
+	}
+	horizontal := make([]float64, paddedW*paddedH)
+	for y := 0; y < paddedH; y++ {
+		for x := 0; x < paddedW; x++ {
+			value := padded[y*paddedW+x]
+			for delta := -radius; delta <= radius; delta++ {
+				xx := x + delta
+				if xx < 0 || xx >= paddedW {
+					continue
+				}
+				neighbor := padded[y*paddedW+xx]
+				if dilate {
+					value = math.Max(value, neighbor)
+				} else {
+					value = math.Min(value, neighbor)
+				}
+			}
+			horizontal[y*paddedW+x] = value
+		}
+	}
+	out := make([]float64, paddedW*paddedH)
+	for y := 0; y < paddedH; y++ {
+		for x := 0; x < paddedW; x++ {
+			value := horizontal[y*paddedW+x]
+			for delta := -radius; delta <= radius; delta++ {
+				yy := y + delta
+				if yy < 0 || yy >= paddedH {
+					continue
+				}
+				neighbor := horizontal[yy*paddedW+x]
+				if dilate {
+					value = math.Max(value, neighbor)
+				} else {
+					value = math.Min(value, neighbor)
+				}
+			}
+			out[y*paddedW+x] = value
+		}
+	}
+	return out
 }
 
 func replayCanonicalCanvasOps(b *Bitmap, ops []CanvasOp, width, height int) {
