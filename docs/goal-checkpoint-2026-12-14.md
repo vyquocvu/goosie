@@ -188,3 +188,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - walmart .082->.083 NOT_SETTLED; thanhnien .338->.344 NOT_SETTLED; nld .265->.267 NOT_SETTLED; plo .269->.261 MISSING_REGIONS; tuoitre .397->.176 LOW_COVERAGE; apple .027 unchanged; old.reddit .004 unchanged.
 - Wall time fell 20-60% on 6/7 (paint-only fix), but no coverage gain: WOFF2 and data: modules did not move ink on these sites.
 - Two regressions/leads raised to new agents: (1) tuoitre coverage halved with an earlier "settled" exit - possible premature settle from the paint-only path; (2) old.reddit still reports a data: module runtime error after 969a1b90.
+
+## Fractional metrics phase P1 (subagent, 2026-12-18) - REJECTED
+- Implemented fixed 26.6 metrics at the layout.Metrics boundary (LineMetricsFixed/RuneLineMetricsFixed, consumption in fontHeights/demandOfRun), measured same-session against baseline 97.163% (148/148): full fixed-point 96.522% (145/148), narrower fractional-line-height variant 96.460%. Worst drops forms/09 -6.74, tables/03 -6.16, vertical-align -5.14; text-align +1.80. 111 fixtures moved, only 76 within +/-0.21 noise.
+- Decision: rejected and fully reverted (10 files, tree clean); the hypothesis that metric rounding is the drift source is disproven for this pipeline. Tests after revert all pass.
+- Consequence for the >=99% target: remaining drift must come from the paint/raster boundaries (integer Rect/ToDeviceExact floor/ceil, integer glyph origin), not from layout metrics. Those were previously measured neutral too, so >=99% remains an open architecture problem, not a queue of small fixes.
