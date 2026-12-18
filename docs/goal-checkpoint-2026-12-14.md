@@ -119,3 +119,9 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - js.Options.FontFaceLoader hook; cmd/goosie wires it late-bound to new engine.Session.LoadJSFontSource -> fetches url() via the session font fetcher (CSP/font budget respected), decodes data: font URLs, registers through FontRegistry, merges family into style.CustomFonts, re-registers JS faces after @font-face refresh, then RefreshAfterFonts.
 - Honest limits recorded: woff2 sources fail at opentype.Parse (no woff2 decoder in repo); local() sources are rejected.
 - Tests: test/js/font_face_test.go (~20 cases incl. binary source, descriptor mutation, add TypeErrors, loader failure -> status error), test/engine/js_font_face_test.go (URL fetch, raw data, rejection of empty family/local()). internal/js, test/js, internal/engine, cmd/goosie, archtest PASS; parity 148/148 avg 97.163 unchanged.
+
+## Feature batch: ES/Web API fills (2026-12-18)
+- 379f3c25: requestIdleCallback/cancelIdleCallback (IdleDeadline with didTimeout + timeRemaining, 50ms frame budget, drained on the RAF tick; pending idle callbacks count as pending RAF), URL.canParse/URL.parse (absolute-URL rules, base must be absolute, null on failure), Object.groupBy/Map.groupBy, String.prototype.isWellFormed/toWellFormed.
+- ce4640cb: Element.checkVisibility(options) honoring opacityProperty/checkOpacity, visibilityProperty/checkVisibilityCSS, display none, content-visibility hidden.
+- Tests: test/js/es_extras_test.go, test/js/check_visibility_test.go. internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
+- Standards note: T0-T6 closed at 4eb1fdc5 before these commits; T7 (fuzz) not re-run per user request to skip fuzzing. Current code head is ce4640cb.
