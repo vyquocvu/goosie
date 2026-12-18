@@ -125,3 +125,11 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - ce4640cb: Element.checkVisibility(options) honoring opacityProperty/checkOpacity, visibilityProperty/checkVisibilityCSS, display none, content-visibility hidden.
 - Tests: test/js/es_extras_test.go, test/js/check_visibility_test.go. internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
 - Standards note: T0-T6 closed at 4eb1fdc5 before these commits; T7 (fuzz) not re-run per user request to skip fuzzing. Current code head is ce4640cb.
+
+## Feature loop batch 2 (2026-12-18)
+- e6fa7da7: navigator.sendBeacon over the fetch client (resolved URL, http(s) only, CSP connect-src, fetchBodyBytes for string/URLSearchParams/Blob/FormData/ArrayBuffer views, fire-and-forget POST).
+- 56425c4b: Array.fromAsync (sync + async iterables, mapFn/thisArg, rejected promise on null items).
+- 3e5f09de: real Performance entries - mark/measure with mark names or numeric options, getEntries/ByType/ByName, clearMarks/clearMeasures, entry toJSON, PerformanceObserver with type/entryTypes filters, buffered, takeEntries, disconnect; delivery via microtask; 4096-entry cap.
+- Cross-checked against Chromium: measure({start:10,end:40}) -> 10/30, mark toJSON shape identical.
+- Tests: test/js/beacon_test.go, es_extras_test.go, performance_entries_test.go. internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
+- Standards: T0-T6 last closed at 4eb1fdc5; code head is now 3e5f09de; T7 (fuzz) not run per user request.
