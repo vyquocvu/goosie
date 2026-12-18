@@ -300,6 +300,42 @@ func (r *Runtime) installElementGeometryMethods() {
 		return r.newDOMRectList([]*goja.Object{r.newDOMRect(rect[0], rect[1], rect[2], rect[3])})
 	})
 
+	_ = p.Set("checkVisibility", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() {
+			return r.vm.ToValue(false)
+		}
+		checkOpacity, checkVisibilityCSS := false, false
+		if opts, ok := call.Argument(0).(*goja.Object); ok {
+			optBool := func(name string) bool {
+				v := opts.Get(name)
+				return v != nil && !goja.IsUndefined(v) && v.ToBoolean()
+			}
+			checkOpacity = optBool("checkOpacity") || optBool("opacityProperty")
+			checkVisibilityCSS = optBool("checkVisibilityCSS") || optBool("visibilityProperty")
+		}
+		values := r.computedValues(node)
+		if values["display"] == "none" {
+			return r.vm.ToValue(false)
+		}
+		if cv := values["content-visibility"]; cv == "hidden" {
+			return r.vm.ToValue(false)
+		}
+		if checkVisibilityCSS {
+			if v := values["visibility"]; v == "hidden" || v == "collapse" {
+				return r.vm.ToValue(false)
+			}
+		}
+		if checkOpacity {
+			if o := values["opacity"]; o != "" {
+				if f, err := strconv.ParseFloat(o, 64); err == nil && f == 0 {
+					return r.vm.ToValue(false)
+				}
+			}
+		}
+		return r.vm.ToValue(true)
+	})
+
 	_ = r.htmlElementProto.DefineAccessorProperty("offsetParent", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
 		if node == nil {
