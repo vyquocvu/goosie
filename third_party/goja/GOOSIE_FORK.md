@@ -24,7 +24,10 @@ One further local safety and conformance fix: `var` declarations that shadow
 destructuring parameter bindings are accepted in pattern-parameter functions
 (the `isArg` exemption in `checkVarConflict` is resolved by scope instead),
 including synthesising the `arguments` binding for a bare `var arguments;` in
-such functions.
+such functions. The compiler also memoises constant-folding results, so a
+left-deep chain of logical or nullish operators is evaluated once per node
+instead of exponentially many times; this keeps `eval` of minified guard chains
+from stalling a page.
 
 Run Goja's package tests from the repository root with:
 
