@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/css"
+	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 func TestSessionHasAnimationController(t *testing.T) {
@@ -239,5 +241,53 @@ div { animation: pulse 1s ease infinite }
 
 	if st.AnimationIterCount != 0 {
 		t.Errorf("AnimationIterCount = %d, want 0 (infinite)", st.AnimationIterCount)
+	}
+}
+
+func TestTransformAnimationTickSkipsLayout(t *testing.T) {
+	sess, err := engine.NewSession(`<html><head>
+<style>
+@keyframes slide { from { transform: translateX(10px) } to { transform: translateX(110px) } }
+div { animation: slide 1s linear infinite }
+</style>
+</head><body>
+<div id="box" style="width: 50px; height: 50px;">x</div>
+</body></html>`, nil, 800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxID dom.NodeID
+	sess.Doc.Node.Walk(func(n *dom.Node) bool {
+		if n.Element() && n.GetAttribute("id") == "box" {
+			boxID = n.ID
+		}
+		return true
+	})
+	if boxID == 0 {
+		t.Fatal("box element not found")
+	}
+
+	before := sess.WorkCounts().LayoutBuilds
+	changed := 0
+	for i := 0; i < 3; i++ {
+		if sess.PumpJS(800) {
+			changed++
+		}
+	}
+	if changed == 0 {
+		t.Fatal("transform animation reported no change across three pumps")
+	}
+	if got := sess.WorkCounts().LayoutBuilds; got != before {
+		t.Fatalf("layout builds = %d after transform-only pumps, want %d", got, before)
+	}
+
+	var box *style.ComputedStyle
+	for i := range sess.Arena.Objects {
+		if sess.Arena.Objects[i].Node != nil && sess.Arena.Objects[i].Node.ID == boxID {
+			box = sess.Arena.Objects[i].Style
+		}
+	}
+	if box == nil || len(box.Transform) == 0 {
+		t.Fatalf("arena box style carries no animated transform: %+v", box)
 	}
 }

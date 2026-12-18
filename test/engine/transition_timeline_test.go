@@ -126,6 +126,61 @@ document.getElementById("t").classList.add("on");
 	}
 }
 
+func arenaStyle(sess *engine.Session, id dom.NodeID) *style.ComputedStyle {
+	for i := range sess.Arena.Objects {
+		if sess.Arena.Objects[i].Node != nil && sess.Arena.Objects[i].Node.ID == id {
+			return sess.Arena.Objects[i].Style
+		}
+	}
+	return nil
+}
+
+func TestTransitionCompletionRestoresBaseStyleInArena(t *testing.T) {
+	sess, _ := newJSSession(t, `<html><head><style>
+#t { width: 100px; height: 20px; background-color: rgb(0, 68, 170); transition: background-color 1s linear; }
+</style></head><body><div id="t"></div></body></html>`)
+	node := findNode(t, sess, "t")
+	base := sess.Styles[node.ID]
+	if base == nil {
+		t.Fatal("base style missing")
+	}
+	at := &engine.ActiveTransition{
+		NodeID:     node.ID,
+		Property:   "background-color",
+		StartTime:  time.Now(),
+		Duration:   time.Second,
+		Timing:     css.TimingLinear,
+		StartColor: css.Color{R: 255},
+		EndColor:   css.Color{G: 255},
+		IsColor:    true,
+	}
+	sess.Transitions.Add(at)
+
+	if err := sess.Reflow(800); err != nil {
+		t.Fatal(err)
+	}
+	laidOut := arenaStyle(sess, node.ID)
+	if laidOut == nil {
+		t.Fatal("laid out style missing while the transition is in flight")
+	}
+	if laidOut.BackgroundColor.R != 255 || laidOut.BackgroundColor.B != 0 {
+		t.Fatalf("arena background in flight = %+v, want the transition's start color", laidOut.BackgroundColor)
+	}
+
+	at.StartTime = time.Now().Add(-2 * time.Second)
+	if !sess.PumpJS(800) {
+		t.Fatal("PumpJS returned false on the transition's completion tick")
+	}
+	laidOut = arenaStyle(sess, node.ID)
+	if laidOut == nil {
+		t.Fatal("laid out style missing after completion")
+	}
+	if laidOut.BackgroundColor != base.BackgroundColor {
+		t.Fatalf("arena background after completion = %+v, want base %+v",
+			laidOut.BackgroundColor, base.BackgroundColor)
+	}
+}
+
 func TestStepsTimingEval(t *testing.T) {
 	cases := []struct {
 		spec string

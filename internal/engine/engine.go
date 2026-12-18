@@ -125,6 +125,7 @@ type Session struct {
 	lastRestyleStart       time.Time
 	lastRestyleDuration    time.Duration
 	restyleDeferredAt      time.Time
+	animatedArena          map[dom.NodeID]bool
 	submittedForm          *FormSubmission
 	navigationMu           sync.Mutex
 	pendingNavigations     []js.NavigationRequest
@@ -3295,11 +3296,15 @@ func (s *Session) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (s *Session) PumpJS(viewportW float32) bool {
-	animChanged := s.tickCSSAnimations(time.Now())
+	now := time.Now()
+	animChanged := s.tickCSSAnimations(now)
 	if s.jsRT == nil {
 		s.flushTransitionEndEvents()
 		if !animChanged {
 			return false
+		}
+		if s.refreshPaintOnlyAnimationStyles(now) {
+			return true
 		}
 		if err := s.Reflow(viewportW); err != nil {
 			return false
@@ -3335,8 +3340,10 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		return canvasChanged
 	}
 	if animChanged && !mutated && !layoutPending {
-		if err := s.Reflow(viewportW); err != nil {
-			return false
+		if !s.refreshPaintOnlyAnimationStyles(now) {
+			if err := s.Reflow(viewportW); err != nil {
+				return false
+			}
 		}
 		s.jsRT.ApplyInitialScrollSnaps()
 		return true
