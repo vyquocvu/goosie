@@ -112,3 +112,10 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Tests: test/js/iterable_collections_test.go (29 sub-cases). internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
 - Already conformant, no change: NodeList, HTMLCollection, DOMTokenList, FormData, Headers, URLSearchParams, StyleSheetList, CSSRuleList, HTMLFormControlsCollection, HTMLOptionsCollection, FileList.
 - Backlog next features: FontFace constructor absent (needs woff2 decoder for real loading - repo has none; most sites serve woff2, so CSS @font-face is also woff2-limited); getComputedStyle indexed enumeration verified only in engine-wired runtime (unit runtime has no computed-style provider, so the earlier 0-vs-384 probe was a test artifact, not a gap).
+
+## Browser feature: FontFace constructor (2026-12-17, commit 9066bb7d)
+- `window.FontFace` implemented in internal/js/fonts.go: constructor(family, source string|BufferSource, descriptors), family/descriptor attributes with spec defaults (style normal, weight normal, stretch normal, unicodeRange U+0-10FFFF, display auto, ...), readonly status (unloaded/loading/loaded/error), loaded promise, load().
+- document.fonts.add now throws TypeError unless given a FontFace (spec), and has()/setlike iteration cover added faces.
+- js.Options.FontFaceLoader hook; cmd/goosie wires it late-bound to new engine.Session.LoadJSFontSource -> fetches url() via the session font fetcher (CSP/font budget respected), decodes data: font URLs, registers through FontRegistry, merges family into style.CustomFonts, re-registers JS faces after @font-face refresh, then RefreshAfterFonts.
+- Honest limits recorded: woff2 sources fail at opentype.Parse (no woff2 decoder in repo); local() sources are rejected.
+- Tests: test/js/font_face_test.go (~20 cases incl. binary source, descriptor mutation, add TypeErrors, loader failure -> status error), test/engine/js_font_face_test.go (URL fetch, raw data, rejection of empty family/local()). internal/js, test/js, internal/engine, cmd/goosie, archtest PASS; parity 148/148 avg 97.163 unchanged.
