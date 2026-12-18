@@ -4,12 +4,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestEventSourceStreamsThroughTheBrowser(t *testing.T) {
 	stop := make(chan struct{})
-	defer close(stop)
+	var stopOnce sync.Once
+	stopStreams := func() { stopOnce.Do(func() { close(stop) }) }
+	defer stopStreams()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -39,6 +43,7 @@ func TestEventSourceStreamsThroughTheBrowser(t *testing.T) {
 	defer server.Close()
 
 	browser := newBrowserE2E(t)
+	navStart := time.Now()
 	browser.navigateViaAddressBar(t, server.URL+"/page")
 	browser.waitFor(t, "page reaches its URL", func() bool {
 		return browser.activeURL() == server.URL+"/page"
@@ -57,5 +62,9 @@ func TestEventSourceStreamsThroughTheBrowser(t *testing.T) {
 		last = out
 		return out == "one,two"
 	})
-	t.Logf("event source messages: %s", last)
+	t.Logf("event source messages: %s (navigate+wait %v)", last, time.Since(navStart))
+	stopStreams()
+	closeStart := time.Now()
+	browser.close(t)
+	t.Logf("browser close %v", time.Since(closeStart))
 }
