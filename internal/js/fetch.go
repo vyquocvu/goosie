@@ -434,9 +434,13 @@ func (r *Runtime) runFetch(fs *fetchState, fetchURL string, opts FetchOptions, t
 	if opts.HasBodyBytes {
 		body = opts.BodyBytes
 	}
+	fetchStarted := r.performanceNow()
 	resp, err, aborted := callFetcher(fs.ctx, abort, func(ctx context.Context) (*FetchResponse, error) {
 		return fs.client.Fetch(ctx, fetchURL, opts.Method, opts.Headers, body)
 	})
+	if err == nil && resp != nil {
+		r.noteResourceTiming("fetch", fetchURL, fetchStarted, len(resp.Body), true)
+	}
 	if aborted {
 		fs.rejectFetch(t, abort.reasonValue())
 		return

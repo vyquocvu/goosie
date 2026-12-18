@@ -38,7 +38,11 @@ func (r *Runtime) setupBeacon() {
 			headers["Content-Type"] = contentType
 		}
 		go func() {
-			_, _ = client.Fetch(context.Background(), target, "POST", headers, body)
+			startedAt := r.performanceNow()
+			resp, err := client.Fetch(context.Background(), target, "POST", headers, body)
+			if err == nil && resp != nil {
+				r.noteResourceTiming("beacon", target, startedAt, len(resp.Body), true)
+			}
 		}()
 		return r.vm.ToValue(true)
 	})

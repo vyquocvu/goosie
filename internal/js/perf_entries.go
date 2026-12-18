@@ -1,16 +1,21 @@
 package js
 
 import (
+	"net/url"
 	"strconv"
 
 	"github.com/dop251/goja"
 )
 
 type perfEntry struct {
-	name      string
-	entryType string
-	startTime float64
-	duration  float64
+	name            string
+	entryType       string
+	startTime       float64
+	duration        float64
+	initiatorType   string
+	transferSize    int64
+	encodedBodySize int64
+	decodedBodySize int64
 }
 
 type perfObserver struct {
@@ -32,12 +37,26 @@ func (r *Runtime) perfEntryObject(e perfEntry) *goja.Object {
 	_ = obj.Set("entryType", e.entryType)
 	_ = obj.Set("startTime", e.startTime)
 	_ = obj.Set("duration", e.duration)
+	if e.entryType == "resource" {
+		_ = obj.Set("initiatorType", e.initiatorType)
+		_ = obj.Set("responseEnd", e.startTime+e.duration)
+		_ = obj.Set("transferSize", e.transferSize)
+		_ = obj.Set("encodedBodySize", e.encodedBodySize)
+		_ = obj.Set("decodedBodySize", e.decodedBodySize)
+	}
 	_ = obj.Set("toJSON", func(goja.FunctionCall) goja.Value {
 		out := r.vm.NewObject()
 		_ = out.Set("name", e.name)
 		_ = out.Set("entryType", e.entryType)
 		_ = out.Set("startTime", e.startTime)
 		_ = out.Set("duration", e.duration)
+		if e.entryType == "resource" {
+			_ = out.Set("initiatorType", e.initiatorType)
+			_ = out.Set("responseEnd", e.startTime+e.duration)
+			_ = out.Set("transferSize", e.transferSize)
+			_ = out.Set("encodedBodySize", e.encodedBodySize)
+			_ = out.Set("decodedBodySize", e.decodedBodySize)
+		}
 		return out
 	})
 	return obj
@@ -110,6 +129,49 @@ func (r *Runtime) schedulePerfObserver(ob *perfObserver) {
 		_, _ = cb(nil, list, ob.obj)
 		return nil
 	})
+}
+
+func sameOriginURL(a, b string) bool {
+	ua, err := url.Parse(a)
+	if err != nil || ua.Scheme == "" || ua.Host == "" {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil || ub.Scheme == "" || ub.Host == "" {
+		return false
+	}
+	return ua.Scheme == ub.Scheme && ua.Host == ub.Host
+}
+
+func (r *Runtime) noteResourceTiming(initiatorType, name string, startedAt float64, bodyLen int, ok bool) {
+	if !ok {
+		return
+	}
+	e := perfEntry{
+		name:          name,
+		entryType:     "resource",
+		startTime:     startedAt,
+		duration:      r.performanceNow() - startedAt,
+		initiatorType: initiatorType,
+	}
+	if sameOriginURL(name, r.opts.URL) {
+		e.transferSize = int64(bodyLen)
+		e.encodedBodySize = int64(bodyLen)
+		e.decodedBodySize = int64(bodyLen)
+	}
+	r.perfMu.Lock()
+	r.pendingPerf = append(r.pendingPerf, e)
+	r.perfMu.Unlock()
+}
+
+func (r *Runtime) drainPendingPerf() {
+	r.perfMu.Lock()
+	pending := r.pendingPerf
+	r.pendingPerf = nil
+	r.perfMu.Unlock()
+	for _, e := range pending {
+		r.addPerfEntry(e)
+	}
 }
 
 func (r *Runtime) perfMarkByName(name string) (perfEntry, bool) {

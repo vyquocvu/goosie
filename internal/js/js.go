@@ -265,6 +265,8 @@ type Runtime struct {
 
 	perfEntries   []perfEntry
 	perfObservers []*perfObserver
+	perfMu        sync.Mutex
+	pendingPerf   []perfEntry
 
 	domDoc                             *dom.Document
 	history                            *historyObj
@@ -4149,6 +4151,7 @@ func (r *Runtime) Tick() bool {
 	if closed {
 		return false
 	}
+	r.drainPendingPerf()
 	r.DrainFetchCallbacks()
 	r.DrainWSEvents()
 	r.DrainWorkerMessages()
