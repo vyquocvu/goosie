@@ -193,3 +193,12 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Implemented fixed 26.6 metrics at the layout.Metrics boundary (LineMetricsFixed/RuneLineMetricsFixed, consumption in fontHeights/demandOfRun), measured same-session against baseline 97.163% (148/148): full fixed-point 96.522% (145/148), narrower fractional-line-height variant 96.460%. Worst drops forms/09 -6.74, tables/03 -6.16, vertical-align -5.14; text-align +1.80. 111 fixtures moved, only 76 within +/-0.21 noise.
 - Decision: rejected and fully reverted (10 files, tree clean); the hypothesis that metric rounding is the drift source is disproven for this pipeline. Tests after revert all pass.
 - Consequence for the >=99% target: remaining drift must come from the paint/raster boundaries (integer Rect/ToDeviceExact floor/ceil, integer glyph origin), not from layout metrics. Those were previously measured neutral too, so >=99% remains an open architecture problem, not a queue of small fixes.
+
+## Orchestrated subagent batch 2 (2026-12-18)
+- f38d92d1 js: window.reportError dispatching a cancelable ErrorEvent through the existing window event machinery; 6 tests.
+- b6ac8720 engine: data: module scripts honor the element CSP nonce (reddit uses strict-dynamic + nonce); live old.reddit stderr now empty, page still a login wall.
+- a5536235 docs: fractional metrics P1 rejected (97.163 -> 96.522, reverted).
+- 665d85a4 + cda12d29 goja/runtime: Proxy apply/construct trap arguments were aliased to vm stack memory; copied before exposure. prebid.js on thanhnien crashed on this. Goja package tests + js-level regression test.
+- e5187d4e settle: wall-clock 500ms settle hold plus unwinding stranded layout animations; tuoitre re-measured live at cov 0.384 (was 0.176) ink 337,640 in 28.1s frame-ceiling, nld bench 7.0 -> 18.5 presents/s.
+- Verified by the orchestrator: cmd/goosie, internal/engine, test/engine, internal/raster, internal/archtest PASS; parity 148/148 avg 97.16 after the full batch.
+- Standards status: code head e5187d4e; T0-T6 last closed at 4eb1fdc5, T7 at 69c8113c (fuzz not re-run per user request).
