@@ -714,6 +714,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupRAF()
 	r.setupIdleCallback()
 	r.setupExtras()
+	r.setupIteratorHelpers()
 	r.setupAnimations()
 	r.setupStorage()
 	r.setupURLAPI()
