@@ -462,6 +462,12 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	x := obj.StaticX
 	w := obj.W
 	shrinkW := pctLen(a, s.Width, cb.w) < 0
+	if shrinkW {
+		if rw, _, replaced := replacedSize(a, obj, cb.w); replaced {
+			w = rw
+			shrinkW = false
+		}
+	}
 	centerX := normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight
 	stretched := false
 	if !shrinkW {
