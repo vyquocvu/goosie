@@ -137,6 +137,7 @@ type steadyDriver struct {
 	stallBudget  time.Duration
 	lastProgress int64
 	lastMove     time.Time
+	lastRaster   int
 
 	vsyncFn func() bool
 
@@ -296,6 +297,7 @@ func (d *steadyDriver) frameReady(started time.Time) bool {
 		if d.lastMove.IsZero() || done != d.lastProgress {
 			d.lastProgress = done
 			d.lastMove = time.Now()
+			d.lastRaster = d.sent
 		}
 		if outstanding > 0 {
 			if time.Since(d.lastMove) <= d.stallBudget {
@@ -332,11 +334,24 @@ func (d *steadyDriver) frameReady(started time.Time) bool {
 	if d.settled >= 2 && d.clock().Sub(d.settleSince) >= d.settleHold {
 		return true
 	}
-	if d.sent >= d.ceiling {
+	if d.ceilingReached() {
 		d.partialStop = "frame-ceiling"
 		return true
 	}
 	return false
+}
+
+func (d *steadyDriver) ceilingReached() bool {
+	if d.sent < d.ceiling {
+		return false
+	}
+	if d.progressFn != nil && d.sent-d.lastRaster < d.n {
+		return false
+	}
+	if d.settled >= 2 && d.clock().Sub(d.settleSince) < d.settleHold {
+		return false
+	}
+	return true
 }
 
 const steadyDrainBudget = 15 * time.Second
