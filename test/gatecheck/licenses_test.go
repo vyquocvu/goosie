@@ -46,6 +46,7 @@ var releaseTargets = []buildTarget{
 
 var linkedModulesByTarget = map[buildTarget][]string{
 	{goos: "darwin", goarch: "arm64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -55,6 +56,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "darwin", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -65,6 +67,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "linux", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -75,6 +78,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "linux", goarch: "arm64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -84,6 +88,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "windows", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",

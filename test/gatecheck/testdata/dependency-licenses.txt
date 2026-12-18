@@ -14,6 +14,7 @@
 # matrix in test/gatecheck/testdata/release-targets.yml), because what is linked is a property
 # of the target: golang.org/x/sys below is linked on every amd64 target and on no
 # arm64 one, so it belongs here even though a darwin/arm64 build never links it.
+github.com/andybalholm/brotli@v1.2.7 MIT
 github.com/dlclark/regexp2/v2@v2.5.2 MIT
 github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9 MIT
 github.com/go-sourcemap/sourcemap@v2.1.3+incompatible BSD-3-Clause
