@@ -162,7 +162,18 @@ func (l *moduleLinker) fetchCached(base, abs string) *moduleFetchResult {
 	return res
 }
 
+func isDataURL(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(raw), "data:")
+}
+
 func (l *moduleLinker) fetchModuleUncached(base, abs string) ([]byte, map[string]string, string, int, bool, error) {
+	if isDataURL(abs) {
+		source, ok := decodeDataScriptURL(abs)
+		if !ok {
+			return nil, nil, "", 0, false, errors.New("invalid data URL module source")
+		}
+		return []byte(source), nil, abs, 200, false, nil
+	}
 	if l.session.moduleFetch != nil {
 		result, err := l.session.moduleFetch(base, abs)
 		if err != nil {
@@ -300,7 +311,10 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 		}
 		return
 	}
-	abs, ok := s.resolveScriptURL(baseURL, src)
+	abs, ok := src, true
+	if !isDataURL(src) {
+		abs, ok = s.resolveScriptURL(baseURL, src)
+	}
 	if !ok {
 		s.recordScriptError(fmt.Errorf("cannot resolve module script %q", src))
 		return
@@ -454,7 +468,10 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	if time.Now().After(l.deadline) {
 		return nil, errors.New("module graph fetch budget exhausted")
 	}
-	abs, ok := l.session.resolveScriptURL(base, target)
+	abs, ok := target, true
+	if !isDataURL(target) {
+		abs, ok = l.session.resolveScriptURL(base, target)
+	}
 	if !ok {
 		return nil, fmt.Errorf("cannot resolve module import %q", target)
 	}
@@ -491,8 +508,10 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	if len(body) > js.MaxScriptBytes {
 		return nil, fmt.Errorf("module %q: %w", abs, js.ErrTooLarge)
 	}
-	if err := validateModuleResponse(l.documentURL, abs, finalURL, headers); err != nil {
-		return nil, fmt.Errorf("module %q: %w", abs, err)
+	if !isDataURL(abs) {
+		if err := validateModuleResponse(l.documentURL, abs, finalURL, headers); err != nil {
+			return nil, fmt.Errorf("module %q: %w", abs, err)
+		}
 	}
 	if l.graphBytes+len(body) > maxModuleGraphBytes {
 		return nil, errors.New("module graph exceeds the 8 MiB admission limit")
@@ -667,7 +686,13 @@ func (l *moduleLinker) applyImportMap(spec string) (string, bool) {
 }
 
 func (l *moduleLinker) resolveModuleSpecifier(base, spec string) (string, bool) {
+	if isDataURL(spec) {
+		return spec, true
+	}
 	if mapped, ok := l.applyImportMap(spec); ok {
+		if isDataURL(mapped) {
+			return mapped, true
+		}
 		return l.session.resolveScriptURL(l.documentURL, mapped)
 	}
 	return l.session.resolveScriptURL(base, spec)
