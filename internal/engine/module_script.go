@@ -95,6 +95,7 @@ type moduleRecord struct {
 	failed         bool
 	failErr        error
 	entryReport    bool
+	nonce          string
 	waiters        []*moduleRecord
 }
 
@@ -289,13 +290,13 @@ func (s *Session) runModuleScripts(runtime *js.Runtime, root *dom.Node, baseURL 
 }
 
 func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL string) {
-	if !linker.runtime.AllowsScriptURL(baseURL, linker.documentURL) {
+	nonce := strings.TrimSpace(n.GetAttribute("nonce"))
+	if !linker.scriptAllowed(baseURL, nonce) {
 		s.recordScriptError(errors.New("module script blocked by Content-Security-Policy"))
 		return
 	}
 	src := scriptSrc(n)
 	if src == "" {
-		nonce := strings.TrimSpace(n.GetAttribute("nonce"))
 		if !linker.runtime.AllowsInlineScriptWithNonce(nonce) {
 			s.recordScriptError(errors.New("inline module script blocked by Content-Security-Policy"))
 			return
@@ -305,6 +306,7 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 			s.recordScriptError(err)
 			return
 		}
+		record.nonce = nonce
 		record.entryReport = true
 		if err := linker.execute(record); err != nil {
 			s.recordScriptError(err)
@@ -319,7 +321,7 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 		s.recordScriptError(fmt.Errorf("cannot resolve module script %q", src))
 		return
 	}
-	record, err := linker.loadURL(baseURL, abs, 1)
+	record, err := linker.loadURL(baseURL, abs, 1, nonce)
 	if err != nil {
 		s.recordScriptError(err)
 		return
@@ -328,6 +330,13 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 	if err := linker.execute(record); err != nil {
 		s.recordScriptError(err)
 	}
+}
+
+func (l *moduleLinker) scriptAllowed(abs, nonce string) bool {
+	if l.runtime.AllowsScriptURL(abs, l.documentURL) {
+		return true
+	}
+	return nonce != "" && l.runtime.AllowsInlineScriptWithNonce(nonce)
 }
 
 func (s *Session) moduleLinkerFor(runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
@@ -379,7 +388,11 @@ func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string
 	}
 	l.deadline = time.Now().Add(ScriptFetchBudget)
 	l.loadStarted = true
-	record, err := l.loadURL(base, abs, 1)
+	nonce := ""
+	if referrerRecord := l.byURL[referrer]; referrerRecord != nil {
+		nonce = referrerRecord.nonce
+	}
+	record, err := l.loadURL(base, abs, 1, nonce)
 	if err != nil {
 		return "", err
 	}
@@ -461,7 +474,7 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 	return record, nil
 }
 
-func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, error) {
+func (l *moduleLinker) loadURL(base, target string, depth int, nonce string) (*moduleRecord, error) {
 	if depth > maxModuleGraphDepth {
 		return nil, errors.New("module graph exceeds the 8-level depth limit")
 	}
@@ -475,7 +488,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	if !ok {
 		return nil, fmt.Errorf("cannot resolve module import %q", target)
 	}
-	if !l.runtime.AllowsScriptURL(abs, l.documentURL) {
+	if !l.scriptAllowed(abs, nonce) {
 		return nil, fmt.Errorf("module %q blocked by Content-Security-Policy", abs)
 	}
 	if existing := l.byURL[abs]; existing != nil {
@@ -520,6 +533,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	if err != nil {
 		return nil, err
 	}
+	record.nonce = nonce
 	return record, nil
 }
 
@@ -734,7 +748,7 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 			return fmt.Errorf("cannot resolve module import %q", request.spec)
 		}
 		request.target = abs
-		target, err := l.loadURL(record.base, abs, depth+1)
+		target, err := l.loadURL(record.base, abs, depth+1, record.nonce)
 		if err != nil {
 			return err
 		}

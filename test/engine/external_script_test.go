@@ -254,6 +254,54 @@ func TestDataModuleScriptRuns(t *testing.T) {
 	}
 }
 
+func TestDataModuleScriptHonorsCSPNonce(t *testing.T) {
+	const nonce = "dGVzdE5vbmNl"
+	run := func(t *testing.T, scriptNonce string) (*js.Runtime, *engine.Session) {
+		t.Helper()
+		rt, err := js.New(js.Options{
+			URL: "https://old.reddit.com/",
+			CSP: js.ParseCSP("script-src 'self' 'strict-dynamic' 'report-sample' 'nonce-" + nonce + "'"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetcher := func(base, src string) ([]byte, error) {
+			return nil, fmt.Errorf("unexpected fetch %q from %q", src, base)
+		}
+		html := `<html><body><script type="module" nonce="` + scriptNonce + `" src="data:text/javascript,import 'data:text/javascript,window.nestedDataModuleRan = true;'; window.noncedDataModuleRan = true;"></script></body></html>`
+		sess, err := engine.NewSession(html, nil, 800,
+			engine.WithJS(rt), engine.WithScripts("https://old.reddit.com/", fetcher))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt, sess
+	}
+
+	rt, sess := run(t, nonce)
+	if got := sess.ScriptErrorCount(); got != 0 {
+		t.Fatalf("module script errors = %d, want 0: %v", got, sess.ScriptErrors())
+	}
+	if v, ok := rt.Global("noncedDataModuleRan"); !ok || !v.Bool {
+		t.Fatalf("nonced data module result = %+v, want true", v)
+	}
+	if v, ok := rt.Global("nestedDataModuleRan"); !ok || !v.Bool {
+		t.Fatalf("nested data module result = %+v, want true", v)
+	}
+	sess.Close()
+	rt.Close()
+
+	rt, sess = run(t, "bWlzbWF0Y2hlZA")
+	defer sess.Close()
+	defer rt.Close()
+	errs := sess.ScriptErrors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Message, "Content-Security-Policy") {
+		t.Fatalf("script errors = %v, want one CSP rejection", errs)
+	}
+	if _, ok := rt.Global("noncedDataModuleRan"); ok {
+		t.Fatal("data module body ran despite a nonce mismatch")
+	}
+}
+
 func TestDataModuleImportedFromHTTPModuleRuns(t *testing.T) {
 	rt, err := js.New(js.Options{URL: "https://example.test/"})
 	if err != nil {
