@@ -172,6 +172,8 @@ type Options struct {
 	ImageLoader ImageLoader
 
 	ImagePixelSink func(node *dom.Node, rawSrc string, pixels any)
+
+	FontFaceLoader func(family, source string, data []byte, descriptors map[string]string) error
 }
 
 type Kind uint8
@@ -259,6 +261,7 @@ type Runtime struct {
 	fontsReady         *promiseObj
 	fontsFaceSet       *goja.Object
 	fontsReadyResolved bool
+	fontFaceStates     map[*goja.Object]*fontFaceState
 
 	domDoc                             *dom.Document
 	history                            *historyObj

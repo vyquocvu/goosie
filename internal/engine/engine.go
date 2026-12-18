@@ -97,6 +97,7 @@ type Session struct {
 	pendingFonts []fontJob
 
 	customFonts *style.CustomFonts
+	jsFontFaces []jsFontFace
 	fontDoc     *dom.Document
 
 	focus                  *dom.Node
@@ -1071,8 +1072,128 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		fonts.Register(j.family, idx, bold, italic, light)
 	}
 	s.opMu.Lock()
+	for _, jf := range s.jsFontFaces {
+		fonts.Register(jf.family, jf.idx, jf.bold, jf.italic, jf.light)
+	}
 	s.customFonts = fonts
 	s.opMu.Unlock()
+}
+
+type jsFontFace struct {
+	family string
+	idx    uint16
+	bold   bool
+	italic bool
+	light  bool
+}
+
+func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors map[string]string) error {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return fmt.Errorf("engine: font face family is empty")
+	}
+	if len(data) == 0 {
+		ref := ""
+		if t, ok := css.ScanURL(source); ok {
+			ref = strings.TrimSpace(css.URLPayload(t))
+		}
+		if ref == "" {
+			return fmt.Errorf("engine: unsupported font source %q", source)
+		}
+		if strings.HasPrefix(strings.ToLower(ref), "data:") {
+			decoded, err := decodeFontDataURL(ref)
+			if err != nil {
+				return err
+			}
+			data = decoded
+		} else {
+			if s.fontFetch == nil {
+				return fmt.Errorf("engine: font loading is unavailable")
+			}
+			abs, ok := resolveSubresourceURL(s.fontBase, ref)
+			if !ok {
+				return fmt.Errorf("engine: font source %q cannot be resolved", ref)
+			}
+			fetched, err := s.fontFetch(s.fontBase, abs)
+			if err != nil {
+				return err
+			}
+			if !s.sub.take(len(fetched.Data)) {
+				return fmt.Errorf("engine: font budget exhausted")
+			}
+			data = fetched.Data
+		}
+	}
+	if len(data) > maxFontBytes {
+		return fmt.Errorf("engine: font face exceeds the font byte limit")
+	}
+	if s.fontReg == nil {
+		return fmt.Errorf("engine: no font registry is configured")
+	}
+	idx, err := s.fontReg.Register(data)
+	if err != nil {
+		return err
+	}
+	weight := strings.ToLower(strings.TrimSpace(descriptors["weight"]))
+	fontStyle := strings.ToLower(strings.TrimSpace(descriptors["style"]))
+	bold := weight == "bold" || weight == "700" || weight == "800" || weight == "900"
+	light := weight == "300" || weight == "200" || weight == "100"
+	italic := fontStyle == "italic" || fontStyle == "oblique"
+	s.opMu.Lock()
+	s.jsFontFaces = append(s.jsFontFaces, jsFontFace{family: family, idx: idx, bold: bold, italic: italic, light: light})
+	if s.customFonts == nil {
+		s.customFonts = &style.CustomFonts{}
+	}
+	s.customFonts.Register(family, idx, bold, italic, light)
+	s.opMu.Unlock()
+	s.RefreshAfterFonts()
+	return nil
+}
+
+func decodeFontDataURL(u string) ([]byte, error) {
+	rest := strings.TrimPrefix(u, "data:")
+	comma := strings.IndexByte(rest, ',')
+	if comma < 0 {
+		return nil, fmt.Errorf("engine: malformed data URI (no payload)")
+	}
+	meta, payload := rest[:comma], rest[comma+1:]
+	isB64 := strings.HasSuffix(meta, ";base64")
+	media := strings.TrimSuffix(meta, ";base64")
+	if i := strings.IndexByte(media, ';'); i >= 0 {
+		media = media[:i]
+	}
+	media = strings.TrimSpace(media)
+	if media != "" && !strings.HasPrefix(media, "font/") && !strings.HasPrefix(media, "application/font") && !strings.HasPrefix(media, "application/octet-stream") {
+		return nil, fmt.Errorf("engine: data URI is %q, not a font", media)
+	}
+	var data []byte
+	var err error
+	if isB64 {
+		payload = strings.TrimSpace(payload)
+		if len(payload) > maxFontBytes*4/3+8 {
+			return nil, fmt.Errorf("engine: data URI payload exceeds font byte limit")
+		}
+		data, err = base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			data, err = base64.RawStdEncoding.DecodeString(payload)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("engine: data URI base64: %w", err)
+		}
+	} else {
+		if len(payload) > maxFontBytes*3 {
+			return nil, fmt.Errorf("engine: data URI payload exceeds font byte limit")
+		}
+		s, decErr := url.PathUnescape(payload)
+		if decErr != nil {
+			return nil, fmt.Errorf("engine: data URI escape: %w", decErr)
+		}
+		data = []byte(s)
+	}
+	if len(data) > maxFontBytes {
+		return nil, fmt.Errorf("engine: data URI decodes past the font byte limit")
+	}
+	return data, nil
 }
 
 func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {

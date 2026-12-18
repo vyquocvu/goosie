@@ -61,15 +61,17 @@ func (r *Runtime) setupFonts() {
 	_ = fonts.Set("ready", ready.obj)
 
 	_ = fonts.Set("add", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			v := call.Arguments[0]
-			for _, f := range faces {
-				if f.SameAs(v) {
-					return fonts
-				}
-			}
-			faces = append(faces, v)
+		v := call.Argument(0)
+		obj, _ := v.(*goja.Object)
+		if obj == nil || r.fontFaceStates[obj] == nil {
+			panic(r.vm.NewTypeError("Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'."))
 		}
+		for _, f := range faces {
+			if f.SameAs(v) {
+				return fonts
+			}
+		}
+		faces = append(faces, v)
 		return fonts
 	})
 	_ = fonts.Set("delete", func(call goja.FunctionCall) goja.Value {
@@ -143,7 +145,153 @@ func (r *Runtime) setupFonts() {
 		}
 		return goja.Undefined()
 	})
+	r.setupFontFace()
 	_ = doc.Set("fonts", fonts)
+}
+
+type fontFaceState struct {
+	family      string
+	source      string
+	data        []byte
+	descriptors map[string]string
+	status      string
+	loaded      *promiseObj
+}
+
+var fontFaceDescriptorDefaults = map[string]string{
+	"style":             "normal",
+	"weight":            "normal",
+	"stretch":           "normal",
+	"unicodeRange":      "U+0-10FFFF",
+	"featureSettings":   "normal",
+	"variationSettings": "normal",
+	"display":           "auto",
+	"ascentOverride":    "normal",
+	"descentOverride":   "normal",
+	"lineGapOverride":   "normal",
+}
+
+func validFontFaceSource(src string) bool {
+	s := strings.TrimSpace(strings.ToLower(src))
+	if strings.HasPrefix(s, "url(") && strings.HasSuffix(s, ")") {
+		return strings.TrimSpace(src[4:len(src)-1]) != ""
+	}
+	if strings.HasPrefix(s, "local(") && strings.HasSuffix(s, ")") {
+		return strings.TrimSpace(src[6:len(src)-1]) != ""
+	}
+	return false
+}
+
+func (r *Runtime) setupFontFace() {
+	proto := r.vm.NewObject()
+	if r.fontFaceStates == nil {
+		r.fontFaceStates = make(map[*goja.Object]*fontFaceState)
+	}
+	ctorVal := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		familyArg := call.Argument(0)
+		sourceArg := call.Argument(1)
+		if goja.IsUndefined(familyArg) || goja.IsUndefined(sourceArg) {
+			panic(r.vm.NewTypeError("Failed to construct 'FontFace': 2 arguments required."))
+		}
+		family := strings.TrimSpace(familyArg.String())
+		if family == "" || strings.ContainsAny(family, ";{}") {
+			panic(namedError(r, "SyntaxError", "Failed to construct 'FontFace': The family must be a valid CSS font family."))
+		}
+		st := &fontFaceState{family: family, descriptors: map[string]string{}, status: "unloaded"}
+		for k, v := range fontFaceDescriptorDefaults {
+			st.descriptors[k] = v
+		}
+		if d := call.Argument(2); d != nil && !goja.IsUndefined(d) && !goja.IsNull(d) {
+			if o, ok := d.(*goja.Object); ok {
+				for k := range fontFaceDescriptorDefaults {
+					if v := o.Get(k); v != nil && !goja.IsUndefined(v) {
+						st.descriptors[k] = v.String()
+					}
+				}
+			}
+		}
+		if obj, ok := sourceArg.(*goja.Object); ok && !goja.IsNull(sourceArg) {
+			if data, isBuf := r.bufferSourceBytes(sourceArg); isBuf {
+				st.data = data
+			} else if obj != nil {
+				panic(r.vm.NewTypeError("Failed to construct 'FontFace': The source must be a string or a BufferSource."))
+			}
+		} else {
+			st.source = sourceArg.String()
+			if !validFontFaceSource(st.source) {
+				st.status = "error"
+			}
+		}
+		obj := r.vm.NewObject()
+		_ = obj.SetPrototype(proto)
+		st.loaded = r.newPromiseObj()
+		if st.status == "error" {
+			r.rejectPromise(st.loaded, namedError(r, "SyntaxError", "FontFace: The source is not a valid font source."))
+		}
+		r.fontFaceStates[obj] = st
+		return obj
+	})
+	ctorObj := ctorVal.(*goja.Object)
+	_ = ctorObj.DefineDataProperty("prototype", proto, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	_ = proto.DefineDataProperty("constructor", ctorVal, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	r.defineInterfaceToStringTag("FontFace", proto)
+	_ = r.vm.Set("FontFace", ctorVal)
+	if win := r.vm.Get("window"); win != nil {
+		if winObj, ok := win.(*goja.Object); ok {
+			_ = winObj.Set("FontFace", ctorVal)
+		}
+	}
+	state := func(this goja.Value) *fontFaceState {
+		obj, _ := this.(*goja.Object)
+		if obj == nil || r.fontFaceStates[obj] == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		return r.fontFaceStates[obj]
+	}
+	_ = proto.DefineAccessorProperty("family", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(state(call.This).family)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		st := state(call.This)
+		st.family = call.Argument(0).String()
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	for _, name := range []string{"style", "weight", "stretch", "unicodeRange", "featureSettings", "variationSettings", "display", "ascentOverride", "descentOverride", "lineGapOverride"} {
+		name := name
+		_ = proto.DefineAccessorProperty(name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return r.vm.ToValue(state(call.This).descriptors[name])
+		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			state(call.This).descriptors[name] = call.Argument(0).String()
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	_ = proto.DefineAccessorProperty("status", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(state(call.This).status)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = proto.DefineAccessorProperty("loaded", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		return state(call.This).loaded.obj
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = proto.DefineDataProperty("load", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		obj, _ := call.This.(*goja.Object)
+		st := state(call.This)
+		if st.status == "loaded" || st.status == "error" || st.status == "loading" {
+			return st.loaded.obj
+		}
+		loader := r.opts.FontFaceLoader
+		if loader == nil {
+			st.status = "error"
+			r.rejectPromise(st.loaded, r.domError("NetworkError", "FontFace.load: font loading is unavailable."))
+			return st.loaded.obj
+		}
+		st.status = "loading"
+		if err := loader(st.family, st.source, st.data, st.descriptors); err != nil {
+			st.status = "error"
+			r.rejectPromise(st.loaded, r.domError("NetworkError", err.Error()))
+			return st.loaded.obj
+		}
+		st.status = "loaded"
+		r.resolvePromise(st.loaded, obj)
+		return st.loaded.obj
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) DeferFontsReady() {

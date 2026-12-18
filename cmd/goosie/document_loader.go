@@ -610,6 +610,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		return workerResp.Body, nil
 	}
 	wsDialer := newWebSocketDialer(ctx, documentURL, client, csp, cookiesAllowed)
+	var jsFontSession *engine.Session
 	var rt *js.Runtime
 	if jsAllowed && !policy.disabled {
 		var rtErr error
@@ -638,6 +639,12 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			Timeout:                  policy.timeout,
 			CSP:                      csp,
 			NavigationStart:          navigationStart,
+			FontFaceLoader: func(family, source string, data []byte, descriptors map[string]string) error {
+				if jsFontSession == nil {
+					return fmt.Errorf("goosie: font loading is not ready")
+				}
+				return jsFontSession.LoadJSFontFace(family, source, data, descriptors)
+			},
 		})
 		if contexts != nil {
 			rt.SetWindowMessageSink(contexts.deliver)
@@ -701,6 +708,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: build session: %w", err)
 	}
+	jsFontSession = sess
 	list, err := sess.PaintChecked(scale)
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: paint document: %w", err)
