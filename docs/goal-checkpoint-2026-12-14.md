@@ -133,3 +133,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Cross-checked against Chromium: measure({start:10,end:40}) -> 10/30, mark toJSON shape identical.
 - Tests: test/js/beacon_test.go, es_extras_test.go, performance_entries_test.go. internal/js, test/js, archtest PASS; parity 148/148 avg 97.163 unchanged.
 - Standards: T0-T6 last closed at 4eb1fdc5; code head is now 3e5f09de; T7 (fuzz) not run per user request.
+
+## Feature loop batch 3 (2026-12-18)
+- e3c77962: CompressionStream/DecompressionStream for gzip, deflate, deflate-raw. Go helpers (compress/gzip, compress/zlib, compress/flate) exposed as __goosie* functions; JS shims build on the existing TransformStream. Compression is incremental (flush per chunk); decompression buffers until close (documented limit). Unknown format throws TypeError; no `format` own property (matches Chromium).
+- Verified: Go decompresses goosie's gzip/deflate/deflate-raw output back to the input; goosie decompresses a Go-gzipped payload; parity 148/148 avg 97.163 and internal/js, test/js, archtest PASS.
+- Finding (not fixed, third_party/goja): Uint8Array.from(binaryString, mapFn) throws instead of iterating the string's code units; tests use an explicit charCodeAt loop.
