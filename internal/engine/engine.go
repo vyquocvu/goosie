@@ -71,6 +71,7 @@ type Session struct {
 	bgVectorSrc             map[string][]byte
 	bgVectorRef             map[dom.NodeID]string
 	bgNoRatio               map[string]bool
+	imageCache              map[string]stdimage.Image
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
@@ -1334,6 +1335,7 @@ func (s *Session) initImageMaps() {
 	s.bgVectorSrc = make(map[string][]byte)
 	s.bgVectorRef = make(map[dom.NodeID]string)
 	s.bgNoRatio = make(map[string]bool)
+	s.imageCache = make(map[string]stdimage.Image)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -1374,7 +1376,7 @@ func (s *Session) collectImageRefs() []imgRef {
 			return nil
 		}
 		if n.Data == "img" || dom.IsImageInput(n) {
-			candidate := resolveImgSource(n, s.viewportW)
+			candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
 			if src := strings.TrimSpace(candidate.Src); src != "" {
 				if strings.HasPrefix(src, "data:") {
 					refs = append(refs, imgRef{id: n.ID, abs: src})
@@ -1502,6 +1504,21 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 		}
 	}
 	byURL := make(map[string]stdimage.Image, len(uniq))
+	s.imgMu.Lock()
+	for _, u := range uniq {
+		if img, ok := s.imageCache[u]; ok {
+			byURL[u] = img
+		}
+	}
+	s.imgMu.Unlock()
+	fresh := uniq[:0]
+	for _, u := range uniq {
+		if _, ok := byURL[u]; ok {
+			continue
+		}
+		fresh = append(fresh, u)
+	}
+	uniq = fresh
 	var mu sync.Mutex
 	loaded := 0
 	if len(uniq) > maxLoadedImages {
@@ -1578,6 +1595,11 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 		}()
 	}
 	wg.Wait()
+	s.imgMu.Lock()
+	for u, img := range byURL {
+		s.imageCache[u] = img
+	}
+	s.imgMu.Unlock()
 	return byURL
 }
 
@@ -1978,7 +2000,7 @@ func (s *Session) HitTestImage(x, y float32) string {
 			continue
 		}
 		if obj.Node != nil && obj.Node.DataAtom == dom.AtomImg {
-			if src := resolveImgSource(obj.Node, s.viewportW).Src; src != "" {
+			if src := resolveImgSource(obj.Node, s.viewportW, float32(s.dpr)).Src; src != "" {
 				return src
 			}
 		}
@@ -1986,8 +2008,8 @@ func (s *Session) HitTestImage(x, y float32) string {
 	return ""
 }
 
-func resolveImgSource(n *dom.Node, viewportW float32) style.ImageSource {
-	return style.SelectedImageSource(n, viewportW)
+func resolveImgSource(n *dom.Node, viewportW, dpr float32) style.ImageSource {
+	return selectedImageSource(n, viewportW, dpr)
 }
 
 func (s *Session) updateImgSourceSizes() {
@@ -2003,7 +2025,7 @@ func (s *Session) updateImgSourceSizesLocked() {
 	clear(s.sourceNatural)
 	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
 		if n.Element() && (n.Data == "img" || dom.IsImageInput(n)) {
-			candidate := resolveImgSource(n, s.viewportW)
+			candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
 			if candidate.W > 0 && candidate.H > 0 {
 				s.sourceNatural[n.ID] = layout.NaturalSize{W: candidate.W, H: candidate.H, FromSource: true}
 			}

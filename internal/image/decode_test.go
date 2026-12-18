@@ -12,6 +12,8 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/bmp"
 )
 
 func smallPNG(t *testing.T) []byte {
@@ -58,6 +60,21 @@ func smallWebP(t *testing.T) []byte {
 	return data
 }
 
+func smallBMP(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.Set(x, y, color.RGBA{0, 0, 255, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := bmp.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func oversizedWebP(t *testing.T) []byte {
 	t.Helper()
 	return []byte{
@@ -78,6 +95,7 @@ func TestDecodeSmallValid(t *testing.T) {
 		{"jpeg", smallJPEG(t)},
 		{"gif", smallGIF(t)},
 		{"webp", smallWebP(t)},
+		{"bmp", smallBMP(t)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img, err := Decode(tc.data)
