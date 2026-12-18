@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -173,25 +174,25 @@ func testPNG(t *testing.T) []byte {
 
 func TestLoadImagesReusesDecodedCache(t *testing.T) {
 	data := testPNG(t)
-	fetches := 0
+	var fetches atomic.Int32
 	s, err := NewSession(
 		`<html><body><img src="a.png"><img src="a.png"><img src="b.png"></body></html>`,
 		nil, 800,
 		WithImages("https://example.test/", func(base, u string) ([]byte, error) {
-			fetches++
+			fetches.Add(1)
 			return data, nil
 		}),
 	)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	if fetches != 2 {
-		t.Fatalf("first pass fetched %d URLs, want 2", fetches)
+	if got := fetches.Load(); got != 2 {
+		t.Fatalf("first pass fetched %d URLs, want 2", got)
 	}
 	reserved := s.imgReservation.reserved
 	s.loadImages()
-	if fetches != 2 {
-		t.Errorf("reload fetched %d URLs, want cached 2", fetches)
+	if got := fetches.Load(); got != 2 {
+		t.Errorf("reload fetched %d URLs, want cached 2", got)
 	}
 	if s.imgReservation.reserved != reserved {
 		t.Errorf("reload reserved %d pixels, want unchanged %d", s.imgReservation.reserved, reserved)
