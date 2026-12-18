@@ -226,3 +226,10 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - 246a2e31 layout: placeOutOfFlow treated width:auto on an abs replaced box as shrink-to-fit and overwrote the intrinsic width blockInto had computed, so picture img was W=0. It now uses replacedSize per CSS 10.3.8. dump-layout: img 0x400 -> 1200x400 (Chromium 1200x400); cross-checked left/right/both insets, height:auto and static position.
 - f574a5c8 raster: the Helvetica slot loaded HelveticaNeue.ttc index 2 = Helvetica Neue Italic (x/image rejects most other faces with unsupported cmap), so apple.com rendered entirely italic. Switched to Helvetica.ttc indices 0-5 for regular/bold/oblique/light variants, cached parsed collections per path. Stem-slant tests plus the exact Apple stack in test/style.
 - Consolidated parity: 148/148 avg 97.16 with zero per-fixture change; raster/style/layout/goldens/archtest all PASS.
+
+## Orchestrated subagent batch 7 - three parallel agents (2026-12-18)
+- 6cb1e5ba canvas: strokeText is now a morphological band (dilate-erode) instead of an alpha splat; maxWidth box-filter-resamples the glyph coverage horizontally; baselines normalized to the em square. canvas/02-canvas-text 91.491 -> 92.311%.
+- a0c7bc15 paint: text-shadow layers painted in reverse (first shadow on top per CSS) and decorations now shadowed in the shadow color. Neutral on its fixture (blocked by a raster baseline regression) but correct.
+- LineMetrics descent experiment REJECTED and reverted: independent rounding gave 97.21% but 147/148 with unicode/02 FAIL and 13 fixtures beyond 0.21 (worst layout-features/07 -3.94); Chromium's generic serif is Times, not Times New Roman, explaining the fixture's preference.
+- Consolidated parity: 148/148 avg 97.17 (only canvas fixture changed, +0.82). frame/paint/raster/style/goldens/archtest PASS.
+- Live re-measure with earlier batch fixes: thanhnien .313->.871, apple .027->.068, walmart/nld settle; no attributable regression (tuoitre drop within its .809 noise).
