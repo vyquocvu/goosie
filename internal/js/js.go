@@ -709,6 +709,8 @@ func New(opts Options) (*Runtime, error) {
 	r.setupIndexedDB()
 	r.setupIntersectionObserver()
 	r.setupRAF()
+	r.setupIdleCallback()
+	r.setupExtras()
 	r.setupAnimations()
 	r.setupStorage()
 	r.setupURLAPI()

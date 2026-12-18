@@ -343,6 +343,44 @@ func (r *Runtime) setupURLAPI() {
 			r.objectURLMu.Unlock()
 			return r.vm.ToValue(objectURL)
 		})
+		parseArgs := func(args []goja.Value) (*url.URL, bool) {
+			if len(args) < 1 {
+				return nil, false
+			}
+			input := args[0].String()
+			base := ""
+			if len(args) >= 2 {
+				base = args[1].String()
+			}
+			var parsed *url.URL
+			var err error
+			if base != "" {
+				baseURL, berr := url.Parse(base)
+				if berr != nil || baseURL.Scheme == "" {
+					return nil, false
+				}
+				parsed, err = baseURL.Parse(input)
+			} else {
+				parsed, err = url.Parse(input)
+			}
+			if err != nil || parsed == nil || parsed.Scheme == "" {
+				return nil, false
+			}
+			return parsed, true
+		}
+		_ = urlObject.Set("canParse", func(call goja.FunctionCall) goja.Value {
+			_, ok := parseArgs(call.Arguments)
+			return r.vm.ToValue(ok)
+		})
+		_ = urlObject.Set("parse", func(call goja.FunctionCall) goja.Value {
+			if _, ok := parseArgs(call.Arguments); !ok {
+				return goja.Null()
+			}
+			obj := r.vm.NewObject()
+			cc := goja.ConstructorCall{This: obj, Arguments: call.Arguments}
+			urlCtor(cc)
+			return obj
+		})
 		_ = urlObject.Set("revokeObjectURL", func(call goja.FunctionCall) goja.Value {
 			if len(call.Arguments) != 0 {
 				r.objectURLMu.Lock()
