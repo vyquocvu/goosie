@@ -729,6 +729,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupTextEncoding()
 	r.setupIntl()
 	r.setupQueueMicrotask()
+	r.setupReportError()
 	r.setupFloat16Array()
 	r.setupFileAPI()
 	r.setupResponse()
