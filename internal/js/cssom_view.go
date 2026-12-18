@@ -212,6 +212,7 @@ func (r *Runtime) offsetParentProvider() OffsetParentProvider {
 
 func (r *Runtime) installCSSOMView() {
 	r.installDOMRectConstructor()
+	r.installGeometryInterfaces()
 	r.installElementGeometryMethods()
 	r.installElementScrollMethods()
 	r.installWindowScrollMethods()
