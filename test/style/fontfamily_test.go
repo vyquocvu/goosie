@@ -50,6 +50,8 @@ func TestFamilyListResolves(t *testing.T) {
 		{"'times new roman'", frame.FontTimes},
 		{"sans-serif", frame.FontArial},
 		{"Helvetica, Arial, sans-serif", frame.FontHelvetica},
+		{"SF Pro Display, SF Pro Icons, Helvetica Neue, Helvetica, Arial, sans-serif", frame.FontHelvetica},
+		{"SF Pro Display, SF Pro Text, sans-serif", frame.FontArial},
 		{"monospace", frame.FontCourier},
 		{"'Courier New', monospace", frame.FontCourier},
 		{"Georgia, serif", frame.FontGeorgia},

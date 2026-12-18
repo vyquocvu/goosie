@@ -262,9 +262,12 @@ var systemFontCollections = []struct {
 	path string
 	idx  int
 }{
-	{frame.FontSlot{Family: frame.FontHelvetica}, "/System/Library/Fonts/HelveticaNeue.ttc", 2},
-	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true}, "/System/Library/Fonts/HelveticaNeue.ttc", 10},
-	{frame.FontSlot{Family: frame.FontHelvetica, Light: true}, "/System/Library/Fonts/HelveticaNeue.ttc", 12},
+	{frame.FontSlot{Family: frame.FontHelvetica}, "/System/Library/Fonts/Helvetica.ttc", 0},
+	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true}, "/System/Library/Fonts/Helvetica.ttc", 1},
+	{frame.FontSlot{Family: frame.FontHelvetica, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 2},
+	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 3},
+	{frame.FontSlot{Family: frame.FontHelvetica, Light: true}, "/System/Library/Fonts/Helvetica.ttc", 4},
+	{frame.FontSlot{Family: frame.FontHelvetica, Light: true, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 5},
 }
 
 var systemFallbackCandidates = []fallbackCandidate{
@@ -323,17 +326,25 @@ func NewFonts() (*Fonts, error) {
 		}
 		f.sources[sf.slot] = parsed
 	}
+	collections := map[string]*opentype.Collection{}
 	for _, sc := range systemFontCollections {
-		data, err := os.ReadFile(sc.path)
-		if err != nil {
-			continue
+		col, ok := collections[sc.path]
+		if !ok {
+			data, err := os.ReadFile(sc.path)
+			if err != nil {
+				continue
+			}
+			decoded, err := decodeFontData(data)
+			if err != nil {
+				continue
+			}
+			col, err = opentype.ParseCollection(decoded)
+			if err != nil {
+				continue
+			}
+			collections[sc.path] = col
 		}
-		decoded, err := decodeFontData(data)
-		if err != nil {
-			continue
-		}
-		col, err := opentype.ParseCollection(decoded)
-		if err != nil || sc.idx >= col.NumFonts() {
+		if sc.idx >= col.NumFonts() {
 			continue
 		}
 		parsed, err := col.Font(sc.idx)
