@@ -22,7 +22,7 @@ func findAbspos(arena *layout.Arena) []*layout.Object {
 	var out []*layout.Object
 	for i := range arena.Objects {
 		o := &arena.Objects[i]
-		if o.Style != nil && o.Style.Position == style.PositionAbsolute {
+		if o.Style != nil && o.Style.Position == style.PositionAbsolute && o.Node != nil && o.Node.Element() {
 			out = append(out, o)
 		}
 	}
@@ -48,5 +48,34 @@ func TestAbsposShrinkKeepsShortContentNarrow(t *testing.T) {
 	}
 	if boxes[0].W > 500 {
 		t.Errorf("abspos W = %v, want shrink-wrapped", boxes[0].W)
+	}
+}
+
+func TestAbsposShrinkMeasuresTextOnlyContent(t *testing.T) {
+	arena := positionedSession(t, `<html><body><div style="position: relative; width: 400px; height: 50px;"><div style="position: absolute; top: 0; left: 0;">hello wide world</div></div></body></html>`, 800)
+	boxes := findAbspos(arena)
+	if len(boxes) != 1 {
+		t.Fatalf("found %d abspos boxes, want 1", len(boxes))
+	}
+	if boxes[0].W <= 0 {
+		t.Errorf("abspos W = %v, want the text width", boxes[0].W)
+	}
+}
+
+func TestAbsposRightPinKeepsTextAtRightEdge(t *testing.T) {
+	arena := positionedSession(t, `<html><body><div style="position: relative; width: 400px; height: 50px;"><div style="position: absolute; top: 0; right: 0;">right aligned text</div></div></body></html>`, 800)
+	boxes := findAbspos(arena)
+	if len(boxes) != 1 {
+		t.Fatalf("found %d abspos boxes, want 1", len(boxes))
+	}
+	box := boxes[0]
+	if box.W <= 0 {
+		t.Fatalf("abspos W = %v, want the text width", box.W)
+	}
+	container := arena.Get(box.Parent)
+	_, _, containerRight, _ := container.BorderRect()
+	boxRight := box.X + box.W + box.PaddingRight + box.BorderRight
+	if diff := boxRight - containerRight; diff > 1 || diff < -1 {
+		t.Errorf("abspos right edge = %v, want %v", boxRight, containerRight)
 	}
 }

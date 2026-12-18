@@ -2840,7 +2840,11 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 	obj := a.Get(id)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || (isBlock(k) && !atomicInlineLevel(k.Style)) {
+		if k.Style == nil || k.Style.Display == style.DisplayNone {
+			continue
+		}
+		text := k.Node != nil && k.Node.Text()
+		if !text && (isOutOfFlow(k.Style) || (isBlock(k) && !atomicInlineLevel(k.Style))) {
 			continue
 		}
 		atomic := atomicInlineLevel(k.Style)

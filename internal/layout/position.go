@@ -753,7 +753,10 @@ func absposContentW(a *Arena, id ObjectID) (float32, bool) {
 	walk = func(cid ObjectID) {
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 			k := a.Get(kid)
-			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if isOutOfFlow(k.Style) && (k.Node == nil || !k.Node.Text()) {
 				continue
 			}
 			if k.FirstKid == 0 {
