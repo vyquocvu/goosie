@@ -973,6 +973,18 @@ func layoutVerticalBlockFlow(a *Arena, id ObjectID, containingW, childH float32)
 	return blockExtent
 }
 
+func imposedHeightAffectsContent(a *Arena, id ObjectID) bool {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return false
+	}
+	switch obj.Style.Display {
+	case style.DisplayFlex, style.DisplayInlineFlex:
+		return flexMainIsColumn(obj.Style) && normalizeAxis(obj.Style.JustifyContent) != ""
+	}
+	return false
+}
+
 func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 	obj := a.Get(id)
 	if obj == nil || obj.Style == nil {
@@ -1078,7 +1090,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if s.BoxSizing != style.BoxSizingBorderBox {
 			ubw := s.UsedBorderWidths()
-			basis += s.PaddingLeft + s.PaddingRight + ubw[1] + ubw[3]
+			basis += pctLen(a, s.PaddingLeft, contentW) + pctLen(a, s.PaddingRight, contentW) + ubw[1] + ubw[3]
 		}
 		clamped := clampFlexBasis(a, a.Get(items[i].id), basis, contentW)
 		items[i].basis = clamped
@@ -1648,7 +1660,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if stretchedH != it.H || it.DefiniteH != stretchedH {
 					it.H = stretchedH
 					it.DefiniteH = stretchedH
-					if hasStretchHeightDependency(a, items[i].id) || flexWritingVertical(it.Style) {
+					if hasStretchHeightDependency(a, items[i].id) || flexWritingVertical(it.Style) || imposedHeightAffectsContent(a, items[i].id) {
 						it = a.Get(items[i].id)
 						clearInlineLaidOut(a, items[i].id)
 						blockIntoSized(a, items[i].id, it.W)
@@ -2128,7 +2140,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			it.basis = declared
 			if s.BoxSizing != style.BoxSizingBorderBox {
 				ubw := s.UsedBorderWidths()
-				it.basis += s.PaddingTop + s.PaddingBottom + ubw[0] + ubw[2]
+				it.basis += pctLen(a, s.PaddingTop, contentW) + pctLen(a, s.PaddingBottom, contentW) + ubw[0] + ubw[2]
 			}
 			it.declared = true
 		}

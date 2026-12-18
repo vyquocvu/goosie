@@ -607,6 +607,16 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	obj = a.Get(id)
 	if explicitH {
 		obj.H = h
+		if obj.DefiniteH < 0 {
+			obj.DefiniteH = h
+			if imposedHeightAffectsContent(a, id) {
+				clearInlineLaidOut(a, id)
+				blockIntoSized(a, id, measureW)
+				obj = a.Get(id)
+				obj.H = h
+				obj.DefiniteH = h
+			}
+		}
 	}
 	inlineInto(a, id)
 	obj = a.Get(id)

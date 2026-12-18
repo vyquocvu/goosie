@@ -340,6 +340,15 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 				(it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom)
 			if inner > it.H {
 				it.H = inner
+				it.DefiniteH = inner
+				if imposedHeightAffectsContent(a, p.id) {
+					clearInlineLaidOut(a, p.id)
+					blockIntoSized(a, p.id, it.W)
+					inlineInto(a, p.id)
+					it = a.Get(p.id)
+					it.H = inner
+					it.DefiniteH = inner
+				}
 				p.borderH = it.BorderH()
 			}
 		}
