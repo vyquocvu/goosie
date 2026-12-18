@@ -190,6 +190,11 @@ func (f *framePath) pumpPaced() bool {
 	return f.repaintPaced(sess)
 }
 
+func pacedDamage(previous frame.Content, next *paint.LayerDL, bg, pacedBG frame.Color) (frame.Rect, bool) {
+	damage := paint.ContentDamage(previous, next)
+	return damage, !damage.Empty() || bg != pacedBG
+}
+
 func (f *framePath) repaintPaced(sess *engine.Session) bool {
 	scale := f.effectiveScale()
 	list, err := sess.PaintChecked(scale)
@@ -210,7 +215,11 @@ func (f *framePath) repaintPaced(sess *engine.Session) bool {
 	}
 	bg := sess.BackgroundColor()
 	if lyr := f.layer; lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes {
-		f.sched.UpdateLayer(lyr, dl, frame.Rect{})
+		damage, changed := pacedDamage(lyr.ContentSnapshot(), dl, bg, f.pacedBG)
+		if !changed {
+			return false
+		}
+		f.sched.UpdateLayer(lyr, dl, damage)
 		if bg != f.pacedBG {
 			f.pacedBG = bg
 			f.sched.SetPlan(frame.FramePlan{
