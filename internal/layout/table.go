@@ -1096,9 +1096,13 @@ func lastRowBorder(a *Arena, id ObjectID, cells []tableCell, rowCount int) (floa
 func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 	cur := float32(0)
 	pending := float32(0)
+	noWrap := noWrapStyle(a.Get(id).Style)
 	flush := func() {
 		if cur > maxW {
 			maxW = cur
+		}
+		if noWrap && cur > minW {
+			minW = cur
 		}
 		cur = 0
 		pending = 0

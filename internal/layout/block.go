@@ -157,7 +157,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	}
 	obj = a.Get(id)
 	y := float32(0)
-	prevBottomMargin := float32(0)
+	prevBottomMargin := marginSet{}
 	firstChild := true
 	var rowTop, rowCursor float32
 	rowActive := false
@@ -247,6 +247,17 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					k.StaticX = contentX + k.MarginLeft
 					k.StaticY = contentY + y
 					k.flags |= flagOutOfFlow
+					continue
+				}
+				if skipsDetailsContent(obj, k) {
+					resolveBoxSizes(a, k, contentW, childH)
+					k = a.Get(kid)
+					k.X = contentX
+					k.Y = contentY + y
+					blockInto(a, kid, contentW)
+					if !blockifiesChildren(a.Get(kid).Style) {
+						inlineInto(a, kid)
+					}
 					continue
 				}
 				if k.Style.Float != style.FloatNone {
@@ -463,19 +474,19 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					}
 				}
 
-				var topMargin float32
+				var topMargin marginSet
 				if firstChild {
 					firstChild = false
 					if collapsesThroughTop(a, obj) && !isOutOfFlow(k.Style) {
-						topMargin = 0
+						topMargin = marginSet{}
 					} else {
 						topMargin = carryTop(a, kid)
 					}
 				} else {
-					topMargin = collapseMargin(prevBottomMargin, carryTop(a, kid))
+					topMargin = combineMargins(prevBottomMargin, carryTop(a, kid))
 				}
-				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); y+topMargin < f {
-					y = f - topMargin
+				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); y+topMargin.value() < f {
+					y = f - topMargin.value()
 				}
 				blockifiedInline := k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)
 				lead := float32(0)
@@ -487,13 +498,13 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						if h <= 0 {
 							h = 1
 						}
-						if l, av := bc.spanAt(contentY+y+topMargin, h); av > 0 && (l > 0 || av < contentW) {
+						if l, av := bc.spanAt(contentY+y+topMargin.value(), h); av > 0 && (l > 0 || av < contentW) {
 							lead, avail = l, av
 						}
 					}
 				}
 				k.X = contentX + lead + k.MarginLeft + centerBlockChildLead(obj, k, avail)
-				k.Y = contentY + y + topMargin
+				k.Y = contentY + y + topMargin.value()
 				if !startsNewFC(a, k) || blockifiedInline {
 					childTop := k.Y + k.BorderTop + k.PaddingTop - contentY
 					k.floatSeedL = floatBottomL - childTop
@@ -541,10 +552,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						}
 					}
 				}
-				y = (k.Y - contentY) + k.BorderH()
 				if selfCollapsingBox(a, kid) {
-					prevBottomMargin = 0
+					prevBottomMargin = topMargin
 				} else {
+					y = (k.Y - contentY) + k.BorderH()
 					prevBottomMargin = carryBottom(a, kid)
 				}
 			}
@@ -565,7 +576,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		return obj.BorderH() + obj.MarginTop + obj.MarginBottom
 	}
 	if !collapsesThroughBottom(a, obj) {
-		y += prevBottomMargin
+		y += prevBottomMargin.value()
 	}
 	if obj.Style != nil && definiteH(a, id) < 0 {
 		if obj.Style.AspectRatio > 0 && obj.W > 0 {
@@ -645,7 +656,7 @@ func vertAdjoiningBlockChild(a *Arena, obj *Object, sideRight bool) ObjectID {
 	var first, last ObjectID
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if outOfFlowForCollapse(k) || isWhitespaceText(k) {
+		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
 		if !(isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid))) {
@@ -685,7 +696,7 @@ func vertSelfCollapsing(a *Arena, id ObjectID) bool {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if outOfFlowForCollapse(k) || isWhitespaceText(k) {
+		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
 		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
@@ -4157,7 +4168,7 @@ func selfCollapsingBox(a *Arena, id ObjectID) bool {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if outOfFlowForCollapse(k) || isWhitespaceText(k) {
+		if excludedFromMarginCollapse(k) || isWhitespaceText(k) {
 			continue
 		}
 		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
@@ -4173,7 +4184,7 @@ func selfCollapsingBox(a *Arena, id ObjectID) bool {
 func firstCollapsingChild(a *Arena, obj *Object) ObjectID {
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if outOfFlowForCollapse(k) || isWhitespaceText(k) {
+		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
 		if isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
@@ -4188,7 +4199,7 @@ func lastCollapsingChild(a *Arena, obj *Object) ObjectID {
 	var last ObjectID
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if outOfFlowForCollapse(k) || isWhitespaceText(k) {
+		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
 		if !(isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid))) {
@@ -4199,11 +4210,18 @@ func lastCollapsingChild(a *Arena, obj *Object) ObjectID {
 	return last
 }
 
-func outOfFlowForCollapse(k *Object) bool {
+func excludedFromMarginCollapse(k *Object) bool {
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
 		return true
 	}
-	return isOutOfFlow(k.Style)
+	return isOutOfFlow(k.Style) || isFlowFloat(k.Style)
+}
+
+func skipsDetailsContent(parent, kid *Object) bool {
+	if parent.Node == nil || parent.Node.Data != "details" || parent.Node.HasAttribute("open") {
+		return false
+	}
+	return kid.Node == nil || kid.Node.Data != "summary"
 }
 
 func carryMargin(v float32) float32 {
@@ -4213,16 +4231,16 @@ func carryMargin(v float32) float32 {
 	return v
 }
 
-func carryTop(a *Arena, id ObjectID) float32 {
+func carryTop(a *Arena, id ObjectID) marginSet {
 	obj := a.Get(id)
 	if obj.Style == nil {
-		return 0
+		return marginSet{}
 	}
-	m := carryMargin(obj.Style.MarginTop)
+	m := singleMargin(carryMargin(obj.Style.MarginTop))
 	if selfCollapsingBox(a, id) {
-		m = collapseMargin(m, carryMargin(obj.Style.MarginBottom))
+		m = combineMargins(m, singleMargin(carryMargin(obj.Style.MarginBottom)))
 		if kid := firstCollapsingChild(a, obj); kid != 0 {
-			m = collapseMargin(m, carryTop(a, kid))
+			m = combineMargins(m, carryTop(a, kid))
 		}
 		return m
 	}
@@ -4230,27 +4248,50 @@ func carryTop(a *Arena, id ObjectID) float32 {
 		return m
 	}
 	if kid := firstCollapsingChild(a, obj); kid != 0 {
-		m = collapseMargin(m, carryTop(a, kid))
+		m = combineMargins(m, carryTop(a, kid))
 	}
 	return m
 }
 
-func carryBottom(a *Arena, id ObjectID) float32 {
+func carryBottom(a *Arena, id ObjectID) marginSet {
 	obj := a.Get(id)
 	if obj.Style == nil {
-		return 0
+		return marginSet{}
 	}
 	if selfCollapsingBox(a, id) {
-		return 0
+		return marginSet{}
 	}
-	m := carryMargin(obj.Style.MarginBottom)
+	m := singleMargin(carryMargin(obj.Style.MarginBottom))
 	if !collapsesThroughBottom(a, obj) {
 		return m
 	}
 	if kid := lastCollapsingChild(a, obj); kid != 0 {
-		m = collapseMargin(m, carryBottom(a, kid))
+		m = combineMargins(m, carryBottom(a, kid))
 	}
 	return m
+}
+
+type marginSet struct {
+	positive float32
+	negative float32
+}
+
+func (m marginSet) value() float32 {
+	return m.positive + m.negative
+}
+
+func singleMargin(v float32) marginSet {
+	if v > 0 {
+		return marginSet{positive: v}
+	}
+	return marginSet{negative: v}
+}
+
+func combineMargins(a, b marginSet) marginSet {
+	return marginSet{
+		positive: maxF(a.positive, b.positive),
+		negative: minF(a.negative, b.negative),
+	}
 }
 
 func collapseMargin(a, b float32) float32 {

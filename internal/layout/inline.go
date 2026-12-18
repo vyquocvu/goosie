@@ -934,6 +934,9 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.flags&flagOutOfFlow != 0 {
 		return
 	}
+	if obj.Style != nil && obj.Style.ContentVisibility == "hidden" {
+		return
+	}
 	obj.flags |= flagInlineLaidOut
 	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
