@@ -170,3 +170,9 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 ## SSE settle investigation (2026-12-18) - not an engine settle cost
 - Instrumented cmd/goosie/event_source_e2e_test.go with phase timings: navigate + wait for two SSE messages takes 41.9ms; browser.close takes 2.4ms. The earlier ~30s was the test's own teardown ordering: the deferred httptest server.Close ran (LIFO) before the SSE handler was released, so it waited on the open connection. Closing the stream signal before browser.close makes the whole test 0.07s.
 - Conclusion: an open EventSource does NOT keep the screenshot settle path busy. The NOT_SETTLED group on real sites needs its own explanation, and the 2026-12-17 observation attributing it to SSE is retracted.
+
+## Live-site root-cause diagnostics (subagent batch, 2026-12-18)
+- 7 sites measured with artifacts: walmart NOT_SETTLED cov .082; thanhnien LOW_COVERAGE .338; nld .265; plo .269; tuoitre .397; apple MISSING_REGIONS .027; old.reddit MISSING_REGIONS .004. Corpus caveat: nld/plo redirect to tuoitre pages, so 3 rows are one page family.
+- Lead 1 (6/7, verified in source): page JS dies at runtime. Verified engine gap: data: module scripts are rejected because module resolution goes through resolveSubresourceURL (http/https only) while classic scripts decode data: inline (engine.go decodeDataScriptURL). old.reddit loads 4 data: modules and renders only its skeleton.
+- Lead 2 (4/7): render loop never settles (frame-ceiling), goosie 10.8-42.4s vs Chromium 3.7-9.7s; Chromium captures with animations disabled, goosie has the 25s paced deadline.
+- Lead 3 (4/7): woff2 webfonts silently dropped (fonts.go:596 opentype.Parse accepts sfnt only; engine skips failures). Counts 46/40/40/20 woff2 per site.
