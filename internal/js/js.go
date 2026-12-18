@@ -102,6 +102,7 @@ type Options struct {
 	Timeout           time.Duration
 	Console           io.Writer
 	URL               string
+	Referrer          string
 	NavigationStart   time.Time
 	Title             string
 	DOM               *dom.Document
@@ -227,6 +228,7 @@ type Runtime struct {
 	vm                       *goja.Runtime
 	opts                     Options
 	title                    string
+	referrer                 string
 	performanceOrigin        time.Time
 	closed                   bool
 	workerClosed             bool
@@ -648,6 +650,7 @@ func New(opts Options) (*Runtime, error) {
 	r := &Runtime{
 		opts:                       opts,
 		title:                      opts.Title,
+		referrer:                   opts.Referrer,
 		vm:                         goja.New(),
 		timers:                     make(map[int]*timer),
 		fileValues:                 make(map[*goja.Object]*browserFile),

@@ -1575,6 +1575,7 @@ func (r *Runtime) parseSrcdoc(frame *dom.Node, markup string) (*dom.Document, er
 func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, childURL string) (*Runtime, map[string]goja.Value, error) {
 	opts := r.opts
 	opts.DOM = doc
+	opts.Referrer = r.opts.URL
 	if childURL != "" {
 		opts.URL = childURL
 	}

@@ -2484,6 +2484,9 @@ func (r *Runtime) installNodeAccessors() {
 		}
 		return r.vm.ToValue("")
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.documentProto.DefineAccessorProperty("referrer", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(r.referrer)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
 func (r *Runtime) installElementAccessors() {

@@ -636,6 +636,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		var rtErr error
 		rt, rtErr = js.New(js.Options{
 			URL:                      resp.URL,
+			Referrer:                 navigationSourceFromContext(ctx),
 			HistoryURLs:              seed.URLs,
 			HistoryStates:            seed.States,
 			HistoryIndex:             seed.Index,
