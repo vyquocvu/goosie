@@ -22,3 +22,7 @@ A record is not authorization to alter protected checks. Remove the test only th
 ## 2026-12-17 — TestManagerSaveRestartRestoresEveryWindow (cmd/goosie)
 
 Observed once during a background full-suite run at candidate 39c6b5e4: `saved window 0 tab 1 ScrollY = 0, want 320` and `timed out waiting for active viewport restoration`, plus a TempDir cleanup unlink race. Standalone rerun 2/2 PASS and full `go test ./cmd/goosie/` 2/2 PASS immediately after; T0 re-run closed. Not reproducible; no skip, sleep or retry workaround was added and the test is unchanged. If it recurs, the investigation starts from the viewport-restore timeout under load.
+
+## 2026-12-18 — resolution of the 2026-12-17 window-restore incident
+
+Reproduced deterministically with `go test ./cmd/goosie/ -run TestManagerSaveRestartRestoresEveryWindow -count=10` (1/10 failed, twice). Root cause was not load: `currentWindowSessionState` saved the active tab's scroll from `Scheduler.Viewport().Offset`, which is clamped against the layer the scheduler last drew. When no frame redraws between a tab switch and the session save, the previous tab's blank layer clamps the read to 0 and the scroll position is persisted as 0. Fixed in 4eb1fdc5 by saving `Scheduler.ScrollOffset()` (the authoritative, unclamped offset) instead. After the fix: 40 consecutive runs PASS, full cmd/goosie package PASS. No test was changed, skipped, or slept.
