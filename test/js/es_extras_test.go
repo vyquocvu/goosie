@@ -74,3 +74,27 @@ func TestIdleCallback(t *testing.T) {
 		{"timeRemaining positive", `window.__seen === undefined ? 'missing' : 'ok'`, "missing"},
 	})
 }
+
+func TestArrayFromAsync(t *testing.T) {
+	rt := esExtrasRuntime(t)
+	runJSCases(t, rt, []jsCase{
+		{"fromAsync is a function", `typeof Array.fromAsync`, "function"},
+		{"sync iterable", `(function(){var out;Array.fromAsync([1,2,3], function(v){return Promise.resolve(v*2)}).then(function(a){window.__fa=a.join()});return 'scheduled'})()`, "scheduled"},
+	})
+	pumpAsyncRuntime(t, rt)
+	runJSCases(t, rt, []jsCase{
+		{"sync iterable result", `window.__fa`, "2,4,6"},
+		{"async iterable", `(function(){window.__fb='pending';Array.fromAsync((async function*(){yield 1;yield 2})()).then(function(a){window.__fb=a.join()});return 'scheduled'})()`, "scheduled"},
+	})
+	pumpAsyncRuntime(t, rt)
+	runJSCases(t, rt, []jsCase{
+		{"async iterable result", `window.__fb`, "1,2"},
+	})
+	runJSCases(t, rt, []jsCase{
+		{"null rejects", `(function(){window.__fc='pending';Array.fromAsync(null).catch(function(e){window.__fc=e.name});return 'scheduled'})()`, "scheduled"},
+	})
+	pumpAsyncRuntime(t, rt)
+	runJSCases(t, rt, []jsCase{
+		{"null rejection name", `window.__fc`, "TypeError"},
+	})
+}

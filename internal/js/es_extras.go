@@ -33,6 +33,30 @@ func (r *Runtime) setupExtras() {
       return out;
     } });
   }
+  if (typeof Array.fromAsync !== 'function') {
+    Object.defineProperty(Array, 'fromAsync', { configurable: true, writable: true, value: function fromAsync(items, mapFn, thisArg) {
+      var self = this;
+      return (async function(){
+        if (items === null || items === undefined) { throw new TypeError("Array.fromAsync: items is null or undefined"); }
+        if (mapFn !== undefined && typeof mapFn !== 'function') { throw new TypeError("Array.fromAsync: mapFn is not a function"); }
+        var out = [];
+        var i = 0;
+        if (items[Symbol.asyncIterator] !== undefined) {
+          for await (var v of items) {
+            if (mapFn !== undefined) { v = await mapFn.call(thisArg, v, i); }
+            out[i] = v; i++;
+          }
+        } else {
+          for (var v2 of items) {
+            var w = v2;
+            if (mapFn !== undefined) { w = await mapFn.call(thisArg, v2, i); }
+            out[i] = w; i++;
+          }
+        }
+        return out;
+      }).call(self);
+    } });
+  }
   if (typeof String.prototype.isWellFormed !== 'function') {
     Object.defineProperty(String.prototype, 'isWellFormed', { configurable: true, writable: true, value: function isWellFormed() {
       var s = String(this);
