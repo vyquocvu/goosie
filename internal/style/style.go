@@ -7460,29 +7460,40 @@ func parseFontVariantShorthand(cs *ComputedStyle, value string) {
 func parseListStyleShorthand(cs *ComputedStyle, value string) {
 	value = strings.TrimSpace(value)
 	parts := splitTopLevelSpace(value)
+	typeSet, imageSet, positionSet := false, false, false
+	typeLower, typeRaw, imageRaw, position := "disc", "disc", "none", "outside"
+	noneCount := 0
 	for _, part := range parts {
 		lower := strings.ToLower(part)
 		switch lower {
 		case "inside", "outside":
-			cs.ListStylePosition = lower
+			position, positionSet = lower, true
 		case "none":
-			if cs.ListStyleImage == "" {
-				cs.ListStyleImage = "none"
-			}
-			if cs.ListStyleTypeRaw == "" {
-				cs.ListStyleTypeRaw = "none"
-				cs.ListStyleType = ListStyleNone
-			}
+			noneCount++
 		default:
 			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
 				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") {
-				cs.ListStyleImage = part
+				imageRaw, imageSet = part, true
 				continue
 			}
-			cs.ListStyleTypeRaw = CanonicalListStyleType(part)
-			cs.ListStyleType = parseListStyleType(lower)
+			typeLower, typeRaw, typeSet = lower, CanonicalListStyleType(part), true
 		}
 	}
+	if noneCount > 0 {
+		if !typeSet {
+			typeLower, typeRaw = "none", "none"
+		}
+		if !imageSet {
+			imageRaw = "none"
+		}
+	}
+	if !positionSet {
+		position = "outside"
+	}
+	cs.ListStyleTypeRaw = typeRaw
+	cs.ListStyleType = parseListStyleType(typeLower)
+	cs.ListStyleImage = imageRaw
+	cs.ListStylePosition = position
 }
 
 func validAlignKeyword(value string) bool {
@@ -7513,6 +7524,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		return
 	}
 	switch prop {
+	case "display":
+		cs.Display, cs.FlowRoot = src.Display, src.FlowRoot
 	case "animation":
 		cs.Animations = src.Animations
 		cs.syncAnimationScalars()
