@@ -176,3 +176,10 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Lead 1 (6/7, verified in source): page JS dies at runtime. Verified engine gap: data: module scripts are rejected because module resolution goes through resolveSubresourceURL (http/https only) while classic scripts decode data: inline (engine.go decodeDataScriptURL). old.reddit loads 4 data: modules and renders only its skeleton.
 - Lead 2 (4/7): render loop never settles (frame-ceiling), goosie 10.8-42.4s vs Chromium 3.7-9.7s; Chromium captures with animations disabled, goosie has the 25s paced deadline.
 - Lead 3 (4/7): woff2 webfonts silently dropped (fonts.go:596 opentype.Parse accepts sfnt only; engine skips failures). Counts 46/40/40/20 woff2 per site.
+
+## Orchestrated subagent batch (2026-12-18)
+- 969a1b90 engine: data: module scripts and imports resolve and decode like classic data: scripts (verified lead from live diagnostics: old.reddit loads 4 data: modules and rendered only a skeleton). 3 regression tests.
+- 3fb908c6 raster: WOFF1 + WOFF2 decoding (glyf/loca/hmtx transforms, checksums, 10MB caps) with github.com/andybalholm/brotli v1.2.7 as a direct dependency; fontTools-generated transformed fixtures; malformed-input and fuzz tests. go mod verify clean.
+- 9ff8e5ff engine: paint-only animation ticks refresh arena styles and repaint instead of a full Reflow; a first version regressed parity fixture js-dom/04-raf-style-and-classlist 100->92.5 (completed transition left the arena at the last interpolated color), caught by orchestrator parity, fixed by tracking every arena-applied animated style and restoring base styles on exit, with a new completion test. Final: parity 148/148 avg 97.16, fixture 100.0.
+- Measured perf: nld 14->87 presents/s and 15.6->10.3s; plo 22.1->11.9s; tuoitre 30.3->18.8s (single runs, frame-ceiling still applies on nld).
+- All batches: go test cmd/goosie, internal/engine, test/engine, internal/raster, internal/archtest PASS; -race on raster/engine groups PASS; gofmt/vet clean.
