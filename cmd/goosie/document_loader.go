@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -366,11 +368,31 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	csp := documentCSP(resp)
 	cssCtx, cssCancel := context.WithTimeout(ctx, engine.CSSFetchBudget)
 	defer cssCancel()
-	imgCtx := ctx
+	var imgLoadMu sync.Mutex
+	var imgLoadCtx context.Context
+	var imgLoadCancel context.CancelFunc
 	if !deferImages {
-		var imgCancel context.CancelFunc
-		imgCtx, imgCancel = context.WithTimeout(ctx, engine.ImageFetchBudget)
-		_ = imgCancel
+		defer func() {
+			imgLoadMu.Lock()
+			cancel := imgLoadCancel
+			imgLoadMu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+		}()
+	}
+	var initialImages atomic.Bool
+	initialImages.Store(!deferImages)
+	imageFetchCtx := func() context.Context {
+		if !initialImages.Load() {
+			return ctx
+		}
+		imgLoadMu.Lock()
+		defer imgLoadMu.Unlock()
+		if imgLoadCtx == nil {
+			imgLoadCtx, imgLoadCancel = context.WithTimeout(ctx, engine.ImageFetchBudget)
+		}
+		return imgLoadCtx
 	}
 	fontCtx := ctx
 	if !deferFonts {
@@ -446,7 +468,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			return nil, fmt.Errorf("goosie: image loading blocked by Content-Security-Policy")
 		}
 		startedAt := resourceStart()
-		resp, err := client.Get(subresourceCtx(imgCtx, base), resolvedURL)
+		resp, err := client.Get(subresourceCtx(imageFetchCtx(), base), resolvedURL)
 		if err != nil {
 			return nil, err
 		}
@@ -751,6 +773,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: build session: %w", err)
 	}
+	initialImages.Store(false)
 	jsFontSession = sess
 	list, err := sess.PaintChecked(scale)
 	if err != nil {
