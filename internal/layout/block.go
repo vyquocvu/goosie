@@ -134,6 +134,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		if w, h, ok := replacedSize(a, obj, containingW); ok {
 			if obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 				obj.W = w
+				clampWidth(a, obj, containingW)
 			}
 			replacedH = h
 		}
@@ -1172,10 +1173,20 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		items[i].measured = !items[i].blockKids
 		items[i].srcX = srcX
 		items[i].contentW = contentWidth
-		items[i].minW = inlineMinWidth(a, items[i].id) + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
-		if floor := lo + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight; floor > items[i].minW {
-			items[i].minW = floor
+		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+		minW := float32(0)
+		if it.Style.MinWidthAuto {
+			minW = inlineMinWidth(a, items[i].id) + extra
+		} else {
+			minW = resolveBoxMinWidth(a, it.Style, contentW)
+			if it.Style.BoxSizing != style.BoxSizingBorderBox {
+				minW += extra
+			}
 		}
+		if floor := lo + extra; floor > minW {
+			minW = floor
+		}
+		items[i].minW = minW
 	}
 
 	orderReverse := a.Get(id).Style.FlexDirection == style.FlexRowReverse
@@ -2553,7 +2564,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		for _, i := range line {
 			it := a.Get(items[i].id)
 			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !(flexWritingVertical(obj.Style) && hasIntrinsicRatio(it))
-			if lineCross[l] < contentW || stretchReplaced {
+			if lineCross[l] < contentW || stretchReplaced || (!flexWritingVertical(obj.Style) && !flexWritingVertical(it.Style) && items[i].crossW < lineCross[l]) {
 				alignN := it.Style.AlignSelf
 				if alignN == "" {
 					alignN = alignItems
@@ -2567,7 +2578,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					it.W = w
 					it.flags |= flagFlexSized
 					clearInlineLaidOut(a, items[i].id)
-					blockInto(a, items[i].id, w)
+					blockInto(a, items[i].id, lineCross[l])
 					it = a.Get(items[i].id)
 					if !blockifiesChildren(a.Get(items[i].id).Style) {
 						inlineInto(a, items[i].id)
@@ -2890,6 +2901,12 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 
 func inlineMinWidth(a *Arena, id ObjectID) float32 {
 	vertical := flexWritingVertical(a.Get(id).Style)
+	if obj := a.Get(id); obj != nil && obj.Style != nil && isReplacedElement(obj) &&
+		obj.Style.Width < 0 && !obj.Style.WidthCalc.Set {
+		if w, _, ok := replacedSize(a, obj, a.ViewportW); ok && w > 0 {
+			return w
+		}
+	}
 	m := float32(0)
 	var walk func(ObjectID)
 	walk = func(cid ObjectID) {
@@ -2909,8 +2926,14 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 				continue
 			}
 			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
-				if !isPctLength(k.Style.Width) && k.W > 0 {
-					if w := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight; w > m {
+				extent := k.W
+				if isReplacedElement(k) && k.Style.Width < 0 {
+					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
+						extent = intrinsicW
+					}
+				}
+				if !isPctLength(k.Style.Width) && extent > 0 {
+					if w := extent + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight; w > m {
 						m = w
 					}
 				}
@@ -3208,7 +3231,14 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 				inner = own
 			}
 			if inner <= 0 && isReplacedElement(k) {
-				inner = k.W
+				if k.Style.Width < 0 {
+					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
+						inner = intrinsicW
+					}
+				}
+				if inner <= 0 {
+					inner = k.W
+				}
 			}
 		}
 		if n > 0 {
