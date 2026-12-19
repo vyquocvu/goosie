@@ -30,10 +30,14 @@ func (s *Session) LoadScriptImage(src string, done func(js.LoadedImage)) {
 		return
 	}
 	if strings.HasPrefix(src, "data:") {
+		defer s.endScriptImage()
 		s.decodeScriptImage(src, done)
 		return
 	}
-	go s.decodeScriptImage(src, done)
+	go func() {
+		defer s.endScriptImage()
+		s.decodeScriptImage(src, done)
+	}()
 }
 
 func (s *Session) beginScriptImage() bool {
@@ -42,14 +46,26 @@ func (s *Session) beginScriptImage() bool {
 	if s.scriptImgAttempts >= maxLoadedImages {
 		return false
 	}
-	if s.scriptImgDeadline.IsZero() {
+	if s.scriptImgInFlight == 0 {
 		s.scriptImgDeadline = time.Now().Add(ImageFetchBudget)
 	}
 	if time.Now().After(s.scriptImgDeadline) {
 		return false
 	}
 	s.scriptImgAttempts++
+	s.scriptImgInFlight++
 	return true
+}
+
+func (s *Session) endScriptImage() {
+	s.imgMu.Lock()
+	if s.scriptImgInFlight > 0 {
+		s.scriptImgInFlight--
+	}
+	if s.scriptImgInFlight == 0 {
+		s.scriptImgDeadline = time.Time{}
+	}
+	s.imgMu.Unlock()
 }
 
 func (s *Session) decodeScriptImage(src string, done func(js.LoadedImage)) {

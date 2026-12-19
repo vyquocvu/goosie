@@ -76,6 +76,7 @@ type Session struct {
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
+	scriptImgInFlight       int
 	scriptImgDeadline       time.Time
 	sub                     *subBudget
 	cssText                 *cssTextCache
