@@ -48,8 +48,9 @@ func (b *Builder) paintPlaceholder(obj *layout.Object, opacity float32, clip *fr
 		return
 	}
 	if ps != nil {
-		b.appendPlaceholderBackground(ps, content, op)
-		b.appendPlaceholderBorder(ps, content, borderTop, borderBottom, borderLeft, borderRight, op)
+		box := placeholderPseudoBox(content, s, ps, borderTop, borderBottom, b.scale)
+		b.appendPlaceholderBackground(ps, box.background, op)
+		b.appendPlaceholderBorder(ps, box, borderLeft, borderRight, op)
 	}
 	b.appendRunGlyphs(text, ink, s, col, op, nil, nil, false)
 	b.appendTextDecoration(text, ink, s, b.runBaseline(ink, s), col, op, &content, true)
@@ -84,22 +85,49 @@ func placeholderBorderWidths(ps *style.ComputedStyle, scale float32) (int32, int
 		placeholderBorderFloor(widths[3], scale), placeholderBorderFloor(widths[1], scale)
 }
 
-func (b *Builder) appendPlaceholderBackground(ps *style.ComputedStyle, borderBox frame.Rect, opacity float32) {
-	if ps.BackgroundColor.A == 0 {
-		return
-	}
-	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: borderBox, Color: convertColor(ps.BackgroundColor), Opacity: opacity})
+type placeholderBox struct {
+	background frame.Rect
+	edgeTop    int32
+	edgeBottom int32
+	left       int32
+	right      int32
 }
 
-func (b *Builder) appendPlaceholderBorder(ps *style.ComputedStyle, content frame.Rect, top, bottom, left, right int32, opacity float32) {
+func placeholderPseudoBox(content frame.Rect, host, pseudo *style.ComputedStyle, top, bottom int32, scale float32) placeholderBox {
+	hostTop := placeholderPaddingTruncate(host.PaddingTop, scale)
+	hostBottom := placeholderPaddingTruncate(host.PaddingBottom, scale)
+	padTop := placeholderPaddingTruncate(pseudo.PaddingTop, scale)
+	padBottom := placeholderPaddingTruncate(pseudo.PaddingBottom, scale)
+	return placeholderBox{
+		background: frame.Rect4(
+			content.X0+top,
+			content.Y0-min32(hostTop, padTop),
+			content.X1-bottom,
+			content.Y1+min32(hostBottom, padBottom),
+		),
+		edgeTop:    content.Y0 - min32(hostTop, padTop+top),
+		edgeBottom: content.Y1 + min32(hostBottom, padBottom+bottom),
+		left:       content.X0,
+		right:      content.X1,
+	}
+}
+
+func (b *Builder) appendPlaceholderBackground(ps *style.ComputedStyle, rect frame.Rect, opacity float32) {
+	if ps.BackgroundColor.A == 0 || rect.Empty() {
+		return
+	}
+	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: rect, Color: convertColor(ps.BackgroundColor), Opacity: opacity})
+}
+
+func (b *Builder) appendPlaceholderBorder(ps *style.ComputedStyle, box placeholderBox, left, right int32, opacity float32) {
 	edges := []struct {
 		color css.Color
 		rect  frame.Rect
 	}{
-		{ps.BorderTopColor, frame.Rect4(content.X0, content.Y0, content.X1, content.Y0+top)},
-		{ps.BorderBottomColor, frame.Rect4(content.X0, content.Y1-bottom, content.X1, content.Y1)},
-		{ps.BorderLeftColor, frame.Rect4(content.X0, content.Y0, content.X0+left, content.Y1)},
-		{ps.BorderRightColor, frame.Rect4(content.X1-right, content.Y0, content.X1, content.Y1)},
+		{ps.BorderTopColor, frame.Rect4(box.left, box.edgeTop, box.right, box.background.Y0)},
+		{ps.BorderBottomColor, frame.Rect4(box.left, box.background.Y1, box.right, box.edgeBottom)},
+		{ps.BorderLeftColor, frame.Rect4(box.left, box.edgeTop, box.left+left, box.edgeBottom)},
+		{ps.BorderRightColor, frame.Rect4(box.right-right, box.edgeTop, box.right, box.edgeBottom)},
 	}
 	for _, edge := range edges {
 		if edge.color.A == 0 || edge.rect.Empty() {
