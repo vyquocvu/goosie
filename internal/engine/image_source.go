@@ -285,6 +285,59 @@ func inlineImageDataURL(src string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "data:")
 }
 
+func cssURLRefs(raw string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for i := 0; i < len(raw); {
+		j := css.IndexURL(raw[i:])
+		if j < 0 {
+			break
+		}
+		tok, ok := css.ScanURLAt(raw, i+j)
+		if !ok {
+			i += j + len("url(")
+			continue
+		}
+		payload := strings.TrimSpace(css.URLPayload(tok))
+		if payload != "" && payload != "none" && !seen[payload] {
+			seen[payload] = true
+			out = append(out, payload)
+		}
+		i = tok.End
+	}
+	return out
+}
+
+func backgroundImageURLs(raw, first string) []string {
+	if urls := cssURLRefs(raw); len(urls) > 0 {
+		return urls
+	}
+	if first = strings.TrimSpace(first); first != "" {
+		return []string{first}
+	}
+	return nil
+}
+
+func (s *Session) appendImageRef(refs *[]imgRef, uniq *[]string, seen map[string]bool, ref imgRef, raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	if !strings.HasPrefix(raw, "data:") {
+		abs, ok := s.resolveImageURL(s.imgBase, raw)
+		if !ok {
+			return
+		}
+		raw = abs
+	}
+	ref.abs = raw
+	*refs = append(*refs, ref)
+	if !seen[raw] {
+		seen[raw] = true
+		*uniq = append(*uniq, raw)
+	}
+}
+
 func sourceElementSizes(c *dom.Node, imgSizes string) string {
 	if c.HasAttribute("sizes") {
 		return c.GetAttribute("sizes")

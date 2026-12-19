@@ -78,6 +78,7 @@ type Session struct {
 	scriptImgAttempts       int
 	scriptImgInFlight       int
 	scriptImgDeadline       time.Time
+	queuedScriptImgs        []queuedScriptImage
 	sub                     *subBudget
 	cssText                 *cssTextCache
 	styleInstalled          styleInstall
@@ -1433,20 +1434,9 @@ func (s *Session) collectImageRefs() []imgRef {
 				}
 			}
 		}
-		if st, ok := s.Styles[n.ID]; ok && st.BackgroundImage != "" {
-			bg := st.BackgroundImage
-			if strings.HasPrefix(bg, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: bg, bg: true})
-				if !seen[bg] {
-					seen[bg] = true
-					uniq = append(uniq, bg)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, bg); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, bg: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
+		if st, ok := s.Styles[n.ID]; ok {
+			for _, u := range backgroundImageURLs(st.BackgroundImageRaw, st.BackgroundImage) {
+				s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true}, u)
 			}
 		}
 		for _, pseudo := range []string{"before", "after", "first-letter"} {
@@ -1459,55 +1449,13 @@ func (s *Session) collectImageRefs() []imgRef {
 				seenGeneratedStyles[ps.ContentRaw] = true
 				generatedRefs = s.appendGeneratedImageRefs(generatedRefs, ps, seenGeneratedURLs)
 			}
-			if ps.BackgroundImage == "" {
-				continue
-			}
-			bg := ps.BackgroundImage
-			if strings.HasPrefix(bg, "data:") {
-				refs = append(refs, imgRef{abs: bg, bg: true, pseudo: key, hasPseudo: true})
-				if !seen[bg] {
-					seen[bg] = true
-					uniq = append(uniq, bg)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, bg); ok {
-				refs = append(refs, imgRef{abs: abs, bg: true, pseudo: key, hasPseudo: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
+			for _, u := range backgroundImageURLs(ps.BackgroundImageRaw, ps.BackgroundImage) {
+				s.appendImageRef(&refs, &uniq, seen, imgRef{bg: true, pseudo: key, hasPseudo: true}, u)
 			}
 		}
-		if st, ok := s.Styles[n.ID]; ok && st.MaskImage != "" {
-			m := st.MaskImage
-			if strings.HasPrefix(m, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: m, mask: true})
-				if !seen[m] {
-					seen[m] = true
-					uniq = append(uniq, m)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, m); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, mask: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
-			}
-		}
-		if st, ok := s.Styles[n.ID]; ok && st.BorderImage.Source != "" {
-			src := st.BorderImage.Source
-			if strings.HasPrefix(src, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: src, bg: true, border: true})
-				if !seen[src] {
-					seen[src] = true
-					uniq = append(uniq, src)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, src); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, bg: true, border: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
-			}
+		if st, ok := s.Styles[n.ID]; ok {
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true}, st.MaskImage)
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImage.Source)
 		}
 		return nil
 	})
@@ -1644,6 +1592,10 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 	s.imgMu.Lock()
 	defer s.imgMu.Unlock()
+	claimed := make(map[dom.NodeID]bool)
+	claimedPseudo := make(map[style.PseudoKey]bool)
+	claimedBorder := make(map[dom.NodeID]bool)
+	claimedMask := make(map[dom.NodeID]bool)
 	for _, r := range refs {
 		if r.generated != "" {
 			if img, ok := byURL[r.abs]; ok {
@@ -1652,38 +1604,61 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			continue
 		}
 		if r.mask {
-			if img, ok := byURL[r.abs]; ok {
-				s.masks[r.id] = img
-			}
-			continue
-		}
-		if r.bg {
-			if _, ok := s.bgVectorSrc[r.abs]; ok {
-				if r.border {
-					continue
-				}
-				if r.hasPseudo {
-					s.pseudoBgVectorRef[r.pseudo] = r.abs
-				} else {
-					s.bgVectorRef[r.id] = r.abs
-				}
+			if claimedMask[r.id] {
 				continue
 			}
-		}
-		img, ok := byURL[r.abs]
-		if !ok {
+			if img, ok := byURL[r.abs]; ok {
+				s.masks[r.id] = img
+				claimedMask[r.id] = true
+			}
 			continue
 		}
 		if r.border {
-			s.borderImages[r.id] = img
+			if claimedBorder[r.id] {
+				continue
+			}
+			if _, ok := s.bgVectorSrc[r.abs]; ok {
+				continue
+			}
+			if img, ok := byURL[r.abs]; ok {
+				s.borderImages[r.id] = img
+				claimedBorder[r.id] = true
+			}
 			continue
 		}
 		if r.bg {
+			claimedHere := claimed[r.id]
+			if r.hasPseudo {
+				claimedHere = claimedPseudo[r.pseudo]
+			}
+			if claimedHere {
+				continue
+			}
+			if _, ok := s.bgVectorSrc[r.abs]; ok {
+				if r.hasPseudo {
+					s.pseudoBgVectorRef[r.pseudo] = r.abs
+					claimedPseudo[r.pseudo] = true
+				} else {
+					s.bgVectorRef[r.id] = r.abs
+					claimed[r.id] = true
+				}
+				continue
+			}
+			img, ok := byURL[r.abs]
+			if !ok {
+				continue
+			}
 			if r.hasPseudo {
 				s.pseudoBgImages[r.pseudo] = img
+				claimedPseudo[r.pseudo] = true
 			} else {
 				s.bgImages[r.id] = img
+				claimed[r.id] = true
 			}
+			continue
+		}
+		img, ok := byURL[r.abs]
+		if !ok {
 			continue
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
@@ -3313,6 +3288,9 @@ func (s *Session) Close() {
 	if s.jsRT != nil {
 		_ = s.jsRT.Close()
 	}
+	s.imgMu.Lock()
+	s.queuedScriptImgs = nil
+	s.imgMu.Unlock()
 	s.closeScriptNavigations()
 }
 
@@ -3356,6 +3334,7 @@ func (s *Session) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (s *Session) PumpJS(viewportW float32) bool {
+	s.startQueuedScriptImages()
 	now := time.Now()
 	animChanged := s.tickCSSAnimations(now)
 	if s.jsRT == nil {

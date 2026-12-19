@@ -21,23 +21,45 @@ var (
 	errScriptImageDecode   = errors.New("engine: script image could not be decoded")
 )
 
+type queuedScriptImage struct {
+	src  string
+	done func(js.LoadedImage)
+}
+
 func (s *Session) LoadScriptImage(src string, done func(js.LoadedImage)) {
 	if s == nil || done == nil {
+		return
+	}
+	if !strings.HasPrefix(src, "data:") {
+		s.imgMu.Lock()
+		s.queuedScriptImgs = append(s.queuedScriptImgs, queuedScriptImage{src: src, done: done})
+		s.imgMu.Unlock()
 		return
 	}
 	if !s.beginScriptImage() {
 		done(js.LoadedImage{Src: src, Err: errScriptImageAttempts})
 		return
 	}
-	if strings.HasPrefix(src, "data:") {
-		defer s.endScriptImage()
-		s.decodeScriptImage(src, done)
-		return
+	defer s.endScriptImage()
+	s.decodeScriptImage(src, done)
+}
+
+func (s *Session) startQueuedScriptImages() {
+	s.imgMu.Lock()
+	queued := s.queuedScriptImgs
+	s.queuedScriptImgs = nil
+	s.imgMu.Unlock()
+	for _, q := range queued {
+		if !s.beginScriptImage() {
+			q.done(js.LoadedImage{Src: q.src, Err: errScriptImageAttempts})
+			continue
+		}
+		q := q
+		go func() {
+			defer s.endScriptImage()
+			s.decodeScriptImage(q.src, q.done)
+		}()
 	}
-	go func() {
-		defer s.endScriptImage()
-		s.decodeScriptImage(src, done)
-	}()
 }
 
 func (s *Session) beginScriptImage() bool {
