@@ -1394,6 +1394,9 @@ func cssPx(v string) (float32, bool) {
 	if strings.HasPrefix(v, "calc(") && strings.HasSuffix(v, ")") {
 		return calcPx(v[len("calc(") : len(v)-1])
 	}
+	if f, err := strconv.ParseFloat(v, 32); err == nil {
+		return 0, f == 0
+	}
 	switch {
 	case strings.HasSuffix(v, "px"):
 		f, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 32)

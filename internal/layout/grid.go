@@ -63,6 +63,8 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	areaRows, areaCols, areas := parseGridAreas(container.GridTemplateAreas)
+	autoColSpecs := parseGridTracks(container.GridAutoColumns, container.FontSize, contentW, a.ViewportW, a.ViewportH)
+	autoRowSpecs := parseGridTracks(container.GridAutoRows, container.FontSize, contentH, a.ViewportW, a.ViewportH)
 	var cols []gridTrack
 	var colLines map[string][]int
 	var rowSpecs []gridTrack
@@ -146,11 +148,15 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		rowSpecs, rowLines = parseGridTracksAndLines(container.GridTemplateRows, container.FontSize, contentH, a.ViewportW, a.ViewportH)
 	}
 
+	explicitCols := len(cols)
+	explicitRows := len(rowSpecs)
 	switch {
 	case len(cols) == 0:
-		cols = autoTracks(max(areaCols, 1))
+		cols = implicitTracks(autoColSpecs, max(areaCols, 1))
 	case areaCols > len(cols):
-		cols = append(cols, autoTracks(areaCols-len(cols))...)
+		for i := len(cols); i < areaCols; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
 	}
 	fit := false
 	for _, t := range cols {
@@ -164,7 +170,16 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	if len(items) == 0 {
 		return 0
 	}
-	maxRow := autoPlaceGridItems(items, len(cols))
+	maxRow := 0
+	if gridColumnFlow(container.GridAutoFlow) {
+		maxCol, lastRow := autoPlaceGridItemsColumn(items, max(len(rowSpecs), 1))
+		for i := len(cols); i <= maxCol; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
+		maxRow = lastRow
+	} else {
+		maxRow = autoPlaceGridItems(items, len(cols))
+	}
 	if fit {
 		used := 0
 		for _, p := range items {
@@ -247,10 +262,13 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		nRows = 1
 	}
 	for len(rowSpecs) < nRows {
-		rowSpecs = append(rowSpecs, gridTrack{min: -1, max: -1})
-	}
-	for len(rowH) < nRows {
-		rowH = append(rowH, 0)
+		tr := implicitTrack(autoRowSpecs, len(rowSpecs)-explicitRows)
+		rowSpecs = append(rowSpecs, tr)
+		h := float32(0)
+		if tr.min > 0 {
+			h = tr.min
+		}
+		rowH = append(rowH, h)
 	}
 	for i := range items {
 		p := &items[i]
@@ -480,8 +498,30 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 }
 
 func autoPlaceGridItems(items []gridItem, k int) int {
+	return autoPlaceGridItemsFlow(items, k, false)
+}
+
+func autoPlaceGridItemsColumn(items []gridItem, k int) (maxCol, maxRow int) {
+	maxCol = autoPlaceGridItemsFlow(items, k, true)
+	maxRow = 0
+	for _, p := range items {
+		if end := p.row + p.rowSpan; end > maxRow {
+			maxRow = end
+		}
+	}
+	return maxCol, maxRow - 1
+}
+
+func autoPlaceGridItemsFlow(items []gridItem, k int, column bool) int {
 	if k < 1 {
 		k = 1
+	}
+	if column {
+		for i := range items {
+			if items[i].rowSpan > k {
+				k = items[i].rowSpan
+			}
+		}
 	}
 
 	type iv struct{ s, e int }
@@ -535,41 +575,74 @@ func autoPlaceGridItems(items []gridItem, k int) int {
 		}
 	}
 
+	spanOf := func(p *gridItem) int {
+		if column {
+			return p.rowSpan
+		}
+		return p.colSpan
+	}
+	place := func(p *gridItem, line, pos int) {
+		if column {
+			p.col, p.row = line, pos
+		} else {
+			p.row, p.col = line, pos
+		}
+	}
+	lineOf := func(p *gridItem) (line, pos int) {
+		if column {
+			return p.col, p.row
+		}
+		return p.row, p.col
+	}
+
 	for i := range items {
-		if items[i].colSpan > k {
-			items[i].colSpan = k
+		span := spanOf(&items[i])
+		if span > k {
+			if column {
+				items[i].rowSpan = k
+			} else {
+				items[i].colSpan = k
+			}
+			span = k
 		}
 		if items[i].fixedPos {
-			mark(items[i].row, items[i].col, items[i].colSpan)
+			line, pos := lineOf(&items[i])
+			mark(line, pos, span)
 		}
 	}
 
-	curRow := 0
+	cursor := 0
 	for i := range items {
 		p := &items[i]
 		if p.fixedPos {
 			continue
 		}
+		span := spanOf(p)
 
 		placed := false
-		for curRow < 4096 && !placed {
-			for col := 0; col <= k-p.colSpan; col++ {
-				if fits(curRow, col, p.colSpan) {
-					p.row, p.col = curRow, col
-					mark(curRow, p.col, p.colSpan)
+		for cursor < 4096 && !placed {
+			for pos := 0; pos <= k-span; pos++ {
+				if fits(cursor, pos, span) {
+					place(p, cursor, pos)
+					line, at := lineOf(p)
+					mark(line, at, span)
 					placed = true
 					break
 				}
 			}
 			if !placed {
-				curRow++
+				cursor++
 			}
 		}
 	}
 
 	lowest := 0
 	for _, p := range items {
-		if end := p.row + p.rowSpan; end > lowest {
+		end := p.row + p.rowSpan
+		if column {
+			end = p.col + p.colSpan
+		}
+		if end > lowest {
 			lowest = end
 		}
 	}
@@ -971,6 +1044,28 @@ func autoTracks(n int) []gridTrack {
 	return out
 }
 
+func gridColumnFlow(flow string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(flow)), "column")
+}
+
+func implicitTracks(specs []gridTrack, n int) []gridTrack {
+	out := make([]gridTrack, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, implicitTrack(specs, i))
+	}
+	return out
+}
+
+func implicitTrack(specs []gridTrack, i int) gridTrack {
+	if len(specs) == 0 {
+		return gridTrack{min: -1, max: -1}
+	}
+	if i < 0 {
+		i = 0
+	}
+	return specs[i%len(specs)]
+}
+
 func measureAutoCols(a *Arena, items []gridItem, cols []gridTrack) []float32 {
 	frs, hasContent, hasAuto := 0, false, false
 	for _, t := range cols {
@@ -1060,20 +1155,31 @@ func gridMaxContentW(a *Arena, id ObjectID) float32 {
 	}
 	s := obj.Style
 	_, areaCols, areas := parseGridAreas(s.GridTemplateAreas)
+	autoColSpecs := parseGridTracks(s.GridAutoColumns, s.FontSize, 0, a.ViewportW, a.ViewportH)
 	cols, colLines := parseGridTracksAndLines(s.GridTemplateColumns, s.FontSize, 0, a.ViewportW, a.ViewportH)
 	rowSpecs, rowLines := parseGridTracksAndLines(s.GridTemplateRows, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	explicitCols := len(cols)
 	switch {
 	case len(cols) == 0:
-		cols = autoTracks(max(areaCols, 1))
+		cols = implicitTracks(autoColSpecs, max(areaCols, 1))
 	case areaCols > len(cols):
-		cols = append(cols, autoTracks(areaCols-len(cols))...)
+		for i := len(cols); i < areaCols; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
 	}
 	cols = expandAutoTracks(cols, 0, s.ColumnGap)
 	items := collectGridItems(a, id, obj.X+obj.BorderLeft+obj.PaddingLeft, obj.Y+obj.BorderTop+obj.PaddingTop, s, areas, colLines, rowLines, len(cols), len(rowSpecs))
 	if len(items) == 0 {
 		return 0
 	}
-	autoPlaceGridItems(items, len(cols))
+	if gridColumnFlow(s.GridAutoFlow) {
+		maxCol, _ := autoPlaceGridItemsColumn(items, max(len(rowSpecs), 1))
+		for i := len(cols); i <= maxCol; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
+	} else {
+		autoPlaceGridItems(items, len(cols))
+	}
 	nCols := len(cols)
 	for _, p := range items {
 		if end := p.col + p.colSpan; end > nCols {

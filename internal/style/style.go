@@ -456,6 +456,9 @@ type ComputedStyle struct {
 	GridTemplateColumns string
 	GridTemplateRows    string
 	GridTemplateAreas   string
+	GridAutoFlow        string
+	GridAutoColumns     string
+	GridAutoRows        string
 	GridArea            string
 	GridColumnSpan      int
 	GridRowSpan         int
@@ -2519,6 +2522,10 @@ func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 }
 
 func applyMinWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MinWidthCalc, cs.MinWidth, cs.MinWidthAuto = DeferredLength{}, 0, true
+		return
+	}
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MinWidthCalc, cs.MinWidth = d, 0
 		cs.MinWidthAuto = false
@@ -2530,6 +2537,10 @@ func applyMinWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 }
 
 func applyMinHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MinHeightCalc, cs.MinHeight, cs.MinHeightAuto = DeferredLength{}, 0, true
+		return
+	}
 	cs.MinHeightAuto = valueIsAuto(parsed) || (parsed.Type == css.ValueKeyword && strings.EqualFold(strings.TrimSpace(value), "auto"))
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MinHeightCalc, cs.MinHeight = d, 0
@@ -2539,7 +2550,11 @@ func applyMinHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 	}
 }
 
-func applyMaxWidthSize(cs *ComputedStyle, parsed css.Value) {
+func applyMaxWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MaxWidthCalc, cs.MaxWidth = DeferredLength{}, -1
+		return
+	}
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MaxWidthCalc, cs.MaxWidth = d, -1
 	} else {
@@ -2548,13 +2563,25 @@ func applyMaxWidthSize(cs *ComputedStyle, parsed css.Value) {
 	}
 }
 
-func applyMaxHeightSize(cs *ComputedStyle, parsed css.Value) {
+func applyMaxHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MaxHeightCalc, cs.MaxHeight = DeferredLength{}, -1
+		return
+	}
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MaxHeightCalc, cs.MaxHeight = d, -1
 	} else {
 		cs.MaxHeightCalc = DeferredLength{}
 		cs.MaxHeight = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
 	}
+}
+
+func isFitContentKeyword(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "fit-content", "-moz-fit-content":
+		return true
+	}
+	return false
 }
 
 func copySizeProperty(cs, src *ComputedStyle, prop string) {
@@ -3852,15 +3879,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "max-width", "max-inline-size":
 		if sizeSlotIsHeight(prop, cs.WritingMode) {
-			applyMaxHeightSize(cs, parsed)
+			applyMaxHeightSize(cs, value, parsed)
 		} else {
-			applyMaxWidthSize(cs, parsed)
+			applyMaxWidthSize(cs, value, parsed)
 		}
 	case "max-height", "max-block-size":
 		if sizeSlotIsHeight(prop, cs.WritingMode) {
-			applyMaxHeightSize(cs, parsed)
+			applyMaxHeightSize(cs, value, parsed)
 		} else {
-			applyMaxWidthSize(cs, parsed)
+			applyMaxWidthSize(cs, value, parsed)
 		}
 
 	case "margin":
@@ -4945,6 +4972,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.GridTemplateRows = value
 	case "grid-template-areas":
 		cs.GridTemplateAreas = value
+	case "grid-auto-flow":
+		switch v := strings.ToLower(strings.TrimSpace(value)); v {
+		case "row", "column", "row dense", "column dense", "dense":
+			cs.GridAutoFlow = v
+		}
+	case "grid-auto-columns":
+		cs.GridAutoColumns = strings.TrimSpace(value)
+	case "grid-auto-rows":
+		cs.GridAutoRows = strings.TrimSpace(value)
 	case "grid-template":
 		parseGridTemplateShorthand(cs, value)
 	case "grid-area":
