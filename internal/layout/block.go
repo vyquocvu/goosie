@@ -2907,44 +2907,135 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 			return w
 		}
 	}
-	m := float32(0)
-	var walk func(ObjectID)
-	walk = func(cid ObjectID) {
+	var walk func(ObjectID, bool) (float32, float32)
+	walk = func(cid ObjectID, nowrap bool) (float32, float32) {
+		wrapItems := false
+		if s := a.Get(cid).Style; s != nil && (s.Display == style.DisplayFlex || s.Display == style.DisplayInlineFlex) {
+			wrapItems = s.FlexWrap != style.FlexNowrap
+		}
+		m := float32(0)
+		run := float32(0)
+		flush := func() {
+			if run > m {
+				m = run
+			}
+			run = 0
+		}
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 			k := a.Get(kid)
 			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
 				continue
 			}
+			if wrapItems {
+				flush()
+			}
 			if k.Node != nil && k.Node.Text() {
-				wordExtent := k.W
-				if vertical {
-					wordExtent = k.H
+				wordExtent := intrinsicTextExtent(a, k, vertical)
+				if isSpaceWord(k.Node.DataContent) {
+					if nowrap && run > 0 {
+						run += wordExtent
+					}
+					continue
 				}
-				if wordExtent > m && !isSpaceWord(k.Node.DataContent) {
+				if nowrap {
+					run += wordExtent
+				} else if wordExtent > m {
 					m = wordExtent
 				}
 				continue
 			}
+			inner := nowrap || noWrapStyle(k.Style)
+			lead, trail := intrinsicHorizontalEdges(a, k)
 			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
 				extent := k.W
+				if vertical {
+					extent = k.H
+				}
 				if isReplacedElement(k) && k.Style.Width < 0 {
 					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
 						extent = intrinsicW
 					}
 				}
 				if !isPctLength(k.Style.Width) && extent > 0 {
-					if w := extent + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight; w > m {
-						m = w
+					edge := lead + extent + trail
+					if nowrap {
+						run += edge
+					} else if edge > m {
+						m = edge
 					}
 				}
-				walk(kid)
+				subMin, subRun := walk(kid, inner)
+				if subRun > subMin {
+					subMin = subRun
+				}
+				if subMin > m {
+					m = subMin
+				}
 				continue
 			}
-			walk(kid)
+			blockKid := isBlock(k)
+			if blockKid {
+				flush()
+			}
+			subMin, subRun := walk(kid, inner)
+			if blockKid {
+				if subRun > subMin {
+					subMin = subRun
+				}
+				if edge := lead + subMin + trail; edge > m {
+					m = edge
+				}
+				continue
+			}
+			if subMin > m {
+				m = subMin
+			}
+			if edge := lead + subRun + trail; nowrap {
+				run += edge
+			} else if edge > m {
+				m = edge
+			}
+		}
+		if wrapItems {
+			flush()
+		}
+		return m, run
+	}
+	m, run := walk(id, noWrapStyle(a.Get(id).Style))
+	if run > m {
+		m = run
+	}
+	return m
+}
+
+func intrinsicTextExtent(a *Arena, k *Object, vertical bool) float32 {
+	if vertical {
+		return k.H
+	}
+	text := k.Node.DataContent
+	if k.Style.TextTransform != "" {
+		text = applyTextTransform(text, k.Style.TextTransform)
+	}
+	switch k.Style.WhiteSpace {
+	case style.WhiteSpacePreline:
+		text = collapseWhitespacePreserveNewlines(text)
+	case style.WhiteSpacePre, style.WhiteSpacePrewrite:
+	default:
+		if shouldCollapseWhitespace(k) {
+			text = collapseWhitespace(text)
 		}
 	}
-	walk(id)
-	return m
+	best := float32(0)
+	for _, part := range strings.Split(text, "\n") {
+		w := measureWord(part, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+		if part == " " {
+			w += k.Style.WordSpacing
+		}
+		if w > best {
+			best = w
+		}
+	}
+	return best
 }
 
 func itemMaxContentW(a *Arena, id ObjectID) float32 {
@@ -3055,9 +3146,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 			}
 			lead, trailBox := intrinsicHorizontalEdges(a, k)
 			if k.Node != nil && k.Node.Text() {
-				wordW := k.W
-				if wordW <= 0 {
-					wordW = measureWord(k.Node.DataContent, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+				wordW := intrinsicTextExtent(a, k, false)
+				if isSpaceWord(k.Node.DataContent) && run == 0 && shouldCollapseWhitespace(k) {
+					continue
 				}
 				run += wordW
 				if w := origin + trail + run; w > right {
