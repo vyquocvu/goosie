@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/js"
@@ -66,5 +67,41 @@ func TestLargeModuleGraphStaysWithinFetchBudget(t *testing.T) {
 		if fetches[url] != 1 {
 			t.Fatalf("module %s fetched %d times, want 1 (fetches: %v)", url, fetches[url], fetches)
 		}
+	}
+}
+
+func TestModuleFetchBudgetStartsAtFirstModuleRequest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spends the shared script deadline before the module phase")
+	}
+	const pageURL = "https://example.test/index.html"
+	fetch := func(base, target string) ([]byte, error) {
+		switch target {
+		case "https://example.test/blocking.js":
+			time.Sleep(engine.ScriptFetchBudget + 250*time.Millisecond)
+			return []byte(`window.blockingRan = true;`), nil
+		case "https://example.test/entry.js":
+			return []byte(`import { label } from "./dep.js"; window.moduleLabel = label;`), nil
+		case "https://example.test/dep.js":
+			return []byte(`export const label = "module-ran";`), nil
+		}
+		return nil, fmt.Errorf("unexpected script fetch %q from %q", target, base)
+	}
+	html := `<!doctype html><html><body><script defer src="/blocking.js"></script><script type="module" src="/entry.js"></script></body></html>`
+	rt, err := js.New(js.Options{URL: pageURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	sess, err := engine.NewSession(html, nil, 320, engine.WithJS(rt), engine.WithScripts(pageURL, fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if errs := sess.ScriptErrors(); len(errs) != 0 {
+		t.Fatalf("module phase inherited an exhausted budget: %v", errs)
+	}
+	if got, evalErr := rt.Evaluate(`window.moduleLabel`); evalErr != nil || got != "module-ran" {
+		t.Fatalf("moduleLabel = %q, err = %v", got, evalErr)
 	}
 }

@@ -116,6 +116,7 @@ type moduleLinker struct {
 	runtime          *js.Runtime
 	documentURL      string
 	deadline         time.Time
+	budgetStarted    bool
 	records          []*moduleRecord
 	byURL            map[string]*moduleRecord
 	graphBytes       int
@@ -145,6 +146,18 @@ type moduleFetchResult struct {
 }
 
 const maxModulePrefetchWorkers = 8
+
+func (l *moduleLinker) beginFetchBudget() {
+	if l.budgetStarted {
+		return
+	}
+	l.restartFetchBudget()
+}
+
+func (l *moduleLinker) restartFetchBudget() {
+	l.budgetStarted = true
+	l.deadline = time.Now().Add(ScriptFetchBudget)
+}
 
 func (l *moduleLinker) fetchCached(base, abs string, dynamic bool) *moduleFetchResult {
 	key := abs
@@ -350,7 +363,7 @@ func (s *Session) moduleLinkerFor(runtime *js.Runtime, documentURL string, deadl
 		s.moduleLinkers = make(map[*js.Runtime]*moduleLinker)
 	}
 	if existing := s.moduleLinkers[runtime]; existing != nil {
-		if !deadline.IsZero() {
+		if !deadline.IsZero() && !existing.budgetStarted {
 			existing.deadline = deadline
 		}
 		s.moduleMu.Unlock()
@@ -388,7 +401,7 @@ func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string
 	if !ok {
 		return "", fmt.Errorf("cannot resolve module import %q", spec)
 	}
-	l.deadline = time.Now().Add(ScriptFetchBudget)
+	l.restartFetchBudget()
 	l.loadStarted = true
 	nonce := ""
 	if referrerRecord := l.byURL[referrer]; referrerRecord != nil {
@@ -480,9 +493,6 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dyn
 	if depth > maxModuleGraphDepth {
 		return nil, errors.New("module graph exceeds the 8-level depth limit")
 	}
-	if time.Now().After(l.deadline) {
-		return nil, errors.New("module graph fetch budget exhausted")
-	}
 	abs, ok := target, true
 	if !isDataURL(target) {
 		abs, ok = l.session.resolveScriptURL(base, target)
@@ -495,6 +505,10 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dyn
 	}
 	if existing := l.byURL[abs]; existing != nil {
 		return existing, nil
+	}
+	l.beginFetchBudget()
+	if time.Now().After(l.deadline) {
+		return nil, errors.New("module graph fetch budget exhausted")
 	}
 	if l.moduleCount >= maxModuleScripts {
 		return nil, errors.New("module graph exceeds the 128-module admission limit")
@@ -734,6 +748,7 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 	if depth > maxModuleGraphDepth {
 		return errors.New("module graph exceeds the 8-level depth limit")
 	}
+	l.beginFetchBudget()
 	if record.state == 2 || record.running {
 		return nil
 	}
