@@ -1868,6 +1868,9 @@ func (r *Runtime) installURLReflection(p *goja.Object, prop, attr string) {
 		if node.Data == "script" && attr == "src" && node.IsConnected() {
 			r.queueDynamicScript(node)
 		}
+		if node.Data == "link" && attr == "href" && node.IsConnected() {
+			r.queueDynamicLink(node)
+		}
 		return goja.Undefined()
 	})
 	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -2803,6 +2806,9 @@ func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domIn
 		}
 		if domInsertion && node.Data == "script" && node.IsConnected() {
 			r.queueDynamicScript(node)
+		}
+		if domInsertion && node.Data == "link" && node.IsConnected() {
+			r.queueDynamicLink(node)
 		}
 		if node.Data == "details" && node.HasAttribute("open") {
 			if domInsertion {

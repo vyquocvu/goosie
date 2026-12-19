@@ -523,6 +523,9 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 		return ""
 	}
 	if owner.Element() && owner.Data == "link" {
+		if text, ok := r.dynamicLinkCSSText(owner); ok {
+			return text
+		}
 		url, ok := r.linkedSheetHref(owner)
 		if !ok {
 			return ""

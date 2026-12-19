@@ -440,6 +440,10 @@ type Runtime struct {
 	dynamicScriptErrors                []string
 	dynamicScriptLimit                 int
 	dynamicScriptCount                 int
+	pendingDynamicLinks                []*dom.Node
+	dynamicLinkQueued                  map[*dom.Node]bool
+	dynamicLinkStarted                 map[*dom.Node]string
+	dynamicLinkCSS                     map[*dom.Node]string
 	iframeModuleRunner                 func(runtime *Runtime, doc *dom.Document, documentURL string)
 	dynamicImportHandler               DynamicImportHandler
 	pendingDynamicImports              []pendingDynamicImport
@@ -4179,6 +4183,9 @@ func (r *Runtime) Tick() bool {
 		return true
 	}
 	if r.tickDynamicScripts() {
+		return true
+	}
+	if r.tickDynamicLinks() {
 		return true
 	}
 	if r.tickIFrameChildren() {
