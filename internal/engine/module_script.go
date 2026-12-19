@@ -538,7 +538,7 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dyn
 		return nil, fmt.Errorf("module %q: %w", abs, js.ErrTooLarge)
 	}
 	if !isDataURL(abs) {
-		if err := validateModuleResponse(l.documentURL, abs, finalURL, headers); err != nil {
+		if err := validateModuleResponse(l.documentURL, abs, finalURL, headers, fetched.fromModule); err != nil {
 			return nil, fmt.Errorf("module %q: %w", abs, err)
 		}
 	}
@@ -554,21 +554,18 @@ func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dyn
 	return record, nil
 }
 
-func validateModuleResponse(documentURL, requestedURL, finalURL string, headers map[string]string) error {
+func validateModuleResponse(documentURL, requestedURL, finalURL string, headers map[string]string, corsAware bool) error {
 	corsURL := finalURL
 	if corsURL == "" {
 		corsURL = requestedURL
 	}
-	if js.IsCORSRequest(documentURL, requestedURL) || js.IsCORSRequest(documentURL, corsURL) {
+	if corsAware && (js.IsCORSRequest(documentURL, requestedURL) || js.IsCORSRequest(documentURL, corsURL)) {
 		origin := moduleOrigin(documentURL)
 		if headers == nil || origin == "" || !js.CheckCORSResponse(origin, headers, false) {
 			return errors.New("CORS response refused")
 		}
 	}
 	if headers == nil {
-		if js.IsCORSRequest(documentURL, corsURL) {
-			return errors.New("CORS response metadata missing")
-		}
 		return nil
 	}
 	contentType := js.GetHeader(headers, "Content-Type")
