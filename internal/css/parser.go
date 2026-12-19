@@ -1251,28 +1251,50 @@ func (p *parser) mediaPartValue(part string) mediaTruth {
 			return mediaFalse
 		}
 	case "prefers-color-scheme":
-		if p.darkMode {
-			if val == "light" {
+		switch val {
+		case "":
+			return mediaTrue
+		case "light":
+			if p.darkMode {
 				return mediaFalse
 			}
-		} else {
-			if val == "dark" {
+			return mediaTrue
+		case "dark":
+			if !p.darkMode {
 				return mediaFalse
 			}
+			return mediaTrue
+		default:
+			return mediaFalse
 		}
 	case "prefers-reduced-motion":
-		if val == "reduce" {
+		switch val {
+		case "no-preference":
+			return mediaTrue
+		default:
 			return mediaFalse
 		}
 	case "prefers-contrast":
 		if p.highContrast {
-			if val != "" && val != "more" && val != "custom" {
+			switch val {
+			case "", "more", "custom":
+				return mediaTrue
+			default:
 				return mediaFalse
 			}
-		} else {
-			if val != "" && val != "no-preference" {
-				return mediaFalse
-			}
+		}
+		switch val {
+		case "no-preference":
+			return mediaTrue
+		default:
+			return mediaFalse
+		}
+	case "forced-colors":
+		switch val {
+		case "none":
+			return mediaTrue
+		default:
+			return mediaFalse
 		}
 	case "min-device-pixel-ratio", "-webkit-min-device-pixel-ratio":
 		if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {

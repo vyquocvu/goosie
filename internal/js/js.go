@@ -1408,7 +1408,7 @@ func mediaFeatureMatches(feature string, width, height float32, dpr float64, can
 		return (value == "fine") == finePointer, true
 	case "prefers-reduced-motion":
 		if value == "" {
-			return true, true
+			return opts.ReducedMotion, true
 		}
 		if value != "reduce" && value != "no-preference" {
 			return false, false
@@ -1416,13 +1416,26 @@ func mediaFeatureMatches(feature string, width, height float32, dpr float64, can
 		return (value == "reduce") == opts.ReducedMotion, true
 	case "prefers-contrast":
 		if value == "" {
-			return true, true
+			return opts.HighContrast, true
 		}
 		switch value {
 		case "more", "custom":
 			return opts.HighContrast, true
 		case "no-preference":
 			return !opts.HighContrast, true
+		case "less":
+			return false, true
+		default:
+			return false, false
+		}
+	case "forced-colors":
+		switch value {
+		case "":
+			return false, true
+		case "none":
+			return true, true
+		case "active":
+			return false, true
 		default:
 			return false, false
 		}
