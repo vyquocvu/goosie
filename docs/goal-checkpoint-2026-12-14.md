@@ -268,3 +268,9 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - d0a78f09 layout: grid containers measured their intrinsic width by the generic block walk (widest child box); new gridMaxContentW sums track contributions plus gaps, handling spanning items and fixed/fit-content limits. Apple ink 81,917 -> 84,572.
 - Remaining apple gaps reported: locale banner (script-injected), hero <video> undecodable, env() unsupported (12px padding), :has() partly unsupported in internal/css.
 - Consolidated parity: 148/148 avg 97.19, zero fixture change. cmd/goosie (one E2E timing flake under parallel load, passes standalone), engine, test/engine, archtest PASS.
+
+## Orchestrated subagent batch 14 - three parallel agents (2026-12-18)
+- 23a96037 style: env() substituted in the same deferred expander as var() (hasSubstitution gates every former var( site): safe-area-inset-* = 0px, recursive fallback env(a, env(b, 12px)), unknown without fallback = invalid at computed value time, works in shorthands, calc, custom properties. Apple .section-promo padding 0 -> 0/12/12/12.
+- 39623b10 css: :has() audit against Chromium over 67 forms. Nested :has() is now rejected (except dropped inside forgiving :is()/:where()), validSelectorList strips exactly one leading combinator, pseudo-class names lowercase at parse. Matrix now agrees with Chromium on validity and matches, specificity = max argument.
+- Walmart paint investigation (no code change): the two blank bands are the carousel subtitle and product-photo row. The display list there holds only the loading skeleton, so paint drops nothing; handoff causes are layout (15 full-width stacked slides, aspect-ratio skeleton W=1206 H=0 with padding-bottom 1208, 0x0 thumbnails) and engine image admission (most img objects have nil Image at paint).
+- Consolidated parity: 148/148 avg 97.19, zero fixture change. css/style/paint/goldens/archtest PASS.
