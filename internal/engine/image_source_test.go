@@ -38,8 +38,33 @@ func TestParseImageSrcset(t *testing.T) {
 			want:   []imageCandidate{{src: "a.jpg", density: 1}, {src: "b.jpg", density: 2}},
 		},
 		{
-			name:   "invalid descriptor drops candidate",
+			name:   "zero density is parsed",
 			srcset: "a.jpg 0x, b.jpg 2x",
+			want:   []imageCandidate{{src: "a.jpg", density: 0}, {src: "b.jpg", density: 2}},
+		},
+		{
+			name:   "h alone is invalid",
+			srcset: "a.jpg 50h, b.jpg 2x",
+			want:   []imageCandidate{{src: "b.jpg", density: 2}},
+		},
+		{
+			name:   "h after w is allowed",
+			srcset: "a.jpg 400w 200h",
+			want:   []imageCandidate{{src: "a.jpg", width: 400, density: 1}},
+		},
+		{
+			name:   "h before w is allowed",
+			srcset: "a.jpg 200h 400w",
+			want:   []imageCandidate{{src: "a.jpg", width: 400, density: 1}},
+		},
+		{
+			name:   "x after h is invalid",
+			srcset: "a.jpg 400w 200h 2x",
+			want:   nil,
+		},
+		{
+			name:   "fractional width is invalid",
+			srcset: "a.jpg 1.5w, b.jpg 2x",
 			want:   []imageCandidate{{src: "b.jpg", density: 2}},
 		},
 		{
@@ -85,6 +110,33 @@ func TestSelectImageSrcset(t *testing.T) {
 			got, ok := selectImageSrcset(tc.srcset, tc.sizes, tc.vw, tc.dpr)
 			if got != tc.want || ok != tc.ok {
 				t.Fatalf("selectImageSrcset(%q, %q, %v, %v) = %q, %v; want %q, %v", tc.srcset, tc.sizes, tc.vw, tc.dpr, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestSelectImageSrcsetWithDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		srcset     string
+		sizes      string
+		defaultSrc string
+		vw         float32
+		dpr        float32
+		want       string
+		ok         bool
+	}{
+		{"src is the 1x fallback", "dense.jpg 2x", "", "plain.jpg", 800, 1, "plain.jpg", true},
+		{"src is the 1x fallback at 2x", "dense.jpg 2x", "", "plain.jpg", 800, 2, "dense.jpg", true},
+		{"src not added when 1x present", "a.jpg 1x, b.jpg 2x", "", "plain.jpg", 800, 1, "a.jpg", true},
+		{"src not added with width descriptors", "w400.jpg 400w, w800.jpg 800w", "", "plain.jpg", 800, 1, "w800.jpg", true},
+		{"src alone", "", "", "plain.jpg", 800, 1, "plain.jpg", true},
+		{"nothing", "", "", "", 800, 1, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := selectImageSrcsetWithDefault(tc.srcset, tc.sizes, tc.defaultSrc, tc.vw, tc.dpr)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("selectImageSrcsetWithDefault(%q, %q, %q, %v, %v) = %q, %v; want %q, %v", tc.srcset, tc.sizes, tc.defaultSrc, tc.vw, tc.dpr, got, ok, tc.want, tc.ok)
 			}
 		})
 	}
@@ -146,6 +198,36 @@ func TestSelectedImageSource(t *testing.T) {
 			markup: `<html><body><picture><source type="image/avif" srcset="hero.avif"><img src="fallback.jpg"></picture></body></html>`,
 			dpr:    1,
 			want:   "fallback.jpg",
+		},
+		{
+			name:   "data placeholder yields to img src",
+			markup: `<html><body><picture><source srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw="><img src="real.jpg"></picture></body></html>`,
+			dpr:    1,
+			want:   "real.jpg",
+		},
+		{
+			name:   "data placeholder wins without img src",
+			markup: `<html><body><picture><source srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw="><img></picture></body></html>`,
+			dpr:    1,
+			want:   "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+		},
+		{
+			name:   "data placeholder with non matching media falls back",
+			markup: `<html><body><picture><source srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw=" media="(max-width: 400px)"><img src="real.jpg"></picture></body></html>`,
+			dpr:    1,
+			want:   "real.jpg",
+		},
+		{
+			name:   "source sizes fall back to img sizes",
+			markup: `<html><body><picture><source srcset="s.jpg 400w, m.jpg 800w"><img src="fallback.jpg" sizes="50vw"></picture></body></html>`,
+			dpr:    1,
+			want:   "s.jpg",
+		},
+		{
+			name:   "img src is 1x candidate",
+			markup: `<html><body><img src="plain.jpg" srcset="dense.jpg 2x"></body></html>`,
+			dpr:    1,
+			want:   "plain.jpg",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

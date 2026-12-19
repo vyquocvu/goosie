@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,33 @@ func isHTMLSpaceByte(c byte) bool {
 		return true
 	}
 	return false
+}
+
+func parseImageWidthDescriptor(s string) (float32, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.ParseFloat(s, 32)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return float32(v), true
+}
+
+func parseImageDensityDescriptor(s string) (float32, bool) {
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 32)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, false
+	}
+	return float32(v), true
 }
 
 func parseImageSrcset(srcset string) []imageCandidate {
@@ -45,7 +73,7 @@ func parseImageSrcset(srcset string) []imageCandidate {
 		}
 		cand := imageCandidate{src: raw, density: 1}
 		valid := raw != ""
-		hasW, hasX := false, false
+		hasW, hasX, hasH := false, false, false
 		if !trailingComma {
 			for i < n && srcset[i] != ',' {
 				for i < n && isHTMLSpaceByte(srcset[i]) {
@@ -65,22 +93,28 @@ func parseImageSrcset(srcset string) []imageCandidate {
 				}
 				switch {
 				case strings.HasSuffix(tok, "w"):
-					w, err := strconv.ParseFloat(tok[:len(tok)-1], 32)
-					if err != nil || w <= 0 || hasW || hasX {
+					w, ok := parseImageWidthDescriptor(tok[:len(tok)-1])
+					if !ok || hasW || hasX {
 						valid = false
 					} else {
 						hasW = true
-						cand.width = float32(w)
+						cand.width = w
 					}
 				case strings.HasSuffix(tok, "x"):
-					d, err := strconv.ParseFloat(tok[:len(tok)-1], 32)
-					if err != nil || d <= 0 || hasW || hasX {
+					d, ok := parseImageDensityDescriptor(tok[:len(tok)-1])
+					if !ok || hasW || hasX || hasH {
 						valid = false
 					} else {
 						hasX = true
-						cand.density = float32(d)
+						cand.density = d
 					}
 				case strings.HasSuffix(tok, "h"):
+					_, ok := parseImageWidthDescriptor(tok[:len(tok)-1])
+					if !ok || hasH || hasX {
+						valid = false
+					} else {
+						hasH = true
+					}
 				default:
 					valid = false
 				}
@@ -88,6 +122,9 @@ func parseImageSrcset(srcset string) []imageCandidate {
 					break
 				}
 			}
+		}
+		if hasH && !hasW {
+			valid = false
 		}
 		if i < n && srcset[i] == ',' {
 			i++
@@ -147,8 +184,17 @@ func imageSizeLengthPx(v string, viewportW float32) (float32, bool) {
 	return 0, false
 }
 
-func selectImageSrcset(srcset, sizes string, viewportW, dpr float32) (string, bool) {
-	candidates := parseImageSrcset(srcset)
+func imageCandidateDensity(c imageCandidate, sourceSize float32) float32 {
+	if c.width > 0 {
+		if sourceSize <= 0 {
+			return 0
+		}
+		return c.width / sourceSize
+	}
+	return c.density
+}
+
+func pickImageCandidate(candidates []imageCandidate, sizes string, viewportW, dpr float32) (string, bool) {
 	if len(candidates) == 0 {
 		return "", false
 	}
@@ -162,19 +208,10 @@ func selectImageSrcset(srcset, sizes string, viewportW, dpr float32) (string, bo
 			break
 		}
 	}
-	density := func(c imageCandidate) float32 {
-		if c.width > 0 {
-			if sourceSize <= 0 {
-				return 0
-			}
-			return c.width / sourceSize
-		}
-		return c.density
-	}
 	best := -1
 	var bestDensity float32
 	for i, c := range candidates {
-		d := density(c)
+		d := imageCandidateDensity(c, sourceSize)
 		if d <= 0 {
 			continue
 		}
@@ -194,6 +231,36 @@ func selectImageSrcset(srcset, sizes string, viewportW, dpr float32) (string, bo
 	return candidates[best].src, true
 }
 
+func imageCandidatesHaveWidth(candidates []imageCandidate) bool {
+	for _, c := range candidates {
+		if c.width > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func imageCandidatesHaveUnitDensity(candidates []imageCandidate) bool {
+	for _, c := range candidates {
+		if c.width == 0 && c.density == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func selectImageSrcset(srcset, sizes string, viewportW, dpr float32) (string, bool) {
+	return pickImageCandidate(parseImageSrcset(srcset), sizes, viewportW, dpr)
+}
+
+func selectImageSrcsetWithDefault(srcset, sizes, defaultSrc string, viewportW, dpr float32) (string, bool) {
+	candidates := parseImageSrcset(srcset)
+	if defaultSrc != "" && !imageCandidatesHaveWidth(candidates) && !imageCandidatesHaveUnitDensity(candidates) {
+		candidates = append(candidates, imageCandidate{src: defaultSrc, density: 1})
+	}
+	return pickImageCandidate(candidates, sizes, viewportW, dpr)
+}
+
 func imageSourceAttrPx(n *dom.Node, name string) float32 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(n.GetAttribute(name), "px")), 32)
 	if err != nil || v <= 0 {
@@ -203,23 +270,43 @@ func imageSourceAttrPx(n *dom.Node, name string) float32 {
 }
 
 func supportedImageMIME(typ string) bool {
-	switch strings.ToLower(strings.TrimSpace(typ)) {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if i := strings.IndexByte(typ, ';'); i >= 0 {
+		typ = strings.TrimSpace(typ[:i])
+	}
+	switch typ {
 	case "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/svg+xml", "image/bmp":
 		return true
 	}
 	return false
 }
 
+func inlineImageDataURL(src string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "data:")
+}
+
+func sourceElementSizes(c *dom.Node, imgSizes string) string {
+	if c.HasAttribute("sizes") {
+		return c.GetAttribute("sizes")
+	}
+	return imgSizes
+}
+
 func selectedImageSource(n *dom.Node, viewportW, dpr float32) style.ImageSource {
 	if n == nil {
 		return style.ImageSource{}
 	}
+	var placeholder style.ImageSource
 	if n.Parent != nil && n.Parent.Data == "picture" {
+		imgSizes := n.GetAttribute("sizes")
 		for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
 			if c == n {
 				break
 			}
 			if !c.Element() || c.Data != "source" {
+				continue
+			}
+			if !c.HasAttribute("srcset") {
 				continue
 			}
 			if typ := c.GetAttribute("type"); typ != "" && !supportedImageMIME(typ) {
@@ -228,13 +315,26 @@ func selectedImageSource(n *dom.Node, viewportW, dpr float32) style.ImageSource 
 			if media := c.GetAttribute("media"); media != "" && !css.MatchMedia(media, viewportW) {
 				continue
 			}
-			if src, ok := selectImageSrcset(c.GetAttribute("srcset"), c.GetAttribute("sizes"), viewportW, dpr); ok {
-				return style.ImageSource{Src: src, W: imageSourceAttrPx(c, "width"), H: imageSourceAttrPx(c, "height")}
+			src, ok := selectImageSrcset(c.GetAttribute("srcset"), sourceElementSizes(c, imgSizes), viewportW, dpr)
+			if !ok {
+				continue
+			}
+			selected := style.ImageSource{Src: src, W: imageSourceAttrPx(c, "width"), H: imageSourceAttrPx(c, "height")}
+			if !inlineImageDataURL(src) {
+				return selected
+			}
+			if placeholder.Src == "" {
+				placeholder = selected
 			}
 		}
 	}
-	if src, ok := selectImageSrcset(n.GetAttribute("srcset"), n.GetAttribute("sizes"), viewportW, dpr); ok {
-		return style.ImageSource{Src: src}
+	if src, ok := selectImageSrcsetWithDefault(n.GetAttribute("srcset"), n.GetAttribute("sizes"), n.GetAttribute("src"), viewportW, dpr); ok {
+		if !inlineImageDataURL(src) {
+			return style.ImageSource{Src: src}
+		}
+		if placeholder.Src == "" {
+			placeholder = style.ImageSource{Src: src}
+		}
 	}
-	return style.ImageSource{Src: n.GetAttribute("src")}
+	return placeholder
 }
