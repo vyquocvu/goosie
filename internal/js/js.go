@@ -901,6 +901,7 @@ func (r *Runtime) setupWindow() {
 		return r.vm.ToValue(r.hasBeenActive)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = nav.Set("userActivation", activation)
+	_ = nav.Set("userAgentData", r.navigatorUAData())
 	_ = win.Set("navigator", nav)
 	r.setupBeacon()
 	r.setupScreen(win)
