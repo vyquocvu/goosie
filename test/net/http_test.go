@@ -870,3 +870,41 @@ func TestNetworkLogRecording(t *testing.T) {
 		t.Errorf("expected empty traces after Clear(), got %d", len(nl.List()))
 	}
 }
+
+func TestAcceptHeaderAdvertisesOnlyDecodableImageTypes(t *testing.T) {
+	seen := make(chan http.Header, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	client := transport.DefaultClient()
+	defer client.Close()
+	resp, err := client.Get(context.Background(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.Body) != "ok" {
+		t.Fatalf("body = %q", resp.Body)
+	}
+	accept := (<-seen).Get("Accept")
+	want := "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+	if accept != want {
+		t.Fatalf("Accept = %q, want %q", accept, want)
+	}
+	decodable := map[string]bool{
+		"image/png":     true,
+		"image/jpeg":    true,
+		"image/gif":     true,
+		"image/webp":    true,
+		"image/bmp":     true,
+		"image/svg+xml": true,
+		"image/apng":    true,
+	}
+	for _, part := range strings.Split(accept, ",") {
+		mediaType := strings.TrimSpace(strings.Split(part, ";")[0])
+		if strings.HasPrefix(mediaType, "image/") && !decodable[mediaType] {
+			t.Errorf("Accept advertises %s but no decoder is registered for it", mediaType)
+		}
+	}
+}
