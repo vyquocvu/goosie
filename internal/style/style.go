@@ -2028,7 +2028,7 @@ func resolveStartingStyle(matched []*indexedSelector, vp Viewport, fonts *Custom
 	for _, es := range [][]cascadeEntry{normal, important} {
 		for _, e := range es {
 			val := e.decl.Value
-			if vars != nil && strings.Contains(val, "var(") {
+			if vars != nil && hasSubstitution(val) {
 				val = vars.expand(val)
 			}
 			st.Values[e.decl.Property] = val
@@ -2110,7 +2110,7 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 				continue
 			}
 			value := e.decl.Value
-			if vars != nil && strings.Contains(value, "var(") {
+			if vars != nil && hasSubstitution(value) {
 				value = vars.expand(value)
 			}
 			var itemBuf [4]string
@@ -2459,7 +2459,7 @@ func resetSizeSlots(cs *ComputedStyle) {
 
 func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varExpander) {
 	value := winner
-	if vars != nil && strings.Contains(value, "var(") {
+	if vars != nil && hasSubstitution(value) {
 		vars.failed = false
 		value = vars.expand(value)
 		if vars.failed || strings.TrimSpace(value) == "" {
@@ -2810,7 +2810,7 @@ func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry,
 		return
 	}
 	value, parsed := e.decl.Value, e.decl.Parsed
-	if vars != nil && strings.Contains(value, "var(") {
+	if vars != nil && hasSubstitution(value) {
 		vars.failed = false
 		value = vars.expand(value)
 		if vars.failed || strings.TrimSpace(value) == "" {
@@ -2907,12 +2907,24 @@ type varExpander struct {
 func expanderFor(custom map[string]string, normal, important []cascadeEntry, registered map[string]dom.PropertyDefinition) *varExpander {
 	for _, es := range [][]cascadeEntry{normal, important} {
 		for _, e := range es {
-			if strings.Contains(e.decl.Value, "var(") {
+			if hasSubstitution(e.decl.Value) {
 				return newVarExpander(custom, registered)
 			}
 		}
 	}
 	return nil
+}
+
+func hasSubstitution(value string) bool {
+	return strings.Contains(value, "var(") || strings.Contains(value, "env(")
+}
+
+func envValue(name string) (string, bool) {
+	switch strings.ToLower(name) {
+	case "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left":
+		return "0px", true
+	}
+	return "", false
 }
 
 func newVarExpander(custom map[string]string, registered map[string]dom.PropertyDefinition) *varExpander {
@@ -2921,7 +2933,13 @@ func newVarExpander(custom map[string]string, registered map[string]dom.Property
 
 func (e *varExpander) expand(value string) string {
 	for e.budget > 0 {
-		i := strings.Index(value, "var(")
+		vi := strings.Index(value, "var(")
+		ei := strings.Index(value, "env(")
+		i := vi
+		isEnv := false
+		if i < 0 || (ei >= 0 && ei < i) {
+			i, isEnv = ei, ei >= 0
+		}
 		if i < 0 {
 			return value
 		}
@@ -2952,12 +2970,18 @@ func (e *varExpander) expand(value string) string {
 		} else {
 			name = strings.TrimSpace(name)
 		}
-		if v, ok := e.resolve(name); ok {
-			repl = v
-		} else if hasFallback {
-			repl = e.expand(fallback)
+		var ok bool
+		if isEnv {
+			repl, ok = envValue(name)
 		} else {
-			e.failed = true
+			repl, ok = e.resolve(name)
+		}
+		if !ok {
+			if hasFallback {
+				repl = e.expand(fallback)
+			} else {
+				e.failed = true
+			}
 		}
 		value = value[:i] + repl + value[j+1:]
 	}

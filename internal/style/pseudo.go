@@ -212,7 +212,7 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	}
 
 	var vars *varExpander
-	if strings.Contains(strings.Join(entryValues(entries), " "), "var(") {
+	if hasSubstitution(strings.Join(entryValues(entries), " ")) {
 		vars = newVarExpander(cs.Custom, nil)
 	}
 	if winner, ok := lastCascadeValue(entries, "writing-mode"); ok {
@@ -225,7 +225,7 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 		}
 		value := decl.Value
 		parsed := decl.Parsed
-		if vars != nil && strings.Contains(value, "var(") {
+		if vars != nil && hasSubstitution(value) {
 			vars.failed = false
 			value = vars.expand(value)
 			if vars.failed || strings.TrimSpace(value) == "" {
@@ -254,7 +254,7 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 		}
 		value := decl.Value
 		parsed := decl.Parsed
-		if vars != nil && strings.Contains(value, "var(") {
+		if vars != nil && hasSubstitution(value) {
 			vars.failed = false
 			value = vars.expand(value)
 			if vars.failed || strings.TrimSpace(value) == "" {
