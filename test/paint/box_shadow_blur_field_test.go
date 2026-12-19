@@ -1,6 +1,7 @@
 package paint_test
 
 import (
+	"math"
 	"strconv"
 	"testing"
 
@@ -415,20 +416,50 @@ func TestBlurredOuterFieldMasksStayOutsideTheBorderBox(t *testing.T) {
 }
 
 // qc:BR-281
-func TestRoundedBlurredShadowKeepsTheRingApproximation(t *testing.T) {
+func TestRoundedBlurredShadowUsesACornerAwareFieldMask(t *testing.T) {
 	decl := `0 0 8px rgba(0,0,255,0.5)`
-	plain := shadowMaskedFills(t, decl)
-	if len(plain) == 0 {
-		t.Fatal("the square box stopped emitting a masked field")
-	}
 	var rounded []paint.DisplayCmd
 	for _, c := range visDisplayList(t, shadowFixture(`border-radius:20px;`, decl)) {
 		if c.Kind == paint.CmdFill && c.Mask != nil {
 			rounded = append(rounded, c)
 		}
 	}
-	if len(rounded) != 0 {
-		t.Errorf("a rounded blurred layer emitted %d masked cells: a mask would square off its corners", len(rounded))
+	if len(rounded) == 0 {
+		t.Fatal("a rounded blurred layer emitted no masked cells: the field has to follow the corner arcs")
+	}
+	for _, c := range rounded {
+		if w, h := int(c.Rect.W()), int(c.Rect.H()); w > 64 || h > 64 {
+			t.Errorf("masked cell %v is past the 64px cap", c.Rect)
+		}
+	}
+}
+
+// qc:BR-281
+func TestRoundedShadowCornerFallsOffFromTheArc(t *testing.T) {
+	const (
+		radius = 30.0
+		sigma  = 4.0
+	)
+	bm := shadowRasterized(t, `border-radius:30px;`, `0 0 8px rgba(0,0,255,0.5)`)
+	cx, cy := float64(shadowBoxX+120-radius), float64(shadowBoxY+60-radius)
+	phi := func(d float64) float64 { return 0.5 * (1 + math.Erf(d/(sigma*math.Sqrt2))) }
+	for _, off := range []float64{0, 2, 4, 8, 12} {
+		target := (radius + off) / math.Sqrt2
+		x := int(math.Floor(cx + target))
+		y := int(math.Floor(cy + target))
+		dist := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy) - radius
+		want := 0.5 * phi(-dist)
+		got := float64(240-int(bm.At(x, y).R())) / 240
+		if diff(got, want) > 0.03 {
+			t.Errorf("(%d,%d) %.1fpx past the arc on the diagonal = %.4f, want %.4f", x, y, dist, got, want)
+		}
+	}
+	edgeOff := 1.5
+	x, y := shadowBoxX+120+1, shadowBoxY+30
+	want := 0.5 * phi(-edgeOff)
+	got := float64(240-int(bm.At(x, y).R())) / 240
+	if diff(got, want) > 0.03 {
+		t.Errorf("the straight edge at (%d,%d) = %.4f, want %.4f: the corner model must not bend the sides", x, y, got, want)
 	}
 }
 
