@@ -2908,9 +2908,16 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 				}
 				continue
 			}
-			if !isBlock(k) {
+			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
+				if !isPctLength(k.Style.Width) && k.W > 0 {
+					if w := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight; w > m {
+						m = w
+					}
+				}
 				walk(kid)
+				continue
 			}
+			walk(kid)
 		}
 	}
 	walk(id)
