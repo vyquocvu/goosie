@@ -2994,6 +2994,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 		!flexMainIsColumn(obj.Style) {
 		return clampIntrinsicContentWidth(a, obj, rowFlexMaxContent(a, id))
 	}
+	if obj.Style != nil && (obj.Style.Display == style.DisplayGrid || obj.Style.Display == style.DisplayInlineGrid) {
+		return clampIntrinsicContentWidth(a, obj, gridMaxContentW(a, id))
+	}
 	if !probed && blockifiesChildren(obj.Style) {
 		return 0
 	}

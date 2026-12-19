@@ -1053,6 +1053,95 @@ func gridItemMaxContentW(a *Arena, id ObjectID) float32 {
 	return contentW + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight + mLeft + mRight
 }
 
+func gridMaxContentW(a *Arena, id ObjectID) float32 {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return 0
+	}
+	s := obj.Style
+	_, areaCols, areas := parseGridAreas(s.GridTemplateAreas)
+	cols, colLines := parseGridTracksAndLines(s.GridTemplateColumns, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	rowSpecs, rowLines := parseGridTracksAndLines(s.GridTemplateRows, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	switch {
+	case len(cols) == 0:
+		cols = autoTracks(max(areaCols, 1))
+	case areaCols > len(cols):
+		cols = append(cols, autoTracks(areaCols-len(cols))...)
+	}
+	cols = expandAutoTracks(cols, 0, s.ColumnGap)
+	items := collectGridItems(a, id, obj.X+obj.BorderLeft+obj.PaddingLeft, obj.Y+obj.BorderTop+obj.PaddingTop, s, areas, colLines, rowLines, len(cols), len(rowSpecs))
+	if len(items) == 0 {
+		return 0
+	}
+	autoPlaceGridItems(items, len(cols))
+	nCols := len(cols)
+	for _, p := range items {
+		if end := p.col + p.colSpan; end > nCols {
+			nCols = end
+		}
+	}
+	sizes := make([]float32, nCols)
+	for i := range sizes {
+		if i >= len(cols) {
+			continue
+		}
+		t := cols[i]
+		switch {
+		case t.max > 0 && t.fill:
+			floor := t.max
+			if t.min > floor {
+				floor = t.min
+			}
+			sizes[i] = floor
+		case t.min > 0:
+			sizes[i] = t.min
+		}
+	}
+	var spanning []gridItem
+	for _, p := range items {
+		if p.col < 0 || p.col >= nCols {
+			continue
+		}
+		if p.colSpan > 1 {
+			spanning = append(spanning, p)
+			continue
+		}
+		if w := gridItemMaxContentW(a, p.id); w > sizes[p.col] {
+			sizes[p.col] = w
+		}
+	}
+	sort.SliceStable(spanning, func(i, j int) bool { return spanning[i].colSpan < spanning[j].colSpan })
+	for _, p := range spanning {
+		last := p.col + p.colSpan - 1
+		if last >= nCols {
+			last = nCols - 1
+		}
+		cur := gapsOf(s.ColumnGap, last-p.col+1)
+		for c := p.col; c <= last; c++ {
+			cur += sizes[c]
+		}
+		if w := gridItemMaxContentW(a, p.id); w > cur {
+			sizes[last] += w - cur
+		}
+	}
+	for i := 0; i < len(cols) && i < nCols; i++ {
+		limit := cols[i].max
+		if limit <= 0 || cols[i].fill || sizes[i] <= limit {
+			continue
+		}
+		floor := limit
+		if cols[i].min > floor {
+			floor = cols[i].min
+		}
+		sizes[i] = floor
+	}
+	total := gapsOf(s.ColumnGap, nCols)
+	for _, w := range sizes {
+		total += w
+	}
+	return total
+}
+
 func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, stretch bool, content []float32) {
 	n := len(tracks)
 	if n == 0 || len(sizes) < n {
