@@ -246,6 +246,28 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	captionW := available + gaps + obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft
+	if !s.BorderCollapse {
+		captionW += obj.BorderRight
+	}
+	captionH = 0
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
+			continue
+		}
+		if strings.EqualFold(k.Style.CaptionSide, "bottom") {
+			continue
+		}
+		k.X = contentX
+		k.Y = contentY + captionH
+		clearInlineLaidOut(a, kid)
+		blockInto(a, kid, captionW)
+		inlineInto(a, kid)
+		k = a.Get(kid)
+		captionH += k.BorderH()
+	}
+
 	type rowBox struct{ y, h float32 }
 	placed := make([]rowBox, len(rows))
 	reserved := make([]float32, len(rows))
@@ -538,9 +560,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 
 	for _, cid := range bottomCaptions {
 		k := a.Get(cid)
-		if dy := cursor - k.Y; dy != 0 {
-			shiftSubtree(a, cid, 0, dy)
-		}
+		k.X = contentX
+		k.Y = cursor
+		clearInlineLaidOut(a, cid)
+		blockInto(a, cid, captionW)
+		inlineInto(a, cid)
 		k = a.Get(cid)
 		cursor += k.BorderH()
 	}

@@ -175,6 +175,19 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	obj.floatSeedHas = false
 	floatBottomL, floatBottomR := obj.floatSeedL, obj.floatSeedR
 	obj.floatSeedL, obj.floatSeedR = 0, 0
+	var fieldsetLegend ObjectID
+	if obj.Node != nil && obj.Node.Data == "fieldset" {
+		for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Node != nil && k.Node.Data == "legend" {
+				fieldsetLegend = kid
+				break
+			}
+		}
+	}
 	var rowKids []ObjectID
 	closeRow := func() {
 		if !rowActive {
@@ -464,6 +477,36 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						k = a.Get(kid)
 					}
 					rowCursor += k.MarginLeft + boxW + k.MarginRight
+					continue
+				}
+				if kid == fieldsetLegend {
+					closeRow()
+					resolveBoxSizes(a, k, contentW, childH)
+					avail := contentW - k.MarginLeft - k.MarginRight - k.PaddingLeft - k.PaddingRight - k.BorderLeft - k.BorderRight
+					if avail < 0 {
+						avail = 0
+					}
+					minW, maxW := measureInlineContent(a, kid)
+					w := maxW
+					if w < minW {
+						w = minW
+					}
+					if w > avail {
+						w = avail
+					}
+					host := a.Get(id)
+					k = a.Get(kid)
+					k.W = w
+					k.X = contentX + k.MarginLeft
+					k.Y = host.Y
+					blockIntoSized(a, kid, contentW)
+					if !blockifiesChildren(a.Get(kid).Style) {
+						inlineInto(a, kid)
+					}
+					k = a.Get(kid)
+					y = (k.Y - contentY) + k.BorderH() + host.PaddingTop
+					prevBottomMargin = carryBottom(a, kid)
+					firstChild = false
 					continue
 				}
 				closeRow()
@@ -1456,6 +1499,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	maxBottom := float32(0)
+	placedLine := make([]bool, lineCount)
 	for order := 0; order < lineCount; order++ {
 		l := order
 		if wrap == style.FlexWrapReverse {
@@ -1648,6 +1692,53 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 			cursor += mLeft + items[i].basis + mRight + trackGap
+		}
+		placedLine[l] = true
+		grown := float32(0)
+		if !(lineCount == 1 && definiteCross && normalizeAxis(obj.Style.AlignContent) == "") {
+			for i := range items {
+				if lineOf[i] != l {
+					continue
+				}
+				it := a.Get(items[i].id)
+				h := flexMarginTop(a, it.Style, contentW) + flexMarginBottom(a, it.Style, contentW) + it.BorderH()
+				if h > lineCross[l] {
+					grown = h - lineCross[l]
+					lineCross[l] = h
+				}
+			}
+		}
+		if grown > 0 {
+			crossUsed = 0
+			for _, h := range lineCross {
+				crossUsed += h
+			}
+			if lineCount > 1 {
+				crossUsed += crossGap * float32(lineCount-1)
+			}
+			crossRemaining = contentH - crossUsed
+			if crossRemaining < 0 {
+				crossRemaining = 0
+			}
+			crossLead, crossTrackGap = distributeFlex(alignContentMode(obj.Style.AlignContent, wrapReverse), wrapReverse, crossRemaining, crossGap, lineCount)
+			y := contentY + crossLead
+			for order := 0; order < lineCount; order++ {
+				ll := order
+				if wrapReverse {
+					ll = lineCount - 1 - order
+				}
+				if dy := y - lineY[ll]; dy != 0 {
+					if placedLine[ll] {
+						for i := range items {
+							if lineOf[i] == ll {
+								shiftSubtree(a, items[i].id, 0, dy)
+							}
+						}
+					}
+					lineY[ll] = y
+				}
+				y += lineCross[ll] + crossTrackGap
+			}
 		}
 
 		cross := lineCross[l]
