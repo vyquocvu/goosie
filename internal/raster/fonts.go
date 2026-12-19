@@ -217,10 +217,15 @@ type Fonts struct {
 
 type faceEntry struct {
 	face    font.Face
-	glyphs  map[rune]Glyph
+	glyphs  map[glyphMaskKey]Glyph
 	missing map[rune]struct{}
 	adv     map[rune]int32
 	advMiss map[rune]struct{}
+}
+
+type glyphMaskKey struct {
+	r   rune
+	sub int32
 }
 
 const MaxFallbackFontBytes = 4 * 1024 * 1024
@@ -408,7 +413,7 @@ func (f *Fonts) fallbackFaceLocked(idx int, size int32, src *opentype.Font) *fac
 	}
 	e := &faceEntry{
 		face:    face,
-		glyphs:  map[rune]Glyph{},
+		glyphs:  map[glyphMaskKey]Glyph{},
 		missing: map[rune]struct{}{},
 		adv:     map[rune]int32{},
 		advMiss: map[rune]struct{}{},
@@ -476,7 +481,7 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 
 	e := &faceEntry{
 		face:    face,
-		glyphs:  map[rune]Glyph{},
+		glyphs:  map[glyphMaskKey]Glyph{},
 		missing: map[rune]struct{}{},
 		adv:     map[rune]int32{},
 		advMiss: map[rune]struct{}{},
@@ -665,7 +670,7 @@ func (f *Fonts) faceLocked(size int32, slot frame.FontSlot) *faceEntry {
 	if err != nil {
 		return nil
 	}
-	e := &faceEntry{face: face, glyphs: map[rune]Glyph{}, missing: map[rune]struct{}{}, adv: map[rune]int32{}, advMiss: map[rune]struct{}{}}
+	e := &faceEntry{face: face, glyphs: map[glyphMaskKey]Glyph{}, missing: map[rune]struct{}{}, adv: map[rune]int32{}, advMiss: map[rune]struct{}{}}
 	f.entries[k] = e
 	f.fbCache = map[faceKey][]*faceEntry{}
 	return e
@@ -829,15 +834,21 @@ func tofuGlyph(size int32) Glyph {
 }
 
 func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
+	return f.GlyphSubpixel(size, r, slot, 0)
+}
+
+func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32) Glyph {
 	if f == nil || size <= 0 {
 		return Glyph{}
 	}
 	if isDefaultIgnorable(r) {
 		return Glyph{Ok: true}
 	}
+	sub &= 63
+	k := glyphMaskKey{r: r, sub: sub}
 	f.mu.RLock()
 	if e := f.lookupLocked(size, slot); e != nil {
-		if g, ok := e.glyphs[r]; ok {
+		if g, ok := e.glyphs[k]; ok {
 			if g.Missing {
 				f.missingCount.Add(1)
 			}
@@ -852,22 +863,22 @@ func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 	if e == nil {
 		return Glyph{}
 	}
-	if g, ok := e.glyphs[r]; ok {
+	if g, ok := e.glyphs[k]; ok {
 		if g.Missing {
 			f.missingCount.Add(1)
 		}
 		return g
 	}
-	g := renderGlyph(e.face, r)
+	g := renderGlyph(e.face, r, sub)
 	if !g.Ok {
 		for _, fb := range f.fallbackLocked(size, slot) {
-			if g = renderGlyph(fb.face, r); g.Ok {
+			if g = renderGlyph(fb.face, r, sub); g.Ok {
 				break
 			}
 		}
 		if !g.Ok {
 			if fb := f.lazyFallbackForRuneLocked(r, size); fb != nil {
-				g = renderGlyph(fb.face, r)
+				g = renderGlyph(fb.face, r, sub)
 			}
 		}
 	}
@@ -875,10 +886,10 @@ func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 		e.missing[r] = struct{}{}
 		f.missingCount.Add(1)
 		tofu := tofuGlyph(size)
-		e.glyphs[r] = tofu
+		e.glyphs[k] = tofu
 		return tofu
 	}
-	e.glyphs[r] = g
+	e.glyphs[k] = g
 	return g
 }
 
@@ -1063,8 +1074,8 @@ func (f *Fonts) XHeightFixed(size int32, slot frame.FontSlot) int32 {
 	return int32(e.face.Metrics().XHeight)
 }
 
-func renderGlyph(face font.Face, r rune) Glyph {
-	dr, mask, maskp, advance, ok := face.Glyph(fixed.Point26_6{}, r)
+func renderGlyph(face font.Face, r rune, sub int32) Glyph {
+	dr, mask, maskp, advance, ok := face.Glyph(fixed.Point26_6{X: fixed.Int26_6(sub & 63)}, r)
 	adv := int32((advance + 32) >> 6)
 	if !ok {
 		return Glyph{Advance: adv}

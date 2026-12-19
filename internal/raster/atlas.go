@@ -13,6 +13,7 @@ type glyphKey struct {
 	size int32
 	slot frame.FontSlot
 	rot  int8
+	sub  int32
 }
 
 type glyphVal struct {
@@ -54,8 +55,20 @@ func (a *GlyphAtlas) Get(r rune, size int32, slot frame.FontSlot) Glyph {
 	return a.GetRot(r, size, slot, 0)
 }
 
+func (a *GlyphAtlas) GetSubpixel(r rune, size int32, slot frame.FontSlot, sub int32) Glyph {
+	return a.get(r, size, slot, 0, sub)
+}
+
 func (a *GlyphAtlas) GetRot(r rune, size int32, slot frame.FontSlot, rot int8) Glyph {
-	k := glyphKey{r: r, size: size, slot: slot, rot: rot}
+	return a.get(r, size, slot, rot, 0)
+}
+
+func (a *GlyphAtlas) get(r rune, size int32, slot frame.FontSlot, rot int8, sub int32) Glyph {
+	if rot != 0 {
+		sub = 0
+	}
+	sub &= 63
+	k := glyphKey{r: r, size: size, slot: slot, rot: rot, sub: sub}
 	a.mu.Lock()
 	if el, ok := a.index[k]; ok {
 		a.order.MoveToFront(el)
@@ -65,7 +78,7 @@ func (a *GlyphAtlas) GetRot(r rune, size int32, slot frame.FontSlot, rot int8) G
 		return g
 	}
 	a.mu.Unlock()
-	g := a.fonts.Glyph(size, r, slot)
+	g := a.fonts.GlyphSubpixel(size, r, slot, sub)
 	if rot != 0 {
 		g = rotateGlyph(g, rot)
 	}

@@ -131,7 +131,7 @@ func (b *Builder) appendRunOrdered(text string, rect frame.Rect, s *style.Comput
 }
 
 func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte, decorate bool) {
-	fontSize := int32(s.FontSize * b.scale)
+	fontSize := int32(s.FontSize*b.scale + 0.5)
 	if fontSize <= 0 {
 		return
 	}
@@ -162,8 +162,8 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 			logical := logicalRune(order, k)
 			r := runes[logical]
 			drawRune := mirrorRune(r, bidiLevel(levels, k))
-			x := rect.X0 + (pen+32)>>6
-			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, Y: baseline, Size: fontSize, Slot: slot})
+			x := rect.X0 + pen>>6
+			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot})
 			pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
 			if k < len(runes)-1 {
 				pen += letterSpacing * 64
@@ -204,7 +204,7 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 }
 
 func (b *Builder) runBaseline(rect frame.Rect, s *style.ComputedStyle) int32 {
-	fontSize := int32(s.FontSize * b.scale)
+	fontSize := int32(s.FontSize*b.scale + 0.5)
 	if b.metrics != nil {
 		ascent, _, _ := b.metrics.LineMetrics(fontSize, s.FontSlot())
 		return rect.Y0 + ascent
