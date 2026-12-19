@@ -298,3 +298,8 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - 94629252 paint: rounded box-shadow blur is a corner-aware alpha field from the rounded-rect signed distance through the Gaussian CDF instead of four hard rings; positioning/03-fixed 91.41 -> 91.89.
 - Apple hero video diagnosis (no code): the video has no poster/src/frame (preload=none), so Chromium paints nothing from it; the real difference was the prefers-reduced-motion bug above.
 - Consolidated parity: 148/148 avg 97.19 (pos/03 +0.48, complex/01 +0.04, no drops). QC traceability golden refreshed for the renamed/added shadow tests.
+
+## Orchestrated subagent batch 20 - two parallel agents (2026-12-18)
+- a8c2758d engine: module fetches go through the body-only ScriptFetcher (no response headers), so validateModuleResponse treated every cross-origin module as a CORS failure; CORS is now enforced only when the fetch carried CORS metadata (ModuleFetcher), while CORS/MIME checks are unchanged when headers exist. Thanhnien's marfeel-sdk.js diag is gone (page still frame-ceiling).
+- ec64a1cf paint: the ::placeholder pseudo box derives its background and border extents from the content rect expanded into the field's vertical padding, matching Chromium's measured geometry. forms/12-placeholder-pseudo-box 91.55 -> 93.29.
+- Consolidated parity: 148/148 avg 97.21 (only the placeholder fixture changed, +1.74).
