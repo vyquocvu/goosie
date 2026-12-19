@@ -152,7 +152,9 @@ func compileHasArgs(arg string, b *selBudget) []hasArg {
 		if rest == "" {
 			continue
 		}
-		out = append(out, hasArg{combinator: combinator, sel: ParseSelector(rest)})
+		if sel, ok := parseSelector(rest, b); ok {
+			out = append(out, hasArg{combinator: combinator, sel: sel})
+		}
 	}
 	return out
 }
@@ -282,6 +284,7 @@ func CompareSpecificity(a1, b1, c1, a2, b2, c2 int) int {
 type selBudget struct {
 	depth int
 	work  int
+	inHas bool
 }
 
 const (
@@ -651,7 +654,14 @@ func validPseudoClass(c Condition, b *selBudget) bool {
 	case "is", "where":
 		return validForgivingSelectorList(c.Pseudo)
 	case "has":
-		return validSelectorList(c.Pseudo, true, b)
+		if b == nil {
+			return validSelectorList(c.Pseudo, true, nil)
+		}
+		wasInHas := b.inHas
+		b.inHas = true
+		ok := validSelectorList(c.Pseudo, true, b)
+		b.inHas = wasInHas
+		return ok
 	case "heading":
 		return validHeadingLevels(c.Pseudo, c.HasArg)
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
@@ -789,7 +799,13 @@ func validSelectorList(s string, relative bool, b *selBudget) bool {
 			return false
 		}
 		if relative {
-			alt = strings.TrimSpace(strings.TrimLeft(alt, ">+~"))
+			alt = strings.TrimSpace(alt)
+			if alt == "" {
+				return false
+			}
+			if alt[0] == '>' || alt[0] == '+' || alt[0] == '~' {
+				alt = strings.TrimSpace(alt[1:])
+			}
 			if alt == "" {
 				return false
 			}
@@ -944,6 +960,7 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 		return Condition{Type: CondAttr, Attr: body, Namespace: ns}, i
 
 	case ':':
+		colon := i
 		i++
 		if i < len(s) && s[i] == ':' {
 			i++
@@ -985,7 +1002,7 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 		for i < len(s) && isIdentChar(s[i]) {
 			i++
 		}
-		name := s[start:i]
+		name := strings.ToLower(s[start:i])
 		if i < len(s) && s[i] == '(' {
 			i++
 			depth := 1
@@ -1005,12 +1022,21 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 				i++
 			}
 			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg, HasArg: true}
+			if name == "has" && b != nil {
+				if b.inHas {
+					return Condition{}, colon
+				}
+				b.inHas = true
+				cond.precompile(b)
+				b.inHas = false
+				return cond, i
+			}
 			cond.precompile(b)
 			return cond, i
 		}
-		switch strings.ToLower(name) {
+		switch name {
 		case "before", "after", "first-line", "first-letter":
-			return Condition{Type: CondPseudoElement, Value: strings.ToLower(name)}, i
+			return Condition{Type: CondPseudoElement, Value: name}, i
 		}
 		return Condition{Type: CondPseudoClass, Value: name}, i
 
@@ -1971,7 +1997,7 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 		if rest == "" {
 			continue
 		}
-		if matchHasSelector(ParseSelector(rest), combinator, n, ix) {
+		if sel, ok := parseSelector(rest, &selBudget{inHas: true}); ok && matchHasSelector(sel, combinator, n, ix) {
 			return true
 		}
 	}
