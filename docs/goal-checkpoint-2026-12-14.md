@@ -323,3 +323,7 @@ Parity 148/148 avg 97.11% (unchanged); internal/layout + internal/engine PASS; g
 - Paint bevel colour mutation: doubled the already-existing raster bevel and broke the display-list contract pinned by test/paint; dropped. The real bevel geometry (two bands per inset/outset side) is the follow-up.
 - Pseudo font-style inheritance (internal/style): no-op because inheritFromParent already copies FontStyle/FontStyleRaw; dropped.
 - Follow-up round launched: two-band inset/outset bevel in internal/raster, emoji line-box height in internal/layout.
+
+## Vertical-phase measurement (2026-12-20)
+- Best per-fixture vertical shift (dy in -2..2) over the 148-fixture corpus removes only 0.192pp of mean pixel mismatch (2.625% -> 2.433%); 99/148 fixtures prefer dy=0, 36 prefer -1 and 12 prefer -2. The ceiling of any joint layout->paint->raster vertical-phase change is therefore ~0.2pp, so the remaining gap to 99% is glyph outline/AA fidelity, not line-box drift.
+- Fractional line metrics alone (fixed-point LineMetricsFixed through layout) measured a net loss - corpus 97.3749 -> 96.8871 with regressions up to -7.03pp - and were reverted completely; the subtree is clean at f5b080bb.
