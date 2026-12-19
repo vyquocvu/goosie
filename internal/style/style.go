@@ -1059,7 +1059,7 @@ func inContainerUnits(d css.Declaration, cqW, cqH float32) css.Declaration {
 }
 
 func findNearestContainerDimensions(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, float32) {
-	contNode, contStyle := findQueryContainer(n, "", false, result)
+	contNode, contStyle := findQueryContainer(n, "", containerAxisInline, result)
 	if contNode == nil || contStyle == nil {
 		vw, vh := vp.W, vp.H
 		if vw <= 0 {
@@ -1073,7 +1073,37 @@ func findNearestContainerDimensions(n *dom.Node, result map[dom.NodeID]*Computed
 	return getContainerDimensions(contNode, contStyle, result, vp)
 }
 
-func findQueryContainer(n *dom.Node, name string, needsBlock bool, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
+type containerAxes uint8
+
+const (
+	containerAxisInline containerAxes = 1 << iota
+	containerAxisBlock
+)
+
+func findQueryContainer(n *dom.Node, name string, axes containerAxes, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
+	if n == nil {
+		return nil, nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		cs := result[p.ID]
+		if cs == nil || cs.Display == DisplayContents {
+			continue
+		}
+		if name != "" && !containerNameMatches(cs.ContainerName, name) {
+			continue
+		}
+		if axes&containerAxisBlock != 0 && cs.ContainerType != "size" {
+			continue
+		}
+		if axes&containerAxisInline != 0 && cs.ContainerType != "inline-size" && cs.ContainerType != "size" {
+			continue
+		}
+		return p, cs
+	}
+	return nil, nil
+}
+
+func findStyleContainer(n *dom.Node, name string, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
 	if n == nil {
 		return nil, nil
 	}
@@ -1082,33 +1112,32 @@ func findQueryContainer(n *dom.Node, name string, needsBlock bool, result map[do
 		if cs == nil {
 			continue
 		}
-		if name != "" {
-			matchedName := false
-			if strings.EqualFold(cs.ContainerName, name) {
-				matchedName = true
-			} else {
-				for _, f := range strings.Fields(cs.ContainerName) {
-					if strings.EqualFold(f, name) {
-						matchedName = true
-						break
-					}
-				}
-			}
-			if !matchedName {
-				continue
-			}
+		if name != "" && !containerNameMatches(cs.ContainerName, name) {
+			continue
 		}
-		if needsBlock {
-			if cs.ContainerType == "size" {
-				return p, cs
-			}
-		} else {
-			if cs.ContainerType == "inline-size" || cs.ContainerType == "size" {
-				return p, cs
-			}
-		}
+		return p, cs
 	}
 	return nil, nil
+}
+
+func containerNameMatches(containerName, queryName string) bool {
+	for _, f := range strings.Fields(containerName) {
+		if f == queryName {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeContainerName(value string) string {
+	var names []string
+	for _, f := range strings.Fields(value) {
+		if strings.EqualFold(f, "none") {
+			continue
+		}
+		names = append(names, f)
+	}
+	return strings.Join(names, " ")
 }
 
 func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
@@ -1123,14 +1152,36 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 		if cs == nil {
 			continue
 		}
+		padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
 		if cs.Width >= 0 {
-			return cs.Width
+			w := cs.Width
+			if cs.BoxSizing == BoxSizingBorderBox {
+				w -= padBorder
+			}
+			if w < 0 {
+				w = 0
+			}
+			return w
 		}
 		if cs.Width <= -9000 {
 			pct := -10000 - cs.Width
 			base := getContainingBlockWidth(p, result, vp)
-			return pct * base / 100
+			w := pct * base / 100
+			if cs.BoxSizing == BoxSizingBorderBox {
+				w -= padBorder
+			}
+			if w < 0 {
+				w = 0
+			}
+			return w
 		}
+		base := getContainingBlockWidth(p, result, vp)
+		w := base - containerMargin(cs.MarginLeft, cs.MarginLeftAuto) - containerMargin(cs.MarginRight, cs.MarginRightAuto) - padBorder
+		w = clampContainerExtent(w, cs.MinWidth, cs.MaxWidth, base, padBorder, cs.BoxSizing == BoxSizingBorderBox)
+		if w < 0 {
+			w = 0
+		}
+		return w
 	}
 	if vp.W > 0 {
 		return vp.W
@@ -1138,171 +1189,520 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 	return 1280
 }
 
-func getContainingBlockHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
-	if n == nil {
-		if vp.H > 0 {
-			return vp.H
-		}
-		return 900
+func containerMargin(m float32, auto bool) float32 {
+	if auto {
+		return 0
 	}
+	return m
+}
+
+func clampContainerExtent(v, min, max, base, padBorder float32, borderBox bool) float32 {
+	if max >= 0 || max <= -9000 {
+		m := max
+		if m <= -9000 {
+			m = (-10000 - m) * base / 100
+		}
+		if borderBox {
+			m -= padBorder
+		}
+		if v > m {
+			v = m
+		}
+	}
+	if min >= 0 || min <= -9000 {
+		m := min
+		if m <= -9000 {
+			m = (-10000 - m) * base / 100
+		}
+		if borderBox {
+			m -= padBorder
+		}
+		if v < m {
+			v = m
+		}
+	}
+	return v
+}
+
+func definiteContainingHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, bool) {
 	for p := n.Parent; p != nil; p = p.Parent {
 		cs := result[p.ID]
 		if cs == nil {
 			continue
 		}
+		padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
 		if cs.Height >= 0 {
-			return cs.Height
+			h := cs.Height
+			if cs.BoxSizing == BoxSizingBorderBox {
+				h -= padBorder
+			}
+			if h < 0 {
+				h = 0
+			}
+			return h, true
 		}
 		if cs.Height <= -9000 {
-			pct := -10000 - cs.Height
-			base := getContainingBlockHeight(p, result, vp)
-			return pct * base / 100
+			var base float32
+			var ok bool
+			if p.Parent == nil || p.Parent.Parent == nil {
+				base, ok = vp.H, true
+				if base <= 0 {
+					base = 900
+				}
+			} else {
+				base, ok = definiteContainingHeight(p, result, vp)
+			}
+			if !ok {
+				return 0, false
+			}
+			h := (-10000 - cs.Height) * base / 100
+			if cs.BoxSizing == BoxSizingBorderBox {
+				h -= padBorder
+			}
+			if h < 0 {
+				h = 0
+			}
+			return h, true
 		}
+		return 0, false
 	}
-	if vp.H > 0 {
-		return vp.H
-	}
-	return 900
+	return 0, false
 }
 
 func getContainerDimensions(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, float32) {
-	var w, h float32
-	if cs.Width >= 0 {
-		w = cs.Width
-	} else if cs.Width <= -9000 {
-		pct := -10000 - cs.Width
-		baseW := getContainingBlockWidth(n, result, vp)
-		w = pct * baseW / 100
-	} else {
-		w = getContainingBlockWidth(n, result, vp)
-		if cs.BoxSizing == BoxSizingContentBox {
-			w -= (cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth)
-			if w < 0 {
-				w = 0
-			}
-		}
-	}
+	return containerContentWidth(n, cs, result, vp), containerContentHeight(n, cs, result, vp)
+}
 
-	if cs.Height >= 0 {
+func containerContentWidth(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
+	padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
+	borderBox := cs.BoxSizing == BoxSizingBorderBox
+	avail := getContainingBlockWidth(n, result, vp)
+	var w float32
+	switch {
+	case cs.Width >= 0:
+		w = cs.Width
+		if borderBox {
+			w -= padBorder
+		}
+	case cs.Width <= -9000:
+		w = (-10000 - cs.Width) * avail / 100
+		if borderBox {
+			w -= padBorder
+		}
+	default:
+		w = avail - containerMargin(cs.MarginLeft, cs.MarginLeftAuto) - containerMargin(cs.MarginRight, cs.MarginRightAuto) - padBorder
+	}
+	w = clampContainerExtent(w, cs.MinWidth, cs.MaxWidth, avail, padBorder, borderBox)
+	if w < 0 {
+		w = 0
+	}
+	return w
+}
+
+func containerContentHeight(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
+	padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
+	borderBox := cs.BoxSizing == BoxSizingBorderBox
+	var h float32
+	switch {
+	case cs.Height >= 0:
 		h = cs.Height
-	} else if cs.Height <= -9000 {
-		pct := -10000 - cs.Height
-		baseH := getContainingBlockHeight(n, result, vp)
-		h = pct * baseH / 100
-	} else {
+		if borderBox {
+			h -= padBorder
+		}
+	case cs.Height <= -9000:
+		base, ok := definiteContainingHeight(n, result, vp)
+		if !ok {
+			return 0
+		}
+		h = (-10000 - cs.Height) * base / 100
+		if borderBox {
+			h -= padBorder
+		}
+	default:
+		return 0
+	}
+	h = clampContainerExtent(h, cs.MinHeight, cs.MaxHeight, vp.H, padBorder, borderBox)
+	if h < 0 {
 		h = 0
 	}
-	return w, h
+	return h
+}
+
+type containerEval struct {
+	node    *dom.Node
+	name    string
+	hasSize bool
+	width   float32
+	height  float32
+	style   *ComputedStyle
+	result  map[dom.NodeID]*ComputedStyle
+	vp      Viewport
 }
 
 func matchesContainerQuery(n *dom.Node, query string, result map[dom.NodeID]*ComputedStyle, vp Viewport) bool {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return true
-	}
-	clauses := css.SplitOutsideParens(query, " and ")
-	for _, clause := range clauses {
-		clause = strings.TrimSpace(clause)
-		if clause == "" {
-			continue
-		}
-		name := ""
-		cond := clause
-		if idx := strings.IndexByte(clause, '('); idx > 0 {
-			name = strings.TrimSpace(clause[:idx])
-			cond = strings.TrimSpace(clause[idx:])
-		}
-		condLower := strings.ToLower(cond)
-		needsBlock := strings.Contains(condLower, "height") || strings.Contains(condLower, "block-size")
-		contNode, contStyle := findQueryContainer(n, name, needsBlock, result)
-		if contNode == nil || contStyle == nil {
-			return false
-		}
-		w, h := getContainerDimensions(contNode, contStyle, result, vp)
-		if !evalContainerCondition(cond, w, h) {
-			return false
+	name, cond := splitContainerName(query)
+	e := containerEval{node: n, name: name, result: result, vp: vp}
+	if axes := containerConditionAxes(cond); axes != 0 {
+		if contNode, contStyle := findQueryContainer(n, name, axes, result); contNode != nil && contStyle != nil {
+			e.hasSize = true
+			e.style = contStyle
+			e.width, e.height = getContainerDimensions(contNode, contStyle, result, vp)
 		}
 	}
-	return true
+	return e.condition(cond)
 }
 
-func evalContainerCondition(cond string, w, h float32) bool {
+func splitContainerName(query string) (string, string) {
+	query = strings.TrimSpace(query)
+	i := 0
+	for i < len(query) && isContainerIdentByte(query[i]) {
+		i++
+	}
+	if i == 0 || i >= len(query) || !isContainerSpace(query[i]) {
+		return "", query
+	}
+	token := query[:i]
+	switch strings.ToLower(token) {
+	case "not", "and", "or":
+		return "", query
+	}
+	return token, strings.TrimSpace(query[i:])
+}
+
+func isContainerIdentByte(c byte) bool {
+	return c == '-' || c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+}
+
+func isContainerSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+func containerConditionAxes(cond string) containerAxes {
+	text := strings.ToLower(stripContainerFunctionCalls(cond, "style"))
+	var axes containerAxes
+	if strings.Contains(text, "width") || strings.Contains(text, "inline-size") || strings.Contains(text, "aspect-ratio") || strings.Contains(text, "orientation") {
+		axes |= containerAxisInline
+	}
+	if strings.Contains(text, "height") || strings.Contains(text, "block-size") || strings.Contains(text, "aspect-ratio") || strings.Contains(text, "orientation") {
+		axes |= containerAxisBlock
+	}
+	return axes
+}
+
+func stripContainerFunctionCalls(s, name string) string {
+	var b strings.Builder
+	lower := strings.ToLower(s)
+	for i := 0; i < len(s); {
+		idx := strings.Index(lower[i:], name+"(")
+		if idx < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		idx += i
+		b.WriteString(s[i:idx])
+		end := containerMatchingParen(s, idx+len(name))
+		if end < 0 {
+			break
+		}
+		i = end + 1
+	}
+	return b.String()
+}
+
+func containerMatchingParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (e containerEval) condition(cond string) bool {
 	cond = strings.TrimSpace(cond)
 	if cond == "" {
 		return true
 	}
-	for _, group := range css.SplitTopLevel(cond, ',') {
-		group = strings.TrimSpace(group)
-		if group == "" {
-			continue
+	if rest, ok := trimConditionKeyword(cond, "not"); ok {
+		if rest == "" || hasConditionKeyword(rest, "and") || hasConditionKeyword(rest, "or") {
+			return false
 		}
-		if evalContainerGroup(group, w, h) {
-			return true
-		}
+		return !e.operand(rest)
 	}
-	return false
-}
-
-func evalContainerGroup(group string, w, h float32) bool {
-	if alts := css.SplitOutsideParens(group, " or "); len(alts) > 1 {
-		for _, alt := range alts {
-			if evalContainerGroup(strings.TrimSpace(alt), w, h) {
+	if parts := splitConditionKeyword(cond, "or"); len(parts) > 1 {
+		if len(splitConditionKeyword(cond, "and")) > 1 {
+			return false
+		}
+		for _, part := range parts {
+			if e.operand(part) {
 				return true
 			}
 		}
 		return false
 	}
-	if parts := css.SplitOutsideParens(group, " and "); len(parts) > 1 {
+	if parts := splitConditionKeyword(cond, "and"); len(parts) > 1 {
 		for _, part := range parts {
-			if !evalContainerGroup(strings.TrimSpace(part), w, h) {
+			if !e.operand(part) {
 				return false
 			}
 		}
 		return true
 	}
-	if strings.HasPrefix(strings.ToLower(group), "not ") {
-		return !evalContainerGroup(strings.TrimSpace(group[4:]), w, h)
+	return e.operand(cond)
+}
+
+func trimConditionKeyword(s, keyword string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < len(keyword) || !strings.EqualFold(s[:len(keyword)], keyword) {
+		return "", false
 	}
-	test := strings.TrimSpace(group)
-	if strings.HasPrefix(test, "(") && strings.HasSuffix(test, ")") {
-		test = strings.TrimSpace(test[1 : len(test)-1])
+	rest := s[len(keyword):]
+	if rest == "" {
+		return "", true
 	}
-	if strings.ContainsAny(test, "<>=") {
-		return evalContainerRange(test, w, h)
+	if !isContainerSpace(rest[0]) {
+		return "", false
 	}
-	colon := strings.IndexByte(test, ':')
+	return strings.TrimSpace(rest), true
+}
+
+func hasConditionKeyword(s, keyword string) bool {
+	return len(splitConditionKeyword(s, keyword)) > 1
+}
+
+func splitConditionKeyword(s, keyword string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	i := 0
+	for i < len(s) {
+		switch s[i] {
+		case '(':
+			depth++
+			i++
+			continue
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+			continue
+		}
+		if depth == 0 && isContainerSpace(s[i]) {
+			j := i
+			for j < len(s) && isContainerSpace(s[j]) {
+				j++
+			}
+			k := j
+			for k < len(s) && !isContainerSpace(s[k]) && s[k] != '(' && s[k] != ')' {
+				k++
+			}
+			if strings.EqualFold(s[j:k], keyword) {
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				i = k
+				start = k
+				continue
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return append(parts, strings.TrimSpace(s[start:]))
+}
+
+func (e containerEval) operand(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if s[0] == '(' {
+		inner, ok := stripOuterParens(s)
+		if !ok {
+			return false
+		}
+		return e.condition(inner)
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "style(") && s[len(s)-1] == ')' {
+		return e.styleQuery(s[len("style(") : len(s)-1])
+	}
+	return e.feature(s)
+}
+
+func stripOuterParens(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '(' {
+		return "", false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[1:i]), i == len(s)-1
+			}
+		}
+	}
+	return "", false
+}
+
+func (e containerEval) feature(s string) bool {
+	if !e.hasSize || e.style == nil {
+		return false
+	}
+	if strings.ContainsAny(s, "<>=") {
+		return evalContainerRange(s, e.width, e.height, e.style, e.vp)
+	}
+	colon := strings.IndexByte(s, ':')
 	if colon < 0 {
 		return false
 	}
-	feature := strings.ToLower(strings.TrimSpace(test[:colon]))
-	val := strings.TrimSpace(test[colon+1:])
-	return evalSingleContainerFeature(feature, val, w, h)
+	feature := strings.ToLower(strings.TrimSpace(s[:colon]))
+	val := strings.TrimSpace(s[colon+1:])
+	return evalSingleContainerFeature(feature, val, e.width, e.height, e.style, e.vp)
 }
 
-func evalSingleContainerFeature(feature, val string, w, h float32) bool {
+func (e containerEval) styleQuery(expr string) bool {
+	_, cs := findStyleContainer(e.node, e.name, e.result)
+	if cs == nil {
+		return false
+	}
+	return evalStyleCondition(expr, cs)
+}
+
+func evalStyleCondition(expr string, cs *ComputedStyle) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return true
+	}
+	if rest, ok := trimConditionKeyword(expr, "not"); ok {
+		if rest == "" || hasConditionKeyword(rest, "and") || hasConditionKeyword(rest, "or") {
+			return false
+		}
+		return !evalStyleOperand(rest, cs)
+	}
+	if parts := splitConditionKeyword(expr, "or"); len(parts) > 1 {
+		if len(splitConditionKeyword(expr, "and")) > 1 {
+			return false
+		}
+		for _, part := range parts {
+			if evalStyleOperand(part, cs) {
+				return true
+			}
+		}
+		return false
+	}
+	if parts := splitConditionKeyword(expr, "and"); len(parts) > 1 {
+		for _, part := range parts {
+			if !evalStyleOperand(part, cs) {
+				return false
+			}
+		}
+		return true
+	}
+	return evalStyleOperand(expr, cs)
+}
+
+func evalStyleOperand(expr string, cs *ComputedStyle) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return false
+	}
+	if expr[0] == '(' {
+		inner, ok := stripOuterParens(expr)
+		if !ok {
+			return false
+		}
+		return evalStyleCondition(inner, cs)
+	}
+	colon := strings.IndexByte(expr, ':')
+	if colon < 0 {
+		prop := strings.TrimSpace(expr)
+		if !strings.HasPrefix(prop, "--") {
+			return false
+		}
+		_, ok := cs.Custom[prop]
+		return ok
+	}
+	prop := strings.TrimSpace(expr[:colon])
+	val := strings.TrimSpace(expr[colon+1:])
+	if !strings.HasPrefix(prop, "--") {
+		return false
+	}
+	actual, ok := cs.Custom[prop]
+	if !ok {
+		return false
+	}
+	actual = resolveStyleCustom(cs, actual, 0)
+	return normalizeStyleValue(actual) == normalizeStyleValue(val)
+}
+
+func resolveStyleCustom(cs *ComputedStyle, value string, depth int) string {
+	if depth > 8 {
+		return value
+	}
+	for {
+		i := strings.Index(value, "var(")
+		if i < 0 {
+			return value
+		}
+		end := containerMatchingParen(value, i+len("var(")-1)
+		if end < 0 {
+			return value
+		}
+		inner := value[i+len("var(") : end]
+		name, fallback := inner, ""
+		if c := strings.IndexByte(inner, ','); c >= 0 {
+			name, fallback = inner[:c], inner[c+1:]
+		}
+		name = strings.TrimSpace(name)
+		repl, ok := cs.Custom[name]
+		if !ok {
+			repl = fallback
+		}
+		repl = resolveStyleCustom(cs, repl, depth+1)
+		value = value[:i] + repl + value[end+1:]
+	}
+}
+
+func normalizeStyleValue(v string) string {
+	return strings.Join(strings.Fields(v), " ")
+}
+
+func evalSingleContainerFeature(feature, val string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
 	switch feature {
 	case "min-width", "min-inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return w >= px
 		}
 	case "max-width", "max-inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return w <= px
 		}
 	case "width", "inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return float32(math.Abs(float64(w-px))) < 0.5
 		}
 	case "min-height", "min-block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return h >= px
 		}
 	case "max-height", "max-block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return h <= px
 		}
 	case "height", "block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return float32(math.Abs(float64(h-px))) < 0.5
 		}
 	case "orientation":
@@ -1312,30 +1712,86 @@ func evalSingleContainerFeature(feature, val string, w, h float32) bool {
 		} else if v == "landscape" {
 			return w >= h
 		}
+	case "min-aspect-ratio":
+		if ratio, ok := parseContainerRatio(val); ok {
+			return containerAspect(w, h) >= ratio
+		}
+	case "max-aspect-ratio":
+		if ratio, ok := parseContainerRatio(val); ok {
+			return containerAspect(w, h) <= ratio
+		}
 	case "aspect-ratio":
-		parts := strings.Split(val, "/")
-		if len(parts) == 2 {
-			rW, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 32)
-			rH, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 32)
-			if err1 == nil && err2 == nil && rH > 0 && h > 0 {
-				ratio := float32(rW / rH)
-				actual := w / h
-				return float32(math.Abs(float64(actual-ratio))) < 0.05
-			}
+		if ratio, ok := parseContainerRatio(val); ok {
+			return float32(math.Abs(float64(containerAspect(w, h)-ratio))) < 0.01
 		}
 	}
 	return false
 }
 
-func evalContainerRange(expr string, w, h float32) bool {
+func parseContainerRatio(val string) (float32, bool) {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 0, false
+	}
+	if i := strings.IndexByte(val, '/'); i >= 0 {
+		num, errNum := strconv.ParseFloat(strings.TrimSpace(val[:i]), 32)
+		den, errDen := strconv.ParseFloat(strings.TrimSpace(val[i+1:]), 32)
+		if errNum != nil || errDen != nil || den <= 0 {
+			return 0, false
+		}
+		return float32(num / den), true
+	}
+	f, err := strconv.ParseFloat(val, 32)
+	if err != nil {
+		return 0, false
+	}
+	return float32(f), true
+}
+
+func containerAspect(w, h float32) float32 {
+	if h <= 0 {
+		if w > 0 {
+			return math.MaxFloat32
+		}
+		return 0
+	}
+	return w / h
+}
+
+func evalContainerRange(expr string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
+	tokens, ops := splitContainerRange(expr)
+	if len(tokens) == 2 && len(ops) == 1 {
+		featIdx, valIdx := 0, 1
+		if !isContainerFeatureName(tokens[0]) {
+			if !isContainerFeatureName(tokens[1]) {
+				return false
+			}
+			featIdx, valIdx = 1, 0
+		}
+		op := ops[0]
+		if featIdx == 1 {
+			op = flipContainerOp(op)
+		}
+		return compareContainerFeature(tokens[featIdx], op, tokens[valIdx], w, h, cs, vp)
+	}
+	if len(tokens) == 3 && len(ops) == 2 {
+		if !isContainerFeatureName(tokens[1]) {
+			return false
+		}
+		return compareContainerFeature(tokens[1], flipContainerOp(ops[0]), tokens[0], w, h, cs, vp) &&
+			compareContainerFeature(tokens[1], ops[1], tokens[2], w, h, cs, vp)
+	}
+	return false
+}
+
+func splitContainerRange(expr string) ([]string, []string) {
 	var tokens []string
 	var ops []string
 	start := 0
 	i := 0
 	for i < len(expr) {
 		if expr[i] == '<' || expr[i] == '>' || expr[i] == '=' {
-			token := strings.TrimSpace(expr[start:i])
-			if token != "" {
+			if token := strings.TrimSpace(expr[start:i]); token != "" {
 				tokens = append(tokens, token)
 			}
 			opStart := i
@@ -1348,63 +1804,47 @@ func evalContainerRange(expr string, w, h float32) bool {
 		}
 		i++
 	}
-	if start < len(expr) {
-		token := strings.TrimSpace(expr[start:])
-		if token != "" {
-			tokens = append(tokens, token)
-		}
+	if token := strings.TrimSpace(expr[start:]); token != "" {
+		tokens = append(tokens, token)
 	}
-	if len(tokens) == 2 && len(ops) == 1 {
-		featIdx, valIdx := -1, -1
-		if isContainerFeatureName(tokens[0]) {
-			featIdx, valIdx = 0, 1
-		} else if isContainerFeatureName(tokens[1]) {
-			featIdx, valIdx = 1, 0
-		} else {
-			return false
-		}
-		valPx, ok := parseCSSPx(tokens[valIdx])
-		if !ok {
-			return false
-		}
-		valDim := getFeatureDim(tokens[featIdx], w, h)
-		op := ops[0]
-		if featIdx == 1 {
-			op = flipContainerOp(op)
-		}
-		return compareDim(valDim, op, valPx)
-	} else if len(tokens) == 3 && len(ops) == 2 {
-		if !isContainerFeatureName(tokens[1]) {
-			return false
-		}
-		loPx, okLo := parseCSSPx(tokens[0])
-		hiPx, okHi := parseCSSPx(tokens[2])
-		if !okLo || !okHi {
-			return false
-		}
-		valDim := getFeatureDim(tokens[1], w, h)
-		op1 := flipContainerOp(ops[0])
-		op2 := ops[1]
-		return compareDim(valDim, op1, loPx) && compareDim(valDim, op2, hiPx)
+	return tokens, ops
+}
+
+func compareContainerFeature(name, op, val string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
+	dim, ok := containerFeatureValue(name, w, h)
+	if !ok {
+		return false
 	}
-	return false
+	var target float32
+	if strings.EqualFold(strings.TrimSpace(name), "aspect-ratio") {
+		target, ok = parseContainerRatio(val)
+	} else {
+		target, ok = containerLength(val, cs, vp)
+	}
+	if !ok {
+		return false
+	}
+	return compareDim(dim, op, target)
 }
 
 func isContainerFeatureName(name string) bool {
-	switch strings.ToLower(name) {
-	case "width", "inline-size", "height", "block-size":
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "width", "inline-size", "height", "block-size", "aspect-ratio":
 		return true
 	}
 	return false
 }
 
-func getFeatureDim(name string, w, h float32) float32 {
-	switch strings.ToLower(name) {
+func containerFeatureValue(name string, w, h float32) (float32, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "width", "inline-size":
+		return w, true
 	case "height", "block-size":
-		return h
-	default:
-		return w
+		return h, true
+	case "aspect-ratio":
+		return containerAspect(w, h), true
 	}
+	return 0, false
 }
 
 func flipContainerOp(op string) string {
@@ -1437,14 +1877,24 @@ func compareDim(dim float32, op string, target float32) bool {
 	return false
 }
 
-func parseCSSPx(val string) (float32, bool) {
+func containerLength(val string, cs *ComputedStyle, vp Viewport) (float32, bool) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return 0, false
 	}
 	v := css.ParseValue(val)
-	if v.Type == css.ValueLength || v.Type == css.ValueNumber {
-		return v.ToLength(), true
+	switch v.Type {
+	case css.ValueLength, css.ValueNumber, css.ValueFunc:
+		em, root := float32(16), float32(16)
+		if cs != nil {
+			if cs.FontSize > 0 {
+				em = cs.FontSize
+			}
+			if cs.rootFontSize > 0 {
+				root = cs.rootFontSize
+			}
+		}
+		return v.ToLengthWithFullContext(em, root, vp.W, vp.H), true
 	}
 	return 0, false
 }
@@ -3821,7 +4271,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.ContainerType = "normal"
 		}
 	case "container-name":
-		cs.ContainerName = strings.TrimSpace(value)
+		cs.ContainerName = normalizeContainerName(value)
 	case "container":
 		parts := strings.Split(value, "/")
 		if len(parts) == 2 {
