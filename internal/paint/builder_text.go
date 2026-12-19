@@ -561,7 +561,67 @@ func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.Compute
 		if sh.ColorIsCurrent {
 			color = convertColor(s.Color)
 		}
-		b.appendRunGlyphs(text, shadowRect, s, color, opacity, order, levels, false)
-		b.appendTextDecoration(text, shadowRect, s, b.runBaseline(shadowRect, s), color, opacity, nil, false)
+		sigma := float32(int32(sh.Blur*b.scale)) / 2
+		if sigma <= 0 {
+			b.appendTextShadowLayer(text, shadowRect, s, color, opacity, order, levels)
+			continue
+		}
+		for _, tap := range textShadowTaps(sigma, len([]rune(text))) {
+			tapRect := frame.Rect4(
+				shadowRect.X0+tap.X,
+				shadowRect.Y0+tap.Y,
+				shadowRect.X1+tap.X,
+				shadowRect.Y1+tap.Y,
+			)
+			b.appendTextShadowLayer(text, tapRect, s, color, opacity*tap.Weight, order, levels)
+		}
 	}
+}
+
+func (b *Builder) appendTextShadowLayer(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte) {
+	if opacity <= 0 || color.A() == 0 {
+		return
+	}
+	b.appendRunGlyphs(text, rect, s, color, opacity, order, levels, false)
+	b.appendTextDecoration(text, rect, s, b.runBaseline(rect, s), color, opacity, nil, false)
+}
+
+type textShadowTap struct {
+	X, Y   int32
+	Weight float32
+}
+
+const textShadowTapGrid = 5
+
+const textShadowTapBudget = 1 << 18
+
+const textShadowStackLift = 1.25
+
+func textShadowTaps(sigma float32, runes int) []textShadowTap {
+	step := int32(math.Ceil(float64(sigma)))
+	if step < 1 {
+		step = 1
+	}
+	side := int32(textShadowTapGrid)
+	if runes > 1 {
+		for side > 1 && int64(side)*int64(side)*int64(runes) > textShadowTapBudget {
+			side -= 2
+		}
+	}
+	radius := side / 2
+	taps := make([]textShadowTap, 0, (2*radius+1)*(2*radius+1))
+	var total float64
+	twoSigmaSquared := 2 * float64(sigma) * float64(sigma)
+	for y := -radius; y <= radius; y++ {
+		for x := -radius; x <= radius; x++ {
+			ox, oy := x*step, y*step
+			w := math.Exp(-(float64(ox)*float64(ox) + float64(oy)*float64(oy)) / twoSigmaSquared)
+			taps = append(taps, textShadowTap{X: ox, Y: oy, Weight: float32(w)})
+			total += w
+		}
+	}
+	for i := range taps {
+		taps[i].Weight = float32(float64(taps[i].Weight) / total * textShadowStackLift)
+	}
+	return taps
 }

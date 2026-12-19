@@ -196,6 +196,8 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 				b.paintBoxBackground(obj, paint)
 			}
 			b.paintInsetBoxShadow(obj, paint)
+		} else if obj.Node != nil && obj.Node.Text() {
+			b.paintFirstLineBackground(obj, paint)
 		}
 	}
 	switch {

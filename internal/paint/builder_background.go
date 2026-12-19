@@ -12,6 +12,96 @@ import (
 
 const maxBgTiles = 4096
 
+func (b *Builder) paintFirstLineBackground(obj *layout.Object, paint boxPaintContext) {
+	if b.arena == nil || len(b.arena.FirstLineStyles) == 0 || obj.Node == nil || obj.Node.Parent == nil || obj.Style == nil || paint.rect.Empty() {
+		return
+	}
+	fl, gen, ok := b.firstLineOwner(obj)
+	if !ok || fl == nil || solidTextClip(fl) {
+		return
+	}
+	if fl.BackgroundColor.A == 0 && fl.BackgroundGradient.Empty() && fl.BackgroundRadialGradient.Empty() {
+		return
+	}
+	generator := b.arena.Get(gen)
+	if generator != nil && generator.Style != nil && samePaintBackground(fl, generator.Style) {
+		return
+	}
+	if b.firstLineBands == nil {
+		b.firstLineBands = make(map[layout.ObjectID]firstLineBand)
+	}
+	band, seen := b.firstLineBands[gen]
+	if seen && (band.y0 != paint.rect.Y0 || band.y1 != paint.rect.Y1) {
+		return
+	}
+	if !seen {
+		b.firstLineBands[gen] = firstLineBand{y0: paint.rect.Y0, y1: paint.rect.Y1}
+	}
+	shadow := *obj
+	shadow.Style = fl
+	b.appendBgFill(&shadow, paint.rect, frame.Corners{}, convertColor(fl.BackgroundColor), paint.opacity)
+	if !fl.BackgroundGradient.Empty() || !fl.BackgroundRadialGradient.Empty() {
+		b.paintGradientTiles(&shadow, paint.rect, frame.Corners{}, &fl.BackgroundGradient, &fl.BackgroundRadialGradient, paint.opacity)
+	}
+}
+
+type firstLineBand struct {
+	y0, y1 int32
+}
+
+func (b *Builder) firstLineOwner(obj *layout.Object) (*style.ComputedStyle, layout.ObjectID, bool) {
+	for n := obj.Node.Parent; n != nil; n = n.Parent {
+		fl, ok := b.arena.FirstLineStyles[n.ID]
+		if !ok {
+			continue
+		}
+		if fl == nil || fl.BackgroundColor != obj.Style.BackgroundColor {
+			return nil, 0, false
+		}
+		gen, ok := b.arena.ForNode(n.ID)
+		if !ok {
+			return nil, 0, false
+		}
+		return fl, gen, true
+	}
+	return nil, 0, false
+}
+
+func samePaintBackground(a, b *style.ComputedStyle) bool {
+	if a == nil || b == nil {
+		return true
+	}
+	return a.BackgroundColor == b.BackgroundColor &&
+		sameGradient(a.BackgroundGradient, b.BackgroundGradient) &&
+		sameRadialGradient(a.BackgroundRadialGradient, b.BackgroundRadialGradient)
+}
+
+func sameGradient(a, b style.Gradient) bool {
+	if a.Angle != b.Angle || len(a.Stops) != len(b.Stops) {
+		return false
+	}
+	for i := range a.Stops {
+		if a.Stops[i] != b.Stops[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRadialGradient(a, b style.RadialGradient) bool {
+	if a.Shape != b.Shape || a.Size != b.Size || a.Cx != b.Cx || a.Cy != b.Cy ||
+		a.CxPx != b.CxPx || a.CyPx != b.CyPx || a.CxPxSet != b.CxPxSet || a.CyPxSet != b.CyPxSet ||
+		len(a.Stops) != len(b.Stops) {
+		return false
+	}
+	for i := range a.Stops {
+		if a.Stops[i] != b.Stops[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func BGTileSize(s *style.ComputedStyle, areaW, areaH, natW, natH float32, noRatio bool) (float32, float32) {
 	tileW, tileH := natW, natH
 	switch s.BackgroundSize {

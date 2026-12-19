@@ -20,6 +20,7 @@ type Builder struct {
 	rootScrollY    float32
 	groupHeadStack []int32
 	zBase          string
+	firstLineBands map[layout.ObjectID]firstLineBand
 }
 
 type focusState struct {

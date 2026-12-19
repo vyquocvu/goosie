@@ -168,3 +168,53 @@ func TestTextShadowCoversDecorationInShadowColor(t *testing.T) {
 		t.Errorf("%d blue px below the underline: the decoration's shadow keeps text-decoration-color instead of the shadow colour", blue)
 	}
 }
+
+func TestTextShadowBlurSpreadsTheCopies(t *testing.T) {
+	const box = `.box{width:300px;height:60px;margin:20px;font-size:24px}`
+	const body = `<div class="box">Hamburge</div>`
+	control := apRaster(t, box, body)
+	sharp := apRaster(t, box+`.box{text-shadow:4px 4px 0 rgb(0,0,255)}`, body)
+	blurred := apRaster(t, box+`.box{text-shadow:4px 4px 8px rgb(0,0,255)}`, body)
+
+	sharpPx := apChanged(control, sharp)
+	blurPx := apChanged(control, blurred)
+	t.Logf("changed px: sharp=%d blurred=%d", len(sharpPx), len(blurPx))
+	if len(blurPx) <= len(sharpPx) {
+		t.Fatalf("a blurred shadow changed %d px, the sharp copy of the same offset changed %d: the blur radius never reached paint", len(blurPx), len(sharpPx))
+	}
+	tail := 0
+	for p := range blurPx {
+		if _, ok := sharpPx[p]; ok {
+			continue
+		}
+		near := false
+		for q := range sharpPx {
+			if tsAbs(p[0]-q[0]) <= 2 && tsAbs(p[1]-q[1]) <= 2 {
+				near = true
+				break
+			}
+		}
+		if !near {
+			tail++
+		}
+	}
+	t.Logf("blur-only px at least 2px away from the sharp copy: %d", tail)
+	if tail < 100 {
+		t.Errorf("%d blur-only px, want >=100: the shadow must have a soft tail outside the hard copy", tail)
+	}
+}
+
+func TestTextShadowGlowWithoutOffsetStaysVisible(t *testing.T) {
+	const box = `.box{width:300px;height:60px;margin:20px;font-size:24px}`
+	const body = `<div class="box">Hamburge</div>`
+	control := apRaster(t, box, body)
+	hard := apRaster(t, box+`.box{text-shadow:0 0 0 rgb(0,0,255)}`, body)
+	glow := apRaster(t, box+`.box{text-shadow:0 0 8px rgb(0,0,255)}`, body)
+
+	hardPx := apChanged(control, hard)
+	glowPx := apChanged(control, glow)
+	t.Logf("changed px: zero-offset hard=%d glow=%d", len(hardPx), len(glowPx))
+	if len(glowPx) < len(hardPx)+200 {
+		t.Errorf("a 0 0 8px glow changed %d px against %d for its hard copy: the glow must escape from under its own text", len(glowPx), len(hardPx))
+	}
+}
