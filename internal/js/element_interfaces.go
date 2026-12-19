@@ -372,6 +372,7 @@ func (r *Runtime) setupProtoChain() {
 		}
 		return r.vm.ToValue(builder.String())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	r.installAssignedSlotAccessor(r.textProto)
 	r.commentProto = r.newChildProto(r.characterDataProto)
 	r.processingInstructionProto = r.newChildProto(r.characterDataProto)
 	_ = r.processingInstructionProto.DefineAccessorProperty("target", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1588,6 +1589,20 @@ func (r *Runtime) installTemplateInterface(p *goja.Object) {
 	_ = p.DefineAccessorProperty("content", getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+func (r *Runtime) installAssignedSlotAccessor(p *goja.Object) {
+	_ = p.DefineAccessorProperty("assignedSlot", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Null()
+		}
+		slot := node.AssignedSlot()
+		if slot == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(slot)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
 func (r *Runtime) installSlotInterface(p *goja.Object) {
 	r.installStringReflection(p, "name", "name")
 	_ = p.Set("assignedNodes", func(call goja.FunctionCall) goja.Value {
@@ -1747,6 +1762,40 @@ func (r *Runtime) installBoolReflection(p *goja.Object, prop, attr string) {
 			return goja.Undefined()
 		}
 		r.setReflectedAttribute(node, attr, "", call.Argument(0).ToBoolean())
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) installKeywordReflection(p *goja.Object, prop, attr string, keywords []string, invalidDefault string) {
+	canonical := make(map[string]string, len(keywords))
+	for _, keyword := range keywords {
+		canonical[keyword] = keyword
+	}
+	r.installEnumeratedReflection(p, prop, attr, canonical, invalidDefault)
+}
+
+func (r *Runtime) installEnumeratedReflection(p *goja.Object, prop, attr string, canonical map[string]string, invalidDefault string) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue("")
+		}
+		raw := node.GetAttribute(attr)
+		if raw == "" {
+			return r.vm.ToValue("")
+		}
+		if value, ok := canonical[asciiLowerString(raw)]; ok {
+			return r.vm.ToValue(value)
+		}
+		return r.vm.ToValue(invalidDefault)
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		r.setReflectedAttribute(node, attr, call.Argument(0).String(), true)
 		return goja.Undefined()
 	})
 	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -2549,6 +2598,7 @@ func (r *Runtime) installElementAccessors() {
 	r.installStringReflection(r.elementProto, "id", "id")
 	r.installStringReflection(r.elementProto, "className", "class")
 	r.installStringReflection(r.elementProto, "slot", "slot")
+	r.installAssignedSlotAccessor(r.elementProto)
 	r.installARIAMixin(r.elementProto)
 
 	_ = r.elementProto.DefineAccessorProperty("classList", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -2951,6 +3001,12 @@ func (r *Runtime) installHTMLElementAccessors() {
 	p := r.htmlElementProto
 	r.installLongReflection(p, "headingOffset", "headingoffset", 0)
 	r.installBoolReflection(p, "headingReset", "headingreset")
+	r.installKeywordReflection(p, "inputMode", "inputmode", []string{"none", "text", "tel", "url", "email", "numeric", "decimal", "search"}, "")
+	r.installKeywordReflection(p, "enterKeyHint", "enterkeyhint", []string{"enter", "done", "go", "next", "previous", "search", "send"}, "")
+	r.installEnumeratedReflection(p, "autocapitalize", "autocapitalize", map[string]string{
+		"off": "none", "none": "none", "on": "sentences", "sentences": "sentences",
+		"words": "words", "characters": "characters",
+	}, "sentences")
 	datasetProto := r.vm.NewObject()
 	r.defineConstructor("DOMStringMap", datasetProto)
 	_ = r.vm.Set("__datasetProto__", datasetProto)

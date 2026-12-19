@@ -9,6 +9,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/css"
+	"github.com/vyquocvu/goosie/internal/dom"
 )
 
 type jsAnimation struct {
@@ -68,11 +69,124 @@ func (r *Runtime) setupAnimations() {
 }
 
 func (r *Runtime) installAnimationElementAPI(reg *animRegistry) {
-	if reg != nil && r.elementProto != nil {
+	if reg == nil {
+		return
+	}
+	if r.elementProto != nil {
 		_ = r.elementProto.Set("animate", func(call goja.FunctionCall) goja.Value {
 			return r.jsElementAnimate(call, reg)
 		})
+		_ = r.elementProto.Set("getAnimations", func(call goja.FunctionCall) goja.Value {
+			return r.jsElementGetAnimations(call, reg)
+		})
 	}
+	if r.documentProto != nil {
+		_ = r.documentProto.Set("getAnimations", func(call goja.FunctionCall) goja.Value {
+			return r.jsDocumentGetAnimations(call, reg)
+		})
+	}
+}
+
+func (r *Runtime) jsElementGetAnimations(call goja.FunctionCall, reg *animRegistry) goja.Value {
+	node := r.getNode(call.This)
+	if node == nil {
+		return newJSArray(r.vm, nil)
+	}
+	subtree := false
+	if argument := call.Argument(0); argument != nil && !goja.IsUndefined(argument) && !goja.IsNull(argument) {
+		options, ok := argument.(*goja.Object)
+		if !ok {
+			panic(r.vm.NewTypeError("Failed to execute 'getAnimations' on 'Element': The provided value is not of type 'GetAnimationsOptions'."))
+		}
+		if value := options.Get("subtree"); value != nil && !goja.IsUndefined(value) {
+			subtree = value.ToBoolean()
+		}
+	}
+	var values []goja.Value
+	for _, anim := range reg.anims {
+		if !animationRelevant(anim) {
+			continue
+		}
+		target := r.nodeRegistry[anim.nodeID]
+		if target == nil || !animationTargetWithin(target, node, subtree) {
+			continue
+		}
+		values = append(values, anim.obj)
+	}
+	return newJSArray(r.vm, values)
+}
+
+func (r *Runtime) jsDocumentGetAnimations(call goja.FunctionCall, reg *animRegistry) goja.Value {
+	node := r.getNode(call.This)
+	if node == nil || node.Doc == nil {
+		return newJSArray(r.vm, nil)
+	}
+	var values []goja.Value
+	for _, anim := range reg.anims {
+		if !animationRelevant(anim) {
+			continue
+		}
+		target := r.nodeRegistry[anim.nodeID]
+		if target == nil || !animationTargetInDocument(target, node.Doc) {
+			continue
+		}
+		values = append(values, anim.obj)
+	}
+	return newJSArray(r.vm, values)
+}
+
+func animationRelevant(anim *jsAnimation) bool {
+	if anim == nil || anim.cancelled {
+		return false
+	}
+	if anim.playState == "finished" {
+		return anim.fillMode == css.FillForwards || anim.fillMode == css.FillBoth
+	}
+	return true
+}
+
+func shadowTreeContains(root, target *dom.Node) bool {
+	for n := root; n != nil; n = n.NextSibling {
+		if n == target || shadowTreeContains(n.FirstChild, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeInShadowTree(n *dom.Node) bool {
+	for cur := n; cur != nil && cur.Parent != nil; cur = cur.Parent {
+		parent := cur.Parent
+		if parent.ShadowRoot != nil && shadowTreeContains(parent.ShadowRoot.FirstChild, cur) {
+			return true
+		}
+	}
+	return false
+}
+
+func animationTargetWithin(target, root *dom.Node, subtree bool) bool {
+	if target == root {
+		return true
+	}
+	if !subtree {
+		return false
+	}
+	for cur := target; cur != nil; cur = cur.Parent {
+		if cur == root {
+			return true
+		}
+		if cur.Parent != nil && cur.Parent.ShadowRoot != nil && shadowTreeContains(cur.Parent.ShadowRoot.FirstChild, cur) {
+			return false
+		}
+	}
+	return false
+}
+
+func animationTargetInDocument(target *dom.Node, doc *dom.Document) bool {
+	if target == nil || doc == nil || target.Doc != doc || !target.IsConnected() {
+		return false
+	}
+	return !nodeInShadowTree(target)
 }
 
 func (r *Runtime) jsElementAnimate(call goja.FunctionCall, reg *animRegistry) goja.Value {
