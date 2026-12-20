@@ -2011,7 +2011,18 @@ func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, resu
 		}
 		return
 	}
+	var selfStyle, textStyle *ComputedStyle
+	if n.Element() {
+		selfStyle = result[n.ID]
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Text() && selfStyle != nil {
+			if textStyle == nil {
+				textStyle = inheritStyle(selfStyle)
+			}
+			result[c.ID] = textStyle
+			continue
+		}
 		resolveNode(c, index, nil, result, vp, fonts, six)
 	}
 }
