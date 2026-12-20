@@ -130,6 +130,9 @@ func (r layoutStyleRefs) empty() bool {
 }
 
 func layoutStyleEqual(a, b *style.ComputedStyle) bool {
+	if a == b {
+		return true
+	}
 	if makeLayoutStyleKey(a) != makeLayoutStyleKey(b) {
 		return false
 	}

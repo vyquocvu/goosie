@@ -113,8 +113,10 @@ type Node struct {
 
 	Doc *Document
 
-	classValid bool
-	classNames []string
+	classValid      bool
+	classNames      []string
+	StyleDirty      bool
+	ChildStyleDirty bool
 }
 
 type ShadowRoot struct {
@@ -201,6 +203,7 @@ func (n *Node) InputChecked() bool {
 }
 
 func (n *Node) SetInputChecked(checked, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || n.Data != "input" {
 		return
 	}
@@ -242,6 +245,7 @@ func (n *Node) OptionSelected() bool {
 }
 
 func (n *Node) SetOptionSelected(selected, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || n.Data != "option" {
 		return
 	}
@@ -777,6 +781,7 @@ func parseTextareaPositiveAttribute(attribute string, fallback, ceiling int) int
 }
 
 func (n *Node) SetInputControlValue(value string, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || (n.Data != "input" && n.Data != "textarea") ||
 		(n.Data == "input" && !InputValueMode(n.GetAttribute("type"))) {
 		return
@@ -1058,6 +1063,7 @@ func (n *Node) AppendChild(c *Node) {
 		n.Doc.MarkQueryDirty()
 		n.Doc.noteSubtreeMutation(n, c)
 	}
+	c.MarkSiblingsAndSelfStyleDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
 		oldDoc.noteSubtreeMutation(nil, c)
@@ -1083,6 +1089,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Data == "select" {
 		owner = c
 	}
+	prevSib, nextSib := c.PrevSibling, c.NextSibling
 	if c.PrevSibling != nil {
 		c.PrevSibling.NextSibling = c.NextSibling
 	} else {
@@ -1098,6 +1105,20 @@ func (n *Node) RemoveChild(c *Node) {
 	c.NextSibling = nil
 	if c.Element() && c.Data == "dialog" {
 		c.IsModal = false
+	}
+	for p := prevSib; p != nil; p = p.PrevSibling {
+		if p.Element() {
+			p.MarkStyleDirty()
+			break
+		}
+	}
+	for nx := nextSib; nx != nil; nx = nx.NextSibling {
+		if nx.Element() {
+			nx.MarkStyleDirty()
+		}
+	}
+	if prevSib == nil && nextSib == nil && n.Element() {
+		n.MarkStyleDirty()
 	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
@@ -1141,6 +1162,7 @@ func (n *Node) InsertBefore(newChild, refChild *Node) {
 		n.Doc.MarkQueryDirty()
 		n.Doc.noteSubtreeMutation(n, newChild)
 	}
+	newChild.MarkSiblingsAndSelfStyleDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
 		oldDoc.noteSubtreeMutation(nil, newChild)
@@ -1255,6 +1277,9 @@ func (n *Node) IsConnected() bool {
 }
 
 func (sr *ShadowRoot) AppendChild(c *Node) {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if c.Parent != nil {
 		c.Parent.RemoveChild(c)
 	}
@@ -1282,6 +1307,9 @@ func (sr *ShadowRoot) AppendChild(c *Node) {
 }
 
 func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if sr == nil || c == nil || c == ref {
 		return
 	}
@@ -1321,6 +1349,9 @@ func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
 }
 
 func (sr *ShadowRoot) RemoveChild(c *Node) bool {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if sr == nil || c == nil || sr.Host == nil || c.Parent != sr.Host {
 		return false
 	}
@@ -1920,6 +1951,7 @@ type Document struct {
 	releasedPointerCapture   *Node
 	baseSeq                  atomic.Uint64
 	sheetSeq                 atomic.Uint64
+	FullStyleDirty           bool
 }
 
 func (d *Document) BaseSeq() uint64 {
@@ -1991,10 +2023,62 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	}
 }
 
+func (n *Node) MarkStyleDirty() {
+	if n == nil {
+		return
+	}
+	if n.Doc != nil && (n == &n.Doc.Node || n.Data == "html" || n.Data == "head" || n.Data == "body") {
+		n.Doc.FullStyleDirty = true
+		return
+	}
+	n.StyleDirty = true
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.ChildStyleDirty {
+			break
+		}
+		p.ChildStyleDirty = true
+	}
+}
+
+func (n *Node) MarkSiblingsAndSelfStyleDirty() {
+	if n == nil {
+		return
+	}
+	n.MarkStyleDirty()
+	if n.Parent == nil {
+		return
+	}
+	for prev := n.PrevSibling; prev != nil; prev = prev.PrevSibling {
+		if prev.Element() {
+			prev.MarkStyleDirty()
+			break
+		}
+	}
+	for next := n.NextSibling; next != nil; next = next.NextSibling {
+		if next.Element() {
+			next.MarkStyleDirty()
+		}
+	}
+}
+
+func (n *Node) ClearStyleDirty() {
+	if n == nil || (!n.StyleDirty && !n.ChildStyleDirty) {
+		return
+	}
+	n.StyleDirty = false
+	n.ChildStyleDirty = false
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.StyleDirty || c.ChildStyleDirty {
+			c.ClearStyleDirty()
+		}
+	}
+}
+
 func (n *Node) InvalidateClassCache() {
 	if n != nil {
 		n.classValid = false
 		n.classNames = nil
+		n.MarkSiblingsAndSelfStyleDirty()
 	}
 }
 
@@ -2003,6 +2087,7 @@ func (n *Node) noteAttrMutation() {
 		return
 	}
 	n.classValid = false
+	n.MarkSiblingsAndSelfStyleDirty()
 	if !n.Element() || n.Doc == nil {
 		return
 	}

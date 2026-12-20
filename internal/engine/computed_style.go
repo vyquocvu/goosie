@@ -4964,12 +4964,12 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if s.styleResolver == nil || s.Doc == nil {
 		return
 	}
-	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 	s.syncTransitions(s.Styles, styles, time.Now())
 	s.Styles = styles
+	s.PseudoStyles = pseudos
 	s.workCounts.styleResolves.Add(1)
-	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
-	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.workCounts.styleNodeVisits.Add(uint64(visited))
 }
 
 func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {

@@ -2639,6 +2639,7 @@ func (r *Runtime) setupDOM() {
 		} else {
 			node.RemoveAttribute("open")
 			node.IsModal = false
+			node.MarkStyleDirty()
 		}
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3077,6 +3078,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		r.saveDialogFocus(node)
 		node.SetAttribute("open", "")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		r.focusDialogInitialTarget(node, false)
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3093,6 +3095,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		r.saveDialogFocus(node)
 		node.SetAttribute("open", "")
 		node.IsModal = true
+		node.MarkStyleDirty()
 		r.focusDialogInitialTarget(node, true)
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3108,6 +3111,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		}
 		node.RemoveAttribute("open")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		if wasOpenWithFocus {
 			r.RestoreDialogFocus(node)
 		}
@@ -3131,6 +3135,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		}
 		node.RemoveAttribute("open")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		if wasOpenWithFocus {
 			r.RestoreDialogFocus(node)
 		}

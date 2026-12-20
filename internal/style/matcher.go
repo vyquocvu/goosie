@@ -22,6 +22,7 @@ type ruleIndex struct {
 	normalScratch    []cascadeEntry
 	importantScratch []cascadeEntry
 	pseudoMask       uint8
+	hasHas           bool
 }
 
 type indexedSelector struct {
@@ -34,6 +35,7 @@ type indexedSelector struct {
 	mark       int
 	pseudoMask uint8
 	hasPart    bool
+	hasHas     bool
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -94,6 +96,10 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					rank:       ix.declCount,
 					pseudoMask: selectorPseudoMask(sel),
 					hasPart:    selectorHasPart(sel),
+					hasHas:     selectorHasHas(sel),
+				}
+				if e.hasHas {
+					ix.hasHas = true
 				}
 				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
@@ -120,6 +126,17 @@ func validWebKitRuleSelectors(rule *css.Rule) bool {
 		}
 	}
 	return true
+}
+
+func selectorHasHas(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Value == "has" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func selectorHasPart(sel css.Selector) bool {

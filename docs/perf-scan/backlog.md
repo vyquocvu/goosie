@@ -275,3 +275,13 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Trạng thái/severity: **fixed (local commits `5234f301` + HEAD)** · Important
 - Vị trí: `internal/style/matcher.go`, `internal/style/style.go`, `internal/engine/limits.go`.
 - Kết quả (`artifacts/perf-scan/after-perf034/`): `Trang_Chính` **`3.24s`** (`stderr: ""`, RSS `456 MB`, **-77.5% / 4.4× nhanh hơn baseline `14.41s`**), `Việt_Nam` **`22.1–23.1s`** (`stderr: ""`, **-63% / 2.7× nhanh hơn `61.18s`**).
+
+### PERF-035 — Incremental dirty-subtree style & pseudo-element resolution (`ResolveViewportIncremental`) + pointer fast-path trong `layoutStyleEqual`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/dom/node.go` (`StyleDirty`, `ChildStyleDirty`, `FullStyleDirty`, `MarkStyleDirty`, `MarkSiblingsAndSelfStyleDirty`, `ClearStyleDirty`); `internal/css/interactive.go`; `internal/style/matcher.go` (`hasHas`); `internal/style/style.go` (`ResolveViewportIncremental`); `internal/engine/{computed_style.go,cssom_view.go,engine.go,popover.go,style_diff.go}`; `internal/js/{popover_events.go,js.go}`.
+- Cách sửa: đánh dấu bẩn theo subtree + sibling bị ảnh hưởng khi DOM/thuộc tính/form control thay đổi (fallback toàn cây khi đụng `html`/`head`/`body`/ShadowRoot/interactive state/`:has()`), chỉ recompute `computeStyle` + pseudo-element trên các nhánh bẩn, giữ nguyên pointer `*ComputedStyle` cho các nhánh sạch, và thêm `if a == b { return true }` trong `layoutStyleEqual`.
+- Kết quả (`artifacts/perf-scan/after-perf035b/`):
+  - **`Việt_Nam` wall**: **`23.14s → 16.91s`** (**-26.9%** thêm; tổng giảm **-72.4% / 3.62× nhanh hơn** so với `61.18s`), PNG giữ nguyên `787,794 B`, `stderr: ""`.
+  - **`Việt_Nam` `alloc_space`**: **`6,424 MB → 5,151.61 MB`** (**-1.27 GB** thêm; tổng giảm **-69.0% / -11.46 GB** so với `16,610 MB`); `computeStyle` giảm gần 50% (`1,867 MB → 962 MB`, CPU `6.60s → 3.32s`), `layoutStyleEqual` (`168 MB`) biến mất.
+  - **`Việt_Nam` RSS**: **`1,510 MB → 1,308 MB`** (**-1.10 GB / -45.7%** so với baseline `2,409 MB`).
+  - Toàn bộ 11 gói test (`internal/dom`, `test/dom`, `internal/css`, `internal/style`, `test/style`, `internal/js`, `test/js`, `internal/engine`, `test/layout`, `test/wpt`, `internal/archtest`, `go vet`) đều PASS 100%.

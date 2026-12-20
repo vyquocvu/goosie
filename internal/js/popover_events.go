@@ -211,6 +211,7 @@ func (r *Runtime) setPopoverOpenFrom(node *dom.Node, opening bool, source *dom.N
 		r.showingPopovers[node] = true
 	}
 	node.IsPopoverOpen = opening
+	node.MarkStyleDirty()
 	if opening {
 		if r.popoverFocusTransitions == nil {
 			r.popoverFocusTransitions = make(map[*dom.Node]bool)

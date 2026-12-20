@@ -40,6 +40,9 @@ func IsKeyboardModality() bool {
 }
 
 func SetHover(n *dom.Node, hovered bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -59,6 +62,9 @@ func IsHovered(n *dom.Node) bool {
 }
 
 func SetFocus(n *dom.Node, focused bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -79,6 +85,9 @@ func IsFocused(n *dom.Node) bool {
 }
 
 func SetFocusVisible(n *dom.Node, visible bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -124,6 +133,9 @@ func IsFocusVisible(n *dom.Node) bool {
 }
 
 func SetActive(n *dom.Node, active bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}

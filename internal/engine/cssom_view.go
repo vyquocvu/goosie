@@ -340,12 +340,12 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		return
 	}
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
-		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 		s.syncTransitions(s.Styles, styles, time.Now())
 		s.Styles = styles
+		s.PseudoStyles = pseudos
 		s.workCounts.styleResolves.Add(1)
-		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
-		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
+		s.workCounts.styleNodeVisits.Add(uint64(visited))
 	}
 	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
 	candidate.Metrics = newCachedMetrics(s.metrics)

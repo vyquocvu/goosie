@@ -26,6 +26,7 @@ func (s *Session) showPopoverLocked(n *dom.Node) bool {
 		return false
 	}
 	n.IsPopoverOpen = true
+	n.MarkStyleDirty()
 	dom.DispatchEvent(n, dom.NewTrustedEvent("toggle", false, false))
 	return true
 }
@@ -45,6 +46,7 @@ func (s *Session) hidePopoverLocked(n *dom.Node) bool {
 		return false
 	}
 	n.IsPopoverOpen = false
+	n.MarkStyleDirty()
 	dom.DispatchEvent(n, dom.NewTrustedEvent("toggle", false, false))
 	return true
 }
@@ -128,6 +130,7 @@ func (s *Session) closeOpenAutoPopoversLocked(except *dom.Node) {
 					beforeEv := dom.NewTrustedEvent("beforetoggle", false, true)
 					if dom.DispatchEvent(n, beforeEv) {
 						n.IsPopoverOpen = false
+						n.MarkStyleDirty()
 						dom.DispatchEvent(n, dom.NewTrustedEvent("toggle", false, false))
 					}
 				}

@@ -1921,6 +1921,11 @@ type Resolver struct {
 	snapshotStates             map[dom.NodeID]interactiveSnapshot
 	snapshotProperties         map[string]dom.PropertyDefinition
 	lastResultSize             int
+	hasFullResolve             bool
+	lastDoc                    *dom.Document
+	lastViewport               Viewport
+	lastFonts                  *CustomFonts
+	lastTargetID               string
 }
 
 func NewResolver(sheets []*css.Stylesheet) *Resolver {
@@ -1945,10 +1950,127 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
 	r.lastResultSize = len(result)
+	r.hasFullResolve = true
+	r.lastDoc = doc
+	r.lastViewport = vp
+	r.lastFonts = fonts
+	r.lastTargetID = doc.TargetID
+	doc.FullStyleDirty = false
+	doc.Node.ClearStyleDirty()
 	if r.incrementalInteractiveSafe {
 		r.snapshotInteractiveState(doc, vp)
 	}
 	return result
+}
+
+func nodeHasHasCandidate(index *ruleIndex, n *dom.Node) bool {
+	if !index.hasHas || n == nil || !n.Element() {
+		return false
+	}
+	for _, c := range index.candidates(n) {
+		if c.hasHas {
+			return true
+		}
+	}
+	return false
+}
+
+func deleteNodePseudos(pseudos map[PseudoKey]*ComputedStyle, id dom.NodeID) {
+	if len(pseudos) == 0 {
+		return
+	}
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "before"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "after"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-letter"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-line"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "placeholder"})
+}
+
+func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fonts *CustomFonts, prevStyles map[dom.NodeID]*ComputedStyle, prevPseudos map[PseudoKey]*ComputedStyle) (map[dom.NodeID]*ComputedStyle, map[PseudoKey]*ComputedStyle, int, bool) {
+	if r == nil || r.index == nil || doc == nil {
+		return nil, nil, 0, false
+	}
+	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
+		styles := r.ResolveViewport(doc, vp, fonts)
+		pseudos := r.ResolvePseudoElements(doc, styles, fonts)
+		return styles, pseudos, len(styles), false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !doc.Node.StyleDirty && !doc.Node.ChildStyleDirty {
+		return prevStyles, prevPseudos, 0, true
+	}
+	result := make(map[dom.NodeID]*ComputedStyle, len(prevStyles)+32)
+	for k, v := range prevStyles {
+		result[k] = v
+	}
+	pseudos := make(map[PseudoKey]*ComputedStyle, len(prevPseudos)+8)
+	for k, v := range prevPseudos {
+		pseudos[k] = v
+	}
+	six := css.NewSiblingIndex()
+	visited := 0
+	var walk func(n *dom.Node, force bool)
+	walk = func(n *dom.Node, force bool) {
+		if n == nil {
+			return
+		}
+		if !force && !n.StyleDirty && !n.ChildStyleDirty {
+			return
+		}
+		recompute := force || n.StyleDirty || nodeHasHasCandidate(r.index, n)
+		if recompute {
+			visited++
+			if n.Element() {
+				parentStyle := findParentStyle(n, result)
+				cs := computeStyle(n, r.index, nil, parentStyle, vp, fonts, six, result)
+				result[n.ID] = cs
+				deleteNodePseudos(pseudos, n.ID)
+				if r.index.pseudoMask != 0 {
+					cands := r.index.candidates(n)
+					resolveGeneratedPseudoStyles(n, cands, generatedPseudoMask(cands), cs, fonts, six, pseudos)
+				}
+			} else if n.Text() {
+				if parentStyle := findParentStyle(n, result); parentStyle != nil {
+					result[n.ID] = inheritStyle(parentStyle)
+				}
+			}
+		}
+		n.StyleDirty = false
+		n.ChildStyleDirty = false
+		if n.ShadowRoot != nil {
+			resolveNode(n, r.index, nil, result, vp, fonts, six)
+			return
+		}
+		childForce := recompute
+		var selfStyle, textStyle *ComputedStyle
+		if childForce && n.Element() {
+			selfStyle = result[n.ID]
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if childForce && c.Text() && selfStyle != nil {
+				if textStyle == nil {
+					textStyle = inheritStyle(selfStyle)
+				}
+				result[c.ID] = textStyle
+				c.StyleDirty = false
+				c.ChildStyleDirty = false
+				visited++
+				continue
+			}
+			walk(c, childForce)
+		}
+	}
+	doc.Node.StyleDirty = false
+	doc.Node.ChildStyleDirty = false
+	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
+		walk(c, false)
+	}
+	r.lastResultSize = len(result)
+	if r.incrementalInteractiveSafe {
+		r.snapshotInteractiveState(doc, vp)
+	}
+	return result, pseudos, visited, true
 }
 
 func (r *Resolver) ResolvePseudoElements(doc *dom.Document, elementStyles map[dom.NodeID]*ComputedStyle, fonts *CustomFonts) map[PseudoKey]*ComputedStyle {
