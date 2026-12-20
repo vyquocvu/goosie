@@ -225,3 +225,21 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Bằng chứng trước (`artifacts/perf-scan/after-perf024/vn.cpu`): `baseURLForDocument` (`2.34s`), `stylesheetDOMSignature` (`3.13s`), và `styleSheetOwners` (`2.30s`) chiếm **7.77s (14.7% CPU)**.
 - Cách sửa: thêm bộ đếm atomic `baseSeq` (chỉ tăng khi động vào `<base>`) và `sheetSeq` (chỉ tăng khi động vào `<style>`/`<link>` hoặc text bên trong `<style>`); dùng 2 bộ đếm này làm cache key cho `documentBaseURL`, `cachedStyleSheetOwners`, `cssomOverlaySnapshot`, và `stylesheetDOMSignature` (đồng thời bỏ `fnv.New64a()` + `[]byte` alloc trong `stylesheetDOMSignature`).
 - Kết quả (`artifacts/perf-scan/after-perf025/`): `Trang_Chính` **`4.70s` (`stderr: ""`)**, `Việt_Nam` **`42.35s` (`stderr: ""`)** (**-6.43s** thêm, tổng giảm **-18.8s / -30.8%** so với `61.18s` trước `PERF-022`); `baseURLForDocument` và `stylesheetDOMSignature` biến mất khỏi top 12 CPU.
+
+### PERF-026 — Bỏ sort `ruleIndex.candidates(n)` trước khi match và thêm fast-path cho `Attr` rỗng & khớp chính xác tag/attr
+- Trạng thái/severity: **fixed (local commit `a552b6de`)** · Important
+- Vị trí: `internal/style/matcher.go`:`ruleIndex.candidates`; `internal/dom/node.go`:`GetAttribute`, `GetAttributeNS`, `HasAttribute`; `internal/css/selector.go`:`matchCondition`, `lookupCSSAttribute`.
+- Kết quả (`artifacts/perf-scan/after-perf026/`): `Trang_Chính` **`4.70s → 4.57s`**, `Việt_Nam` **`42.35s → 39.17s` (-3.18s)**; `candidates.func2` (`1.52s`) biến mất khỏi top 12 CPU.
+
+### PERF-027 — Early-out `flushCSSOMStyles`/`eachIFrameChild` và đưa `opMu.TryLock()` lên trước `cssomOverlaySnapshot()`
+- Trạng thái/severity: **fixed (local commit `20700de6`)** · Important
+- Vị trí: `internal/engine/computed_style.go`:`flushCSSOMStyles`; `internal/js/js.go`:`eachIFrameChild`, `notifyMutation`; `internal/js/cssom_overlay.go`:`cssomOverlaySnapshot`.
+- Kết quả (`artifacts/perf-scan/after-perf027b/`): `Trang_Chính` **`4.57s → 4.31s`**; `eachIFrameChild` (`0.71s`) biến mất khỏi top 12 CPU.
+
+### PERF-028 — Chuyển `cssomMutationChanged` sang đánh dấu `styleDirty`/`layoutDirty` lazy thay vì `flushCSSOMStyles(true)` đồng bộ trên từng `insertRule`
+- Trạng thái/severity: **fixed (local commit `26d6bf4a`)** · Important
+- Vị trí: `internal/engine/computed_style.go`:`Session.cssomMutationChanged`.
+- Kết quả (`artifacts/perf-scan/after-perf028/`):
+  - `Trang_Chính`: **`4.31s → 3.76s`** (`stderr: ""`, RSS `488 MB`, tổng giảm **-73.4%** so với `14.11s`).
+  - `Việt_Nam`: **`40.10s → 35.10s`** (`stderr: ""`, RSS `1,491 MB`, tổng giảm **-42.6% / -26.08s** so với `61.18s`).
+  - Tổng `alloc_space`: **`8,585 MB → 7,706.87 MB`** (**-53.6%** so với `16,610 MB` lúc mới settle); cả `styleSheetOwners` (`2.19s`) lẫn `strings.(*Builder).WriteString` (`419 MB`) đều biến mất khỏi top profile.
