@@ -1115,6 +1115,19 @@ func gridItemMaxContentW(a *Arena, id ObjectID) float32 {
 	state := setPctBase(a, -1, -1)
 	defer restorePctBase(a, state)
 	it := a.Get(id)
+	if it.Style != nil && resolveBoxWidth(a, it.Style, maxFlexMeasureWidth) < 0 && blockifiesChildren(it.Style) {
+		ubw := it.Style.UsedBorderWidths()
+		pL := pctLen(a, it.Style.PaddingLeft, maxFlexMeasureWidth)
+		pR := pctLen(a, it.Style.PaddingRight, maxFlexMeasureWidth)
+		mLeft, mRight := marginPctLen(a, it.Style.MarginLeft, -1), marginPctLen(a, it.Style.MarginRight, -1)
+		if it.Style.MarginLeftAuto {
+			mLeft = 0
+		}
+		if it.Style.MarginRightAuto {
+			mRight = 0
+		}
+		return pL + pR + ubw[3] + ubw[1] + mLeft + mRight
+	}
 	blockInto(a, id, maxFlexMeasureWidth)
 	it = a.Get(id)
 	if it.W <= 0 {

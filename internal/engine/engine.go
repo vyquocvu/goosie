@@ -3439,7 +3439,12 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		}
 	}
 	s.restyleDeferredAt = time.Time{}
+	wasFocusPending := s.focusStylePending
 	s.focusStylePending = false
+	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
+		s.jsRT.ApplyInitialScrollSnaps()
+		return true
+	}
 	restyleStart := time.Now()
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {

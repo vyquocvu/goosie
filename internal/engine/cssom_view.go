@@ -348,7 +348,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 	}
 	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
-	candidate.Metrics = s.metrics
+	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	layout.Inline(candidate, layout.ObjectID(1))
