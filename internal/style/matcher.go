@@ -20,6 +20,7 @@ type ruleIndex struct {
 	properties  map[string]dom.PropertyDefinition
 	selectors   []css.Selector
 	candScratch []*indexedSelector
+	pseudoMask  uint8
 }
 
 type indexedSelector struct {
@@ -30,6 +31,7 @@ type indexedSelector struct {
 	a, b, c    int
 	rank       int
 	mark       int
+	pseudoMask uint8
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -87,8 +89,10 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					origin:     origin,
 					layerOrder: layerOrder,
 					a:          a, b: b, c: c,
-					rank: ix.declCount,
+					rank:       ix.declCount,
+					pseudoMask: selectorPseudoMask(sel),
 				}
+				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
 				ix.insert(e)
 				if selectorHasPart(e.sel) {

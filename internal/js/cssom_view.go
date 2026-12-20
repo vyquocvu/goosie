@@ -908,8 +908,12 @@ func (r *Runtime) documentScrollingElementNode() *dom.Node {
 }
 
 func scrollSnapAxes(style map[string]string) (axisX, axisY bool, strictness string) {
+	return scrollSnapAxesFromValue(style["scroll-snap-type"])
+}
+
+func scrollSnapAxesFromValue(raw string) (axisX, axisY bool, strictness string) {
 	var sawX, sawY, sawBoth, sawNone bool
-	for _, field := range strings.Fields(strings.ToLower(style["scroll-snap-type"])) {
+	for _, field := range strings.Fields(strings.ToLower(raw)) {
 		switch field {
 		case "x", "inline":
 			sawX = true
@@ -1295,7 +1299,7 @@ func (r *Runtime) collectInitialSnapScrollers() []*dom.Node {
 	scroller := r.documentScrollingElementNode()
 	seen := make(map[*dom.Node]bool)
 	if scroller != nil {
-		if _, _, strictness := scrollSnapAxes(r.snapComputedValues(scroller)); strictness != "" {
+		if _, _, strictness := scrollSnapAxesFromValue(r.snapTypeForNode(scroller)); strictness != "" {
 			docNode := &r.domDoc.Node
 			out = append(out, docNode)
 			seen[docNode] = true
@@ -1305,7 +1309,7 @@ func (r *Runtime) collectInitialSnapScrollers() []*dom.Node {
 	walk = func(parent *dom.Node) {
 		for child := parent.FirstChild; child != nil; child = child.NextSibling {
 			if child.Element() && child != scroller && !seen[child] {
-				if _, _, strictness := scrollSnapAxes(r.snapComputedValues(child)); strictness != "" {
+				if _, _, strictness := scrollSnapAxesFromValue(r.snapTypeForNode(child)); strictness != "" {
 					out = append(out, child)
 					seen[child] = true
 				}

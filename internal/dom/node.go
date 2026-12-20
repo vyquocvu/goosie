@@ -1230,15 +1230,24 @@ func (n *Node) IsConnected() bool {
 	if n == nil {
 		return false
 	}
-	seen := make(map[*Node]struct{})
-	for cur := n; cur != nil; cur = cur.Parent {
-		if cur.Type == NodeDocument {
+	slow := n
+	fast := n
+	for fast != nil {
+		if fast.Type == NodeDocument {
 			return true
 		}
-		if _, exists := seen[cur]; exists {
+		fast = fast.Parent
+		if fast == nil {
 			return false
 		}
-		seen[cur] = struct{}{}
+		if fast.Type == NodeDocument {
+			return true
+		}
+		fast = fast.Parent
+		slow = slow.Parent
+		if fast == slow {
+			return false
+		}
 	}
 	return false
 }

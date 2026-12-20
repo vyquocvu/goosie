@@ -18,6 +18,19 @@ import (
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
+func (s *Session) staticScrollSnapType(n *dom.Node) (string, bool) {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return "", false
+	}
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return "", false
+	}
+	return scrollSnapTypeValue(cs), true
+}
+
 func (s *Session) staticComputedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil || n.Doc != s.Doc {
 		return nil

@@ -187,6 +187,7 @@ type Arena struct {
 	inlineFragLines map[ObjectID]map[int]frame.RectF
 
 	floatSubtree map[ObjectID]bool
+	floatKids    map[ObjectID][]ObjectID
 }
 
 type NaturalSize struct {

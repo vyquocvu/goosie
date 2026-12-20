@@ -551,6 +551,12 @@ type Runtime struct {
 
 	computedStyle              ComputedStyleFunc
 	staticComputedStyle        ComputedStyleFunc
+	scrollSnapType             ScrollSnapTypeFunc
+	baseURLCache               *url.URL
+	baseURLCacheDoc            *dom.Document
+	baseURLCacheKey            string
+	baseURLCacheMut            int64
+	baseURLCacheOK             bool
 	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
 	pseudoStyle                PseudoStyleFunc
 	linkedCSS                  LinkedCSSFunc

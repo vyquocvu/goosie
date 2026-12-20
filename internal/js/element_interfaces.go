@@ -2048,7 +2048,31 @@ func (r *Runtime) documentBaseURLForNode(node *dom.Node) *url.URL {
 }
 
 func (r *Runtime) documentBaseURL() *url.URL {
-	return baseURLForDocument(r.domDoc, r.documentURL())
+	doc := r.domDoc
+	docURL := r.documentURL()
+	if doc == nil || docURL == nil {
+		return docURL
+	}
+	key := docURL.String()
+	r.mu.Lock()
+	if r.baseURLCacheOK && r.baseURLCacheDoc == doc && r.baseURLCacheKey == key && r.baseURLCacheMut == r.mutations {
+		cached := r.baseURLCache
+		r.mu.Unlock()
+		return cached
+	}
+	mut := r.mutations
+	r.mu.Unlock()
+	resolved := baseURLForDocument(doc, docURL)
+	r.mu.Lock()
+	if r.domDoc == doc && r.mutations == mut {
+		r.baseURLCache = resolved
+		r.baseURLCacheDoc = doc
+		r.baseURLCacheKey = key
+		r.baseURLCacheMut = mut
+		r.baseURLCacheOK = true
+	}
+	r.mu.Unlock()
+	return resolved
 }
 
 func baseURLForDocument(doc *dom.Document, documentURL *url.URL) *url.URL {

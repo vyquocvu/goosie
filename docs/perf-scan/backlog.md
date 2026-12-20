@@ -64,3 +64,51 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Vị trí: nhiều đường (fetch/response, script error không quan sát được, layout rỗng).
 - Điều kiện đóng: theo defect gốc; trong phase này chỉ bổ sung URL/fixture tái hiện khi scan các lát liên quan.
 - Ước lượng: L
+
+### PERF-004 — `collectInitialSnapScrollers` materialize full computed-style map cho mọi node chỉ để đọc `scroll-snap-type`
+- Trạng thái/severity: **fixed (working tree, chờ commit)** · Important
+- Vị trí: `internal/js/cssom_view.go`:`Runtime.collectInitialSnapScrollers`; `internal/js/computed_style.go`:`Runtime.snapTypeForNode`, `Runtime.SetScrollSnapTypeProvider`; `internal/engine/computed_style.go`:`Session.staticScrollSnapType`; `internal/engine/engine.go`:`NewSession`.
+- Bằng chứng trước: `SIGQUIT` tại 10s trên bài Việt Nam (`3efc9343`, dirty=false) bắt goroutine 424 runnable ở `runtime.mapassign_faststr` ← `styleValuesFrom` ← `staticComputedStyleValues` ← `snapComputedValues` ← `collectInitialSnapScrollers.func1`. Báo cáo: `reports/2026-12-20-3efc9343-js-engine.md`.
+- Cách sửa: thêm fast-path `ScrollSnapTypeFunc` trả trực tiếp `(scrollSnapTypeValue(cs), true)` không gọi `styleValuesFrom`; fallback sang `snapComputedValues` khi provider chưa gắn. Test hồi quy: `internal/js/snap_scrollers_test.go`:`TestCollectInitialSnapScrollersUsesFastProvider` (pass).
+- Kết quả đo lại (Linux x86_64, Go 1.26.11, 1440×900 DPR 1, headless, `artifacts/perf-scan/after-perf004-3efc9343/`):
+  - Trang Chính: wall `14.41s → 13.41s` (-1.00s, -6.9%), RSS `181,872 KB → 180,344 KB`, PNG giữ nguyên `245,185 B`.
+  - Việt Nam: wall `44.90s → 42.91s` (-1.99s, -4.4%), Max RSS `2,402,356 KB → 2,145,160 KB` (**-257 MB, -10.7%**), sys `7.80s → 6.06s` (**-22%**), PNG giữ nguyên `327,129 B`.
+- Chưa biết: Việt Nam vẫn ~42.9s / ~2.1 GB RSS và `deadline` — nút nóng tiếp theo chuyển sang `PERF-005`.
+- Điều kiện đóng: đã đạt (0 lần gọi `staticComputedStyle` trong `collectInitialSnapScrollers`, test xanh, `go vet` và `archtest` xanh, delta đo được trước/sau).
+- Ước lượng: S (đã xong)
+
+### PERF-005 — `resolvePseudoElements` quét lại toàn bộ candidate selector × tối đa 5 pseudo cho từng node DOM
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/style/matcher.go`:`indexedSelector.pseudoMask`, `ruleIndex.pseudoMask`; `internal/style/pseudo.go`:`generatedPseudoBit`, `selectorPseudoMask`, `generatedPseudoMask`, `resolvePseudoElements`, `computePseudoStyle`, `PseudoStyleForRead`.
+- Cách sửa: tính sẵn bitmask pseudo 1 lần khi build `ruleIndex`, short-circuit O(1) khi `index.pseudoMask == 0`, và bỏ qua candidate không mang bit pseudo trước khi gọi `MatchesPseudoElementIndexed`.
+- Kết quả: `BenchmarkPseudoStylePass/no_pseudo_rules` giảm `243,448 → 185,808 ns/op` (**-23.7%**); `internal/style`, `test/style`, `archtest` xanh.
+- Ước lượng: S (đã xong)
+
+### PERF-006 — `collectFloatIntrusions` duyệt lại toàn bộ sibling mỗi lần gọi `inlineInto`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/layout/arena.go`:`Arena.floatKids`; `internal/layout/inline.go`:`collectFloatIntrusions`, `floatChildren`.
+- Bằng chứng: `SIGQUIT` tại 25s trên `Việt_Nam` (`artifacts/perf-scan/after-perf005-3efc9343/sigquit25.log`) bắt goroutine runnable trong `collectFloatIntrusions` ← `inlineInto` ← `gridItemMaxContentW`.
+- Cách sửa: memoize danh sách child là float hoặc chứa float trên `Arena` theo cùng vòng đời với `floatSubtree`.
+- Kết quả: `internal/layout`, `test/layout`, `archtest` xanh.
+- Ước lượng: S (đã xong)
+
+### PERF-007 — `dom.(*Node).IsConnected` cấp phát `map[*Node]struct{}` mỗi lần gọi
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/dom/node.go`:`Node.IsConnected`.
+- Bằng chứng: `pprof -alloc_space` trên `Việt_Nam` (`artifacts/perf-scan/pprof-vn-3efc9343/mem.prof`) đo được **876.86 MB (5.42%)** đến từ `IsConnected` (qua `css.IsFocused`).
+- Cách sửa: đổi sang Floyd tortoise-and-hare (2 con trỏ trên stack, **0 byte alloc**, giữ nguyên chống cycle).
+- Kết quả: `IsConnected` biến mất hoàn toàn khỏi top allocators trong `mem.prof` sau sửa; tổng `alloc_space` giảm `15.81 GB → 13.98 GB` (`14,317.81 MB`).
+- Ước lượng: S (đã xong)
+
+### PERF-008 — `layout.collectInline` → `Arena.Alloc` chiếm 50.8% tổng allocation (`7.28 GB`) trên bài `Việt_Nam`
+- Trạng thái/severity: verified · Important (hạng #1 tiếp theo)
+- Vị trí: `internal/layout/inline.go`:`collectInline`; `internal/layout/grid.go`:`gridItemMaxContentW`; `internal/layout/block.go`:`clearInlineLaidOut`.
+- Bằng chứng: `mem.prof` (`artifacts/perf-scan/after-perf007-3efc9343/mem.prof`): `collectInline` `7,275.47 MB` cum (`50.81%`), riêng `Arena.Alloc` `5,170.04 MB` (`36.11%`); `inuse_space` chỉ ~`396 MB`.
+- Tác động: gây GC nặng và chiếm phần lớn thời gian còn lại (~37.9s) trên bài `Việt_Nam`.
+- Điều kiện đóng: giảm số lần `clearInlineLaidOut`/`collectInline` lặp hoặc tái sử dụng vùng scratch `Arena.Objects`, đo lại `Việt_Nam` giảm rõ rệt cả `alloc_space` lẫn wall time.
+- Ước lượng: M/L
+
+### Tổng hợp đo lại trước commit (Linux x86_64, Go 1.26.11, `1440×900`, `DPR=1`, headless)
+- `Trang_Chính`: `14.41s → 13.56s` (**-0.85s, -5.9%**), RSS `181.9 MB → 167.1 MB` (**-14.8 MB**), PNG giữ nguyên `245,185 B`.
+- `Việt_Nam`: `44.90s → 37.93s` (**-6.97s, -15.5%**), PNG giữ nguyên `327,129 B`.
+- `PERF-001` đã cache `Runtime.documentBaseURL()` theo `r.mutations` (`internal/js/element_interfaces.go`, `internal/js/js.go`).

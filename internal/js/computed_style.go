@@ -12,6 +12,8 @@ import (
 
 type ComputedStyleFunc func(node *dom.Node) map[string]string
 
+type ScrollSnapTypeFunc func(node *dom.Node) (string, bool)
+
 type ComputedStyleAuthoritativeFunc func(node *dom.Node) bool
 
 type PseudoStyleFunc func(node *dom.Node, pseudo string) map[string]string
@@ -45,6 +47,27 @@ func (r *Runtime) staticComputedStyleProvider() ComputedStyleFunc {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.staticComputedStyle
+}
+
+func (r *Runtime) SetScrollSnapTypeProvider(fn ScrollSnapTypeFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.scrollSnapType = fn
+}
+
+func (r *Runtime) scrollSnapTypeProvider() ScrollSnapTypeFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.scrollSnapType
+}
+
+func (r *Runtime) snapTypeForNode(node *dom.Node) string {
+	if fn := r.scrollSnapTypeProvider(); fn != nil {
+		if got, ok := fn(node); ok {
+			return got
+		}
+	}
+	return r.snapComputedValues(node)["scroll-snap-type"]
 }
 
 func (r *Runtime) snapComputedValues(node *dom.Node) map[string]string {

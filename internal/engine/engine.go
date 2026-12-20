@@ -745,6 +745,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
 		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
+		s.jsRT.SetScrollSnapTypeProvider(s.staticScrollSnapType)
 		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })
 		s.jsRT.SetPseudoStyleProvider(s.pseudoStyleValues)
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
