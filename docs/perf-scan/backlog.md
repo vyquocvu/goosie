@@ -204,3 +204,24 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Vị trí: `internal/engine/engine.go`:`Session.RestyleAndReflow`.
 - Cách sửa: kiểm tra `workCounts.styleResolves` trước/sau `flushCSSOMStyles(false)`; nếu vừa resolve toàn trang thì đi thẳng sang `s.Reflow(viewportW)`.
 - Kết quả (`artifacts/perf-scan/after-perf021/mem.prof`): `Việt_Nam` wall `59.78s → 58.63s`, RSS `1,552,704 KB → 1,537,176 KB`, `computeStyle` `1,988 MB → 1,955 MB`, `computePseudoStyle` `211 MB → 192 MB`, `stderr: ""`. `Trang_Chính` wall `14.11s`, PNG `556,971 B`.
+
+### PERF-022 — `svgCanvas.paintPath` chạy point-in-polygon O(W×H×E) từng pixel, chiếm 90.5% CPU trên `Trang_Chính`
+- Trạng thái/severity: **fixed (local commit `263427ab`)** · Important
+- Vị trí: `internal/image/svg.go`:`svgCanvas.paintPath`.
+- Bằng chứng trước (`artifacts/perf-scan/cpu-m0/tc.cpu`): `paintPath.func1` chiếm **15.43s / 17.05s (90.50% CPU)**, làm JS trên `Trang_Chính` bị `script:0: js: script execution interrupted`.
+- Cách sửa: biến đổi các contour sang không gian thiết bị 1 lần theo `st.ctm`, rồi quét scanline theo từng dòng `y` với danh sách giao điểm đã sắp xếp (hỗ trợ cả `evenodd` và `nonzero` winding).
+- Kết quả: `Trang_Chính` giảm **`14.11s → 7.94s` (-43.7%)**, **`stderr: ""`** (hết hẳn lỗi JS timeout, sidebar `"Giao diện"` render đầy đủ 3 nhóm radio!).
+
+### PERF-023 — `cssomMutationChanged` gọi `flushCSSOMStyles(true)` đồng bộ trên mọi DOM mutation và `cssBudget.check` re-tokenize stylesheet đã cache
+- Trạng thái/severity: **fixed (local commit `a6ac2cbb`)** · Important
+- Vị trí: `internal/engine/computed_style.go`:`cssomMutationChanged`, `flushCSSOMStyles`, `parseCSSOMSources`; `internal/engine/limits.go`:`cssTextCache.lookupBudget`/`storeBudget`, `cssBudget.checkCached`.
+- Bằng chứng trước (`artifacts/perf-scan/cpu-m0/vn.cpu`): `flushCSSOMStyles` qua `cssomMutationChanged` chiếm **24.13s (37.77% CPU)** (`walkDocumentWithScratch` `11.03s` + `cssBudget.check` `5.51s`).
+- Cách sửa: bỏ qua `flushCSSOMStyles(true)` đồng bộ khi `CSSOMRevision` không đổi (để đọc style/layout và `RestyleAndReflow` flush lazy), cập nhật revision/signature khi `collectCSSOMSheets` báo lỗi budget để không lặp lại vô hạn, và cache delta `cssBudget` theo `(src, inline)` trong `cssTextCache`.
+- Kết quả (`artifacts/perf-scan/after-perf023/`): `Trang_Chính` **`7.94s → 4.86s`**, `Việt_Nam` **`61.18s → 48.78s`** (**-12.4s**); `walkDocumentWithScratch`, `cssBudget.check`, và `parseCSSOMSources` biến mất khỏi top CPU/alloc.
+
+### PERF-024/025 — Theo dõi `Document.BaseSeq()` và `Document.StylesheetSeq()` để loại bỏ full-DOM walk khi mutate node không liên quan
+- Trạng thái/severity: **fixed (local commit `64668c81`)** · Important
+- Vị trí: `internal/dom/node.go`:`Document.BaseSeq`/`StylesheetSeq`/`noteSubtreeMutation`/`noteAttrMutation`; `internal/js/element_interfaces.go`, `internal/js/style_sheets.go`, `internal/js/cssom_overlay.go`, `internal/js/js.go`; `internal/engine/computed_style.go`, `internal/engine/engine.go`.
+- Bằng chứng trước (`artifacts/perf-scan/after-perf024/vn.cpu`): `baseURLForDocument` (`2.34s`), `stylesheetDOMSignature` (`3.13s`), và `styleSheetOwners` (`2.30s`) chiếm **7.77s (14.7% CPU)**.
+- Cách sửa: thêm bộ đếm atomic `baseSeq` (chỉ tăng khi động vào `<base>`) và `sheetSeq` (chỉ tăng khi động vào `<style>`/`<link>` hoặc text bên trong `<style>`); dùng 2 bộ đếm này làm cache key cho `documentBaseURL`, `cachedStyleSheetOwners`, `cssomOverlaySnapshot`, và `stylesheetDOMSignature` (đồng thời bỏ `fnv.New64a()` + `[]byte` alloc trong `stylesheetDOMSignature`).
+- Kết quả (`artifacts/perf-scan/after-perf025/`): `Trang_Chính` **`4.70s` (`stderr: ""`)**, `Việt_Nam` **`42.35s` (`stderr: ""`)** (**-6.43s** thêm, tổng giảm **-18.8s / -30.8%** so với `61.18s` trước `PERF-022`); `baseURLForDocument` và `stylesheetDOMSignature` biến mất khỏi top 12 CPU.
