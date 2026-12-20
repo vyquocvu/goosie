@@ -1183,12 +1183,22 @@ func inlineInto(a *Arena, id ObjectID) {
 	lastLineTop := float32(-1)
 	contentW = obj.W
 	justifyExtra := float32(0)
+	demandPoolPtr := demandPool.Get().(*[]runDemand)
+	defer func() {
+		if cap(*demandPoolPtr) <= 4096 {
+			*demandPoolPtr = (*demandPoolPtr)[:0]
+			demandPool.Put(demandPoolPtr)
+		}
+	}()
+	demandBuf := (*demandPoolPtr)[:0]
 	for li, line := range lines {
 		if vertical {
 			break
 		}
 		lastLineTop = y
-		demands := runDemands(a, line.runs, sm)
+		demandBuf = runDemandsInto(a, line.runs, sm, demandBuf)
+		*demandPoolPtr = demandBuf
+		demands := demandBuf
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
 		if li == 0 {
@@ -1964,15 +1974,33 @@ func demandOfRun(a *Arena, r textRun, sm strutMetrics) runDemand {
 	return d
 }
 
+var demandPool = sync.Pool{
+	New: func() any {
+		s := make([]runDemand, 0, 32)
+		return &s
+	},
+}
+
+func runDemandsInto(a *Arena, runs []textRun, sm strutMetrics, buf []runDemand) []runDemand {
+	if len(runs) == 0 {
+		return buf[:0]
+	}
+	if cap(buf) < len(runs) {
+		buf = make([]runDemand, len(runs))
+	} else {
+		buf = buf[:len(runs)]
+	}
+	for i, r := range runs {
+		buf[i] = demandOfRun(a, r, sm)
+	}
+	return buf
+}
+
 func runDemands(a *Arena, runs []textRun, sm strutMetrics) []runDemand {
 	if len(runs) == 0 {
 		return nil
 	}
-	ds := make([]runDemand, len(runs))
-	for i, r := range runs {
-		ds[i] = demandOfRun(a, r, sm)
-	}
-	return ds
+	return runDemandsInto(a, runs, sm, nil)
 }
 
 func demandForRun(ds []runDemand, runs []textRun, id ObjectID) runDemand {
