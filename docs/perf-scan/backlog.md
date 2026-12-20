@@ -293,3 +293,11 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - **`Trang_Chính`**: **`3.12s`** (`stderr: ""`, RSS **`435 MB`**, **-78.3% / 4.6× nhanh hơn baseline `14.41s`**).
   - **`Việt_Nam`**: **`16.91s → 15.47s`** (`stderr: ""`, **-74.7% / 3.95× nhanh hơn `61.18s`**).
   - **Tổng `alloc_space`**: **`5,151 MB → 5,029.51 MB`** (**-69.7% / cắt bỏ 11.58 GB** so với `16,610 MB`); `BuildWithGeneratedImagesHint` giảm `1,055 MB → 955 MB`.
+
+### PERF-037 — Thu gọn `style.DeferredLength` từ 112 B xuống 16 B (giảm 576 B / `ComputedStyle`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/style/style.go` (`deferredLengthExpr`, `DeferredLength`); `internal/layout/{table.go,block.go}`.
+- Cách sửa: thay vì nhúng trực tiếp struct `css.Value` (96 B) × 6 trường `*Calc` trong mọi `ComputedStyle`, lưu con trỏ `*deferredLengthExpr` (8 B, `nil` khi không có `calc(%)`), giảm kích thước `ComputedStyle` từ `4,216 B → 3,640 B` (-13.7%).
+- Kết quả (`artifacts/perf-scan/after-perf037/`):
+  - **`Trang_Chính`**: **`2.92s`** (`< 3s`!), RSS **`442 MB`** (`< 600 MB`!), **`stderr: ""`** — **đạt toàn bộ mục tiêu M0** (**-79.7% / nhanh 4.9×** so với baseline `14.41s`).
+  - **`Việt_Nam` `alloc_space`**: **`5,029 MB → 4,847.25 MB`** (lần đầu xuống dưới **5 GB**, tổng giảm **-70.8% / -11.76 GB** so với `16,610 MB`); `computeStyle` giảm `957 MB → 823 MB`, live heap `inuse_space` giảm **`394 MB → 354 MB`**, RSS **`1,328 MB`**, wall **`16.00s`**, `stderr: ""`.

@@ -1039,12 +1039,12 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 		return false
 	}
 	s := obj.Style
-	depending := func(val float32, calc interface{ FuncHasPercent() bool }, set bool) bool {
-		return isPctLength(val) || set && calc.FuncHasPercent()
+	depending := func(val float32, calc style.DeferredLength) bool {
+		return isPctLength(val) || calc.FuncHasPercent()
 	}
-	if depending(s.Height, s.HeightCalc.Expr, s.HeightCalc.Set) ||
-		depending(s.MinHeight, s.MinHeightCalc.Expr, s.MinHeightCalc.Set) ||
-		depending(s.MaxHeight, s.MaxHeightCalc.Expr, s.MaxHeightCalc.Set) ||
+	if depending(s.Height, s.HeightCalc) ||
+		depending(s.MinHeight, s.MinHeightCalc) ||
+		depending(s.MaxHeight, s.MaxHeightCalc) ||
 		s.MarginTop == style.MarginAuto || s.MarginBottom == style.MarginAuto {
 		return true
 	}

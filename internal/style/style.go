@@ -5926,10 +5926,14 @@ func againstOwnFont(prop string) bool {
 	return false
 }
 
+type deferredLengthExpr struct {
+	fn, str    string
+	em, rem    float32
+	hasPercent bool
+}
+
 type DeferredLength struct {
-	Expr css.Value
-	Em   float32
-	Rem  float32
+	expr *deferredLengthExpr
 	Set  bool
 }
 
@@ -5939,16 +5943,23 @@ func deferPercentFunc(v css.Value, fontSize float32, rootFontSize ...float32) (D
 		if len(rootFontSize) > 0 && rootFontSize[0] > 0 {
 			rem = rootFontSize[0]
 		}
-		return DeferredLength{Expr: v, Em: fontSize, Rem: rem, Set: true}, true
+		return DeferredLength{
+			expr: &deferredLengthExpr{fn: v.Func, str: v.Str, em: fontSize, rem: rem, hasPercent: true},
+			Set:  true,
+		}, true
 	}
 	return DeferredLength{}, false
 }
 
+func (d DeferredLength) FuncHasPercent() bool {
+	return d.Set && d.expr != nil && d.expr.hasPercent
+}
+
 func (d DeferredLength) Resolve(base, vw, vh float32) (float32, bool) {
-	if !d.Set {
+	if !d.Set || d.expr == nil {
 		return 0, false
 	}
-	return css.EvalFuncWithBaseAndRem(d.Expr.Func, d.Expr.Str, d.Em, d.Rem, vw, vh, base)
+	return css.EvalFuncWithBaseAndRem(d.expr.fn, d.expr.str, d.expr.em, d.expr.rem, vw, vh, base)
 }
 
 func resolveMaxLength(v css.Value, fontSize float32, rootFontSize ...float32) float32 {
