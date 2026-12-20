@@ -4986,6 +4986,12 @@ func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {
 }
 
 func (s *Session) cssomMutationChanged() {
+	if s == nil || s.jsRT == nil {
+		return
+	}
+	if s.cssomOverlay == nil && s.jsRT.CSSOMRevision() == s.cssomRevision {
+		return
+	}
 	_ = s.flushCSSOMStyles(true)
 }
 
@@ -5020,6 +5026,10 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	}
 	sheets, err := s.collectCSSOMSheets(overlay)
 	if err != nil {
+		s.cssomRevision = overlay.Revision
+		if s.loadSheetsInstalled {
+			s.styleInstalled = domSignature
+		}
 		s.opMu.Unlock()
 		s.recordScriptError(err)
 		return err
@@ -6157,7 +6167,7 @@ func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, 
 	work := int64(0)
 	declarations := 0
 	for _, source := range all {
-		if err := budget.check(source.text, false); err != nil {
+		if err := budget.checkCached(source.text, false, cache); err != nil {
 			if source.remote {
 				continue
 			}

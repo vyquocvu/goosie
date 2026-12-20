@@ -130,6 +130,67 @@ func TileCacheBudget(r frame.Rect) (tiles int, bytes int64, err error) {
 
 type cssBudget struct{ bytes, tokens, rules, selectors, declarations int }
 
+type cssBudgetKey struct {
+	src    string
+	inline bool
+}
+
+type cssBudgetResult struct {
+	delta cssBudget
+	err   error
+}
+
+func (b *cssBudget) checkCached(src string, inline bool, cache *cssTextCache) error {
+	if cache == nil {
+		return b.check(src, inline)
+	}
+	if res, ok := cache.lookupBudget(src, inline); ok {
+		if res.err != nil {
+			return res.err
+		}
+		if res.delta.bytes > MaxCSSBytes-b.bytes {
+			return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
+		}
+		if res.delta.rules > MaxCSSRules-b.rules {
+			return fmt.Errorf("CSS rule limit exceeded (%d)", MaxCSSRules)
+		}
+		if res.delta.declarations > MaxCSSDeclarations-b.declarations {
+			return fmt.Errorf("CSS declaration limit exceeded (%d)", MaxCSSDeclarations)
+		}
+		if res.delta.tokens > MaxCSSTokens-b.tokens {
+			return fmt.Errorf("CSS token limit exceeded (%d)", MaxCSSTokens)
+		}
+		b.bytes += res.delta.bytes
+		b.rules += res.delta.rules
+		b.declarations += res.delta.declarations
+		b.tokens += res.delta.tokens
+		return nil
+	}
+	var single cssBudget
+	err := single.check(src, inline)
+	cache.storeBudget(src, inline, cssBudgetResult{delta: single, err: err})
+	if err != nil {
+		return err
+	}
+	if single.bytes > MaxCSSBytes-b.bytes {
+		return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
+	}
+	if single.rules > MaxCSSRules-b.rules {
+		return fmt.Errorf("CSS rule limit exceeded (%d)", MaxCSSRules)
+	}
+	if single.declarations > MaxCSSDeclarations-b.declarations {
+		return fmt.Errorf("CSS declaration limit exceeded (%d)", MaxCSSDeclarations)
+	}
+	if single.tokens > MaxCSSTokens-b.tokens {
+		return fmt.Errorf("CSS token limit exceeded (%d)", MaxCSSTokens)
+	}
+	b.bytes += single.bytes
+	b.rules += single.rules
+	b.declarations += single.declarations
+	b.tokens += single.tokens
+	return nil
+}
+
 func (b *cssBudget) check(src string, inline bool) error {
 	if len(src) > MaxCSSBytes-b.bytes {
 		return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
@@ -599,6 +660,32 @@ type cssTextCache struct {
 	texts    map[string]string
 	expanded map[cssExpandKey]string
 	parsed   map[cssParseKey]*css.Stylesheet
+	budgets  map[cssBudgetKey]cssBudgetResult
+}
+
+func (c *cssTextCache) lookupBudget(src string, inline bool) (cssBudgetResult, bool) {
+	if c == nil {
+		return cssBudgetResult{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	res, ok := c.budgets[cssBudgetKey{src: src, inline: inline}]
+	return res, ok
+}
+
+func (c *cssTextCache) storeBudget(src string, inline bool, res cssBudgetResult) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.budgets == nil {
+		c.budgets = make(map[cssBudgetKey]cssBudgetResult)
+	}
+	if len(c.budgets) >= 512 {
+		return
+	}
+	c.budgets[cssBudgetKey{src: src, inline: inline}] = res
 }
 
 func (c *cssTextCache) lookupExpanded(text, base string) (string, bool) {
