@@ -3451,7 +3451,12 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	if s == nil {
 		return nil
 	}
+	beforeResolves := s.workCounts.styleResolves.Load()
 	_ = s.flushCSSOMStyles(false)
+	if s.workCounts.styleResolves.Load() != beforeResolves {
+		s.clearDetachedFocus()
+		return s.Reflow(viewportW)
+	}
 	s.clearDetachedFocus()
 	s.opMu.Lock()
 	s.workCounts.styleResolves.Add(1)
