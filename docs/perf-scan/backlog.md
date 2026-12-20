@@ -156,3 +156,12 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Trạng thái/severity: **fixed (local commit)** · Important
 - Vị trí: `internal/layout/inline.go`:`collectNestedFloats`.
 - Kết quả (`after-perf013/`): `Trang_Chính` RSS giảm còn **`155.5 MB`** (mức thấp nhất, `-26.4 MB` so với baseline `181.9 MB`); `Việt_Nam` RSS giảm còn **`1,359 MB`** (`-1.04 GB` so với baseline `2,402 MB`), total `alloc_space` **`11,630 MB`** (`-4.98 GB` so với `16,610 MB`).
+
+### PERF-014 — Tái sử dụng `walkScratch` (`seen`/`stack`/`idCount`/`classCount`/`tagCount`) trong `walkDocumentWithScratch`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/engine/limits.go`:`walkEntry`, `walkScratch`, `walkDocumentWithScratch`; `internal/engine/engine.go`:`Session.cssomWalkScratch`; `internal/engine/computed_style.go`:`collectCSSOMSheets`.
+- Kết quả (`after-perf014/mem.prof`):
+  - `walkDocumentWithHint` (`2,341 MB`): **biến mất hoàn toàn khỏi top 8**.
+  - Total `alloc_space` (bản đã settle): **`16,610 MB → 9,519 MB` (-7.09 GB, -42.7%!)**.
+  - `Việt_Nam` wall (settled): **`69.70s → 58.72s` (-10.98s, -15.8%)**.
+  - `Trang_Chính` wall: **`13.42s`**, RSS **`155.8 MB`**.

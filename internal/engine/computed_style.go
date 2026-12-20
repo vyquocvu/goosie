@@ -6075,11 +6075,7 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 	} else {
 		budget = &cssBudget{}
 		var err error
-		var hint documentStats
-		if s.cssomStatsDoc == s.Doc {
-			hint = s.cssomStatsCache
-		}
-		stats, err = walkDocumentWithHint(s.Doc, hint, func(n *dom.Node) error {
+		stats, err = walkDocumentWithScratch(s.Doc, &s.cssomWalkScratch, func(n *dom.Node) error {
 			for _, attribute := range n.Attr {
 				if strings.EqualFold(attribute.Name, "style") {
 					if err := budget.check(attribute.Value, true); err != nil {

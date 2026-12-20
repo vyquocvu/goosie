@@ -328,30 +328,64 @@ type documentStats struct {
 	tagCount               map[string]int
 }
 
-func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
-	return walkDocumentWithHint(doc, documentStats{}, visit)
+type walkEntry struct {
+	n     *dom.Node
+	depth int
 }
 
-func walkDocumentWithHint(doc *dom.Document, hint documentStats, visit func(*dom.Node) error) (documentStats, error) {
-	idCap := max(64, len(hint.idCount))
-	classCap := max(64, len(hint.classCount))
-	tagCap := max(32, len(hint.tagCount))
-	seenCap := max(256, hint.nodes)
-	stackCap := max(64, hint.depth*2)
+type walkScratch struct {
+	seen       map[*dom.Node]struct{}
+	stack      []walkEntry
+	idCount    map[string]int
+	classCount map[string]int
+	tagCount   map[string]int
+}
+
+func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
+	return walkDocumentWithScratch(doc, nil, visit)
+}
+
+func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom.Node) error) (documentStats, error) {
 	var stats documentStats
-	stats.idCount = make(map[string]int, idCap)
-	stats.classCount = make(map[string]int, classCap)
-	stats.tagCount = make(map[string]int, tagCap)
+	var stack []walkEntry
+	var seen map[*dom.Node]struct{}
+	if sc != nil {
+		if sc.idCount == nil {
+			sc.idCount = make(map[string]int, 64)
+		} else {
+			clear(sc.idCount)
+		}
+		if sc.classCount == nil {
+			sc.classCount = make(map[string]int, 64)
+		} else {
+			clear(sc.classCount)
+		}
+		if sc.tagCount == nil {
+			sc.tagCount = make(map[string]int, 32)
+		} else {
+			clear(sc.tagCount)
+		}
+		if sc.seen == nil {
+			sc.seen = make(map[*dom.Node]struct{}, 256)
+		} else {
+			clear(sc.seen)
+		}
+		stats.idCount = sc.idCount
+		stats.classCount = sc.classCount
+		stats.tagCount = sc.tagCount
+		seen = sc.seen
+		stack = sc.stack[:0]
+	} else {
+		stats.idCount = make(map[string]int, 64)
+		stats.classCount = make(map[string]int, 64)
+		stats.tagCount = make(map[string]int, 32)
+		seen = make(map[*dom.Node]struct{}, 256)
+		stack = make([]walkEntry, 0, 64)
+	}
 	if doc == nil {
 		return stats, fmt.Errorf("missing document")
 	}
-	type entry struct {
-		n     *dom.Node
-		depth int
-	}
-	stack := make([]entry, 0, stackCap)
-	stack = append(stack, entry{&doc.Node, 0})
-	seen := make(map[*dom.Node]struct{}, seenCap)
+	stack = append(stack, walkEntry{&doc.Node, 0})
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -398,9 +432,12 @@ func walkDocumentWithHint(doc *dom.Document, hint documentStats, visit func(*dom
 			}
 		}
 		for c := e.n.LastChild; c != nil; c = c.PrevSibling {
-			stack = append(stack, entry{c, e.depth + 1})
+			stack = append(stack, walkEntry{c, e.depth + 1})
 		}
 		stats.siblings = max(stats.siblings, siblings)
+	}
+	if sc != nil {
+		sc.stack = stack[:0]
 	}
 	return stats, nil
 }

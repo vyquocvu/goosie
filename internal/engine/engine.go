@@ -93,6 +93,7 @@ type Session struct {
 	cssomStatsSeq           uint64
 	cssomStatsDoc           *dom.Document
 	cssomStatsOK            bool
+	cssomWalkScratch        walkScratch
 
 	imgMu sync.Mutex
 
