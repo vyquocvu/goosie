@@ -538,9 +538,71 @@ type cssSource struct {
 	remote bool
 }
 
+type cssExpandKey struct {
+	text string
+	base string
+}
+
+type cssParseKey struct {
+	text  string
+	media css.MediaOptions
+}
+
 type cssTextCache struct {
-	mu    sync.Mutex
-	texts map[string]string
+	mu       sync.Mutex
+	texts    map[string]string
+	expanded map[cssExpandKey]string
+	parsed   map[cssParseKey]*css.Stylesheet
+}
+
+func (c *cssTextCache) lookupExpanded(text, base string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out, ok := c.expanded[cssExpandKey{text: text, base: base}]
+	return out, ok
+}
+
+func (c *cssTextCache) storeExpanded(text, base, out string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expanded == nil {
+		c.expanded = make(map[cssExpandKey]string)
+	}
+	if len(c.expanded) >= 256 {
+		return
+	}
+	c.expanded[cssExpandKey{text: text, base: base}] = out
+}
+
+func (c *cssTextCache) lookupParsed(text string, media css.MediaOptions) (*css.Stylesheet, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sheet, ok := c.parsed[cssParseKey{text: text, media: media}]
+	return sheet, ok
+}
+
+func (c *cssTextCache) storeParsed(text string, media css.MediaOptions, sheet *css.Stylesheet) {
+	if c == nil || sheet == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.parsed == nil {
+		c.parsed = make(map[cssParseKey]*css.Stylesheet)
+	}
+	if len(c.parsed) >= 256 {
+		return
+	}
+	c.parsed[cssParseKey{text: text, media: media}] = sheet
 }
 
 func (c *cssTextCache) lookup(url string) (string, bool) {

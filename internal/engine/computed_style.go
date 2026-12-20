@@ -6113,19 +6113,31 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 					continue
 				}
 			}
-			text = absolutizeCSSURLs(text, abs)
-			text = expandCSSImports(linker, abs, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+			rawText := text
+			if cached, ok := s.cssText.lookupExpanded(rawText, abs); ok {
+				text = cached
+			} else {
+				text = absolutizeCSSURLs(rawText, abs)
+				text = expandCSSImports(linker, abs, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+				s.cssText.storeExpanded(rawText, abs, text)
+			}
 			all = append(all, cssSource{text: text, remote: true})
 			continue
 		}
-		text := absolutizeCSSURLs(sheet.Text, base)
-		text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+		text := sheet.Text
+		if cached, ok := s.cssText.lookupExpanded(sheet.Text, base); ok {
+			text = cached
+		} else {
+			text = absolutizeCSSURLs(sheet.Text, base)
+			text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+			s.cssText.storeExpanded(sheet.Text, base, text)
+		}
 		all = append(all, cssSource{text: text})
 	}
-	return parseCSSOMSources(all, stats, budget, s.mediaOptions())
+	return parseCSSOMSources(all, stats, budget, s.mediaOptions(), s.cssText)
 }
 
-func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions) ([]*css.Stylesheet, error) {
+func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions, cache *cssTextCache) ([]*css.Stylesheet, error) {
 	sheets := make([]*css.Stylesheet, 0, len(all))
 	work := int64(0)
 	declarations := 0
@@ -6136,8 +6148,17 @@ func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, 
 			}
 			return nil, err
 		}
-		sheet := css.ParseWithOptions(source.text, mediaOpts)
-		kept := sheet.Rules[:0]
+		var sheet *css.Stylesheet
+		if cached, ok := cache.lookupParsed(source.text, mediaOpts); ok {
+			cp := *cached
+			sheet = &cp
+		} else {
+			parsed := css.ParseWithOptions(source.text, mediaOpts)
+			cache.storeParsed(source.text, mediaOpts, parsed)
+			cp := *parsed
+			sheet = &cp
+		}
+		kept := make([]css.Rule, 0, len(sheet.Rules))
 		reject := false
 		for _, rule := range sheet.Rules {
 			if reject {
@@ -6208,7 +6229,7 @@ func (s *Session) appendAdoptedSheets(sheets []*css.Stylesheet, overlay js.CSSOM
 	if err != nil {
 		return nil, err
 	}
-	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions())
+	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions(), s.cssText)
 	if err != nil {
 		return nil, err
 	}

@@ -116,3 +116,14 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - `Trang_Chính`: `14.41s → 13.56s` (**-0.85s, -5.9%**), RSS `181.9 MB → 167.1 MB` (**-14.8 MB**), PNG giữ nguyên `245,185 B`.
 - `Việt_Nam`: `44.90s → 37.93s` (**-6.97s, -15.5%**), PNG giữ nguyên `327,129 B`.
 - `PERF-001` đã cache `Runtime.documentBaseURL()` theo `r.mutations` (`internal/js/element_interfaces.go`, `internal/js/js.go`).
+
+### PERF-009 — `collectCSSOMSheets` rewrite URL, expand `@import` và re-parse toàn bộ stylesheet mỗi lần `flushCSSOMStyles`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/engine/limits.go`:`cssTextCache.lookupExpanded`/`storeExpanded`/`lookupParsed`/`storeParsed`; `internal/engine/computed_style.go`:`collectCSSOMSheets`, `parseCSSOMSources`.
+- Bằng chứng trước (`after-perf008/mem.prof`): `collectCSSOMSheets` chiếm `5,138 MB` (`40.19%`) gồm `parseCSSOMSources` `1,860 MB`, `absolutizeCSSURLs` `866 MB`, `expandCSSImports` `833 MB`, `walkDocument` `1,579 MB`.
+- Kết quả (`after-perf009/mem.prof`):
+  - **`Việt_Nam` lần đầu SETTLE sạch (`stderr: ""`)** — không còn `screenshot did not settle: deadline`!
+  - `parseCSSOMSources`: **`1,860 MB → 546 MB` (-70.7%)**.
+  - `absolutizeCSSURLs` (`866 MB`), `expandCSSImports` (`833 MB`), `strings.Builder.WriteByte` (`964 MB`): **biến mất khỏi top 10**.
+  - `internal/engine`, `internal/archtest`, `go vet` xanh.
+  - Nút nóng mới duy nhất chiếm `41.1%` (`6,828 MB`): `PERF-010` (`engine.walkDocument`).
