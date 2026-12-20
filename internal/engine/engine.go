@@ -2,10 +2,8 @@ package engine
 
 import (
 	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	stdimage "image"
 	"math"
 	"mime"
@@ -635,41 +633,61 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	return s, nil
 }
 
+func fnv64aWriteString(h uint64, s string) uint64 {
+	const prime64 = 1099511628211
+	l := uint64(len(s))
+	for i := 0; i < 8; i++ {
+		h ^= uint64(byte(l >> (i * 8)))
+		h *= prime64
+	}
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime64
+	}
+	return h
+}
+
 func stylesheetDOMSignature(doc *dom.Document) string {
 	if doc == nil {
 		return ""
 	}
-	h := fnv.New64a()
-	var buf [8]byte
-	writeField := func(value string) {
-		binary.LittleEndian.PutUint64(buf[:], uint64(len(value)))
-		_, _ = h.Write(buf[:])
-		_, _ = h.Write([]byte(value))
-	}
-	doc.Node.Walk(func(node *dom.Node) bool {
-		if !node.Element() {
-			return true
-		}
-		switch node.Data {
-		case "style":
-			writeField("style")
-			writeField(node.GetAttribute("type"))
-			writeField(node.GetAttribute("media"))
-			writeField(node.TextContent())
-		case "link":
-			writeField("link")
-			writeField(node.GetAttribute("rel"))
-			writeField(node.GetAttribute("href"))
-			writeField(node.GetAttribute("media"))
-			if node.HasAttribute("disabled") {
-				writeField("disabled")
-			} else {
-				writeField("")
+	h := uint64(14695981039346656037)
+	for cur := doc.Node.FirstChild; cur != nil; {
+		if cur.Element() {
+			switch cur.Data {
+			case "style":
+				h = fnv64aWriteString(h, "style")
+				h = fnv64aWriteString(h, cur.GetAttribute("type"))
+				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				h = fnv64aWriteString(h, cur.TextContent())
+			case "link":
+				h = fnv64aWriteString(h, "link")
+				h = fnv64aWriteString(h, cur.GetAttribute("rel"))
+				h = fnv64aWriteString(h, cur.GetAttribute("href"))
+				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				if cur.HasAttribute("disabled") {
+					h = fnv64aWriteString(h, "disabled")
+				} else {
+					h = fnv64aWriteString(h, "")
+				}
 			}
 		}
-		return true
-	})
-	return strconv.FormatUint(h.Sum64(), 16)
+		if cur.FirstChild != nil {
+			cur = cur.FirstChild
+			continue
+		}
+		for cur != nil && cur != &doc.Node {
+			if cur.NextSibling != nil {
+				cur = cur.NextSibling
+				break
+			}
+			cur = cur.Parent
+		}
+		if cur == &doc.Node {
+			break
+		}
+	}
+	return strconv.FormatUint(h, 16)
 }
 
 type styleInstall struct {

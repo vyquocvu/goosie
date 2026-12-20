@@ -5011,7 +5011,7 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	domDue := false
 	domSignature := s.styleInstalled
 	if s.loadSheetsInstalled {
-		domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+		domSeq := s.Doc.StylesheetSeq()
 		domSig := s.styleInstalled.dom
 		if domSeq != s.styleDOMSeqInstalled || domSig == "" {
 			domSig = stylesheetDOMSignature(s.Doc)

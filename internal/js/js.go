@@ -555,7 +555,7 @@ type Runtime struct {
 	baseURLCache               *url.URL
 	baseURLCacheDoc            *dom.Document
 	baseURLCacheKey            string
-	baseURLCacheMut            int64
+	baseURLCacheMut            uint64
 	baseURLCacheOK             bool
 	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
 	pseudoStyle                PseudoStyleFunc

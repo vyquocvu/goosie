@@ -393,8 +393,33 @@ func (r *Runtime) newStyleSheetList(doc *dom.Document) goja.Value {
 	return obj
 }
 
+func (r *Runtime) cachedStyleSheetOwners(doc *dom.Document) []*dom.Node {
+	if doc == nil {
+		return nil
+	}
+	if doc == r.domDoc {
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			if state.ownersOK && state.ownerDoc == doc {
+				owners := state.owners
+				state.mu.Unlock()
+				return owners
+			}
+			state.mu.Unlock()
+			owners := styleSheetOwners(doc)
+			state.mu.Lock()
+			state.ownerDoc = doc
+			state.owners = owners
+			state.ownersOK = true
+			state.mu.Unlock()
+			return owners
+		}
+	}
+	return styleSheetOwners(doc)
+}
+
 func (r *Runtime) newStyleSheetCollection(doc *dom.Document) goja.Value {
-	owners := func() []*dom.Node { return styleSheetOwners(doc) }
+	owners := func() []*dom.Node { return r.cachedStyleSheetOwners(doc) }
 	target := r.vm.NewObject()
 	_ = target.SetPrototype(r.cssomCollectionProto("StyleSheetList"))
 	return r.cssomCollection(r.vm.ToValue(r.vm.NewProxy(target, &goja.ProxyTrapConfig{

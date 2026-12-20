@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type NodeType uint8
@@ -1059,9 +1060,11 @@ func (n *Node) AppendChild(c *Node) {
 	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, c)
 	}
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
+		oldDoc.noteSubtreeMutation(nil, c)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1102,6 +1105,7 @@ func (n *Node) RemoveChild(c *Node) {
 	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, c)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1139,9 +1143,11 @@ func (n *Node) InsertBefore(newChild, refChild *Node) {
 	refChild.PrevSibling = newChild
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, newChild)
 	}
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
+		oldDoc.noteSubtreeMutation(nil, newChild)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1392,6 +1398,7 @@ func isQueryAttr(name string) bool {
 }
 
 func (n *Node) SetAttributeNSNull(name, value string) {
+	n.noteAttrMutation()
 	switch strings.ToLower(name) {
 	case "value", "checked", "selected", "type", "pattern", "multiple", "min", "max", "step":
 		n.SetAttribute(name, value)
@@ -1420,6 +1427,7 @@ func (n *Node) SetAttributeNSNull(name, value string) {
 }
 
 func (n *Node) SetAttributeQualified(name, value string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1441,6 +1449,7 @@ func (n *Node) SetAttributeQualified(name, value string) {
 }
 
 func (n *Node) SetAttribute(name, value string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1504,6 +1513,7 @@ func (n *Node) SetAttribute(name, value string) {
 }
 
 func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
+	n.noteAttrMutation()
 	if namespaceURI == "" {
 		before, had := "", false
 		for _, a := range n.Attr {
@@ -1595,6 +1605,7 @@ func attributeLocalName(qualifiedName string) string {
 }
 
 func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
+	n.noteAttrMutation()
 	for i := range n.Attr {
 		if n.Attr[i].NamespaceURI != namespaceURI {
 			continue
@@ -1645,6 +1656,7 @@ func (n *Node) HasAttribute(name string) bool {
 }
 
 func (n *Node) RemoveAttribute(name string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1887,6 +1899,89 @@ type Document struct {
 	pendingPointerCapture    *Node
 	activePointerCapture     *Node
 	releasedPointerCapture   *Node
+	baseSeq                  atomic.Uint64
+	sheetSeq                 atomic.Uint64
+}
+
+func (d *Document) BaseSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.baseSeq.Load()
+}
+
+func (d *Document) StylesheetSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.sheetSeq.Load()
+}
+
+func (d *Document) MarkBaseDirty() {
+	if d != nil {
+		d.baseSeq.Add(1)
+	}
+}
+
+func (d *Document) MarkStylesheetDirty() {
+	if d != nil {
+		d.sheetSeq.Add(1)
+	}
+}
+
+func (d *Document) noteSubtreeMutation(parent, child *Node) {
+	if d == nil {
+		return
+	}
+	hitBase := false
+	hitSheet := parent != nil && parent.Element() && parent.Data == "style"
+	if child != nil {
+		for cur := child; cur != nil; {
+			if cur.Element() {
+				switch cur.Data {
+				case "base":
+					hitBase = true
+				case "style", "link":
+					hitSheet = true
+				}
+				if hitBase && hitSheet {
+					break
+				}
+			}
+			if cur.FirstChild != nil {
+				cur = cur.FirstChild
+				continue
+			}
+			for cur != nil && cur != child {
+				if cur.NextSibling != nil {
+					cur = cur.NextSibling
+					break
+				}
+				cur = cur.Parent
+			}
+			if cur == child {
+				break
+			}
+		}
+	}
+	if hitBase {
+		d.baseSeq.Add(1)
+	}
+	if hitSheet {
+		d.sheetSeq.Add(1)
+	}
+}
+
+func (n *Node) noteAttrMutation() {
+	if n == nil || !n.Element() || n.Doc == nil {
+		return
+	}
+	switch n.Data {
+	case "base":
+		n.Doc.baseSeq.Add(1)
+	case "style", "link":
+		n.Doc.sheetSeq.Add(1)
+	}
 }
 
 func (d *Document) RegisterBeforeNodeRemovalCallback(callback func(parent, child *Node)) func() {
