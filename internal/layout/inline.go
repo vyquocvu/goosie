@@ -60,6 +60,9 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 			}
 			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
 				if fi, ok := floatIntrusionFor(a, kid); ok {
+					if out == nil {
+						out = make([]floatIntrusion, 0, 16)
+					}
 					out = append(out, fi)
 				}
 				continue
@@ -128,6 +131,9 @@ func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
 		}
 		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
 			if fi, ok := floatIntrusionFor(a, kid); ok {
+				if *out == nil {
+					*out = make([]floatIntrusion, 0, 16)
+				}
 				*out = append(*out, fi)
 			}
 			continue

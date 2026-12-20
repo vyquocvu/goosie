@@ -165,3 +165,12 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - Total `alloc_space` (bản đã settle): **`16,610 MB → 9,519 MB` (-7.09 GB, -42.7%!)**.
   - `Việt_Nam` wall (settled): **`69.70s → 58.72s` (-10.98s, -15.8%)**.
   - `Trang_Chính` wall: **`13.42s`**, RSS **`155.8 MB`**.
+
+### PERF-015 — Pre-allocate `floatIntrusion` slice trong `collectFloatIntrusions` / `collectNestedFloats`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/layout/inline.go`:`collectFloatIntrusions`, `collectNestedFloats`.
+- Kết quả (`after-perf015/mem.prof`):
+  - `collectNestedFloats`: **`451 MB → 377 MB` (-74 MB, -16.4%)**.
+  - Total `alloc_space` (bản đã settle): **`16,610 MB → 9,350 MB` (-7.26 GB, -43.7%!)**.
+  - `Trang_Chính` wall: **`13.31s`** (thấp nhất, `-1.10s` so với baseline `14.41s`).
+  - `Việt_Nam` wall (settled): **`58.42s`**, RSS **`1,375 MB`** (`-1.03 GB` so với baseline `2,402 MB`).
