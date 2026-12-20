@@ -742,6 +742,9 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			wordW := measureWord(run.text, run.size, a.Metrics, run.slot, letterSpacing)
 			if run.text == " " && runObj.Style != nil {
 				wordW += runObj.Style.WordSpacing
+				if wordW < 0 {
+					wordW = 0
+				}
 			}
 			d := demandForRun(demands, line.runs, run.obj)
 			offInStrip := fr.atomicTop(d.box) + d.half
@@ -1164,6 +1167,9 @@ func inlineInto(a *Arena, id ObjectID) {
 			wordW := measureWord(run.text, run.size, a.Metrics, run.slot, letterSpacing)
 			if run.text == " " && runObj.Style != nil {
 				wordW += runObj.Style.WordSpacing
+				if wordW < 0 {
+					wordW = 0
+				}
 			}
 			if runObj.X == 0 && runObj.Y == 0 {
 				runObj.X = x + run.lead
@@ -1502,8 +1508,15 @@ func (m textRunMetrics) measure(word string, a *Arena, tabSpaces int) float32 {
 	width := measureWord(word, m.size, a.Metrics, m.slot, m.letterSpacing)
 	if word == " " {
 		width += m.wordSpacing
+		if width < 0 {
+			width = 0
+		}
 	} else if word == "\t" {
-		width = float32(tabSpaces) * (measureWord(" ", m.size, a.Metrics, m.slot, m.letterSpacing) + m.wordSpacing)
+		spaceW := measureWord(" ", m.size, a.Metrics, m.slot, m.letterSpacing) + m.wordSpacing
+		if spaceW < 0 {
+			spaceW = 0
+		}
+		width = float32(tabSpaces) * spaceW
 	}
 	return width
 }
