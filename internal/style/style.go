@@ -633,7 +633,13 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	return &s
 }
 
+var defaultStyleTemplate = defaultStyleInit()
+
 func DefaultStyle() ComputedStyle {
+	return defaultStyleTemplate
+}
+
+func defaultStyleInit() ComputedStyle {
 	return ComputedStyle{
 		Display:                DisplayInline,
 		Position:               PositionStatic,
@@ -1018,7 +1024,7 @@ func inViewport(d css.Declaration, vp Viewport) css.Declaration {
 		d.Parsed = css.Value{Type: css.ValueLength, Num: float64(v.ToLengthWithContext(0, vp.W, vp.H)), Unit: "px"}
 		return d
 	}
-	if strings.IndexAny(d.Value, "0123456789") < 0 {
+	if strings.IndexAny(d.Value, "vV") < 0 || strings.IndexAny(d.Value, "0123456789") < 0 {
 		return d
 	}
 	text, ok := css.ResolveViewportUnits(d.Value, vp.W, vp.H)
@@ -1044,9 +1050,11 @@ func inContainerUnits(d css.Declaration, cqW, cqH float32) css.Declaration {
 			px := v.ToLengthWithContainerContext(16, 16, cqW, cqH, cqW, cqH)
 			d.Parsed = css.Value{Type: css.ValueLength, Num: float64(px), Unit: "px"}
 			return d
+		default:
+			return d
 		}
 	}
-	if strings.IndexAny(d.Value, "0123456789") < 0 {
+	if strings.IndexAny(d.Value, "cC") < 0 || strings.IndexAny(d.Value, "0123456789") < 0 {
 		return d
 	}
 	text, ok := css.ResolveContainerUnits(d.Value, cqW, cqH)
@@ -2269,7 +2277,7 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 			}
 		} else {
 			matchedSelector := cand.sel.MatchesIndexed(n, six)
-			if !matchedSelector && selectorHasPart(cand.sel) {
+			if !matchedSelector && cand.hasPart {
 				for host := n.Parent; host != nil; host = host.Parent {
 					if host.ShadowRoot != nil && isShadowDescendant(host, n) && cand.sel.MatchesPart(host, n) {
 						matchedSelector = true

@@ -33,6 +33,7 @@ type indexedSelector struct {
 	rank       int
 	mark       int
 	pseudoMask uint8
+	hasPart    bool
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -92,6 +93,7 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					a:          a, b: b, c: c,
 					rank:       ix.declCount,
 					pseudoMask: selectorPseudoMask(sel),
+					hasPart:    selectorHasPart(sel),
 				}
 				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
