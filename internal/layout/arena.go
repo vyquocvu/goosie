@@ -321,14 +321,19 @@ func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.Co
 	if doc != nil {
 		a.QuirksMode = doc.QuirksMode
 		if n := countLayoutNodes(&doc.Node); n > 0 {
-			need := n + 2*len(pseudoStyles) + 2
+			nodeNeed := n + 2*len(pseudoStyles) + 2
+			reserve := 4 * n
+			if reserve > arenaPreallocLimit {
+				reserve = arenaPreallocLimit
+			}
+			need := reserve + 2*len(pseudoStyles) + 2
 			if need > cap(a.Objects) {
 				objs := make([]Object, len(a.Objects), need)
 				copy(objs, a.Objects)
 				a.Objects = objs
 			}
-			if need > 0 {
-				byNode := make(map[dom.NodeID]ObjectID, need)
+			if nodeNeed > 0 {
+				byNode := make(map[dom.NodeID]ObjectID, nodeNeed)
 				for k, v := range a.byNode {
 					byNode[k] = v
 				}
@@ -366,6 +371,8 @@ func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.Co
 	a.Objects[rootID].Y = 0
 	return a
 }
+
+const arenaPreallocLimit = 1 << 17
 
 func countLayoutNodes(root *dom.Node) int {
 	n := 0

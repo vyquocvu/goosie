@@ -237,8 +237,18 @@ func (d *steadyDriver) pump() {
 				d.mu.Lock()
 				d.settled = 0
 				d.revealPumps++
-				d.lastProgressAt = time.Now()
+				progress := d.progressFn
 				d.mu.Unlock()
+				extend := true
+				if progress != nil {
+					_, outstanding := progress()
+					extend = outstanding > 0
+				}
+				if extend {
+					d.mu.Lock()
+					d.lastProgressAt = time.Now()
+					d.mu.Unlock()
+				}
 			}
 		}
 		d.mu.Lock()

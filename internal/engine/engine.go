@@ -2,12 +2,15 @@ package engine
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	stdimage "image"
 	"math"
 	"mime"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,6 +86,8 @@ type Session struct {
 	cssText                 *cssTextCache
 	styleInstalled          styleInstall
 	loadSheetsInstalled     bool
+	styleDOMSeq             uint64
+	styleDOMSeqInstalled    uint64
 
 	imgMu sync.Mutex
 
@@ -628,9 +633,12 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 	if doc == nil {
 		return ""
 	}
-	var signature strings.Builder
-	appendField := func(value string) {
-		fmt.Fprintf(&signature, "%d:%s", len(value), value)
+	h := fnv.New64a()
+	var buf [8]byte
+	writeField := func(value string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(value)))
+		_, _ = h.Write(buf[:])
+		_, _ = h.Write([]byte(value))
 	}
 	doc.Node.Walk(func(node *dom.Node) bool {
 		if !node.Element() {
@@ -638,22 +646,24 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 		}
 		switch node.Data {
 		case "style":
-			appendField("style")
-			appendField(node.GetAttribute("type"))
-			appendField(node.GetAttribute("media"))
-			appendField(node.TextContent())
+			writeField("style")
+			writeField(node.GetAttribute("type"))
+			writeField(node.GetAttribute("media"))
+			writeField(node.TextContent())
 		case "link":
-			appendField("link")
-			appendField(node.GetAttribute("rel"))
-			appendField(node.GetAttribute("href"))
-			appendField(node.GetAttribute("media"))
+			writeField("link")
+			writeField(node.GetAttribute("rel"))
+			writeField(node.GetAttribute("href"))
+			writeField(node.GetAttribute("media"))
 			if node.HasAttribute("disabled") {
-				appendField("disabled")
+				writeField("disabled")
+			} else {
+				writeField("")
 			}
 		}
 		return true
 	})
-	return signature.String()
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 type styleInstall struct {
@@ -3497,6 +3507,7 @@ func (s *Session) HasValidityClassRules() bool {
 
 func (s *Session) JSMutationSink() func() {
 	return func() {
+		atomic.AddUint64(&s.styleDOMSeq, 1)
 		if s.inv != nil {
 			s.inv.Add(DOMMutation, frame.RectF{}, 0)
 		}

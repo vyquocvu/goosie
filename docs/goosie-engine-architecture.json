@@ -1,0 +1,488 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Goosie Engine Architecture",
+    "output": "goosie-engine-architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/vyquocvu/goosie",
+      "provider": "github",
+      "revision": "66695c099338fd99004951f0766aeb455c9acff8"
+    },
+    "viewBox": [
+      1270,
+      470
+    ],
+    "views": [
+      {
+        "id": "content-pipeline",
+        "label": "Parse to display list",
+        "focus": [
+          "input",
+          "engine",
+          "dom",
+          "style",
+          "layout",
+          "paint"
+        ],
+        "note": "Follow admission and the front-end stages through to the frozen display list."
+      },
+      {
+        "id": "frame-path",
+        "label": "Tile frame path",
+        "focus": [
+          "paint",
+          "layer",
+          "sched",
+          "pool",
+          "composer",
+          "platform"
+        ],
+        "note": "Follow the 256px tile pipeline from layer plan to present."
+      },
+      {
+        "id": "scripts",
+        "label": "Scripts and DOM",
+        "focus": [
+          "engine",
+          "dom",
+          "js",
+          "style"
+        ],
+        "note": "The goja runtime shares the session DOM and drives invalidation."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "input",
+      "type": "external",
+      "label": "HTML + CSS",
+      "sublabel": "page document",
+      "pos": [
+        25,
+        175
+      ],
+      "size": [
+        125,
+        68
+      ]
+    },
+    {
+      "id": "engine",
+      "type": "backend",
+      "label": "Engine Session",
+      "sublabel": "admission · orchestration",
+      "tag": "engine.NewSession",
+      "pos": [
+        225,
+        175
+      ],
+      "size": [
+        145,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/engine/engine.go",
+          "line": 494,
+          "label": "NewSession"
+        },
+        {
+          "path": "internal/engine/paint.go",
+          "line": 14,
+          "label": "PaintChecked"
+        },
+        {
+          "path": "internal/engine/limits.go",
+          "line": 23,
+          "label": "admission limits"
+        }
+      ]
+    },
+    {
+      "id": "dom",
+      "type": "frontend",
+      "label": "DOM Parser",
+      "sublabel": "bounded HTML tree",
+      "pos": [
+        445,
+        175
+      ],
+      "size": [
+        135,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/dom/parser.go",
+          "line": 134,
+          "label": "ParseBounded"
+        }
+      ]
+    },
+    {
+      "id": "style",
+      "type": "backend",
+      "label": "Style Resolver",
+      "sublabel": "CSS parser · cascade",
+      "pos": [
+        655,
+        175
+      ],
+      "size": [
+        145,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/css/value.go",
+          "line": 41,
+          "label": "ParseValue"
+        },
+        {
+          "path": "internal/style/style.go",
+          "line": 1926,
+          "label": "ResolveViewport"
+        }
+      ]
+    },
+    {
+      "id": "layout",
+      "type": "backend",
+      "label": "Layout Arena",
+      "sublabel": "block · inline · flex",
+      "pos": [
+        875,
+        175
+      ],
+      "size": [
+        140,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/layout/arena.go",
+          "line": 317,
+          "label": "BuildWithGeneratedImages"
+        }
+      ]
+    },
+    {
+      "id": "paint",
+      "type": "backend",
+      "label": "Paint Builder",
+      "sublabel": "frozen display list",
+      "pos": [
+        1090,
+        175
+      ],
+      "size": [
+        140,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/paint/builder.go",
+          "line": 71,
+          "label": "Builder.Build"
+        },
+        {
+          "path": "internal/paint/list.go",
+          "line": 30,
+          "label": "NewList"
+        }
+      ]
+    },
+    {
+      "id": "js",
+      "type": "backend",
+      "label": "JS Runtime",
+      "sublabel": "goja · DOM bindings",
+      "pos": [
+        445,
+        40
+      ],
+      "size": [
+        135,
+        60
+      ],
+      "sources": [
+        {
+          "path": "internal/js/js.go",
+          "line": 640,
+          "label": "New"
+        }
+      ]
+    },
+    {
+      "id": "layer",
+      "type": "backend",
+      "label": "Frame Layer",
+      "sublabel": "256px tile grid",
+      "pos": [
+        1090,
+        355
+      ],
+      "size": [
+        140,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/frame/layer.go",
+          "line": 12,
+          "label": "Layer"
+        },
+        {
+          "path": "internal/frame/plan.go",
+          "line": 5,
+          "label": "FramePlan"
+        }
+      ]
+    },
+    {
+      "id": "sched",
+      "type": "backend",
+      "label": "Tile Scheduler",
+      "sublabel": "per-vsync frame plan",
+      "pos": [
+        875,
+        355
+      ],
+      "size": [
+        140,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/raster/scheduler.go",
+          "line": 247,
+          "label": "BeginFrame"
+        }
+      ]
+    },
+    {
+      "id": "pool",
+      "type": "backend",
+      "label": "Raster Workers",
+      "sublabel": "worker pool · glyph atlas",
+      "pos": [
+        655,
+        355
+      ],
+      "size": [
+        145,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/raster/pool.go",
+          "line": 99,
+          "label": "New"
+        },
+        {
+          "path": "internal/raster/atlas.go",
+          "line": 44,
+          "label": "NewGlyphAtlas"
+        }
+      ]
+    },
+    {
+      "id": "composer",
+      "type": "backend",
+      "label": "Composer",
+      "sublabel": "damage blit · UI loop",
+      "pos": [
+        445,
+        355
+      ],
+      "size": [
+        135,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/surface/composer.go",
+          "line": 10,
+          "label": "Composer"
+        },
+        {
+          "path": "internal/surface/loop.go",
+          "line": 74,
+          "label": "NewLoop"
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "type": "backend",
+      "label": "Platform Window",
+      "sublabel": "headless · darwin",
+      "tag": "cgo confined to darwin",
+      "pos": [
+        225,
+        355
+      ],
+      "size": [
+        145,
+        68
+      ],
+      "sources": [
+        {
+          "path": "internal/platform/platform.go"
+        },
+        {
+          "path": "internal/platform/headless/window.go"
+        },
+        {
+          "path": "internal/platform/darwin/window.go"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Engine session · Parse → Style → Layout → Paint",
+      "wraps": [
+        "engine",
+        "dom",
+        "js",
+        "style",
+        "layout",
+        "paint"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Frame path · 256px tile pipeline",
+      "wraps": [
+        "layer",
+        "sched",
+        "pool",
+        "composer",
+        "platform"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Admission caps · untrusted input",
+      "wraps": [
+        "engine"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "input-to-engine",
+      "from": "input",
+      "to": "engine",
+      "label": "HTML + CSS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "parse",
+      "from": "engine",
+      "to": "dom",
+      "label": "ParseBounded"
+    },
+    {
+      "id": "style-input",
+      "from": "dom",
+      "to": "style",
+      "label": "DOM + sheets"
+    },
+    {
+      "id": "computed-style",
+      "from": "style",
+      "to": "layout",
+      "label": "ComputedStyle"
+    },
+    {
+      "id": "box-arena",
+      "from": "layout",
+      "to": "paint",
+      "label": "box arena"
+    },
+    {
+      "id": "display-list",
+      "from": "paint",
+      "to": "layer",
+      "label": "display list",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "set-plan",
+      "from": "layer",
+      "to": "sched",
+      "label": "SetPlan"
+    },
+    {
+      "id": "tile-jobs",
+      "from": "sched",
+      "to": "pool",
+      "label": "tile jobs"
+    },
+    {
+      "id": "rasterized",
+      "from": "pool",
+      "to": "composer",
+      "label": "raster tiles"
+    },
+    {
+      "id": "present",
+      "from": "composer",
+      "to": "platform",
+      "label": "Present"
+    },
+    {
+      "id": "script-dom",
+      "from": "js",
+      "to": "dom",
+      "label": "DOM bindings",
+      "labelDy": 24
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Content pipeline",
+      "items": [
+        "NewSession admits bytes, nodes, depth, and attributes before dom.ParseBounded",
+        "Scripts run in document order through the goja runtime; sheets, fonts, and images are collected before style",
+        "PaintChecked validates scale, arena, and extent before emitting the display list"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Layout and paint",
+      "items": [
+        "layout.Arena stores boxes in one flat slice; passes run block, inline, float, flex, grid, table, then positioning",
+        "paint.Builder walks the arena into a frozen per-compositing-layer display list",
+        "Post-load mutations enter an invalidation batch that reuses styles or falls back to a full reflow"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Frame path",
+      "items": [
+        "surface.Loop drives BeginFrame → Submit → ComposeInto → Present on each vsync",
+        "raster.Scheduler plans 256px tiles; the worker pool rasters them with a bounded glyph atlas",
+        "Composer damage-blits changed tiles; surface imports no platform or raster package"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Boundaries and verification",
+      "items": [
+        "archtest enforces the import table, gofmt, no mutable globals, and cgo confined to platform/darwin",
+        "Image bytes are probed for dimensions and pixel count before decode under engine and image caps",
+        "Gates run against platform/headless through the same loop, scheduler, composer, and Present path"
+      ]
+    }
+  ]
+}

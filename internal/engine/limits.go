@@ -307,11 +307,11 @@ func selectorFanOut(sel css.Selector, stats documentStats) int64 {
 	for _, c := range key.Conditions {
 		switch c.Type {
 		case css.CondID:
-			sum += int64(stats.keyCount[keyID+c.Value])
+			sum += int64(stats.idCount[c.Value])
 		case css.CondClass:
-			sum += int64(stats.keyCount[keyClass+c.Value])
+			sum += int64(stats.classCount[c.Value])
 		case css.CondType:
-			sum += int64(stats.keyCount[keyTag+c.Value])
+			sum += int64(stats.tagCount[c.Value])
 		}
 	}
 	if sum < 1 {
@@ -323,18 +323,16 @@ func selectorFanOut(sel css.Selector, stats documentStats) int64 {
 type documentStats struct {
 	nodes, depth, siblings int
 	elements               int
-	keyCount               map[string]int
+	idCount                map[string]int
+	classCount             map[string]int
+	tagCount               map[string]int
 }
-
-const (
-	keyID    = "i:"
-	keyClass = "c:"
-	keyTag   = "t:"
-)
 
 func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
 	var stats documentStats
-	stats.keyCount = make(map[string]int)
+	stats.idCount = make(map[string]int, 64)
+	stats.classCount = make(map[string]int, 64)
+	stats.tagCount = make(map[string]int, 32)
 	if doc == nil {
 		return stats, fmt.Errorf("missing document")
 	}
@@ -342,8 +340,9 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 		n     *dom.Node
 		depth int
 	}
-	stack := []entry{{&doc.Node, 0}}
-	seen := make(map[*dom.Node]bool)
+	stack := make([]entry, 0, 64)
+	stack = append(stack, entry{&doc.Node, 0})
+	seen := make(map[*dom.Node]bool, 256)
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -369,12 +368,12 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 		}
 		if e.n.Element() {
 			stats.elements++
-			stats.keyCount[keyTag+e.n.Data]++
+			stats.tagCount[e.n.Data]++
 			if id := e.n.GetAttribute("id"); id != "" {
-				stats.keyCount[keyID+id]++
+				stats.idCount[id]++
 			}
 			for _, cls := range e.n.ClassList() {
-				stats.keyCount[keyClass+cls]++
+				stats.classCount[cls]++
 			}
 		}
 		if visit != nil {

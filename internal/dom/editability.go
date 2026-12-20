@@ -35,11 +35,16 @@ func IsContentEditable(n *Node) bool {
 }
 
 func asciiLower(value string) string {
-	bytes := []byte(value)
-	for i, b := range bytes {
-		if b >= 'A' && b <= 'Z' {
-			bytes[i] = b + ('a' - 'A')
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 'A' && value[i] <= 'Z' {
+			bytes := []byte(value)
+			for j := i; j < len(bytes); j++ {
+				if bytes[j] >= 'A' && bytes[j] <= 'Z' {
+					bytes[j] += 'a' - 'A'
+				}
+			}
+			return string(bytes)
 		}
 	}
-	return string(bytes)
+	return value
 }

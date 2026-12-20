@@ -34,7 +34,7 @@ func (s *Session) Paint(scale float32) *paint.List {
 	s.workCounts.displayListBuilds.Add(1)
 	n := 0
 	if s.Arena != nil {
-		n = 2 * len(s.Arena.Objects)
+		n = len(s.Arena.Objects)
 	}
 	list := paint.NewList(n)
 	b := paint.NewBuilder(list, s.Arena, scale, s.metrics)

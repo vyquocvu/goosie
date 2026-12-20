@@ -3,7 +3,7 @@ package style
 import (
 	"math"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2177,7 +2177,15 @@ func sortCascade(entries []cascadeEntry) {
 	if len(entries) < 2 {
 		return
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].before(entries[j]) })
+	slices.SortStableFunc(entries, func(a, b cascadeEntry) int {
+		if a.before(b) {
+			return -1
+		}
+		if b.before(a) {
+			return 1
+		}
+		return 0
+	})
 }
 
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {

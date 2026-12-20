@@ -473,6 +473,7 @@ type Runtime struct {
 	styleObjects                       map[*dom.Node]*goja.Object
 	cssStyleSheetObjects               map[*dom.Node]*goja.Object
 	styleSheetLists                    map[*dom.Document]goja.Value
+	cssomStatePtr                      *cssomRuntimeState
 	cssRuleLists                       map[*dom.Node]*cachedCSSRules
 	cssMediaLists                      map[*dom.Node]goja.Value
 	sheetDisabled                      map[*dom.Node]bool
@@ -6773,6 +6774,12 @@ func (r *Runtime) notifyMutation() {
 	r.mu.Lock()
 	r.mutations++
 	r.mu.Unlock()
+	if state := r.cssomState(); state != nil {
+		state.mu.Lock()
+		state.ownersOK = false
+		state.cachedOK = false
+		state.mu.Unlock()
+	}
 	if r.opts.OnMutation != nil {
 		r.opts.OnMutation()
 	}

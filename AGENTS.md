@@ -82,6 +82,10 @@ Review only diff-triggered checklist items and classify findings Important / Nit
 
 The installed Git commit hook is agent-independent. Automatic task/PR event hooks are currently supplied only for Claude; other agents must invoke the shared commands explicitly rather than assume their host enforces them.
 
+## Perf & Code-Quality Scan — Setup Phase
+
+For performance measurement on real pages, slow-path/code-quality scanning, or building the fix backlog, follow `docs/perf-scan/README.md`, `flow.md`, and `scan-rules.md`; the Claude skill `.claude/skills/perf-scan/SKILL.md` is only an adapter. This phase is measure + scan + backlog only: do not fix code, change gates/thresholds/goldens, or add duration assertions to the gate suite. Measure with `scripts/perf-baseline.sh` (fresh build from the working tree — never `./goosie`/`bin/`), record commit + dirty state with every number, and verify any codegraph symbol by grep before using it.
+
 ## Visual Verification
 
 Pure backend changes with no user-visible output require the automated tests above. When UI features are added, visual verification through headless comparison against a reference browser is required before the work can be considered complete. `testdata/render/` is the fixture corpus scored against Chromium/Playwright by `testdata/parity.py`; `testdata/interaction-parity/` holds event fixtures with a Chromium `reference-events.json`; `scripts/verify-phase*.js` are the per-phase Playwright checks.

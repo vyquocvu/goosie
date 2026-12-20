@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -4979,6 +4980,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s == nil || s.jsRT == nil || s.Doc == nil {
 		return nil
 	}
+	if s.cssomOverlay == nil && s.jsRT != nil && !s.loadSheetsInstalled && s.jsRT.CSSOMRevision() == s.cssomRevision {
+		return nil
+	}
 	overlay := s.cssomOverlaySnapshot()
 	if !s.opMu.TryLock() {
 		s.styleDirty.Store(true)
@@ -4988,7 +4992,13 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	domDue := false
 	domSignature := s.styleInstalled
 	if s.loadSheetsInstalled {
-		domSignature = s.installSignature(s.Doc)
+		domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+		domSig := s.styleInstalled.dom
+		if domSeq != s.styleDOMSeqInstalled || domSig == "" {
+			domSig = stylesheetDOMSignature(s.Doc)
+			s.styleDOMSeqInstalled = domSeq
+		}
+		domSignature = styleInstall{dom: domSig, media: s.mediaOptions()}
 		domDue = domSignature != s.styleInstalled
 	}
 	if overlay.Revision == s.cssomRevision && !domDue {

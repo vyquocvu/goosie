@@ -1707,20 +1707,13 @@ func IsDraggable(n *Node) bool {
 
 func SplitClassNames(s string) []string {
 	var out []string
-	seen := make(map[string]bool)
+	var seen map[string]bool
 	start := -1
-	appendToken := func(token string) {
-		if token == "" || seen[token] {
-			return
-		}
-		seen[token] = true
-		out = append(out, token)
-	}
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\t', '\n', '\f', '\r', ' ':
 			if start >= 0 {
-				appendToken(s[start:i])
+				out, seen = appendUniqueClass(out, seen, s[start:i])
 				start = -1
 			}
 		default:
@@ -1730,9 +1723,36 @@ func SplitClassNames(s string) []string {
 		}
 	}
 	if start >= 0 {
-		appendToken(s[start:])
+		out, seen = appendUniqueClass(out, seen, s[start:])
 	}
 	return out
+}
+
+func appendUniqueClass(out []string, seen map[string]bool, token string) ([]string, map[string]bool) {
+	if token == "" {
+		return out, seen
+	}
+	if seen != nil {
+		if seen[token] {
+			return out, seen
+		}
+		seen[token] = true
+		return append(out, token), seen
+	}
+	for _, existing := range out {
+		if existing == token {
+			return out, seen
+		}
+	}
+	if len(out) >= 16 {
+		seen = make(map[string]bool, len(out)+1)
+		for _, existing := range out {
+			seen[existing] = true
+		}
+		seen[token] = true
+		return append(out, token), seen
+	}
+	return append(out, token), seen
 }
 
 func ClassNamesMatchFold(have, want []string) bool {

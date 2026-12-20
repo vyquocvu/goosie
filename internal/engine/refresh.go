@@ -41,89 +41,20 @@ func (s *Session) applyImplicitPopoverAnchors(a *layout.Arena) {
 	}
 }
 
-func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if plan.FullDoc == false && len(plan.Subtree) == 0 && plan.StyleObjects == 0 {
-		return false
-	}
+func (s *Session) refreshFullLocked(authorCSS []string, viewportW float32) {
 	s.recordViewportWidth(viewportW)
-
-	if plan.FullDoc {
-		var sheets []*css.Stylesheet
-		for _, src := range authorCSS {
-			sheets = append(sheets, css.ParseWithOptions(src, s.mediaOptions()))
-		}
-		s.sheets = sheets
-		s.styleResolver = style.NewResolver(sheets)
-		s.workCounts.styleResolves.Add(1)
-		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
-		s.syncTransitions(s.Styles, styles, time.Now())
-		s.Styles = styles
-		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
-		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
-		s.workCounts.layoutBuilds.Add(1)
-		s.Arena = s.buildLayoutWithGeneratedImages(s.Styles)
-		s.Arena.Metrics = newCachedMetrics(s.metrics)
-		layout.Block(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
-		layout.Inline(s.Arena, layout.ObjectID(1))
-		s.applyImplicitPopoverAnchors(s.Arena)
-		s.applyScrollInfo(s.Arena)
-		layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
-		s.layoutDirty.Store(false)
-		return true
-	}
-
-	if len(plan.Subtree) > 0 || plan.StyleObjects > 0 {
-		var sheets []*css.Stylesheet
-		for _, src := range authorCSS {
-			sheets = append(sheets, css.ParseWithOptions(src, s.mediaOptions()))
-		}
-		s.sheets = sheets
-		s.styleResolver = style.NewResolver(sheets)
-		s.workCounts.styleResolves.Add(1)
-		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
-		s.syncTransitions(s.Styles, styles, time.Now())
-		s.Styles = styles
-		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
-		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
-		s.workCounts.layoutBuilds.Add(1)
-		s.Arena = s.buildLayoutWithGeneratedImages(s.Styles)
-		s.Arena.Metrics = newCachedMetrics(s.metrics)
-		layout.Block(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
-		layout.Inline(s.Arena, layout.ObjectID(1))
-		s.applyImplicitPopoverAnchors(s.Arena)
-		s.applyScrollInfo(s.Arena)
-		layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
-		s.layoutDirty.Store(false)
-		return true
-	}
-
-	return false
-}
-
-func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW float32) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if node == nil {
-		return
-	}
-	s.recordViewportWidth(viewportW)
-
 	var sheets []*css.Stylesheet
 	for _, src := range authorCSS {
 		sheets = append(sheets, css.ParseWithOptions(src, s.mediaOptions()))
 	}
 	s.sheets = sheets
 	s.styleResolver = style.NewResolver(sheets)
-
 	s.workCounts.styleResolves.Add(1)
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	s.syncTransitions(s.Styles, styles, time.Now())
 	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
-
 	s.workCounts.layoutBuilds.Add(1)
 	s.Arena = s.buildLayoutWithGeneratedImages(s.Styles)
 	s.Arena.Metrics = newCachedMetrics(s.metrics)
@@ -133,4 +64,26 @@ func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW floa
 	s.applyScrollInfo(s.Arena)
 	layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
 	s.layoutDirty.Store(false)
+}
+
+func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if plan.FullDoc == false && len(plan.Subtree) == 0 && plan.StyleObjects == 0 {
+		return false
+	}
+	if plan.FullDoc || len(plan.Subtree) > 0 || plan.StyleObjects > 0 {
+		s.refreshFullLocked(authorCSS, viewportW)
+		return true
+	}
+	return false
+}
+
+func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW float32) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if node == nil {
+		return
+	}
+	s.refreshFullLocked(authorCSS, viewportW)
 }

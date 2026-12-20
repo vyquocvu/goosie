@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Value struct {
@@ -93,13 +94,15 @@ func ParseValue(s string) Value {
 		return Value{Type: ValueFunc, Func: fn, Parts: parts}
 	}
 
-	parts := strings.Fields(s)
-	if len(parts) > 1 {
-		var vals []Value
-		for _, p := range parts {
-			vals = append(vals, ParseValue(p))
+	if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		parts := strings.Fields(s)
+		if len(parts) > 1 {
+			vals := make([]Value, 0, len(parts))
+			for _, p := range parts {
+				vals = append(vals, ParseValue(p))
+			}
+			return Value{Type: ValueList, Parts: vals}
 		}
-		return Value{Type: ValueList, Parts: vals}
 	}
 
 	tok := NewTokenizer(s)
@@ -558,15 +561,18 @@ func isASCIIHexDigits(s string) bool {
 }
 
 func asciiLower(s string) string {
-	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
 		}
-		b.WriteByte(c)
 	}
-	return b.String()
+	return s
 }
 
 func parseHex(s string) (Color, bool) {

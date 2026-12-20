@@ -9,16 +9,17 @@ import (
 )
 
 type ruleIndex struct {
-	byID       map[string][]*indexedSelector
-	byClass    map[string][]*indexedSelector
-	byTag      map[string][]*indexedSelector
-	unkeyed    []*indexedSelector
-	part       []*indexedSelector
-	slotted    []*indexedSelector
-	declCount  int
-	stamp      int
-	properties map[string]dom.PropertyDefinition
-	selectors  []css.Selector
+	byID        map[string][]*indexedSelector
+	byClass     map[string][]*indexedSelector
+	byTag       map[string][]*indexedSelector
+	unkeyed     []*indexedSelector
+	part        []*indexedSelector
+	slotted     []*indexedSelector
+	declCount   int
+	stamp       int
+	properties  map[string]dom.PropertyDefinition
+	selectors   []css.Selector
+	candScratch []*indexedSelector
 }
 
 type indexedSelector struct {
@@ -180,7 +181,7 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	ix.stamp++
 	stamp := ix.stamp
-	var out []*indexedSelector
+	out := ix.candScratch[:0]
 	collect := func(list []*indexedSelector) {
 		for _, e := range list {
 			if e.mark == stamp {
@@ -216,6 +217,7 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	default:
 		sort.Slice(out, func(i, j int) bool { return out[i].rank < out[j].rank })
 	}
+	ix.candScratch = out
 	return out
 }
 
