@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "tier": "T4",
+  "state": "closed",
+  "commit": "b3b27d842414f7eb35afccd76f7284c8983c9c47",
+  "head": "b3b27d842414f7eb35afccd76f7284c8983c9c47",
+  "dirty": false,
+  "metadata_dirty": true,
+  "started": "2026-12-07T04:32:39Z",
+  "finished": "2026-12-07T04:32:51Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {},
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T4-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.682,
+      "log": "artifacts/standards/T4/20261207T043239Z/T4-G1.log",
+      "log_sha256": "2fef56119dda6e85987fcb9bfe2cd86809605c15a5fd44a423f367532cfaf793"
+    },
+    {
+      "id": "T4-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 9.895,
+      "log": "artifacts/standards/T4/20261207T043239Z/T4-G2.log",
+      "log_sha256": "3e797faed8693e1a5a4b440ca23d3af417846237cbc973f5fb64767c40971e71"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Raster image scaling</title>
+<style>
+  html, body { margin: 0; background: rgb(255, 255, 255); }
+  body { padding: 12px; font-family: sans-serif; font-size: 13px; color: rgb(24, 24, 24); }
+  .row { margin: 0 0 10px; }
+  .label { line-height: 16px; margin-bottom: 3px; }
+  img { display: block; }
+  .native { width: 120px; height: 80px; }
+  .double { width: 240px; height: 160px; object-fit: fill; }
+  .half { width: 60px; height: 40px; object-fit: fill; }
+  .contain { width: 240px; height: 80px; object-fit: contain; background: rgb(232, 232, 232); }
+</style>
+</head>
+<body>
+<div class="row"><div class="label">Native 120x80</div><img class="native" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAA/klEQVR42u3UMU4CURiF0XtdiYbe2Nu4CisKExu3wLbs2QOhZw80lGSsNBSADMkYEs9XTTLv/TNz8jJdPz9mmubvDxNN3n8uJpq8/HidaPJd9CeBBg1aoEGDRgAatECDBi3QoAUaNGiBBi3QoEELNGiBBg1aoEFrXH25fxuStGmHNm2ag+um+bkevu8mFy4+WJDT0049OucXH5uWkR/SDjmy+Jd3y8gPaZ1ovw7QAg0aNALQoAUaNGiBBi3QoEELNGiBBg1aoEELNGjQAg1aoG+y7nbbqzfPZk9X791sVv/quU60XwdogQYNGgFo0AINGrRAgxZo0KAFGrRA32hfnisxHHGGLfoAAAAASUVORK5CYII=" alt="pattern"></div>
+<div class="row"><div class="label">Scaled 2x, object-fit fill</div><img class="double" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAA/klEQVR42u3UMU4CURiF0XtdiYbe2Nu4CisKExu3wLbs2QOhZw80lGSsNBSADMkYEs9XTTLv/TNz8jJdPz9mmubvDxNN3n8uJpq8/HidaPJd9CeBBg1aoEGDRgAatECDBi3QoAUaNGiBBi3QoEELNGiBBg1aoEFrXH25fxuStGmHNm2ag+um+bkevu8mFy4+WJDT0049OucXH5uWkR/SDjmy+Jd3y8gPaZ1ovw7QAg0aNALQoAUaNGiBBi3QoEELNGiBBg1aoEELNGjQAg1aoG+y7nbbqzfPZk9X791sVv/quU60XwdogQYNGgFo0AINGrRAgxZo0KAFGrRA32hfnisxHHGGLfoAAAAASUVORK5CYII=" alt="pattern"></div>
+<div class="row"><div class="label">Scaled 0.5x, object-fit fill</div><img class="half" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAA/klEQVR42u3UMU4CURiF0XtdiYbe2Nu4CisKExu3wLbs2QOhZw80lGSsNBSADMkYEs9XTTLv/TNz8jJdPz9mmubvDxNN3n8uJpq8/HidaPJd9CeBBg1aoEGDRgAatECDBi3QoAUaNGiBBi3QoEELNGiBBg1aoEFrXH25fxuStGmHNm2ag+um+bkevu8mFy4+WJDT0049OucXH5uWkR/SDjmy+Jd3y8gPaZ1ovw7QAg0aNALQoAUaNGiBBi3QoEELNGiBBg1aoEELNGjQAg1aoG+y7nbbqzfPZk9X791sVv/quU60XwdogQYNGgFo0AINGrRAgxZo0KAFGrRA32hfnisxHHGGLfoAAAAASUVORK5CYII=" alt="pattern"></div>
+<div class="row"><div class="label">object-fit contain in 240x80</div><img class="contain" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAA/klEQVR42u3UMU4CURiF0XtdiYbe2Nu4CisKExu3wLbs2QOhZw80lGSsNBSADMkYEs9XTTLv/TNz8jJdPz9mmubvDxNN3n8uJpq8/HidaPJd9CeBBg1aoEGDRgAatECDBi3QoAUaNGiBBi3QoEELNGiBBg1aoEFrXH25fxuStGmHNm2ag+um+bkevu8mFy4+WJDT0049OucXH5uWkR/SDjmy+Jd3y8gPaZ1ovw7QAg0aNALQoAUaNGiBBi3QoEELNGiBBg1aoEELNGjQAg1aoG+y7nbbqzfPZk9X791sVv/quU60XwdogQYNGgFo0AINGrRAgxZo0KAFGrRA32hfnisxHHGGLfoAAAAASUVORK5CYII=" alt="pattern"></div>
+</body>
+</html>

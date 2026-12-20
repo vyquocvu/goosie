@@ -96,3 +96,125 @@ func TestInheritedTextShadowResolvesCurrentColorPerUsingElement(t *testing.T) {
 		t.Errorf("parent run ink reads green %d / red %d: the parent has no red declaration, so its shadow must not pick the child's colour up", headGreen, headRed)
 	}
 }
+
+func TestTextShadowFirstLayerPaintsOnTop(t *testing.T) {
+	const box = `.box{width:300px;height:60px;margin:20px}`
+	const body = `<div class="box">Hamburge</div>`
+	control := apRaster(t, box, body)
+
+	redFirst := apRaster(t, box+`.box{text-shadow:4px 4px 0 rgb(255,0,0), 4px 4px 0 rgb(0,0,255)}`, body)
+	_, red, blue, _ := tsCount(redFirst, control, 0, 0, 340, 120)
+	t.Logf("red declared first: red=%d blue=%d", red, blue)
+	if red == 0 {
+		t.Fatalf("the first layer painted no red ink at all")
+	}
+	if blue > red/8 {
+		t.Errorf("red declared first leaves red=%d blue=%d: the LAST layer is on top, but css-text-decor-3 puts the FIRST shadow on top (Chromium paints the first layer over the second)", red, blue)
+	}
+
+	blueFirst := apRaster(t, box+`.box{text-shadow:4px 4px 0 rgb(0,0,255), 4px 4px 0 rgb(255,0,0)}`, body)
+	_, red, blue, _ = tsCount(blueFirst, control, 0, 0, 340, 120)
+	t.Logf("blue declared first: red=%d blue=%d", red, blue)
+	if blue == 0 {
+		t.Fatalf("the first layer painted no blue ink at all")
+	}
+	if red > blue/8 {
+		t.Errorf("blue declared first leaves red=%d blue=%d: the declaration order must decide the stack", red, blue)
+	}
+}
+
+func TestTextShadowCoversDecorationInShadowColor(t *testing.T) {
+	const deco = `.box{width:300px;height:80px;margin:20px;font-size:40px;text-decoration:underline;text-decoration-color:rgb(0,0,255);text-underline-offset:30px}`
+	const body = `<div class="box">IIIIIIIIII</div>`
+	control := apRaster(t, deco, body)
+
+	underlineBottom, underlineLeft, underlineRight := 0, 340, 0
+	for y := 0; y < 120; y++ {
+		for x := 0; x < 340; x++ {
+			c := control.At(x, y)
+			if int(c.B())-max(int(c.R()), int(c.G())) > 40 {
+				underlineBottom = y
+				underlineLeft = min(underlineLeft, x)
+				underlineRight = max(underlineRight, x)
+			}
+		}
+	}
+	if underlineBottom == 0 || underlineRight <= underlineLeft {
+		t.Fatalf("control render has no blue underline to shadow")
+	}
+
+	shadowed := apRaster(t, deco+`.box{text-shadow:8px 8px 0 rgb(255,0,0)}`, body)
+	width := underlineRight - underlineLeft + 1
+	barRow, barWidth := 0, 0
+	for y := underlineBottom + 1; y < 120; y++ {
+		n := 0
+		for x := underlineLeft; x <= underlineRight; x++ {
+			c := shadowed.At(x, y)
+			if int(c.R())-max(int(c.G()), int(c.B())) > 40 {
+				n++
+			}
+		}
+		if n > barWidth {
+			barRow, barWidth = y, n
+		}
+	}
+	_, _, blue, _ := tsCount(shadowed, control, 0, underlineBottom+1, 340, 120)
+	t.Logf("underline x=%d..%d bottom=%d; widest red row below it: y=%d %d/%d px; blue below=%d",
+		underlineLeft, underlineRight, underlineBottom, barRow, barWidth, width, blue)
+	if barWidth < width*3/4 {
+		t.Errorf("widest red row below the underline is %d/%d px at y=%d: text-shadow does not shadow the text decoration, while Chromium paints a shifted copy of it", barWidth, width, barRow)
+	}
+	if blue > 0 {
+		t.Errorf("%d blue px below the underline: the decoration's shadow keeps text-decoration-color instead of the shadow colour", blue)
+	}
+}
+
+func TestTextShadowBlurSpreadsTheCopies(t *testing.T) {
+	const box = `.box{width:300px;height:60px;margin:20px;font-size:24px}`
+	const body = `<div class="box">Hamburge</div>`
+	control := apRaster(t, box, body)
+	sharp := apRaster(t, box+`.box{text-shadow:4px 4px 0 rgb(0,0,255)}`, body)
+	blurred := apRaster(t, box+`.box{text-shadow:4px 4px 8px rgb(0,0,255)}`, body)
+
+	sharpPx := apChanged(control, sharp)
+	blurPx := apChanged(control, blurred)
+	t.Logf("changed px: sharp=%d blurred=%d", len(sharpPx), len(blurPx))
+	if len(blurPx) <= len(sharpPx) {
+		t.Fatalf("a blurred shadow changed %d px, the sharp copy of the same offset changed %d: the blur radius never reached paint", len(blurPx), len(sharpPx))
+	}
+	tail := 0
+	for p := range blurPx {
+		if _, ok := sharpPx[p]; ok {
+			continue
+		}
+		near := false
+		for q := range sharpPx {
+			if tsAbs(p[0]-q[0]) <= 2 && tsAbs(p[1]-q[1]) <= 2 {
+				near = true
+				break
+			}
+		}
+		if !near {
+			tail++
+		}
+	}
+	t.Logf("blur-only px at least 2px away from the sharp copy: %d", tail)
+	if tail < 100 {
+		t.Errorf("%d blur-only px, want >=100: the shadow must have a soft tail outside the hard copy", tail)
+	}
+}
+
+func TestTextShadowGlowWithoutOffsetStaysVisible(t *testing.T) {
+	const box = `.box{width:300px;height:60px;margin:20px;font-size:24px}`
+	const body = `<div class="box">Hamburge</div>`
+	control := apRaster(t, box, body)
+	hard := apRaster(t, box+`.box{text-shadow:0 0 0 rgb(0,0,255)}`, body)
+	glow := apRaster(t, box+`.box{text-shadow:0 0 8px rgb(0,0,255)}`, body)
+
+	hardPx := apChanged(control, hard)
+	glowPx := apChanged(control, glow)
+	t.Logf("changed px: zero-offset hard=%d glow=%d", len(hardPx), len(glowPx))
+	if len(glowPx) < len(hardPx)+200 {
+		t.Errorf("a 0 0 8px glow changed %d px against %d for its hard copy: the glow must escape from under its own text", len(glowPx), len(hardPx))
+	}
+}

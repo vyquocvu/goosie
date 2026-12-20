@@ -151,6 +151,10 @@ func (r *Runtime) refreshDocumentPatternMismatches() {
 	})
 }
 
+func (r *Runtime) RefreshDocumentPatternMismatches() {
+	r.refreshDocumentPatternMismatches()
+}
+
 func (r *Runtime) RefreshInputPatternMismatch(node *dom.Node) {
 	if r != nil {
 		if node != nil && node.Data == "input" {
@@ -894,22 +898,29 @@ func invalidUnicodeSetsClass(pattern string) bool {
 }
 
 func (r *Runtime) formControlValueMissing(node *dom.Node) bool {
-	if node == nil || !node.HasAttribute("required") {
+	if node == nil {
 		return false
 	}
 	if node.Data == "input" {
 		typ := strings.ToLower(node.GetAttribute("type"))
 		switch typ {
 		case "checkbox":
-			return !node.InputChecked()
+			return node.HasAttribute("required") && !node.InputChecked()
 		case "radio":
 			if node.GetAttribute("name") == "" {
 				return false
 			}
-			return !r.radioGroupHasChecked(node)
+			required := false
+			for _, member := range r.radioButtonGroupMembers(node) {
+				required = required || member.HasAttribute("required")
+			}
+			return required && !r.radioGroupHasChecked(node)
 		case "file":
-			return len(r.inputFiles[node]) == 0
+			return node.HasAttribute("required") && len(r.inputFiles[node]) == 0
 		case "hidden", "button", "reset", "submit", "image":
+			return false
+		}
+		if !node.HasAttribute("required") {
 			return false
 		}
 		if dom.IsFormControlDisabled(node) || node.HasAttribute("readonly") {
@@ -918,13 +929,16 @@ func (r *Runtime) formControlValueMissing(node *dom.Node) bool {
 		return node.InputControlValue() == ""
 	}
 	if node.Data == "textarea" {
+		if !node.HasAttribute("required") {
+			return false
+		}
 		if dom.IsFormControlDisabled(node) || node.HasAttribute("readonly") {
 			return false
 		}
 		return node.InputControlValue() == ""
 	}
 	if node.Data == "select" {
-		return dom.SelectValueMissing(node)
+		return node.HasAttribute("required") && dom.SelectValueMissing(node)
 	}
 	return false
 }

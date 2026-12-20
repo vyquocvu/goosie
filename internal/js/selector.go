@@ -25,7 +25,14 @@ func compileSelectorPlan(raw string) *selectorPlan {
 		p.syntaxErr = "The provided selector is empty."
 		return p
 	}
-	sels, err := css.ParseSelectorList(raw)
+	candidate := raw
+	if repaired, ok := repairSelector(raw); ok {
+		candidate = repaired
+	}
+	sels, err := css.ParseSelectorList(candidate)
+	if err != nil && candidate != raw {
+		sels, err = css.ParseSelectorList(raw)
+	}
 	if err != nil {
 		p.syntaxErr = "'" + raw + "' is not a valid selector."
 		return p
@@ -36,6 +43,67 @@ func compileSelectorPlan(raw string) *selectorPlan {
 		p.indexKind, p.indexVal = kind, val
 	}
 	return p
+}
+
+func repairSelector(raw string) (string, bool) {
+	var out []byte
+	var quote byte
+	escaped := false
+	var closers []byte
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if escaped {
+			out = append(out, ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			out = append(out, ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			out = append(out, ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(raw) && raw[i+1] == '*' {
+			if end := strings.Index(raw[i+2:], "*/"); end >= 0 {
+				i += end + 3
+				continue
+			}
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+			out = append(out, ch)
+		case '(':
+			closers = append(closers, ')')
+			out = append(out, ch)
+		case '[':
+			closers = append(closers, ']')
+			out = append(out, ch)
+		case ')', ']':
+			if len(closers) > 0 && closers[len(closers)-1] == ch {
+				closers = closers[:len(closers)-1]
+			}
+			out = append(out, ch)
+		default:
+			out = append(out, ch)
+		}
+	}
+	if quote != 0 {
+		out = append(out, quote)
+	}
+	for i := len(closers) - 1; i >= 0; i-- {
+		out = append(out, closers[i])
+	}
+	if len(out) == len(raw) {
+		return "", false
+	}
+	return string(out), true
 }
 
 func simpleSelectorShape(raw string, sels []css.Selector) (kind byte, val string, ok bool) {
@@ -54,6 +122,9 @@ func simpleSelectorShape(raw string, sels []css.Selector) (kind byte, val string
 		}
 		return 'T', c.Value, true
 	case css.CondClass:
+		if c.ClassPrefix {
+			return 0, "", false
+		}
 		return '.', c.Value, true
 	case css.CondID:
 		return '#', c.Value, true
@@ -258,11 +329,7 @@ func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
 		r.throwSelectorSyntaxError("querySelectorAll", root, p)
 	}
 	nodes := r.querySelectorAllPlan(root, p)
-	wrapped := make([]goja.Value, len(nodes))
-	for i, n := range nodes {
-		wrapped[i] = r.wrapNode(n)
-	}
-	return newJSArray(r.vm, wrapped)
+	return r.newStaticNodeList(nodes)
 }
 
 func (r *Runtime) jsMatches(call goja.FunctionCall) goja.Value {

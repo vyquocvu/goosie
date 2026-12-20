@@ -38,10 +38,13 @@ func (b *Builder) fragmentOwnsDecorations(obj *layout.Object) bool {
 	return st == nil || st.Display == style.DisplayInline
 }
 
-func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32) {
+func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32, fixedCB bool) {
 	obj := b.arena.Get(id)
 	if obj.Style != nil && (obj.Style.Display == style.DisplayNone || obj.Style.ContentVisibility == "hidden") {
 		return
+	}
+	if obj.Style != nil && obj.Style.Position == style.PositionFixed && !fixedCB {
+		inheritedClip = nil
 	}
 
 	effective := inheritedOpacity
@@ -101,7 +104,7 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
 	}
-	b.paintChildren(obj, childClip, effective)
+	b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
 	if recordThis {
 		b.groupHeadStack = b.groupHeadStack[:len(b.groupHeadStack)-1]
 		b.list.AddGroup(groupOpacity, b.list.Len()-commandStart)
@@ -180,21 +183,30 @@ func (b *Builder) paintContextFor(obj *layout.Object, opacity float32) boxPaintC
 
 func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, ordinal int) {
 	computed := obj.Style
-	paintsInlineFragments := computed.Display != style.DisplayInline || (obj.Node != nil && obj.Node.Text())
+	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
+		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
+	paintsInlineFragments := computed.Display != style.DisplayInline || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
 	if paintsInlineFragments {
 		owns := b.fragmentOwnsDecorations(obj)
 		if owns && len(computed.BoxShadow) > 0 {
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {
-			b.paintBoxBackground(obj, paint)
+			if !solidTextClip(computed) {
+				b.paintBoxBackground(obj, paint)
+			}
 			b.paintInsetBoxShadow(obj, paint)
+		} else if obj.Node != nil && obj.Node.Text() {
+			b.paintFirstLineBackground(obj, paint)
 		}
 	}
 	switch {
 	case computed.Display == style.DisplayInline:
 		if len(obj.InlineFragments) > 0 {
 			b.paintInlineBorderFragments(obj, paint.opacity)
+		} else if atomicPositionedInline {
+			b.paintBorders(obj, paint.rect, paint.radius, paint.opacity)
+			b.paintOutline(computed, paint.rect, paint.opacity)
 		}
 	case computed.Display != style.DisplayNone:
 		b.paintBorders(obj, paint.rect, paint.radius, paint.opacity)
@@ -203,6 +215,12 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	if computed.Display == style.DisplayListItem {
 		b.paintMarker(obj, ordinal)
 	}
+}
+
+func solidTextClip(s *style.ComputedStyle) bool {
+	return s != nil && s.BackgroundClip == style.BgBoxText && s.BackgroundColor.A > 0 &&
+		strings.TrimSpace(s.BackgroundImageRaw) == "" &&
+		s.BackgroundGradient.Empty() && s.BackgroundRadialGradient.Empty()
 }
 
 func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) {
@@ -253,8 +271,8 @@ func (b *Builder) paintInput(obj *layout.Object, box boxPaintContext, clip *fram
 	case "file":
 		b.paintFileControl(obj, box.opacity, clip)
 	case "date", "month", "week", "time", "datetime-local", "datetime":
-		b.paintControlValue(obj, box.opacity, clip)
 		b.paintDatePlaceholder(obj, box.opacity, clip)
+		b.paintControlValue(obj, box.opacity, clip)
 	case "submit", "reset", "button":
 		b.paintButtonLabel(obj, box.opacity, clip)
 	default:
@@ -336,14 +354,35 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame
 	return &intersected
 }
 
-func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity float32) {
+func establishesFixedContainingBlock(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
+		return true
+	}
+	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
+		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
+		return true
+	}
+	willChange := s.WillChange
+	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
+		strings.Contains(willChange, "perspective")
+}
+
+func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity float32, fixedCB bool) {
 	var scrollDX, scrollDY int32
 	if b.scrollOffset != nil && obj.Style != nil {
 		s := obj.Style
-		isScrollContainer := s.Overflow == style.OverflowScroll || s.Overflow == style.OverflowAuto ||
-			s.OverflowX == style.OverflowScroll || s.OverflowX == style.OverflowAuto ||
-			s.OverflowY == style.OverflowScroll || s.OverflowY == style.OverflowAuto
+		isScrollContainer := s.Overflow == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowHidden ||
+			s.OverflowX == style.OverflowScroll || s.OverflowX == style.OverflowAuto || s.OverflowX == style.OverflowHidden ||
+			s.OverflowY == style.OverflowScroll || s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowHidden
 		if isScrollContainer {
+			scrollX := b.scrollOffset(obj, "scrollLeft")
+			scrollY := b.scrollOffset(obj, "scrollTop")
+			scrollDX = int32(-scrollX * float64(b.scale))
+			scrollDY = int32(-scrollY * float64(b.scale))
+		} else if obj.Parent == 0 || (obj.Node != nil && obj.Node.Element() && obj.Node.Data == "html") {
 			scrollX := b.scrollOffset(obj, "scrollLeft")
 			scrollY := b.scrollOffset(obj, "scrollTop")
 			scrollDX = int32(-scrollX * float64(b.scale))
@@ -358,7 +397,7 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 			item++
 			ordinal = item
 		}
-		b.paintBox(kid, clip, ordinal, opacity)
+		b.paintBox(kid, clip, ordinal, opacity, fixedCB)
 	}
 	if scrollDX != 0 || scrollDY != 0 {
 		cmds := b.list.All()

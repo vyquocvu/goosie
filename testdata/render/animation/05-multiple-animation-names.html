@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - multiple animation names on one element</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  #m1 { width: 200px; height: 130px; background: #ffffff; animation: mcolor 2s linear -2s 1 normal forwards, msize 2s linear -2s 1 normal forwards; }
+  #m2 { width: 200px; height: 130px; background: #ffffff; animation: mcolor 2s linear -2s 1 normal forwards; animation-name: mcolor, msize; }
+  #m3 { width: 200px; height: 130px; background: #ffffff; animation: mcolor 4s linear -10s 1 normal forwards; }
+  @keyframes mcolor {
+    from { background-color: #ffffff; }
+    to { background-color: #bb0066; }
+  }
+  @keyframes msize {
+    from { width: 200px; }
+    to { width: 700px; }
+  }
+</style>
+</head>
+<body>
+  <div id="m1"></div>
+  <div id="m2"></div>
+  <div id="m3"></div>
+</body>
+</html>

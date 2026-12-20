@@ -3,8 +3,10 @@ package engine
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/vyquocvu/goosie/internal/dom"
+	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -15,6 +17,9 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		return js.LayoutBoxInfo{}, false
 	}
 	s.refreshLayoutForCSSOMRead()
+	if n.Doc != nil && n.Doc != s.Doc {
+		return s.iframeLayoutBoxInfo(n)
+	}
 	s.opMu.Lock()
 	arena := s.Arena
 	computed := s.Styles[n.ID]
@@ -48,7 +53,36 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 			}
 		}
 	}
+	positioned := false
+	paintOrder := 0
+	styles := s.Styles
+	for parent := n; parent != nil; parent = parent.Parent {
+		cs := styles[parent.ID]
+		if cs == nil {
+			continue
+		}
+		if cs.Position != style.PositionStatic {
+			positioned = true
+		}
+		if paintOrder == 0 && cs.Order != 0 {
+			paintOrder = cs.Order
+		}
+		if parent.Parent != nil {
+			if ps := styles[parent.Parent.ID]; ps != nil && (ps.Display == style.DisplayFlex || ps.Display == style.DisplayInlineFlex) {
+				if paintOrder == 0 {
+					paintOrder = cs.Order
+				}
+				break
+			}
+		}
+		if parent.Data == "body" || parent.Data == "html" {
+			break
+		}
+	}
 	info := js.LayoutBoxInfo{
+		Positioned:    positioned,
+		FixedPosition: computed != nil && computed.Position == style.PositionFixed,
+		PaintOrder:    paintOrder,
 		X:             float64(bx0),
 		Y:             float64(by0),
 		Width:         float64(bx1 - bx0),
@@ -69,7 +103,86 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(arena, obj)
 	info.ScrollContainer = computed != nil &&
 		(computed.OverflowX != style.OverflowVisible || computed.OverflowY != style.OverflowVisible)
+	if width, height, ok := s.textControlScrollExtents(n, obj); ok {
+		info.ScrollWidth, info.ScrollHeight = width, height
+		info.ScrollContainer = true
+	}
 	return info, true
+}
+
+func (s *Session) textControlScrollExtents(n *dom.Node, obj *layout.Object) (float64, float64, bool) {
+	if n == nil || obj == nil || (n.DataAtom != dom.AtomInput && n.DataAtom != dom.AtomTextarea) {
+		return 0, 0, false
+	}
+	fontSize := int32(16)
+	lineHeight := float32(20)
+	var slot frame.FontSlot
+	if obj.Style != nil {
+		if obj.Style.FontSize > 0 {
+			fontSize = int32(obj.Style.FontSize)
+		}
+		slot = obj.Style.FontSlot()
+		if obj.Style.LineHeight > 0 {
+			lineHeight = obj.Style.LineHeight
+		} else {
+			lineHeight = float32(fontSize) * 5 / 4
+		}
+	} else {
+		lineHeight = float32(fontSize) * 5 / 4
+	}
+	advanceOf := func(r rune) int32 {
+		if s.metrics != nil {
+			return s.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+		}
+		if r == '\n' {
+			return 0
+		}
+		return fontSize / 2 * 64
+	}
+	maxWidth := float64(0)
+	lines := 1
+	pen := int32(0)
+	wrapWidth := float64(0)
+	if n.DataAtom == dom.AtomTextarea {
+		if x0, _, x1, _ := obj.ContentRect(); x1 > x0 {
+			wrapWidth = float64(x1 - x0)
+		}
+	}
+	wrappedLines := func(w float64) int {
+		if wrapWidth <= 0 || w <= wrapWidth {
+			return 1
+		}
+		n := int(w / wrapWidth)
+		if float64(n)*wrapWidth < w {
+			n++
+		}
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	for _, r := range s.controlValue(n) {
+		if r == '\n' {
+			w := float64(pen) / 64
+			if w > maxWidth {
+				maxWidth = w
+			}
+			lines += wrappedLines(w)
+			pen = 0
+			continue
+		}
+		pen += advanceOf(r)
+	}
+	w := float64(pen) / 64
+	if w > maxWidth {
+		maxWidth = w
+	}
+	if n.DataAtom == dom.AtomTextarea {
+		lines += wrappedLines(w) - 1
+	}
+	width := maxWidth + float64(obj.PaddingLeft+obj.PaddingRight)
+	height := float64(lineHeight)*float64(lines) + float64(obj.PaddingTop+obj.PaddingBottom)
+	return width, height, true
 }
 
 func scrollableOverflow(arena *layout.Arena, root *layout.Object) (float64, float64) {
@@ -82,7 +195,14 @@ func documentScrollableOverflow(arena *layout.Arena, root *layout.Object) (float
 
 func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document bool) (float64, float64) {
 	contentX, contentY, contentX1, contentY1 := root.ContentRect()
+	if !document {
+		contentX -= root.PaddingLeft
+		contentY -= root.PaddingTop
+		contentX1 += root.PaddingRight
+		contentY1 += root.PaddingBottom
+	}
 	extentX, extentY := contentX1-contentX, contentY1-contentY
+	padBoxW, padBoxH := extentX, extentY
 	var walk func(layout.ObjectID)
 	walk = func(id layout.ObjectID) {
 		for child := id; child != 0; {
@@ -119,7 +239,16 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 	if extentY < 0 {
 		extentY = 0
 	}
-	return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
+	if document {
+		return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
+	}
+	if extentX > padBoxW {
+		extentX += root.PaddingRight
+	}
+	if extentY > padBoxH {
+		extentY += root.PaddingBottom
+	}
+	return math.Ceil(float64(extentX)), math.Ceil(float64(extentY))
 }
 
 func scrollableTrailingMargins(obj *layout.Object) (right, bottom float32) {
@@ -198,7 +327,11 @@ func descendantFragmentBounds(arena *layout.Arena, root *dom.Node) (x0, y0, x1, 
 }
 
 func (s *Session) refreshLayoutForCSSOMRead() {
-	if s == nil || !s.layoutDirty.Load() {
+	if s == nil {
+		return
+	}
+	_ = s.flushCSSOMStyles(false)
+	if !s.layoutDirty.Load() {
 		return
 	}
 	s.opMu.Lock()
@@ -207,17 +340,20 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		return
 	}
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
-		s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 		s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 	}
-	candidate := layout.Build(s.Doc, s.Styles, s.PseudoStyles)
+	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
 	candidate.Metrics = s.metrics
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	layout.Inline(candidate, layout.ObjectID(1))
 	s.applyImplicitPopoverAnchors(candidate)
+	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	s.Arena = candidate
 	s.workCounts.layoutBuilds.Add(1)
@@ -245,7 +381,8 @@ func (s *Session) offsetParentNode(n *dom.Node) *dom.Node {
 		if cs.Position != style.PositionStatic {
 			return p
 		}
-		if p.Data == "body" {
+		switch p.Data {
+		case "td", "th", "table":
 			return p
 		}
 	}

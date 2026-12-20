@@ -37,6 +37,7 @@ func (b *Builder) paintBoxShadow(obj *layout.Object, paint boxPaintContext) {
 			rect.X1+dx+spread,
 			rect.Y1+dy+spread,
 		)
+		shadowRadius := radius.Expanded(float32(spread))
 		blurLayers := int32(sh.Blur * b.scale)
 		if shadowRect.Empty() && blurLayers <= 0 {
 			continue
@@ -47,14 +48,18 @@ func (b *Builder) paintBoxShadow(obj *layout.Object, paint boxPaintContext) {
 		}
 		sigma := float32(blurLayers) / 2
 		if sigma <= 0 {
-			b.appendShadowRing(shadowRect, rect, radius, color, opacity)
+			b.appendShadowRing(shadowRect, rect, shadowRadius, color, opacity)
 			continue
 		}
-		if !radius.Empty() || outerFieldArea(shadowRect, rect, sigma) > int64(fieldMaskBudget) {
-			b.appendBlurredRings(shadowRect, rect, radius, color, opacity, blurLayers)
-			continue
+		overBudget := outerFieldArea(shadowRect, rect, sigma) > int64(fieldMaskBudget)
+		switch {
+		case radius.Empty() && !overBudget:
+			b.appendOuterBlurredField(shadowRect, rect, sigma, color, opacity)
+		case !radius.Empty() && !overBudget:
+			b.appendRoundedBlurredField(shadowRect, rect, shadowRadius, radius, sigma, color, opacity)
+		default:
+			b.appendBlurredRings(shadowRect, rect, shadowRadius, color, opacity, blurLayers)
 		}
-		b.appendOuterBlurredField(shadowRect, rect, sigma, color, opacity)
 	}
 }
 
@@ -77,7 +82,7 @@ func (b *Builder) appendBlurredRings(shadowRect, rect frame.Rect, radius frame.C
 		)
 		frac := float32(i) / float32(steps)
 		layerOpacity := opacity * frac
-		b.appendShadowRing(layerRect, rect, radius, color, layerOpacity)
+		b.appendShadowRing(layerRect, rect, radius.Expanded(float32(expand)), color, layerOpacity)
 	}
 }
 
@@ -199,6 +204,120 @@ func (b *Builder) appendOuterFieldCell(cell frame.Rect, cols, rows []float32, co
 		return
 	}
 	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: cell, Color: color, Mask: m, Opacity: opacity})
+}
+
+func (b *Builder) appendRoundedBlurredField(shadowRect, borderBox frame.Rect, radius, borderRadius frame.Corners, sigma float32, color frame.Color, opacity float32) {
+	reach := outerBlurReach(sigma)
+	field := frame.Rect4(
+		shadowRect.X0-reach,
+		shadowRect.Y0-reach,
+		shadowRect.X1+reach,
+		shadowRect.Y1+reach,
+	)
+	strips := []frame.Rect{
+		frame.Rect4(field.X0, field.Y0, field.X1, borderBox.Y0),
+		frame.Rect4(field.X0, borderBox.Y1, field.X1, field.Y1),
+		frame.Rect4(field.X0, borderBox.Y0, borderBox.X0, borderBox.Y1),
+		frame.Rect4(borderBox.X1, borderBox.Y0, field.X1, borderBox.Y1),
+	}
+	for _, strip := range strips {
+		b.appendRoundedFieldStrip(strip, shadowRect, radius, sigma, color, opacity)
+	}
+	b.appendRoundedNotches(borderBox, shadowRect, radius, borderRadius, sigma, color, opacity)
+}
+
+func (b *Builder) appendRoundedFieldStrip(strip, shadowRect frame.Rect, radius frame.Corners, sigma float32, color frame.Color, opacity float32) {
+	if strip.Empty() {
+		return
+	}
+	step := int32(fieldMaskCap)
+	for cy := strip.Y0; cy < strip.Y1; cy += step {
+		rh := min(step, strip.Y1-cy)
+		for cx := strip.X0; cx < strip.X1; cx += step {
+			cw := min(step, strip.X1-cx)
+			b.appendRoundedFieldCell(frame.Rect4(cx, cy, cx+cw, cy+rh), shadowRect, radius, frame.Rect{}, frame.Corners{}, sigma, color, opacity)
+		}
+	}
+}
+
+func (b *Builder) appendRoundedNotches(borderBox, shadowRect frame.Rect, radius, borderRadius frame.Corners, sigma float32, color frame.Color, opacity float32) {
+	step := int32(fieldMaskCap)
+	span := func(v float32) int32 { return int32(math.Ceil(float64(v))) }
+	corners := []struct {
+		x0, y0 int32
+		rad    frame.Radius
+	}{
+		{borderBox.X0, borderBox.Y0, borderRadius.TL},
+		{borderBox.X1 - span(borderRadius.TR.X), borderBox.Y0, borderRadius.TR},
+		{borderBox.X1 - span(borderRadius.BR.X), borderBox.Y1 - span(borderRadius.BR.Y), borderRadius.BR},
+		{borderBox.X0, borderBox.Y1 - span(borderRadius.BL.Y), borderRadius.BL},
+	}
+	for _, c := range corners {
+		if c.rad.X <= 0 || c.rad.Y <= 0 {
+			continue
+		}
+		x1 := c.x0 + span(c.rad.X)
+		y1 := c.y0 + span(c.rad.Y)
+		for y := c.y0; y < y1; y += step {
+			for x := c.x0; x < x1; x += step {
+				b.appendRoundedFieldCell(frame.Rect4(x, y, min(x+step, x1), min(y+step, y1)),
+					shadowRect, radius, borderBox, borderRadius, sigma, color, opacity)
+			}
+		}
+	}
+}
+
+func (b *Builder) appendRoundedFieldCell(cell, shadowRect frame.Rect, radius frame.Corners, borderBox frame.Rect, borderRadius frame.Corners, sigma float32, color frame.Color, opacity float32) {
+	w, h := int(cell.W()), int(cell.H())
+	if w <= 0 || h <= 0 {
+		return
+	}
+	m := image.NewAlpha(image.Rect(0, 0, w, h))
+	inked := false
+	for j := 0; j < h; j++ {
+		y := float32(cell.Y0) + float32(j) + 0.5
+		row := j * m.Stride
+		for i := 0; i < w; i++ {
+			x := float32(cell.X0) + float32(i) + 0.5
+			if !borderBox.Empty() && roundedRectDistance(x, y, borderBox, borderRadius) > 0 {
+				continue
+			}
+			v := uint8(255*blurCoverage(0, roundedRectDistance(x, y, shadowRect, radius), sigma) + 0.5)
+			m.Pix[row+i] = v
+			if v > 0 {
+				inked = true
+			}
+		}
+	}
+	if !inked {
+		return
+	}
+	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: cell, Color: color, Mask: m, Opacity: opacity})
+}
+
+func roundedRectDistance(px, py float32, r frame.Rect, c frame.Corners) float32 {
+	x0, y0, x1, y1 := float32(r.X0), float32(r.Y0), float32(r.X1), float32(r.Y1)
+	d := min(min(px-x0, x1-px), min(py-y0, y1-py))
+	if c.TL.X > 0 && c.TL.Y > 0 && px < x0+c.TL.X && py < y0+c.TL.Y {
+		d = min(d, cornerDistance(px, py, x0+c.TL.X, y0+c.TL.Y, c.TL.X, c.TL.Y))
+	}
+	if c.TR.X > 0 && c.TR.Y > 0 && px > x1-c.TR.X && py < y0+c.TR.Y {
+		d = min(d, cornerDistance(px, py, x1-c.TR.X, y0+c.TR.Y, c.TR.X, c.TR.Y))
+	}
+	if c.BR.X > 0 && c.BR.Y > 0 && px > x1-c.BR.X && py > y1-c.BR.Y {
+		d = min(d, cornerDistance(px, py, x1-c.BR.X, y1-c.BR.Y, c.BR.X, c.BR.Y))
+	}
+	if c.BL.X > 0 && c.BL.Y > 0 && px < x0+c.BL.X && py > y1-c.BL.Y {
+		d = min(d, cornerDistance(px, py, x0+c.BL.X, y1-c.BL.Y, c.BL.X, c.BL.Y))
+	}
+	return d
+}
+
+func cornerDistance(px, py, cx, cy, rx, ry float32) float32 {
+	ux := (px - cx) / rx
+	uy := (py - cy) / ry
+	u := float32(math.Sqrt(float64(ux*ux + uy*uy)))
+	return (1 - u) * min(rx, ry)
 }
 
 const insetBlurSamples = 5
@@ -389,7 +508,7 @@ func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1
 	if elemW <= 0 || elemH <= 0 {
 		return
 	}
-	mat := ResolveTransform(s.Transform, s.TransformOrigin, elemW, elemH)
+	mat := ResolveTransformAt(s.Transform, s.TransformOrigin, bx0, by0, elemW, elemH)
 	if mat.IsIdentity() {
 		return
 	}
@@ -408,5 +527,17 @@ func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1
 		)
 		transformed := mat.TransformRect(lr)
 		cmds[i].Rect = transformed.ToDevice(b.scale)
+
+		if cmds[i].Kind == CmdText && len(cmds[i].Text.Glyphs) > 0 && mat.A == 1 && mat.B == 0 && mat.C == 0 && mat.D == 1 {
+			for j := range cmds[i].Text.Glyphs {
+				gl := &cmds[i].Text.Glyphs[j]
+				glyphXCSS := float32(gl.X) * invScale
+				glyphYCSS := float32(gl.Y) * invScale
+				newXCSS, newYCSS := mat.TransformPoint(glyphXCSS, glyphYCSS)
+				df := frame.PointF{X: newXCSS, Y: newYCSS}.ToDevice(b.scale)
+				gl.X = df.X
+				gl.Y = df.Y
+			}
+		}
 	}
 }

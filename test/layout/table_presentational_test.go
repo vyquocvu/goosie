@@ -41,7 +41,7 @@ func TestCenteredTableTakesItsPresentationalWidth(t *testing.T) {
 
 func TestCenterAlignsTableCellText(t *testing.T) {
 	t.Run("inherited centring applies to table cells", func(t *testing.T) {
-		arena := session(t, `<html><body style="margin: 0;"><center>
+		arena := session(t, `<!doctype html><html><body style="margin: 0;"><center>
 <table width="100%"><tr><td width="100%">left edge text</td></tr></table>
 </center></body></html>`, 800)
 		td := findByTag(arena, "td")
@@ -57,7 +57,7 @@ func TestCenterAlignsTableCellText(t *testing.T) {
 	})
 
 	t.Run("an explicit alignment on the cell still applies", func(t *testing.T) {
-		arena := session(t, `<html><body style="margin: 0;"><center>
+		arena := session(t, `<!doctype html><html><body style="margin: 0;"><center>
 <table width="100%"><tr><td width="100%" style="text-align: right">right edge text</td></tr></table>
 </center></body></html>`, 800)
 		td := findByTag(arena, "td")
@@ -102,5 +102,19 @@ func TestCellPresentationalAttributes(t *testing.T) {
 	}
 	if start, want := right[0].X, tds[1].X+tds[1].PaddingLeft; start < want-1 || start > want+1 {
 		t.Errorf("plain cell text starts at %v, want its left padding edge %v", start, want)
+	}
+}
+
+func TestQuirksModeTableDoesNotInheritTextAlign(t *testing.T) {
+	arena := session(t, `<html><body style="margin: 0;"><center>
+<table width="100%"><tr><td width="100%">left edge text</td></tr></table>
+</center></body></html>`, 800)
+	td := findByTag(arena, "td")
+	ws := words(arena)
+	if td == nil || len(ws) == 0 {
+		t.Fatal("no cell or no words")
+	}
+	if ws[0].X-td.X > 10 {
+		t.Errorf("text starts at %v, cell at %v: quirks-mode tables reset inherited text-align", ws[0].X, td.X)
 	}
 }

@@ -14,7 +14,7 @@ func TestSupportsGateOnFeature(t *testing.T) {
 		@supports (display: grid) and (display: flex) { .both{} }
 		@supports (display: subgrid) or (display: grid) { .either{} }
 	`)
-	want := []string{"a", ".gridcards", ".flexcards", ".both", ".either"}
+	want := []string{"a", ".gridcards", ".flexcards", ".blur", ".has", ".both", ".either"}
 	if len(got) != len(want) {
 		t.Fatalf("got rules %v, want %v", got, want)
 	}

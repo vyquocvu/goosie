@@ -51,6 +51,16 @@ func WithMedia(backend media.Backend, fetch MediaFetcher, base string) Option {
 	}
 }
 
+func WithMediaTempDir(dir string) Option {
+	return func(s *Session) {
+		if s.media != nil {
+			if dl, ok := s.media.loader.(*mediaDownloader); ok {
+				dl.dir0 = dir
+			}
+		}
+	}
+}
+
 type mediaRegistry struct {
 	mu     sync.Mutex
 	list   []*mediaController
@@ -76,7 +86,7 @@ func (s *Session) SetUserActivation(on bool) {
 func (s *Session) SetMediaActivation(on bool) { s.SetUserActivation(on) }
 
 func (s *Session) MediaController(n *dom.Node) media.Controller {
-	if s.media == nil || n == nil || !n.Element() || n.Data != "video" {
+	if s.media == nil || n == nil || !n.Element() || (n.Data != "video" && n.Data != "audio") {
 		return nil
 	}
 	c := s.media.controllerFor(n)
@@ -135,8 +145,7 @@ func mediaSourceURL(n *dom.Node) string {
 		if !c.Element() || c.Data != "source" {
 			continue
 		}
-		if t := strings.ToLower(strings.TrimSpace(c.GetAttribute("type"))); t != "" &&
-			!strings.HasPrefix(t, "video/mp4") {
+		if t := mediaSourceType(c.GetAttribute("type")); t != "" && !playableMediaType(t) {
 			continue
 		}
 		if src := strings.TrimSpace(c.GetAttribute("src")); src != "" {
@@ -144,6 +153,25 @@ func mediaSourceURL(n *dom.Node) string {
 		}
 	}
 	return ""
+}
+
+func mediaSourceType(t string) string {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if i := strings.IndexByte(t, ';'); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	return t
+}
+
+func playableMediaType(t string) bool {
+	switch t {
+	case "video/mp4", "audio/mp4", "audio/mpeg", "audio/mp3",
+		"audio/wav", "audio/x-wav", "audio/wave",
+		"audio/m4a", "audio/x-m4a", "audio/ogg", "application/ogg", "audio/opus",
+		"audio/flac", "audio/x-flac", "audio/aiff", "audio/x-aiff", "audio/x-caf":
+		return true
+	}
+	return false
 }
 
 func (r *mediaRegistry) controllerByID(id dom.NodeID) *mediaController {
@@ -364,6 +392,7 @@ type mediaController struct {
 
 	shownPos       float64
 	lastTimeUpdate time.Time
+	dataReady      bool
 
 	view    paint.VideoView
 	hasView bool
@@ -544,8 +573,13 @@ func (c *mediaController) resetLocked() {
 	c.failCode = 0
 	c.seeking = false
 	c.lastSeek = 0
+	c.dataReady = false
 	c.shownPos = math.NaN()
 	c.publishLocked()
+}
+
+func (c *mediaController) isAudio() bool {
+	return c.node != nil && c.node.Data == "audio"
 }
 
 func (c *mediaController) releaseLocked() {
@@ -614,6 +648,7 @@ func (c *mediaController) startLoadLocked() {
 	c.snap.State = media.StateLoading
 	c.snap.Duration = math.NaN()
 	c.snap.Pixels = nil
+	c.dataReady = false
 	c.emitLocked(media.Event{Kind: media.EvLoadStart})
 	c.publishLocked()
 
@@ -718,14 +753,20 @@ func (c *mediaController) applySnapshotLocked(s media.Snapshot) {
 		first := c.snap.Pixels == nil
 		c.snap.Seq = s.Seq
 		c.snap.Pixels = s.Pixels
+		c.dataReady = true
 		if first {
 			c.emitLocked(media.Event{Kind: media.EvLoadedData})
 			c.emitLocked(media.Event{Kind: media.EvCanPlay})
 		}
 	}
+	if c.isAudio() && !c.dataReady && !math.IsNaN(c.snap.Duration) {
+		c.dataReady = true
+		c.emitLocked(media.Event{Kind: media.EvLoadedData})
+		c.emitLocked(media.Event{Kind: media.EvCanPlay})
+	}
 
 	next := s.State
-	if next == media.StatePreparing && !math.IsNaN(c.snap.Duration) && c.snap.Pixels != nil {
+	if next == media.StatePreparing && !math.IsNaN(c.snap.Duration) && (c.snap.Pixels != nil || c.isAudio()) {
 		next = media.StateReady
 	}
 	if next == media.StatePreparing || next == media.StateLoading || next == media.StateClosed {

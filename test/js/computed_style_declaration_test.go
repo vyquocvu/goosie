@@ -45,6 +45,10 @@ func TestComputedStyleDeclarationExposesItsPropertyList(t *testing.T) {
 	if got := evalString(t, rt, `window.listReadable`); got != "true" {
 		t.Fatal("a listed property did not answer through its own getter")
 	}
+	identity := evalString(t, rt, `[window.getComputedStyle.name, window.getComputedStyle.length, String(window.getComputedStyle), Function.prototype.toString.call(window.getComputedStyle), String(getComputedStyle(document.getElementById("art")) instanceof window.CSSStyleDeclaration), String(document.getElementById("art").style instanceof window.CSSStyleDeclaration)].join("|")`)
+	if identity != "getComputedStyle|1|function getComputedStyle() { [native code] }|function getComputedStyle() { [native code] }|true|true" {
+		t.Fatalf("getComputedStyle identity = %q", identity)
+	}
 }
 
 // qc:BR-205

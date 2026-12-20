@@ -63,7 +63,11 @@ func firstStrongIn(root, current *Node) string {
 	if current != root && current.Element() && current.Data == "slot" {
 		return current.slotDirectionality()
 	}
-	if current.Text() {
+	if current.Type == NodeCDATASection {
+		if current.Doc != nil && current.Doc.IsXML {
+			return firstStrongDirection(current.DataContent)
+		}
+	} else if current.Text() {
 		return firstStrongDirection(current.DataContent)
 	}
 	for child := current.FirstChild; child != nil; child = child.NextSibling {

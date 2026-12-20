@@ -28,8 +28,21 @@ type breakCtx struct {
 	yTop          float32
 	xoff          float32
 	avail         float32
+	nowrap        bool
+	vertical      bool
 	firstLine     *style.ComputedStyle
 	firstLineOpen bool
+}
+
+func noWrapStyle(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.WhiteSpace {
+	case style.WhiteSpaceNowrap, style.WhiteSpacePre:
+		return true
+	}
+	return s.TextWrap == "nowrap"
 }
 
 func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
@@ -45,32 +58,15 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 			if k.Style == nil || k.Style.Display == style.DisplayNone {
 				continue
 			}
-			if k.Style.Float != style.FloatLeft && k.Style.Float != style.FloatRight {
+			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+				if fi, ok := floatIntrusionFor(a, kid); ok {
+					out = append(out, fi)
+				}
 				continue
 			}
-			if k.flags&flagOutOfFlow != 0 {
-				continue
+			if prev != 0 && a.subtreeHasFloat(kid) && !startsNewFC(a, k) {
+				collectNestedFloats(a, kid, &out)
 			}
-			x0, y0, x1, y1 := k.BorderRect()
-			x0 -= k.MarginLeft
-			y0 -= k.MarginTop
-			x1 += k.MarginRight
-			y1 += k.MarginBottom
-			if x1 <= x0 || y1 <= y0 {
-				continue
-			}
-			fi := floatIntrusion{
-				x0:     x0,
-				x1:     x1,
-				y0:     y0,
-				y1:     y1,
-				isLeft: k.Style.Float == style.FloatLeft,
-			}
-			if k.Style.ShapeOutside != "" && k.Style.ShapeOutside != "none" {
-				fi.shapeOutside = k.Style.ShapeOutside
-				fi.shapeMargin = k.Style.ShapeMargin
-			}
-			out = append(out, fi)
 		}
 		if startsNewFC(a, co) {
 			break
@@ -79,6 +75,81 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 		c = co.Parent
 	}
 	return out
+}
+
+func (a *Arena) subtreeHasFloat(id ObjectID) bool {
+	if v, ok := a.floatSubtree[id]; ok {
+		return v
+	}
+	res := false
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone {
+			continue
+		}
+		if isFlowFloat(k.Style) || a.subtreeHasFloat(kid) {
+			res = true
+			break
+		}
+	}
+	if a.floatSubtree == nil {
+		a.floatSubtree = make(map[ObjectID]bool)
+	}
+	a.floatSubtree[id] = res
+	return res
+}
+
+func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
+	obj := a.Get(id)
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || k.flags&flagOutOfFlow != 0 {
+			continue
+		}
+		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+			if fi, ok := floatIntrusionFor(a, kid); ok {
+				*out = append(*out, fi)
+			}
+			continue
+		}
+		if !a.subtreeHasFloat(kid) {
+			continue
+		}
+		if startsNewFC(a, k) {
+			continue
+		}
+		collectNestedFloats(a, kid, out)
+	}
+}
+
+func floatIntrusionFor(a *Arena, id ObjectID) (floatIntrusion, bool) {
+	k := a.Get(id)
+	if k.Node == nil {
+		return floatIntrusion{}, false
+	}
+	if k.flags&flagOutOfFlow != 0 {
+		return floatIntrusion{}, false
+	}
+	x0, y0, x1, y1 := k.BorderRect()
+	x0 -= k.MarginLeft
+	y0 -= k.MarginTop
+	x1 += k.MarginRight
+	y1 += k.MarginBottom
+	if x1 <= x0 || y1 <= y0 {
+		return floatIntrusion{}, false
+	}
+	fi := floatIntrusion{
+		x0:     x0,
+		x1:     x1,
+		y0:     y0,
+		y1:     y1,
+		isLeft: k.Style.Float == style.FloatLeft,
+	}
+	if k.Style.ShapeOutside != "" && k.Style.ShapeOutside != "none" {
+		fi.shapeOutside = k.Style.ShapeOutside
+		fi.shapeMargin = k.Style.ShapeMargin
+	}
+	return fi, true
 }
 
 func (bc *breakCtx) spanAt(yTop, h float32) (float32, float32) {
@@ -328,10 +399,19 @@ func resolveInlineEdges(a *Arena, id ObjectID, containingW float32) {
 		obj.PaddingRight = pctLen(a, obj.Style.PaddingRight, cw)
 		obj.PaddingBottom = pctLen(a, obj.Style.PaddingBottom, cw)
 		obj.PaddingLeft = pctLen(a, obj.Style.PaddingLeft, cw)
+		obj.MarginLeft = inlineEdgeLen(a, obj.Style.MarginLeft, cw)
+		obj.MarginRight = inlineEdgeLen(a, obj.Style.MarginRight, cw)
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		resolveInlineEdges(a, kid, cw)
 	}
+}
+
+func inlineEdgeLen(a *Arena, margin float32, containingW float32) float32 {
+	if margin <= 0 {
+		return 0
+	}
+	return pctLen(a, margin, containingW)
 }
 
 func inlineFragmentGenerator(a *Arena, frag *Object) (ObjectID, bool) {
@@ -408,15 +488,27 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 		first := i == 0
 		last := i == len(lines)-1
 		x0, y0, x1, y1 := r.X0, r.Y0, r.X1, r.Y1
-		y0 -= obj.PaddingTop + obj.BorderTop
-		y1 += obj.PaddingBottom + obj.BorderBottom
-		expandLeft := (first && !rtl) || (last && rtl)
-		expandRight := (last && !rtl) || (first && rtl)
-		if expandLeft {
+		if flexWritingVertical(obj.Style) {
+			reverse := verticalInlineReverse(obj.Style)
 			x0 -= obj.PaddingLeft + obj.BorderLeft
-		}
-		if expandRight {
 			x1 += obj.PaddingRight + obj.BorderRight
+			if (first && !reverse) || (last && reverse) {
+				y0 -= obj.PaddingTop + obj.BorderTop
+			}
+			if (last && !reverse) || (first && reverse) {
+				y1 += obj.PaddingBottom + obj.BorderBottom
+			}
+		} else {
+			y0 -= obj.PaddingTop + obj.BorderTop
+			y1 += obj.PaddingBottom + obj.BorderBottom
+			expandLeft := (first && !rtl) || (last && rtl)
+			expandRight := (last && !rtl) || (first && rtl)
+			if expandLeft {
+				x0 -= obj.PaddingLeft + obj.BorderLeft
+			}
+			if expandRight {
+				x1 += obj.PaddingRight + obj.BorderRight
+			}
 		}
 		f := frame.RectF4(x0, y0, x1, y1)
 		frags = append(frags, f)
@@ -447,6 +539,390 @@ func (a *Arena) firstLineStyle(id ObjectID) *style.ComputedStyle {
 	return nil
 }
 
+func verticalInlineReverse(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	return (s.WritingMode == "sideways-lr") != (s.Direction == "rtl")
+}
+
+func verticalBlockReverse(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	return s.WritingMode == "vertical-rl" || s.WritingMode == "sideways-rl"
+}
+
+func inlineVerticalEligible(a *Arena, id ObjectID) bool {
+	obj := a.Get(id)
+	if obj.Style == nil || !flexWritingVertical(obj.Style) {
+		return false
+	}
+	if obj.Style.Display == style.DisplayInline {
+		return false
+	}
+	if isReplacedElement(obj) {
+		return false
+	}
+	if len(collectFloatIntrusions(a, id)) > 0 {
+		return false
+	}
+	ok := true
+	var walk func(ObjectID)
+	walk = func(cid ObjectID) {
+		if !ok {
+			return
+		}
+		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Node != nil && k.Node.Text() {
+				if strings.ContainsFunc(k.Node.DataContent, isBidiStrongRTL) {
+					ok = false
+					return
+				}
+				continue
+			}
+			if k.Style.Float != style.FloatNone {
+				ok = false
+				return
+			}
+			if isBlock(k) && !atomicInlineLevel(k.Style) {
+				ok = false
+				return
+			}
+			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
+				ok = false
+				return
+			}
+			walk(kid)
+		}
+	}
+	walk(id)
+	return ok
+}
+
+func verticalWidthWaived(a *Arena, id ObjectID, obj *Object) bool {
+	s := obj.Style
+	if s == nil || id == rootID {
+		return true
+	}
+	if obj.flags&flagFlexSized != 0 {
+		return true
+	}
+	if s.Width >= 0 || s.WidthCalc.Set || isPctLength(s.Width) {
+		return true
+	}
+	if s.AspectRatio > 0 {
+		return true
+	}
+	if s.Display == style.DisplayTableCell {
+		return true
+	}
+	if s.Position == style.PositionAbsolute || s.Position == style.PositionFixed {
+		return true
+	}
+	if obj.Parent == 0 {
+		return false
+	}
+	parent := a.Get(obj.Parent)
+	if parent.Style == nil {
+		return false
+	}
+	switch parent.Style.Display {
+	case style.DisplayFlex, style.DisplayInlineFlex:
+		align := flexAlignName(s, parent.Style.AlignItems)
+		return align == "" || align == "stretch" || align == "normal"
+	case style.DisplayGrid, style.DisplayInlineGrid:
+		justify := normalizeAxis(s.JustifyItems)
+		if justify == "" {
+			justify = normalizeAxis(parent.Style.JustifyItems)
+		}
+		return justify == ""
+	}
+	return false
+}
+
+func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics, cap float32, definiteCap bool) (float32, float32) {
+	obj := a.Get(id)
+	allDemands := make([][]runDemand, len(lines))
+	blockExtent := float32(0)
+	maxLine := float32(0)
+	for li := range lines {
+		demands := runDemands(a, lines[li].runs, sm)
+		allDemands[li] = demands
+		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
+		lines[li].h = fr.height
+		if len(lines[li].runs) == 0 && lines[li].emptyH > lines[li].h {
+			lines[li].h = lines[li].emptyH
+		}
+		blockExtent += lines[li].h
+		if lines[li].w > maxLine {
+			maxLine = lines[li].w
+		}
+	}
+	effCap := cap
+	if !definiteCap {
+		effCap = maxLine
+	}
+	finalW := obj.W
+	if !verticalWidthWaived(a, id, obj) {
+		finalW = blockExtent
+	}
+	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
+	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
+	reverse := verticalInlineReverse(obj.Style)
+	blockReverse := verticalBlockReverse(obj.Style)
+	cum := float32(0)
+	for li := range lines {
+		line := &lines[li]
+		demands := allDemands[li]
+		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
+		if li == 0 {
+			obj.Baseline = cum + fr.base
+			obj.flags |= flagHasBaseline
+		}
+		obj.LastBaseline = cum + fr.base
+		obj.flags |= flagHasLastBaseline
+		var stripX float32
+		if blockReverse {
+			stripX = contentX + finalW - cum - line.h
+		} else {
+			stripX = contentX + cum
+		}
+		alignOffset := float32(0)
+		if obj.Style != nil && line.w < effCap {
+			switch obj.Style.TextAlign {
+			case style.TextAlignCenter:
+				alignOffset = (effCap - line.w) / 2
+			case style.TextAlignRight:
+				alignOffset = effCap - line.w
+			}
+		}
+		justifyExtra := float32(0)
+		if obj.Style != nil && obj.Style.TextAlign == style.TextAlignJustify && li < len(lines)-1 && line.w < effCap {
+			justifyExtra = computeJustifyExtra(*line, effCap, a)
+		}
+		pen := alignOffset
+		for _, run := range line.runs {
+			if run.atomic {
+				pen += run.w
+				continue
+			}
+			runObj := a.Get(run.obj)
+			letterSpacing := float32(0)
+			if runObj.Style != nil {
+				letterSpacing = runObj.Style.LetterSpacing
+			}
+			wordW := measureWord(run.text, run.size, a.Metrics, run.slot, letterSpacing)
+			if run.text == " " && runObj.Style != nil {
+				wordW += runObj.Style.WordSpacing
+			}
+			d := demandForRun(demands, line.runs, run.obj)
+			offInStrip := fr.atomicTop(d.box) + d.half
+			var wx float32
+			if blockReverse {
+				wx = stripX + line.h - offInStrip - run.contentH
+			} else {
+				wx = stripX + offInStrip
+			}
+			var wy float32
+			if reverse {
+				wy = contentY + effCap - pen - run.lead - wordW
+			} else {
+				wy = contentY + pen + run.lead
+			}
+			runObj.X = wx
+			runObj.Y = wy
+			runObj.W = run.contentH
+			runObj.H = wordW
+			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
+				g := a.Get(gen)
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 {
+					fx0, fy0, fx1, fy1 := runObj.BorderRect()
+					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
+				}
+			}
+			pen += run.lead + wordW
+			if justifyExtra > 0 && isSpaceWord(run.text) {
+				pen += justifyExtra
+			}
+		}
+		cum += line.h
+	}
+	return blockExtent, maxLine
+}
+
+func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
+	obj := a.Get(id)
+	if inlineVerticalEligible(a, id) {
+		if srcX, right, ok := inlineExtent(a, id); ok && right > srcX {
+			return right - srcX
+		}
+	}
+	s := obj.Style
+	cap := float32(0)
+	definite := false
+	if obj.H > 0 {
+		cap, definite = obj.H, true
+	} else if s != nil && s.Height >= 0 {
+		cap, definite = s.Height, true
+		if s.BoxSizing == style.BoxSizingBorderBox {
+			extra := float32(0)
+			if s.PaddingTop >= 0 {
+				extra += s.PaddingTop
+			}
+			if s.PaddingBottom >= 0 {
+				extra += s.PaddingBottom
+			}
+			ubw := s.UsedBorderWidths()
+			extra += ubw[0] + ubw[2]
+			cap -= extra
+			if cap < 0 {
+				cap = 0
+			}
+		}
+	}
+	var lines []float32
+	curLen := float32(0)
+	curH := float32(0)
+	curHas := false
+	flush := func(frame float32) {
+		if curHas {
+			lines = append(lines, curH+frame)
+		}
+		curLen, curH, curHas = 0, 0, false
+	}
+	var walk func(ObjectID, float32)
+	walk = func(cid ObjectID, frame float32) {
+		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Node != nil && k.Node.Element() && k.Node.Data == "br" {
+				if curHas {
+					flush(frame)
+				} else {
+					h, _ := runHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
+					lines = append(lines, h+frame)
+				}
+				continue
+			}
+			if isBlock(k) && !atomicInlineLevel(k.Style) {
+				flush(frame)
+				lead, trail := intrinsicHorizontalEdges(a, k)
+				if ow := declaredOuterW(k.Style); k.Style.Width >= 0 && ow >= 0 && !isPctLength(k.Style.Width) && !k.Style.WidthCalc.Set {
+					lines = append(lines, frame+lead+ow+trail)
+					continue
+				}
+				walk(kid, frame+lead+trail)
+				flush(frame + lead + trail)
+				continue
+			}
+			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
+				outerW := float32(-1)
+				if k.Style.Width >= 0 {
+					outerW = declaredOuterW(k.Style)
+				}
+				if outerW < 0 && isReplacedElement(k) {
+					if w, _, ok := replacedSize(a, k, a.ViewportW); ok {
+						outerW = w
+					}
+				}
+				if outerW < 0 && k.W > 0 {
+					outerW = k.W
+				}
+				if outerW >= 0 {
+					lead, trail := intrinsicHorizontalEdges(a, k)
+					if t := lead + outerW + trail; t > curH {
+						curH = t
+					}
+				}
+				outerH := float32(0)
+				if k.Style.Height >= 0 && !isPctLength(k.Style.Height) && !k.Style.HeightCalc.Set {
+					outerH = k.Style.Height
+					if k.Style.PaddingTop >= 0 {
+						outerH += k.Style.PaddingTop
+					}
+					if k.Style.PaddingBottom >= 0 {
+						outerH += k.Style.PaddingBottom
+					}
+					ubw := k.Style.UsedBorderWidths()
+					outerH += ubw[0] + ubw[2]
+				} else if k.H > 0 {
+					outerH = k.H
+				} else if isReplacedElement(k) {
+					if _, h, ok := replacedSize(a, k, a.ViewportW); ok {
+						outerH = h
+					}
+				}
+				if outerH > 0 || outerW >= 0 {
+					curLen += outerH + flexMarginTop(a, k.Style, a.ViewportW) + flexMarginBottom(a, k.Style, a.ViewportW)
+					curHas = true
+				}
+				continue
+			}
+			if k.Node != nil && k.Node.Text() {
+				text := k.Node.DataContent
+				if k.Style.TextTransform != "" {
+					text = applyTextTransform(text, k.Style.TextTransform)
+				}
+				var words []string
+				if k.Style.WhiteSpace == style.WhiteSpacePreline {
+					words = splitWords(collapseWhitespacePreserveNewlines(text))
+				} else if shouldCollapseWhitespace(k) {
+					words = splitCollapsedWords(text)
+				} else {
+					words = splitWords(text)
+				}
+				m := textMetricsForStyle(a, k.Style)
+				tabSpaces := int(k.Style.TabSize)
+				if tabSpaces <= 0 {
+					tabSpaces = 8
+				}
+				for _, word := range words {
+					if word == "\n" {
+						if curHas {
+							flush(frame)
+						} else {
+							h, _ := runHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
+							lines = append(lines, h+frame)
+						}
+						continue
+					}
+					wordW := m.measure(word, a, tabSpaces)
+					if word == " " && !curHas {
+						continue
+					}
+					if definite && curHas && curLen+wordW > cap {
+						flush(frame)
+						if word == " " {
+							continue
+						}
+					}
+					curLen += wordW
+					if m.lineH > curH {
+						curH = m.lineH
+					}
+					curHas = true
+				}
+				continue
+			}
+			walk(kid, frame)
+		}
+	}
+	walk(id, 0)
+	flush(0)
+	total := float32(0)
+	for _, h := range lines {
+		total += h
+	}
+	return total
+}
+
 func inlineInto(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	if obj.Style != nil && obj.Style.Display == style.DisplayNone {
@@ -458,7 +934,11 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.flags&flagOutOfFlow != 0 {
 		return
 	}
+	if obj.Style != nil && obj.Style.ContentVisibility == "hidden" {
+		return
+	}
 	obj.flags |= flagInlineLaidOut
+	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
 	strut := float32(0)
 	var sm strutMetrics
@@ -473,17 +953,31 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.Style != nil && obj.Style.TextWrap != "balance" && flStyle != nil && flStyle.FirstLineSpecified() != 0 {
 		firstLine = flStyle
 	}
+	vertical := inlineVerticalEligible(a, id)
+	inlineCap := contentW
+	inlineDefinite := false
+	if vertical {
+		if obj.H > 0 || obj.DefiniteH >= 0 {
+			inlineCap = obj.H
+			inlineDefinite = true
+		} else {
+			inlineCap = float32(1 << 20)
+		}
+	}
 	bc := &breakCtx{
-		contentW:      contentW,
+		contentW:      inlineCap,
 		x0:            obj.X + obj.PaddingLeft + obj.BorderLeft,
 		strut:         strut,
 		in:            collectFloatIntrusions(a, id),
+		nowrap:        noWrapStyle(obj.Style),
+		vertical:      vertical,
 		firstLine:     firstLine,
 		firstLineOpen: firstLine != nil,
 	}
 	bc.startLine(obj.Y+obj.PaddingTop+obj.BorderTop, strut)
 	var lines []lineBox
 	var current lineBox
+	edges := &inlineEdges{}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Node == nil || k.Style == nil || k.Style.Display == style.DisplayNone ||
@@ -491,7 +985,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			continue
 		}
 		if k.Node.Text() {
-			collectInline(a, kid, &lines, &current, bc)
+			collectInline(a, kid, &lines, &current, bc, edges)
 			continue
 		}
 		if isBlock(k) {
@@ -545,16 +1039,17 @@ func inlineInto(a *Arena, id ObjectID) {
 			bc.startLine(bc.yTop, strut)
 			continue
 		}
-		collectInline(a, kid, &lines, &current, bc)
+		collectInline(a, kid, &lines, &current, bc, edges)
 	}
 	if len(current.runs) > 0 {
+		current.w += edges.left + edges.right
 		trimTrailingSpaces(a, &current)
 		if len(current.runs) > 0 {
 			lines = append(lines, current)
 		}
 	}
 	if obj.Style != nil && obj.Style.TextWrap == "balance" && len(lines) >= 2 && len(lines) <= 10 {
-		lines = balanceLines(a, lines, contentW)
+		lines = balanceLines(a, lines, bc.contentW)
 	}
 	if obj.Style != nil && obj.Style.LineClamp > 0 && len(lines) > obj.Style.LineClamp {
 		clamp := obj.Style.LineClamp
@@ -571,14 +1066,29 @@ func inlineInto(a *Arena, id ObjectID) {
 	}
 	applyTakenSoftHyphens(a, lines)
 	obj = a.Get(id)
+	var verticalBlockExtent, verticalMaxLine float32
+	if vertical && len(lines) > 0 {
+		verticalBlockExtent, verticalMaxLine = placeVerticalLines(a, id, lines, sm, inlineCap, inlineDefinite)
+	}
 	y := obj.Y + obj.PaddingTop + obj.BorderTop
 	lineH := float32(0)
+	lastLineTop := float32(-1)
 	contentW = obj.W
 	justifyExtra := float32(0)
 	for li, line := range lines {
+		if vertical {
+			break
+		}
+		lastLineTop = y
 		demands := runDemands(a, line.runs, sm)
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
+		if li == 0 {
+			obj.Baseline = y + fr.base - obj.Y
+			obj.flags |= flagHasBaseline
+		}
+		obj.LastBaseline = y + fr.base - obj.Y
+		obj.flags |= flagHasLastBaseline
 		if len(line.runs) == 0 && line.emptyH > line.h {
 			line.h = line.emptyH
 		}
@@ -633,7 +1143,7 @@ func inlineInto(a *Arena, id ObjectID) {
 				wordW += runObj.Style.WordSpacing
 			}
 			if runObj.X == 0 && runObj.Y == 0 {
-				runObj.X = x
+				runObj.X = x + run.lead
 				d := demandForRun(demands, line.runs, run.obj)
 				baseY := y + fr.atomicTop(d.box) + d.half
 				if isRubyAnnotation(runObj, a) {
@@ -650,7 +1160,7 @@ func inlineInto(a *Arena, id ObjectID) {
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
 			}
-			x += wordW
+			x += run.lead + wordW
 			if justifyExtra > 0 && isSpaceWord(run.text) {
 				x += justifyExtra
 			}
@@ -658,7 +1168,30 @@ func inlineInto(a *Arena, id ObjectID) {
 		y += line.h
 		lineH += line.h
 	}
-	if obj.Style != nil && obj.Style.Height < 0 && lineH > 0 {
+	if lastLineTop >= 0 {
+		rel := lastLineTop - (obj.Y + obj.PaddingTop + obj.BorderTop)
+		if !obj.lineBandHas || rel > obj.lineBandTop {
+			obj.lineBandTop = rel
+			obj.lineBandHas = true
+		}
+	}
+	if vertical && len(lines) > 0 {
+		obj = a.Get(id)
+		if !verticalWidthWaived(a, id, obj) {
+			obj.W = verticalBlockExtent
+			parentW := a.ViewportW
+			if obj.Parent != 0 {
+				parentW = a.Get(obj.Parent).W
+			}
+			clampWidth(a, obj, parentW)
+			obj = a.Get(id)
+		}
+		if obj.Style != nil && obj.Style.AspectRatio == 0 && obj.Style.Height < 0 && !obj.Style.HeightCalc.Set && !isPctLength(obj.Style.Height) && obj.DefiniteH < 0 && id != rootID && verticalMaxLine > 0 {
+			obj.H = verticalMaxLine
+			clampHeight(a, obj, definiteH(a, obj.Parent))
+			obj = a.Get(id)
+		}
+	} else if obj.Style != nil && obj.Style.Height < 0 && lineH > 0 {
 		if obj.H == 0 {
 			obj.H = lineH
 		}
@@ -678,9 +1211,13 @@ func computeJustifyExtra(line lineBox, contentW float32, a *Arena) float32 {
 	return (contentW - line.w) / float32(spaceCount)
 }
 
-func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox, bc *breakCtx) {
+func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox, bc *breakCtx, edges *inlineEdges) {
 	k := a.Get(nodeID)
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
+		return
+	}
+	if isOutOfFlow(k.Style) && !bc.vertical && (k.Node == nil || !k.Node.Text() || k.flags&flagAnonymous != 0) {
+		recordOutOfFlowStatic(a, nodeID, current, bc, edges)
 		return
 	}
 	if isBlock(k) {
@@ -709,10 +1246,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		baseMetrics := textMetricsForStyle(a, k.Style)
 		fontSize, slot := baseMetrics.size, baseMetrics.slot
 		letterSpacing := baseMetrics.letterSpacing
-		nowrap := k.Style.WhiteSpace == style.WhiteSpaceNowrap ||
-			k.Style.WhiteSpace == style.WhiteSpacePre ||
-			k.Style.WhiteSpace == style.WhiteSpacePrewrite ||
-			k.Style.TextWrap == "nowrap"
+		nowrap := noWrapStyle(k.Style)
 		var words []string
 		if useMerged {
 			words = splitCollapsedWords(text)
@@ -744,7 +1278,11 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 					words = splitCJKWords(words, bc.avail, fontSize, a.Metrics, slot, letterSpacing)
 				}
 				words = splitSoftBreaks(words, bc.avail, fontSize, a.Metrics, slot, letterSpacing)
-				words = splitOverlongWords(words, fontSize, a.Metrics, slot, letterSpacing)
+				limit := maxWordFragment
+				if k.Style.OverflowWrap == "break-word" || k.Style.OverflowWrap == "anywhere" {
+					limit = bc.contentW
+				}
+				words = splitOverlongWords(words, limit, fontSize, a.Metrics, slot, letterSpacing)
 			}
 		}
 		var firstWordID ObjectID
@@ -777,7 +1315,16 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 			if word == " " && len(current.runs) == 0 {
 				continue
 			}
-			if !nowrap && current.w+wordW > bc.avail && current.w > 0 {
+			lead := float32(0)
+			if word != " " && edges != nil {
+				lead = edges.left + edges.right
+				edges.left, edges.right = 0, 0
+			}
+			if !nowrap && current.w+lead+wordW > bc.avail && current.w > 0 {
+				if edges != nil {
+					current.w += edges.right
+					edges.right = 0
+				}
 				trimTrailingSpaces(a, current)
 				if len(current.runs) > 0 {
 					*lines = append(*lines, *current)
@@ -789,6 +1336,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				wordStyle = k.Style
 				metrics = baseMetrics
 				wordW = metrics.measure(word, a, tabSpaces)
+				if edges != nil {
+					lead = edges.left + edges.right
+					edges.left, edges.right = 0, 0
+				}
 			}
 			wordID, wordObj := a.Alloc()
 			nodeCopy := *k.Node
@@ -814,9 +1365,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				contentH: metrics.contentH,
 				obj:      wordID,
 				slot:     metrics.slot,
-				w:        wordW,
+				w:        lead + wordW,
+				lead:     lead,
 			})
-			current.w += wordW
+			current.w += lead + wordW
 			current.h = maxF(current.h, metrics.lineH)
 		}
 		if lastWordID != 0 {
@@ -841,14 +1393,51 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		return
 	}
 	k = a.Get(nodeID)
-	if k.Node != nil && k.Node.Element() && (k.Node.Data == "img" || k.IsImageInput()) {
+	if k.Node != nil && k.Node.Element() && isReplacedElement(k) && (k.Node.Data == "img" || !isBlock(k)) {
 		atomicInlineReplaced(a, nodeID, lines, current, bc)
 		return
 	}
 	k = a.Get(nodeID)
-	for child := k.FirstKid; child != 0; child = a.Get(child).NextSibling {
-		collectInline(a, child, lines, current, bc)
+	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display == style.DisplayInline
+	if inlineEdgesHere {
+		edges.left += k.MarginLeft + k.PaddingLeft + k.BorderLeft
 	}
+	for child := k.FirstKid; child != 0; child = a.Get(child).NextSibling {
+		collectInline(a, child, lines, current, bc, edges)
+	}
+	if inlineEdgesHere {
+		k = a.Get(nodeID)
+		edges.right += k.MarginRight + k.PaddingRight + k.BorderRight
+	}
+}
+
+func recordOutOfFlowStatic(a *Arena, nodeID ObjectID, current *lineBox, bc *breakCtx, edges *inlineEdges) {
+	k := a.Get(nodeID)
+	x := bc.x0 + bc.xoff + current.w + k.MarginLeft
+	if edges != nil {
+		x += edges.left
+	}
+	k.StaticX, k.StaticY = x, bc.yTop
+	k.flags |= flagOutOfFlow
+	if k.Node == nil || !k.Node.Text() {
+		return
+	}
+	textNode := k.Node
+	if textNode.DataContent == "" {
+		k.Node = nil
+		return
+	}
+	textStyle := *k.Style
+	textStyle.Position = style.PositionStatic
+	k.Node = nil
+	childID, child := a.Alloc()
+	child.Node = textNode
+	child.Style = &textStyle
+	a.Link(nodeID, childID)
+}
+
+type inlineEdges struct {
+	left, right float32
 }
 
 type lineBox struct {
@@ -971,6 +1560,7 @@ type textRun struct {
 	obj      ObjectID
 	slot     frame.FontSlot
 	w        float32
+	lead     float32
 	atomic   bool
 	srcX     float32
 	srcY     float32
@@ -1193,6 +1783,27 @@ func demandOfRun(a *Arena, r textRun, sm strutMetrics) runDemand {
 	}
 	asc, desc, lineH := fontHeights(a.Metrics, r.size, r.slot, r.lineH)
 	k := a.Get(r.obj)
+	if rm, ok := a.Metrics.(RuneMetrics); ok {
+		declaredLineHeight := k.Style != nil && (k.Style.LineHeight > 0 || k.Style.LineHeightRatio > 0 || k.Style.LineHeightEm > 0)
+		runes := []rune(r.text)
+		probed := make(map[rune]bool, len(runes))
+		for i, rn := range runes {
+			if i+1 < len(runes) && runes[i+1] == '\ufe0f' {
+				continue
+			}
+			if probed[rn] {
+				continue
+			}
+			probed[rn] = true
+			_, _, rh, rok := rm.RuneLineMetrics(int32(r.size), rn, r.slot)
+			if !rok {
+				continue
+			}
+			if !declaredLineHeight && float32(rh) > lineH {
+				lineH = float32(rh)
+			}
+		}
+	}
 	va := ""
 	if k.Style != nil {
 		va = k.Style.VerticalAlign
@@ -1322,7 +1933,7 @@ func atomicInlineBlock(a *Arena, id ObjectID, lines *[]lineBox, current *lineBox
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight
 	lineH := k.BorderH() + k.MarginTop + k.MarginBottom
-	if len(current.runs) > 0 && current.w+lineW > bc.avail {
+	if !bc.nowrap && !noWrapStyle(k.Style) && len(current.runs) > 0 && current.w+lineW > bc.avail {
 		trimTrailingSpaces(a, current)
 		if len(current.runs) > 0 {
 			*lines = append(*lines, *current)
@@ -1369,12 +1980,14 @@ func atomicInlineReplaced(a *Arena, id ObjectID, lines *[]lineBox, current *line
 	if !ok {
 		return
 	}
-	k.W = w
+	if k.flags&flagFlexSized == 0 {
+		k.W = w
+	}
 	k.H = h
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight
 	lineH := k.BorderH() + k.MarginTop + k.MarginBottom
-	if len(current.runs) > 0 && current.w+lineW > bc.avail {
+	if !bc.nowrap && !noWrapStyle(k.Style) && len(current.runs) > 0 && current.w+lineW > bc.avail {
 		trimTrailingSpaces(a, current)
 		if len(current.runs) > 0 {
 			*lines = append(*lines, *current)
@@ -1424,7 +2037,7 @@ func strutSplit(asc, desc, lineH float32) (above, below float32) {
 
 const maxWordFragment = float32(1 << 16)
 
-func splitOverlongWords(words []string, fontSize float32, m Metrics, slot frame.FontSlot, letterSpacing float32) []string {
+func splitOverlongWords(words []string, maxW, fontSize float32, m Metrics, slot frame.FontSlot, letterSpacing float32) []string {
 	advance := func(r rune) float32 {
 		if m == nil {
 			return fontSize * 0.5
@@ -1432,17 +2045,17 @@ func splitOverlongWords(words []string, fontSize float32, m Metrics, slot frame.
 		return float32(int64(m.GlyphAdvanceFixed(int32(fontSize), r, slot))) / 64
 	}
 	bounded := func(word string) bool {
-		return word == " " || word == "\n" || measureWord(word, fontSize, m, slot, letterSpacing) <= maxWordFragment
+		return word == " " || word == "\n" || measureWord(word, fontSize, m, slot, letterSpacing) <= maxW
 	}
 	for _, word := range words {
 		if !bounded(word) {
-			return breakOverlongWords(words, bounded, advance, letterSpacing)
+			return breakOverlongWords(words, maxW, bounded, advance, letterSpacing)
 		}
 	}
 	return words
 }
 
-func breakOverlongWords(words []string, bounded func(string) bool, advance func(rune) float32, letterSpacing float32) []string {
+func breakOverlongWords(words []string, maxW float32, bounded func(string) bool, advance func(rune) float32, letterSpacing float32) []string {
 	out := make([]string, 0, len(words)+8)
 	for _, word := range words {
 		if bounded(word) {
@@ -1456,7 +2069,7 @@ func breakOverlongWords(words []string, bounded func(string) bool, advance func(
 			if count > 0 {
 				next += letterSpacing
 			}
-			if count > 0 && next > maxWordFragment {
+			if count > 0 && next > maxW {
 				out = append(out, string(runes[start:i]))
 				start, sum, count = i, advance(runes[i]), 1
 				continue
@@ -1621,7 +2234,7 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	if n == 0 {
 		return 0
 	}
-	extra := float32(n-1) * letterSpacing
+	extra := float32(n) * letterSpacing
 	if m == nil {
 		return float32(n)*fontSize*0.5 + extra
 	}
@@ -1668,6 +2281,10 @@ func splitCollapsedWords(text string) []string {
 	return out
 }
 
+func isBreakSpace(r rune) bool {
+	return unicode.IsSpace(r) && r != '\u00a0'
+}
+
 func splitWords(text string) []string {
 	var words []string
 	var current strings.Builder
@@ -1678,7 +2295,7 @@ func splitWords(text string) []string {
 				current.Reset()
 			}
 			words = append(words, "\n")
-		} else if unicode.IsSpace(r) {
+		} else if isBreakSpace(r) {
 			if current.Len() > 0 {
 				words = append(words, current.String())
 				current.Reset()
@@ -1707,7 +2324,7 @@ func shouldCollapseWhitespace(obj *Object) bool {
 
 func isSpaceWord(s string) bool {
 	for _, r := range s {
-		if !unicode.IsSpace(r) {
+		if !isBreakSpace(r) {
 			return false
 		}
 	}
@@ -1718,7 +2335,7 @@ func collapseWhitespace(s string) string {
 	var out strings.Builder
 	prevSpace := false
 	for _, r := range s {
-		if unicode.IsSpace(r) {
+		if isBreakSpace(r) {
 			if !prevSpace {
 				out.WriteRune(' ')
 				prevSpace = true
@@ -1738,7 +2355,7 @@ func collapseWhitespacePreserveNewlines(s string) string {
 		if r == '\n' {
 			out.WriteRune('\n')
 			prevSpace = true
-		} else if unicode.IsSpace(r) {
+		} else if isBreakSpace(r) {
 			if !prevSpace {
 				out.WriteRune(' ')
 				prevSpace = true

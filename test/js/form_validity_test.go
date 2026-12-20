@@ -61,6 +61,29 @@ func TestTextareaMaxLengthValidityNormalizesNewlines(t *testing.T) {
 	}
 }
 
+func TestRadioValueMissingIsAGroupProperty(t *testing.T) {
+	doc := domtest.Parse(`<form id="f">
+		<input type="radio" name="g" id="r1" required>
+		<input type="radio" name="g" id="r2">
+		<input type="radio" name="h" id="r3" required disabled>
+		<input type="radio" name="h" id="r4">
+	</form>`)
+	r := newDOMRuntime(t, doc)
+	got, err := r.Evaluate(`(function(){
+		var r1=document.getElementById('r1'), r2=document.getElementById('r2'), r3=document.getElementById('r3'), r4=document.getElementById('r4');
+		var initial = r1.validity.valueMissing && r2.validity.valueMissing && r3.validity.valueMissing && r4.validity.valueMissing;
+		r2.checked = true;
+		var afterCheck = !r1.validity.valueMissing && !r2.validity.valueMissing && r3.validity.valueMissing && r4.validity.valueMissing;
+		return [initial, afterCheck].join('|');
+	})()`)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if got != "true|true" {
+		t.Fatalf("radio valueMissing = %q, want true|true", got)
+	}
+}
+
 func TestRequiredSelectValueMissingUsesPlaceholderOptionRules(t *testing.T) {
 	doc := domtest.Parse(`<form id="f">
 		<select id="single" required><option value="" selected>Choose</option><option value="">Other empty</option></select>

@@ -12,7 +12,22 @@ import (
 
 type ComputedStyleFunc func(node *dom.Node) map[string]string
 
+type ComputedStyleAuthoritativeFunc func(node *dom.Node) bool
+
 type PseudoStyleFunc func(node *dom.Node, pseudo string) map[string]string
+
+func (r *Runtime) SetComputedStyleAuthoritative(fn ComputedStyleAuthoritativeFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.computedStyleAuthoritative = fn
+}
+
+func (r *Runtime) computedStyleAuthoritativeFor(node *dom.Node) bool {
+	r.mu.Lock()
+	fn := r.computedStyleAuthoritative
+	r.mu.Unlock()
+	return fn != nil && fn(node)
+}
 
 func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.mu.Lock()
@@ -20,10 +35,67 @@ func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.computedStyle = fn
 }
 
-func (r *Runtime) computedStyleProvider() ComputedStyleFunc {
+func (r *Runtime) SetStaticComputedStyleProvider(fn ComputedStyleFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.computedStyle
+	r.staticComputedStyle = fn
+}
+
+func (r *Runtime) staticComputedStyleProvider() ComputedStyleFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.staticComputedStyle
+}
+
+func (r *Runtime) snapComputedValues(node *dom.Node) map[string]string {
+	if fn := r.staticComputedStyleProvider(); fn != nil {
+		if got := fn(node); got != nil {
+			return got
+		}
+	}
+	return r.computedValues(node)
+}
+
+func (r *Runtime) SetCSSOMDeclarationProvider(fn func(prop, value string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cssomDeclaration = fn
+}
+
+func (r *Runtime) SetCSSOMDeclarationValueProvider(fn func(prop, value string) (string, bool)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cssomDeclarationValue = fn
+}
+
+func (r *Runtime) canonicalCSSOMDeclaration(prop, value string) (string, bool) {
+	r.mu.Lock()
+	fn := r.cssomDeclarationValue
+	r.mu.Unlock()
+	if fn == nil {
+		return value, r.acceptsCSSOMDeclaration(prop, value)
+	}
+	return fn(prop, value)
+}
+
+func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
+	r.mu.Lock()
+	fn := r.cssomDeclaration
+	r.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	return fn(prop, value)
+}
+
+func (r *Runtime) computedStyleProvider() ComputedStyleFunc {
+	r.mu.Lock()
+	provider := r.computedStyle
+	r.mu.Unlock()
+	if provider == nil && r.iframeParent != nil {
+		return r.iframeParent.computedStyleProvider()
+	}
+	return provider
 }
 
 func (r *Runtime) SetPseudoStyleProvider(fn PseudoStyleFunc) {
@@ -40,15 +112,23 @@ func (r *Runtime) pseudoStyleProvider() PseudoStyleFunc {
 
 func (r *Runtime) computedValues(node *dom.Node) map[string]string {
 	out := map[string]string{}
+	resolved := false
 	if fn := r.computedStyleProvider(); fn != nil {
 		if got := fn(node); got != nil {
+			resolved = true
 			for k, v := range got {
 				out[k] = v
 			}
 		}
 	}
-	if node.Element() {
+	if node.Element() && !(resolved && r.computedStyleAuthoritativeFor(node)) {
 		for _, d := range parseInlineStyle(node.GetAttribute("style")) {
+			if d.name == "font-size" {
+				if resolved := fallbackFontSize(d.value); resolved != "" {
+					out[d.name] = resolved
+					continue
+				}
+			}
 			out[d.name] = d.value
 		}
 	}
@@ -85,6 +165,40 @@ func pseudoElementArg(text string) (string, pseudoArgKind) {
 	return name, pseudoArgPseudo
 }
 
+func fallbackFontSize(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch value {
+	case "xx-small":
+		return "9px"
+	case "x-small":
+		return "10px"
+	case "small":
+		return "13px"
+	case "medium":
+		return "16px"
+	case "large":
+		return "18px"
+	case "x-large":
+		return "24px"
+	case "xx-large":
+		return "32px"
+	case "xxx-large":
+		return "48px"
+	}
+	if strings.HasPrefix(value, "calc(") {
+		if v, ok := css.EvalCalc(value, 16, 0, 0); ok {
+			return strconv.FormatFloat(float64(v), 'f', -1, 32) + "px"
+		}
+	}
+	return ""
+}
+func (r *Runtime) nativeNamedFunction(fnName, displayName string, argCount int, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	fn := r.vm.ToValue(impl).(*goja.Object)
+	_ = fn.DefineDataProperty("name", r.vm.ToValue(displayName), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = fn.DefineDataProperty("length", r.vm.ToValue(argCount), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	return fn
+}
+
 func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 1 {
 		panic(r.vm.NewTypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'."))
@@ -100,7 +214,7 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 			name, kind := pseudoElementArg(arg.String())
 			switch kind {
 			case pseudoArgInvalid:
-				return r.computedStyleObject(map[string]string{})
+				return r.computedStyleObject(map[string]string{}, nil)
 			case pseudoArgPseudo:
 				pseudo = name
 			}
@@ -109,16 +223,20 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 	if pseudo != "" {
 		if fn := r.pseudoStyleProvider(); fn != nil {
 			if got := fn(node, pseudo); got != nil {
-				return r.computedStyleObject(got)
+				return r.computedStyleObject(got, nil)
 			}
 		}
 	}
 	values := r.computedValues(node)
-	return r.computedStyleObject(values)
+	return r.computedStyleObject(values, node)
 }
 
-func (r *Runtime) computedStyleObject(values map[string]string) *goja.Object {
+func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) *goja.Object {
 	obj := r.vm.NewObject()
+	if r.cssStyleDeclarationProto != nil {
+		_ = obj.SetPrototype(r.cssStyleDeclarationProto)
+	}
+	_ = obj.Set("cssText", "")
 	names := make([]string, 0, len(values))
 	for name, value := range values {
 		if value != "" {
@@ -153,7 +271,14 @@ func (r *Runtime) computedStyleObject(values map[string]string) *goja.Object {
 			return r.vm.ToValue("")
 		}
 		name := cssNameFromJS(call.Arguments[0].String())
-		if v, ok := values[name]; ok {
+		current := values
+		if node != nil {
+			current = r.computedValues(node)
+		}
+		if v, ok := current[name]; ok {
+			return r.vm.ToValue(v)
+		}
+		if v, ok := derivedRadiusValue(node, name); ok {
 			return r.vm.ToValue(v)
 		}
 		return r.vm.ToValue("")

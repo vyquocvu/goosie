@@ -3,7 +3,9 @@ BINARY_NAME=goosie
 BUILD_DIR=bin
 GO_FILES=$(shell find . -name '*.go' -not -path "./vendor/*" -not -path "./_v1_old/*")
 
-.PHONY: all build build-small macos-app clean test test-race e2e bench gate release-gate wpt wpt-pilot wpt-unit parity live-parity live-parity-selftest
+.PHONY: all build build-small macos-app clean test test-race e2e bench gate release-gate wpt wpt-pilot wpt-unit parity live-parity live-parity-selftest standards standards-status standards-plan standards-run
+
+TIER ?= T0
 
 all: build
 
@@ -85,3 +87,16 @@ release-gate:
 wpt: build
 	@echo "Running WPT suite..."
 	bash scripts/run-wpt.sh --download
+
+standards:
+	@echo "Checking the standards ladder..."
+	python3 scripts/standards-gate.py check
+
+standards-status:
+	python3 scripts/standards-gate.py status
+
+standards-plan:
+	python3 scripts/standards-gate.py plan $(TIER)
+
+standards-run:
+	python3 scripts/standards-gate.py run $(TIER)

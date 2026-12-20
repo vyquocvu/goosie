@@ -613,7 +613,7 @@ func (self *_parser) parseForIn(idx file.Idx, into ast.ForInto) *ast.ForInStatem
 	}
 }
 
-func (self *_parser) parseForOf(idx file.Idx, into ast.ForInto) *ast.ForOfStatement {
+func (self *_parser) parseForOf(idx file.Idx, into ast.ForInto, await_ bool) *ast.ForOfStatement {
 
 	// Already have consumed "<into> of"
 
@@ -625,6 +625,7 @@ func (self *_parser) parseForOf(idx file.Idx, into ast.ForInto) *ast.ForOfStatem
 		Into:   into,
 		Source: source,
 		Body:   self.parseIterationStatement(),
+		Await:  await_,
 	}
 }
 
@@ -655,7 +656,18 @@ func (self *_parser) parseFor(idx file.Idx, initializer ast.ForLoopInitializer) 
 
 func (self *_parser) parseForOrForInStatement() ast.Statement {
 	idx := self.expect(token.FOR)
+	forAwait := false
+	if self.token == token.AWAIT && self.scope.allowAwait && self.peek() == token.LEFT_PARENTHESIS {
+		if !self.scope.inAsync {
+			self.errorUnexpectedToken(token.AWAIT)
+		}
+		self.next()
+		forAwait = true
+	}
 	self.expect(token.LEFT_PARENTHESIS)
+	if forAwait && self.token == token.ASYNC {
+		self.token = token.IDENTIFIER
+	}
 
 	var initializer ast.ForLoopInitializer
 
@@ -758,10 +770,16 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 	}
 
 	if forIn {
+		if forAwait {
+			self.error(idx, "'for await' is only valid with 'of'")
+		}
 		return self.parseForIn(idx, into)
 	}
 	if forOf {
-		return self.parseForOf(idx, into)
+		return self.parseForOf(idx, into, forAwait)
+	}
+	if forAwait {
+		self.error(idx, "'for await' is only valid with 'of'")
 	}
 
 	self.expect(token.SEMICOLON)

@@ -93,3 +93,12 @@ func TestValidateStartupMode(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateDownloadDirEdgeCases(t *testing.T) {
+	if err := ValidateDownloadDir(""); err == nil {
+		t.Error("ValidateDownloadDir(empty) expected error, got nil")
+	}
+	if err := ValidateDownloadDir("relative/path"); err == nil {
+		t.Error("ValidateDownloadDir(relative) expected error, got nil")
+	}
+}

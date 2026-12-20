@@ -123,3 +123,98 @@ func TestSteadyVsyncHookRunsBeforeReadyAndRestartsSettling(t *testing.T) {
 	}
 	close(win.events)
 }
+
+func TestSteadyTileStableExitAfterDeadline(t *testing.T) {
+	d := newTestDriver()
+	d.watchIdle(func() bool { return false })
+	d.watchProgress(func() (int64, int64) { return 10, 0 })
+	d.mu.Lock()
+	d.sent = 100
+	d.lastProgressAt = time.Now().Add(-2 * time.Second)
+	d.mu.Unlock()
+	started := time.Now().Add(-d.deadline - time.Second)
+
+	if d.ready(started) {
+		t.Fatal("run exited before tiles were stable")
+	}
+	d.mu.Lock()
+	d.lastMove = time.Now().Add(-2 * time.Second)
+	d.mu.Unlock()
+	if !d.ready(started) {
+		t.Fatal("run did not exit on tile stability after the deadline")
+	}
+	if got := d.partialStopReason(); got != "" {
+		t.Fatalf("tile-stable exit partial stop = %q, want settled", got)
+	}
+}
+
+func TestSteadyCeilingIsEvidenceBased(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		idle     bool
+		progress func(*steadyDriver) (int64, int64)
+		hold     bool
+		atCeil   bool
+		freeze   int
+		advance  time.Duration
+		ticks    int
+		wantStop string
+	}{
+		{
+			name:     "tiles still rasterizing defer the ceiling",
+			progress: func(d *steadyDriver) (int64, int64) { return int64(d.sent), 0 },
+			ticks:    200,
+		},
+		{
+			name:     "quiet window after the last tile lets the ceiling fire",
+			progress: func(*steadyDriver) (int64, int64) { return 7, 0 },
+			ticks:    80,
+			wantStop: "frame-ceiling",
+		},
+		{
+			name:     "settle hold completes before the ceiling",
+			idle:     true,
+			progress: func(*steadyDriver) (int64, int64) { return 7, 0 },
+			hold:     true,
+			atCeil:   true,
+			freeze:   10,
+			advance:  steadySettleHold,
+			ticks:    11,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTestDriver()
+			now := time.Now()
+			d.now = func() time.Time { return now }
+			if tc.hold {
+				d.watchSettleHold(steadySettleHold)
+			}
+			d.watchIdle(func() bool { return tc.idle })
+			if tc.progress != nil {
+				d.watchProgress(func() (int64, int64) { return tc.progress(d) })
+			}
+			if tc.atCeil {
+				d.mu.Lock()
+				d.sent = d.ceiling
+				d.mu.Unlock()
+			}
+			for i := 0; i < tc.ticks; i++ {
+				d.mu.Lock()
+				d.sent++
+				d.mu.Unlock()
+				if i >= tc.freeze {
+					now = now.Add(tc.advance)
+				}
+				if d.ready(now) {
+					if got := d.partialStopReason(); got != tc.wantStop {
+						t.Fatalf("stopped at frame %d with %q, want %q", d.sent, got, tc.wantStop)
+					}
+					return
+				}
+			}
+			if tc.wantStop != "" {
+				t.Fatalf("did not stop after %d frames, want %q", tc.ticks, tc.wantStop)
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,42 @@ func ParseXMLDocumentBoundedWithParserCallbacks(src string, mime string, limits 
 	return doc, nil
 }
 
+func expandInternalEntities(src string) string {
+	lower := strings.ToLower(src)
+	doctype := strings.Index(lower, "<!doctype")
+	if doctype < 0 {
+		return src
+	}
+	open := strings.IndexByte(src[doctype:], '[')
+	if open < 0 {
+		return src
+	}
+	open += doctype
+	closing := strings.IndexByte(src[open:], ']')
+	if closing < 0 {
+		return src
+	}
+	closing += open
+	subset := src[open+1 : closing]
+	entity := regexp.MustCompile(`(?s)<!ENTITY\s+([A-Za-z_][A-Za-z0-9_.:-]*)\s+(?:"([^"]*)"|'([^']*)')>`)
+	entities := make(map[string]string)
+	for _, match := range entity.FindAllStringSubmatch(subset, -1) {
+		value := match[2]
+		if value == "" {
+			value = match[3]
+		}
+		entities[match[1]] = value
+	}
+	if len(entities) == 0 {
+		return src
+	}
+	body := src[closing+1:]
+	for name, value := range entities {
+		body = strings.ReplaceAll(body, "&"+name+";", value)
+	}
+	return src[:closing+1] + body
+}
+
 func ParseXMLDocumentIntoBoundedWithParserCallbacks(doc *dom.Document, src string, mime string, limits dom.ParseLimits,
 	onElement func(*dom.Node, []dom.Attribute), onInserted func(*dom.Node), onScript func(*dom.Document, *dom.Node),
 ) error {
@@ -154,6 +191,9 @@ func ParseXMLDocumentIntoBoundedWithParserCallbacks(doc *dom.Document, src strin
 	}
 	if limits.Nodes <= 0 || limits.Depth <= 0 || limits.Attributes <= 0 || limits.AttributeBytes <= 0 {
 		return fmt.Errorf("XML parse limits must all be positive")
+	}
+	if strings.Contains(strings.ToLower(mime), "xhtml") {
+		src = expandInternalEntities(src)
 	}
 	doc.IsXML = true
 	doc.CharacterSet = "UTF-8"
@@ -355,8 +395,21 @@ func (r *Runtime) jsCreateAttribute(call goja.FunctionCall, ownerDocuments ...*d
 	if len(call.Arguments) < 1 {
 		panic(r.vm.NewTypeError("Failed to execute 'createAttribute': 1 argument required"))
 	}
-	name := strings.ToLower(call.Argument(0).String())
-	return r.newJSAttribute(name, "", ownerDocuments...)
+	doc := r.domDoc
+	if len(ownerDocuments) > 0 {
+		doc = ownerDocuments[0]
+	}
+	name := call.Argument(0).String()
+	if doc == nil || !doc.IsXML {
+		name = asciiLowerString(name)
+	}
+	r.requireAttributeLocalName(name, "createAttribute")
+	value := r.newJSAttribute(name, "", ownerDocuments...)
+	if obj, ok := value.(*goja.Object); ok {
+		_ = obj.Set("localName", name)
+		_ = obj.Set("prefix", goja.Null())
+	}
+	return value
 }
 
 func (r *Runtime) jsCreateAttributeNS(call goja.FunctionCall, ownerDocuments ...*dom.Document) goja.Value {
@@ -368,7 +421,7 @@ func (r *Runtime) jsCreateAttributeNS(call goja.FunctionCall, ownerDocuments ...
 		namespace = value.String()
 	}
 	qualifiedName := call.Arguments[1].String()
-	if _, _, exception := validateDOMElementQName(namespace, qualifiedName); exception != "" {
+	if _, _, exception := validateDOMAttributeQName(namespace, qualifiedName); exception != "" {
 		panic(r.domError(exception, "The namespace and qualified name are not valid for an attribute"))
 	}
 	return r.newJSAttribute(qualifiedName, namespace, ownerDocuments...)

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Webfont face</title>
+<style>
+  @font-face {
+    font-family: "Fixture Serif";
+    src: url("webfont-subset.ttf") format("truetype");
+  }
+  html, body { margin: 0; background: rgb(255, 255, 255); }
+  body { font-family: "Fixture Serif", serif; color: rgb(24, 24, 24); padding: 16px; }
+  .band { background: rgb(32, 72, 160); height: 18px; margin: 14px 0; }
+  .l1 { font-size: 64px; line-height: 72px; }
+  .l2 { font-size: 36px; line-height: 44px; }
+  .l3 { font-size: 20px; line-height: 28px; }
+  .sans { font-family: sans-serif; font-size: 20px; line-height: 28px; }
+</style>
+</head>
+<body>
+<div class="band"></div>
+<div class="l1">Pack my box 0123456789</div>
+<div class="band"></div>
+<div class="l2">Five dozen liquor jugs jump</div>
+<div class="band"></div>
+<div class="l3">Quick brown fox jumps over the lazy dog</div>
+<div class="sans">Pack my box 0123456789</div>
+</body>
+</html>

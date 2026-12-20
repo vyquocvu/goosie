@@ -2,6 +2,7 @@ package raster
 
 import (
 	"container/list"
+	"image"
 	"sync"
 
 	"github.com/vyquocvu/goosie/internal/frame"
@@ -11,6 +12,8 @@ type glyphKey struct {
 	r    rune
 	size int32
 	slot frame.FontSlot
+	rot  int8
+	sub  int32
 }
 
 type glyphVal struct {
@@ -49,7 +52,23 @@ func NewGlyphAtlas(budget int64, f *Fonts) *GlyphAtlas {
 }
 
 func (a *GlyphAtlas) Get(r rune, size int32, slot frame.FontSlot) Glyph {
-	k := glyphKey{r: r, size: size, slot: slot}
+	return a.GetRot(r, size, slot, 0)
+}
+
+func (a *GlyphAtlas) GetSubpixel(r rune, size int32, slot frame.FontSlot, sub int32) Glyph {
+	return a.get(r, size, slot, 0, sub)
+}
+
+func (a *GlyphAtlas) GetRot(r rune, size int32, slot frame.FontSlot, rot int8) Glyph {
+	return a.get(r, size, slot, rot, 0)
+}
+
+func (a *GlyphAtlas) get(r rune, size int32, slot frame.FontSlot, rot int8, sub int32) Glyph {
+	if rot != 0 {
+		sub = 0
+	}
+	sub &= 63
+	k := glyphKey{r: r, size: size, slot: slot, rot: rot, sub: sub}
 	a.mu.Lock()
 	if el, ok := a.index[k]; ok {
 		a.order.MoveToFront(el)
@@ -59,7 +78,10 @@ func (a *GlyphAtlas) Get(r rune, size int32, slot frame.FontSlot) Glyph {
 		return g
 	}
 	a.mu.Unlock()
-	g := a.fonts.Glyph(size, r, slot)
+	g := a.fonts.GlyphSubpixel(size, r, slot, sub)
+	if rot != 0 {
+		g = rotateGlyph(g, rot)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if el, ok := a.index[k]; ok {
@@ -125,4 +147,38 @@ func (a *GlyphAtlas) Stats() AtlasStats {
 func (a *GlyphAtlas) refresh() {
 	a.stats.Entries = len(a.index)
 	a.stats.Bytes = a.used
+}
+
+func rotateGlyph(g Glyph, rot int8) Glyph {
+	if rot == 0 || !g.Ok || g.Mask == nil {
+		return g
+	}
+	src := g.Mask
+	sb := src.Bounds()
+	w, h := sb.Dx(), sb.Dy()
+	if w <= 0 || h <= 0 {
+		return g
+	}
+	dst := image.NewAlpha(image.Rect(0, 0, h, w))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			v := src.Pix[(sb.Min.Y+y)*src.Stride+(sb.Min.X+x)]
+			var dx, dy int
+			if rot > 0 {
+				dx, dy = h-1-y, x
+			} else {
+				dx, dy = y, w-1-x
+			}
+			dst.Pix[dy*dst.Stride+dx] = v
+		}
+	}
+	out := g
+	out.Mask = dst
+	b := g.Bounds
+	if rot > 0 {
+		out.Bounds = frame.Rect{X0: -b.Y1, Y0: b.X0, X1: -b.Y0, Y1: b.X1}
+	} else {
+		out.Bounds = frame.Rect{X0: b.Y0, Y0: -b.X1, X1: b.Y1, Y1: -b.X0}
+	}
+	return out
 }

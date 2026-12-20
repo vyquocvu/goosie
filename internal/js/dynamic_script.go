@@ -7,16 +7,28 @@ import (
 )
 
 func (r *Runtime) queueDynamicScript(node *dom.Node) {
-	if node == nil || !node.Element() || node.Data != "script" || r.opts.ScriptingDisabled || r.dynamicScriptFetcher == nil {
+	if node == nil || !node.Element() || node.Data != "script" || r.opts.ScriptingDisabled || r.dynamicScriptStarted[node] {
 		return
 	}
 	src := strings.TrimSpace(node.GetAttribute("src"))
-	if src == "" || r.dynamicScriptStarted[node] {
-		return
-	}
 	typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
-	if typ != "" && typ != "text/javascript" && typ != "application/javascript" && typ != "application/ecmascript" && typ != "text/ecmascript" {
-		return
+	if typ == "module" {
+		if src == "" || r.readyState() == ReadyLoading {
+			return
+		}
+		r.mu.Lock()
+		handler := r.dynamicImportHandler
+		r.mu.Unlock()
+		if handler == nil {
+			return
+		}
+	} else {
+		if r.dynamicScriptFetcher == nil || src == "" {
+			return
+		}
+		if typ != "" && typ != "text/javascript" && typ != "application/javascript" && typ != "application/ecmascript" && typ != "text/ecmascript" {
+			return
+		}
 	}
 	if r.dynamicScriptQueued == nil {
 		r.dynamicScriptQueued = make(map[*dom.Node]bool)
@@ -45,7 +57,7 @@ func (r *Runtime) tickDynamicScripts() bool {
 	node := r.pendingDynamicScripts[0]
 	r.pendingDynamicScripts = r.pendingDynamicScripts[1:]
 	delete(r.dynamicScriptQueued, node)
-	if node == nil || !node.IsConnected() || r.dynamicScriptFetcher == nil {
+	if node == nil || !node.IsConnected() {
 		return true
 	}
 	src := strings.TrimSpace(node.GetAttribute("src"))
@@ -59,6 +71,20 @@ func (r *Runtime) tickDynamicScripts() bool {
 		r.dynamicScriptStarted = make(map[*dom.Node]bool)
 	}
 	r.dynamicScriptStarted[node] = true
+	typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
+	if typ == "module" {
+		referrer := ""
+		if u := r.documentURLForNode(node); u != nil {
+			referrer = u.String()
+		}
+		r.mu.Lock()
+		r.pendingDynamicImports = append(r.pendingDynamicImports, pendingDynamicImport{spec: src, referrer: referrer, script: node})
+		r.mu.Unlock()
+		return true
+	}
+	if r.dynamicScriptFetcher == nil {
+		return true
+	}
 	if r.dynamicScriptLimit > 0 && r.dynamicScriptCount >= r.dynamicScriptLimit {
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("error", false, false))
 		if len(r.dynamicScriptErrors) < 64 {
@@ -77,14 +103,14 @@ func (r *Runtime) tickDynamicScripts() bool {
 	} else if err == nil {
 		err = ErrTooLarge
 	}
-	typ := "load"
+	eventKind := "load"
 	if err != nil {
 		if len(r.dynamicScriptErrors) < 64 {
 			r.dynamicScriptErrors = append(r.dynamicScriptErrors, src+": "+err.Error())
 		}
-		typ = "error"
+		eventKind = "error"
 	}
-	r.dispatchWithWindowStep(node, dom.NewTrustedEvent(typ, false, false))
+	r.dispatchWithWindowStep(node, dom.NewTrustedEvent(eventKind, false, false))
 	return true
 }
 

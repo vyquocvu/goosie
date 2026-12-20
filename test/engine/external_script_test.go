@@ -222,3 +222,148 @@ func TestExternalModuleScriptRunsInModuleScope(t *testing.T) {
 		t.Fatalf("order = %q, want module-ran", v.Str)
 	}
 }
+
+func TestDataModuleScriptRuns(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	var fetched int64
+	fetcher := func(base, src string) ([]byte, error) {
+		atomic.AddInt64(&fetched, 1)
+		return nil, fmt.Errorf("unexpected fetch %q from %q", src, base)
+	}
+	html := `<html><body><script type="module" src="data:text/javascript,window.dataModuleRan = true;"></script></body></html>`
+	sess, err := engine.NewSession(html, nil, 800,
+		engine.WithJS(rt), engine.WithScripts("https://example.test/", fetcher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	if got := sess.ScriptErrorCount(); got != 0 {
+		t.Fatalf("module script errors = %d, want 0: %v", got, sess.ScriptErrors())
+	}
+	if v, ok := rt.Global("dataModuleRan"); !ok || !v.Bool {
+		t.Fatalf("data module result = %+v, want true", v)
+	}
+	if got := atomic.LoadInt64(&fetched); got != 0 {
+		t.Fatalf("data module used network fetcher %d times, want 0", got)
+	}
+}
+
+func TestDataModuleScriptHonorsCSPNonce(t *testing.T) {
+	const nonce = "dGVzdE5vbmNl"
+	run := func(t *testing.T, scriptNonce string) (*js.Runtime, *engine.Session) {
+		t.Helper()
+		rt, err := js.New(js.Options{
+			URL: "https://old.reddit.com/",
+			CSP: js.ParseCSP("script-src 'self' 'strict-dynamic' 'report-sample' 'nonce-" + nonce + "'"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetcher := func(base, src string) ([]byte, error) {
+			return nil, fmt.Errorf("unexpected fetch %q from %q", src, base)
+		}
+		html := `<html><body><script type="module" nonce="` + scriptNonce + `" src="data:text/javascript,import 'data:text/javascript,window.nestedDataModuleRan = true;'; window.noncedDataModuleRan = true;"></script></body></html>`
+		sess, err := engine.NewSession(html, nil, 800,
+			engine.WithJS(rt), engine.WithScripts("https://old.reddit.com/", fetcher))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt, sess
+	}
+
+	rt, sess := run(t, nonce)
+	if got := sess.ScriptErrorCount(); got != 0 {
+		t.Fatalf("module script errors = %d, want 0: %v", got, sess.ScriptErrors())
+	}
+	if v, ok := rt.Global("noncedDataModuleRan"); !ok || !v.Bool {
+		t.Fatalf("nonced data module result = %+v, want true", v)
+	}
+	if v, ok := rt.Global("nestedDataModuleRan"); !ok || !v.Bool {
+		t.Fatalf("nested data module result = %+v, want true", v)
+	}
+	sess.Close()
+	rt.Close()
+
+	rt, sess = run(t, "bWlzbWF0Y2hlZA")
+	defer sess.Close()
+	defer rt.Close()
+	errs := sess.ScriptErrors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Message, "Content-Security-Policy") {
+		t.Fatalf("script errors = %v, want one CSP rejection", errs)
+	}
+	if _, ok := rt.Global("noncedDataModuleRan"); ok {
+		t.Fatal("data module body ran despite a nonce mismatch")
+	}
+}
+
+func TestDataModuleImportedFromHTTPModuleRuns(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	var fetched int64
+	fetcher := func(base, src string) ([]byte, error) {
+		if src != "https://example.test/entry.js" {
+			t.Fatalf("unexpected module fetch base=%q src=%q", base, src)
+		}
+		atomic.AddInt64(&fetched, 1)
+		return []byte(`import "data:text/javascript,window.importedDataModule = true;";`), nil
+	}
+	html := `<html><body><script type="module" src="/entry.js"></script></body></html>`
+	sess, err := engine.NewSession(html, nil, 800,
+		engine.WithJS(rt), engine.WithScripts("https://example.test/", fetcher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	if got := sess.ScriptErrorCount(); got != 0 {
+		t.Fatalf("module script errors = %d, want 0: %v", got, sess.ScriptErrors())
+	}
+	if v, ok := rt.Global("importedDataModule"); !ok || !v.Bool {
+		t.Fatalf("imported data module result = %+v, want true", v)
+	}
+	if got := atomic.LoadInt64(&fetched); got != 1 {
+		t.Fatalf("http module fetched %d times, want 1", got)
+	}
+}
+
+func TestRelativeImportInsideDataModuleFailsCleanly(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	var fetched int64
+	fetcher := func(base, src string) ([]byte, error) {
+		atomic.AddInt64(&fetched, 1)
+		return nil, fmt.Errorf("unexpected fetch %q from %q", src, base)
+	}
+	html := `<html><body><script type="module" src="data:text/javascript,import %22./helper.js%22; window.afterRelativeImport = true;"></script></body></html>`
+	sess, err := engine.NewSession(html, nil, 800,
+		engine.WithJS(rt), engine.WithScripts("https://example.test/", fetcher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	errs := sess.ScriptErrors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Message, "cannot resolve module import") {
+		t.Fatalf("script errors = %v, want one unresolved module import", errs)
+	}
+	if _, ok := rt.Global("afterRelativeImport"); ok {
+		t.Fatal("data module body ran despite its relative import being unresolvable")
+	}
+	if got := atomic.LoadInt64(&fetched); got != 0 {
+		t.Fatalf("relative import inside data module used network fetcher %d times, want 0", got)
+	}
+}

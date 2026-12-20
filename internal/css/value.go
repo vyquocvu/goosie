@@ -2,7 +2,9 @@ package css
 
 import (
 	"math"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Value struct {
@@ -92,13 +94,15 @@ func ParseValue(s string) Value {
 		return Value{Type: ValueFunc, Func: fn, Parts: parts}
 	}
 
-	parts := strings.Fields(s)
-	if len(parts) > 1 {
-		var vals []Value
-		for _, p := range parts {
-			vals = append(vals, ParseValue(p))
+	if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		parts := strings.Fields(s)
+		if len(parts) > 1 {
+			vals := make([]Value, 0, len(parts))
+			for _, p := range parts {
+				vals = append(vals, ParseValue(p))
+			}
+			return Value{Type: ValueList, Parts: vals}
 		}
-		return Value{Type: ValueList, Parts: vals}
 	}
 
 	tok := NewTokenizer(s)
@@ -174,13 +178,18 @@ func ParseColorWithScheme(s, colorScheme string) (Color, bool) {
 		s = stripComments(s)
 	}
 	s = strings.TrimSpace(s)
+	if strings.Contains(s, "\\") {
+		s = DecodeEscapes(s)
+	}
 	lower := strings.ToLower(s)
 	if system, ok := parseSystemColor(lower, colorScheme); ok {
 		return system, true
 	}
 
-	if named, ok := namedColors[lower]; ok {
-		return named, true
+	if asciiLower(s) == lower {
+		if named, ok := namedColors[lower]; ok {
+			return named, true
+		}
 	}
 
 	if strings.HasPrefix(s, "#") {
@@ -235,6 +244,9 @@ func ParseColorWithScheme(s, colorScheme string) (Color, bool) {
 		}
 		return parseColorFunc(body)
 	}
+	if body, ok := colorFunctionArgs(s, "alpha"); ok {
+		return parseAlphaColorFunc(body, colorScheme)
+	}
 	if body, ok := colorFunctionArgs(s, "color-mix"); ok {
 		return parseColorMix(body)
 	}
@@ -279,7 +291,15 @@ func parseSystemColor(name, colorScheme string) (Color, bool) {
 		}
 		return Color{R: 109, G: 109, B: 109, A: 255}, true
 	case "linktext":
+		if dark {
+			return Color{R: 158, G: 195, B: 255, A: 255}, true
+		}
 		return Color{R: 0, G: 0, B: 238, A: 255}, true
+	case "visitedtext":
+		if dark {
+			return Color{R: 216, G: 180, B: 254, A: 255}, true
+		}
+		return Color{R: 85, G: 26, B: 139, A: 255}, true
 	case "activetext":
 		return Color{R: 238, G: 0, B: 0, A: 255}, true
 	case "mark":
@@ -314,19 +334,120 @@ func colorFunctionArgs(s string, prefixes ...string) (string, bool) {
 	return "", false
 }
 
-func colorComponents(body string) (vals []string, alpha string, hasAlpha bool, ok bool) {
-	if i := strings.IndexByte(body, '/'); i >= 0 {
-		alpha, hasAlpha = strings.TrimSpace(body[i+1:]), true
-		body = body[:i]
+func splitColorFields(s string) []string {
+	var out []string
+	depth := 0
+	start := -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			if start < 0 {
+				start = i
+			}
+		case ' ', '\t', '\n', '\r', ',':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, s[start:i])
+					start = -1
+				}
+			} else if start < 0 {
+				start = i
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
 	}
-	vals = strings.Fields(strings.ReplaceAll(body, ",", " "))
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func isColorFuncToken(token string) bool {
+	lower := strings.ToLower(strings.TrimSpace(token))
+	for _, name := range []string{"calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp(", "sibling-index(", "sibling-count("} {
+		if strings.HasPrefix(lower, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func evalColorFuncToken(token string) (float64, bool) {
+	if !isColorFuncToken(token) {
+		return 0, false
+	}
+	parsed := ParseValue(strings.TrimSpace(token))
+	if parsed.Type != ValueFunc {
+		return 0, false
+	}
+	v, ok := EvalFuncWithBase(parsed.Func, parsed.Str, 16, 1440, 900, 100)
+	return float64(v), ok
+}
+
+func colorComponents(body string) (vals []string, alpha string, hasAlpha bool, ok bool) {
+	depth := 0
+	slash := -1
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				slash = i
+			}
+		}
+		if slash >= 0 {
+			break
+		}
+	}
+	if slash >= 0 {
+		alpha, hasAlpha = strings.TrimSpace(body[slash+1:]), true
+		body = body[:slash]
+	}
+	vals = splitColorFields(body)
 	if !hasAlpha && len(vals) == 4 {
 		alpha, hasAlpha, vals = vals[3], true, vals[:3]
 	}
-	if hasAlpha && len(strings.Fields(alpha)) != 1 {
+	if hasAlpha && len(splitColorFields(alpha)) != 1 {
+		return nil, "", false, false
+	}
+	if hasAlpha && !validAlphaToken(alpha) {
 		return nil, "", false, false
 	}
 	return vals, alpha, hasAlpha, len(vals) == 3
+}
+
+func validAlphaToken(token string) bool {
+	token = strings.TrimSpace(strings.ToLower(token))
+	if token == "" {
+		return false
+	}
+	if token == "none" {
+		return true
+	}
+	if strings.HasPrefix(token, "calc(") {
+		return strings.HasSuffix(token, ")")
+	}
+	if strings.HasSuffix(token, "%") {
+		token = strings.TrimSpace(token[:len(token)-1])
+	}
+	_, err := strconv.ParseFloat(token, 64)
+	return err == nil
 }
 
 func alphaComponent(s string, present bool) uint8 {
@@ -360,6 +481,15 @@ func parseHSLLike(body string) (Color, bool) {
 
 func parseHSLPercent(value string) float64 {
 	value = strings.TrimSpace(value)
+	if v, ok := evalColorFuncToken(value); ok {
+		if math.IsNaN(v) {
+			return 0
+		}
+		return math.Max(0, math.Min(1, v/100))
+	}
+	if isColorFuncToken(value) {
+		return 0
+	}
 	if strings.HasSuffix(value, "%") {
 		value = strings.TrimSpace(strings.TrimSuffix(value, "%"))
 	}
@@ -370,6 +500,18 @@ func parseHSLPercent(value string) float64 {
 func parseHueAngle(s string) float64 {
 	s = strings.TrimSpace(s)
 	lower := strings.ToLower(s)
+	if v, ok := evalColorFuncToken(s); ok {
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return 0
+		}
+		if strings.Contains(lower, "deg") && !strings.Contains(lower, "rad") {
+			return v * 180 / math.Pi
+		}
+		return v
+	}
+	if isColorFuncToken(s) {
+		return 0
+	}
 	for _, unit := range []string{"grad", "turn", "deg", "rad"} {
 		if !strings.HasSuffix(lower, unit) {
 			continue
@@ -390,14 +532,54 @@ func parseHueAngle(s string) float64 {
 
 func parsePercent(s string) float64 {
 	s = strings.TrimSpace(s)
+	if v, ok := evalColorFuncToken(s); ok {
+		if math.IsNaN(v) {
+			return 0
+		}
+		return v / 100
+	}
+	if isColorFuncToken(s) {
+		return 0
+	}
 	if strings.HasSuffix(s, "%") {
 		return parseFloat(s[:len(s)-1]) / 100
 	}
-	return parseFloat(s)
+	return parseFloat(s) / 100
+}
+
+func isASCIIHexDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] >= '0' && s[i] <= '9':
+		case s[i] >= 'a' && s[i] <= 'f':
+		case s[i] >= 'A' && s[i] <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
 }
 
 func parseHex(s string) (Color, bool) {
 	s = s[1:]
+	if !isASCIIHexDigits(s) {
+		return Color{}, false
+	}
 	switch len(s) {
 	case 3:
 		r := unhex(s[0]) * 17
@@ -438,14 +620,15 @@ func unhex(c byte) uint8 {
 }
 
 func hslToRGB(h, s, l float64) (uint8, uint8, uint8) {
-	h = h / 360.0
-	if h < 0 {
-		h = 0
-	}
-	if h > 1 {
-		h = 1
-	}
+	r, g, b := hslToRGBFloat(h, s, l)
+	return clampByte(r*255 + 1e-4), clampByte(g*255 + 1e-4), clampByte(b*255 + 1e-4)
+}
 
+func hslToRGBFloat(h, s, l float64) (float64, float64, float64) {
+	h = math.Mod(h, 360) / 360.0
+	if h < 0 {
+		h += 1
+	}
 	var r, g, b float64
 	if s == 0 {
 		r = l
@@ -463,8 +646,7 @@ func hslToRGB(h, s, l float64) (uint8, uint8, uint8) {
 		g = hueToRGB(p, q, h)
 		b = hueToRGB(p, q, h-1.0/3.0)
 	}
-
-	return clampByte(r * 255), clampByte(g * 255), clampByte(b * 255)
+	return r, g, b
 }
 
 func hueToRGB(p, q, t float64) float64 {
@@ -488,6 +670,18 @@ func hueToRGB(p, q, t float64) float64 {
 
 func parseComponent(s string) float64 {
 	s = strings.TrimSpace(s)
+	if v, ok := evalColorFuncToken(s); ok {
+		if math.IsNaN(v) {
+			return 0
+		}
+		if strings.Contains(s, "%") {
+			return v / 100 * 255
+		}
+		return v
+	}
+	if isColorFuncToken(s) {
+		return 0
+	}
 	if strings.HasSuffix(s, "%") {
 		return parseFloat(s[:len(s)-1]) / 100 * 255
 	}
@@ -496,6 +690,24 @@ func parseComponent(s string) float64 {
 
 func parseAlpha(s string) float64 {
 	s = strings.TrimSpace(s)
+	if v, ok := evalColorFuncToken(s); ok {
+		if math.IsNaN(v) {
+			return 0
+		}
+		if math.IsInf(v, 1) {
+			return 255
+		}
+		if math.IsInf(v, -1) {
+			return 0
+		}
+		if strings.Contains(s, "%") {
+			return v / 100 * 255
+		}
+		return v * 255
+	}
+	if isColorFuncToken(s) {
+		return 0
+	}
 	if strings.HasSuffix(s, "%") {
 		return parseFloat(s[:len(s)-1]) / 100 * 255
 	}
@@ -591,7 +803,7 @@ var namedColors = map[string]Color{
 	"orchid":               {218, 112, 214, 255},
 	"palegoldenrod":        {238, 232, 170, 255},
 	"palegreen":            {152, 251, 152, 255},
-	"paleturquoise":        {178, 234, 238, 255},
+	"paleturquoise":        {175, 238, 238, 255},
 	"palevioletred":        {219, 112, 147, 255},
 	"papayawhip":           {255, 239, 213, 255},
 	"peachpuff":            {255, 218, 185, 255},
@@ -680,7 +892,7 @@ func (v Value) ToLength() float32 {
 	case ValueNumber:
 		return float32(v.Num)
 	case ValuePercentage:
-		return -2 - float32(v.Num)
+		return -10000 - float32(v.Num)
 	}
 	return 0
 }
@@ -765,7 +977,7 @@ func (v Value) ToLengthWithFullContext(em, rem, vw, vh float32) float32 {
 	case ValueNumber:
 		return float32(v.Num)
 	case ValuePercentage:
-		return -2 - float32(v.Num)
+		return -10000 - float32(v.Num)
 	}
 	return 0
 }

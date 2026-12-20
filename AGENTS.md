@@ -16,7 +16,7 @@ Goosie is a browser engine written in Go. It implements its own web front end �
 
 The engine pipeline is **Parse → Style → Layout → Paint**, wired in `internal/engine/engine.go`. `engine.NewSession` (`internal/engine/engine.go:422`) runs parse, scripts, stylesheet collection, fonts, cascade, images, and layout; `Session.PaintChecked` (`internal/engine/paint.go:13`) validates geometry and emits a frozen per-layer display list; `raster.Scheduler` and `surface.Loop` take it from there.
 
-These are implemented subsets, not complete conformance. `docs/roadmap-v2.md` is the current production-readiness review and the ordered release gates — read it before planning new feature work, and do not re-plan things it records as already implemented. `PROJECT.md` has the full package inventory.
+These are implemented subsets, not complete conformance. `docs/roadmap.md` is the current roadmap, ordered by the standards ladder in `docs/standards/` (T0–T8) — read it and `docs/standards/status.json` before planning new feature work; a tier that is not `closed` is not claimed. `PROJECT.md` has the full package inventory.
 
 ### Code Layout
 
@@ -42,7 +42,7 @@ Binaries that touch untrusted input must call `Session.PaintChecked`, never `Pai
 
 ### Source Comments
 
-First-party Go carries no comments: 32,893 comment-only lines and 683 trailing comments were removed on 2026-11-14 (both counted off the diff — deleted lines whose first token is `//`, and deleted lines whose trailing `//` was cut), and new code follows the same rule. Put the reasoning in the identifier, or in `docs/` when it is longer than a name can hold — `docs/engine-compatibility-review.md`, `docs/roadmap-v2.md` and the defect registry are where intent lives now. Two kinds of `//` line are functional and stay:
+First-party Go carries no comments: 32,893 comment-only lines and 683 trailing comments were removed on 2026-11-14 (both counted off the diff — deleted lines whose first token is `//`, and deleted lines whose trailing `//` was cut), and new code follows the same rule. Put the reasoning in the identifier, or in `docs/` when it is longer than a name can hold — `docs/standards/`, `docs/roadmap.md` and the defect registry are where intent lives now. Two kinds of `//` line are functional and stay:
 
 - `// qc:BR-NNN` — harvested by `test/qc/traceability_test.go` from the comment group directly above a `Test`/`Fuzz` func, counted by `test/qc/traceability.golden.json`, and swept by `scripts/rc-sweep.sh`. A tag dropped or separated from its func by a blank line is a CI failure, so keep the group adjacent.
 - `//go:build` — a constraint is code, not comment.
@@ -81,6 +81,10 @@ Default commit mode is observe. Enforce allows the next commit after two session
 Review only diff-triggered checklist items and classify findings Important / Nit / Pre-existing. New recurring rules need at least two independent PR examples, a recognizable diff trigger, and a separate human-approved policy PR. Review obsolete/duplicate rules and tests every 30 days and at releases; advance the audit date only after that review. Bootstrap results are development evidence, not trusted approval, native UI proof, or a full-suite pass.
 
 The installed Git commit hook is agent-independent. Automatic task/PR event hooks are currently supplied only for Claude; other agents must invoke the shared commands explicitly rather than assume their host enforces them.
+
+## Perf & Code-Quality Scan — Setup Phase
+
+For performance measurement on real pages, slow-path/code-quality scanning, or building the fix backlog, follow `docs/perf-scan/README.md`, `flow.md`, and `scan-rules.md`; the Claude skill `.claude/skills/perf-scan/SKILL.md` is only an adapter. This phase is measure + scan + backlog only: do not fix code, change gates/thresholds/goldens, or add duration assertions to the gate suite. Measure with `scripts/perf-baseline.sh` (fresh build from the working tree — never `./goosie`/`bin/`), record commit + dirty state with every number, and verify any codegraph symbol by grep before using it.
 
 ## Visual Verification
 

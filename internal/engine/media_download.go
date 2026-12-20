@@ -25,6 +25,7 @@ var errMediaRefused = errors.New("media: source refused")
 type mediaDownloader struct {
 	fetch MediaFetcher
 	sub   *subBudget
+	dir0  string
 
 	mu        sync.Mutex
 	dir       string
@@ -86,13 +87,47 @@ func admitMediaResponse(resp MediaResponse, final, base string) error {
 	if len(resp.Body) > MaxMediaBytes {
 		return fmt.Errorf("%w: the source is %d bytes, over the %d limit", errMediaRefused, len(resp.Body), MaxMediaBytes)
 	}
-	if !looksLikeISOBaseMedia(resp.Body) {
-		return fmt.Errorf("%w: the source is not an MP4 file", errMediaRefused)
+	if !looksLikePlayableMedia(resp.Body) {
+		return fmt.Errorf("%w: the source is not a media container this browser sniffs", errMediaRefused)
 	}
 	if _, ok := resolveSubresourceURL(base, final); !ok {
 		return fmt.Errorf("%w: the source redirected to %s, which this document may not fetch", errMediaRefused, final)
 	}
 	return nil
+}
+
+func looksLikePlayableMedia(data []byte) bool {
+	_, ok := mediaContainerExt(data)
+	return ok
+}
+
+func mediaContainerExt(data []byte) (string, bool) {
+	if looksLikeISOBaseMedia(data) {
+		return ".mp4", true
+	}
+	if len(data) >= 3 && string(data[:3]) == "ID3" {
+		return ".mp3", true
+	}
+	if len(data) >= 2 && data[0] == 0xff && data[1]&0xe0 == 0xe0 && data[1]&0x18 != 0 && data[1]&0x06 != 0 {
+		return ".mp3", true
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WAVE" {
+		return ".wav", true
+	}
+	if len(data) >= 12 && string(data[:4]) == "FORM" &&
+		(string(data[8:12]) == "AIFF" || string(data[8:12]) == "AIFC") {
+		return ".aiff", true
+	}
+	if len(data) >= 4 && string(data[:4]) == "caff" {
+		return ".caf", true
+	}
+	if len(data) >= 4 && string(data[:4]) == "fLaC" {
+		return ".flac", true
+	}
+	if len(data) >= 4 && string(data[:4]) == "OggS" {
+		return ".ogg", true
+	}
+	return "", false
 }
 
 var isoBaseMediaBoxes = [...]string{"ftyp", "styp", "moov", "mdat", "free", "wide", "skip"}
@@ -127,7 +162,7 @@ func (d *mediaDownloader) writeFile(data []byte) (string, error) {
 		return "", errors.New("media: the document is gone")
 	}
 	if d.dir == "" {
-		dir, err := os.MkdirTemp("", "goosie-media-")
+		dir, err := os.MkdirTemp(d.dir0, "goosie-media-")
 		if err != nil {
 			return "", err
 		}
@@ -137,7 +172,11 @@ func (d *mediaDownloader) writeFile(data []byte) (string, error) {
 		}
 		d.dir = dir
 	}
-	path := filepath.Join(d.dir, fmt.Sprintf("media-%d.mp4", d.nextFileLocked()))
+	ext, _ := mediaContainerExt(data)
+	if ext == "" {
+		ext = ".mp4"
+	}
+	path := filepath.Join(d.dir, fmt.Sprintf("media-%d%s", d.nextFileLocked(), ext))
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err

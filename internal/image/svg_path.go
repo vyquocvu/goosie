@@ -381,8 +381,10 @@ func flattenArc(p0 [2]float64, rx, ry, rot float64, large, sweep bool, p1 [2]flo
 	cyp := fac * -ry * x1p / rx
 	cx := math.Cos(phi)*cxp - math.Sin(phi)*cyp + (p0[0]+p1[0])/2
 	cy := math.Sin(phi)*cxp + math.Cos(phi)*cyp + (p0[1]+p1[1])/2
+	rx0, ry0 := rx, ry
 	th := func(px, py float64) float64 {
-		return math.Atan2((py-cyp)/ry, (px-cxp)/rx)
+		ox, oy := px-cx, py-cy
+		return math.Atan2((-math.Sin(phi)*ox+math.Cos(phi)*oy)/ry0, (math.Cos(phi)*ox+math.Sin(phi)*oy)/rx0)
 	}
 	t1 := th(p0[0], p0[1])
 	dth := th(p1[0], p1[1]) - t1

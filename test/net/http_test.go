@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -47,12 +48,19 @@ func TestGetFinalResponseURL(t *testing.T) {
 
 // qc:BR-330
 func TestRequestsUseCompatibleUserAgent(t *testing.T) {
-	const want = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Goosie/2.0"
-	for _, path := range []string{"get", "stream"} {
+	segment := "Macintosh; Intel Mac OS X 10_15_7"
+	switch runtime.GOOS {
+	case "linux":
+		segment = "X11; Linux x86_64"
+	case "windows":
+		segment = "Windows NT 10.0; Win64; x64"
+	}
+	want := "Mozilla/5.0 (" + segment + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.8010.12 Safari/537.36 Goosie/2.0"
+	for _, path := range []string{"get", "stream", "range"} {
 		t.Run(path, func(t *testing.T) {
-			seen := make(chan string, 1)
+			seen := make(chan http.Header, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				seen <- r.Header.Get("User-Agent")
+				seen <- r.Header.Clone()
 				_, _ = w.Write([]byte("ok"))
 			}))
 			defer server.Close()
@@ -84,11 +92,86 @@ func TestRequestsUseCompatibleUserAgent(t *testing.T) {
 				if string(body) != "ok" {
 					t.Fatalf("body = %q", body)
 				}
+			case "range":
+				ranged, ok := client.(transport.RangeStreamingHTTP)
+				if !ok {
+					t.Fatal("default client does not implement RangeStreamingHTTP")
+				}
+				resp, err := ranged.GetStreamRange(context.Background(), server.URL, 5)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(body) != "ok" {
+					t.Fatalf("body = %q", body)
+				}
 			}
-			if got := <-seen; got != want {
+			header := <-seen
+			if got := header.Get("User-Agent"); got != want {
 				t.Fatalf("User-Agent = %q, want %q", got, want)
 			}
+			for _, brand := range []string{`"Google Chrome";v="153"`, `"Chromium";v="153"`, `"Not_A Brand";v="24"`} {
+				if got := header.Get("Sec-CH-UA"); !strings.Contains(got, brand) {
+					t.Errorf("Sec-CH-UA = %q, want it to contain %s", got, brand)
+				}
+			}
+			if got := header.Get("Sec-CH-UA-Mobile"); got != "?0" {
+				t.Errorf("Sec-CH-UA-Mobile = %q, want ?0", got)
+			}
+			wantPlatform := ""
+			switch runtime.GOOS {
+			case "darwin":
+				wantPlatform = `"macOS"`
+			case "linux":
+				wantPlatform = `"Linux"`
+			case "windows":
+				wantPlatform = `"Windows"`
+			}
+			if got := header.Get("Sec-CH-UA-Platform"); got != wantPlatform {
+				t.Errorf("Sec-CH-UA-Platform = %q, want %q", got, wantPlatform)
+			}
+			if path == "stream" {
+				for name, wantValue := range map[string]string{
+					"Sec-Fetch-Dest":            "document",
+					"Sec-Fetch-Mode":            "navigate",
+					"Sec-Fetch-Site":            "none",
+					"Sec-Fetch-User":            "?1",
+					"Upgrade-Insecure-Requests": "1",
+				} {
+					if got := header.Get(name); got != wantValue {
+						t.Errorf("%s = %q, want %q", name, got, wantValue)
+					}
+				}
+			} else if got := header.Get("Sec-Fetch-Dest"); got == "document" {
+				t.Errorf("Sec-Fetch-Dest = %q, subresource requests must not claim document", got)
+			}
 		})
+	}
+}
+
+func TestPlatformIdentityForGOOS(t *testing.T) {
+	cases := map[string]transport.PlatformIdentity{
+		"darwin":  {UserAgentSegment: "Macintosh; Intel Mac OS X 10_15_7", NavigatorPlatform: "MacIntel", SecCHUAPlatform: "macOS"},
+		"linux":   {UserAgentSegment: "X11; Linux x86_64", NavigatorPlatform: "Linux x86_64", SecCHUAPlatform: "Linux"},
+		"windows": {UserAgentSegment: "Windows NT 10.0; Win64; x64", NavigatorPlatform: "Win32", SecCHUAPlatform: "Windows"},
+		"freebsd": {UserAgentSegment: "Macintosh; Intel Mac OS X 10_15_7", NavigatorPlatform: "MacIntel"},
+		"":        {UserAgentSegment: "Macintosh; Intel Mac OS X 10_15_7", NavigatorPlatform: "MacIntel"},
+	}
+	for goos, want := range cases {
+		if got := transport.PlatformIdentityForGOOS(goos); got != want {
+			t.Errorf("PlatformIdentityForGOOS(%q) = %+v, want %+v", goos, got, want)
+		}
+	}
+	identity := transport.PlatformIdentityForGOOS(runtime.GOOS)
+	if got, want := transport.NavigatorPlatform(), identity.NavigatorPlatform; got != want {
+		t.Errorf("NavigatorPlatform() = %q, want %q", got, want)
+	}
+	if got, want := transport.DefaultUserAgent(), "Mozilla/5.0 ("+identity.UserAgentSegment+") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.8010.12 Safari/537.36 Goosie/2.0"; got != want {
+		t.Errorf("DefaultUserAgent() = %q, want %q", got, want)
 	}
 }
 
@@ -785,5 +868,43 @@ func TestNetworkLogRecording(t *testing.T) {
 	nl.Clear()
 	if len(nl.List()) != 0 {
 		t.Errorf("expected empty traces after Clear(), got %d", len(nl.List()))
+	}
+}
+
+func TestAcceptHeaderAdvertisesOnlyDecodableImageTypes(t *testing.T) {
+	seen := make(chan http.Header, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	client := transport.DefaultClient()
+	defer client.Close()
+	resp, err := client.Get(context.Background(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.Body) != "ok" {
+		t.Fatalf("body = %q", resp.Body)
+	}
+	accept := (<-seen).Get("Accept")
+	want := "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+	if accept != want {
+		t.Fatalf("Accept = %q, want %q", accept, want)
+	}
+	decodable := map[string]bool{
+		"image/png":     true,
+		"image/jpeg":    true,
+		"image/gif":     true,
+		"image/webp":    true,
+		"image/bmp":     true,
+		"image/svg+xml": true,
+		"image/apng":    true,
+	}
+	for _, part := range strings.Split(accept, ",") {
+		mediaType := strings.TrimSpace(strings.Split(part, ";")[0])
+		if strings.HasPrefix(mediaType, "image/") && !decodable[mediaType] {
+			t.Errorf("Accept advertises %s but no decoder is registered for it", mediaType)
+		}
 	}
 }

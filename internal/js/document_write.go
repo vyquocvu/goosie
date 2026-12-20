@@ -540,6 +540,24 @@ func (r *Runtime) parseAndAppend(html string, target *dom.Node) {
 				target.AppendChild(c)
 			}
 		})
+		var scripts []*dom.Node
+		var collect func(*dom.Node)
+		collect = func(n *dom.Node) {
+			if n.Element() && n.Data == "script" && n.GetAttribute("src") == "" {
+				scripts = append(scripts, n)
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				collect(c)
+			}
+		}
+		for _, c := range newChildren {
+			collect(c)
+		}
+		for _, node := range scripts {
+			if err := r.RunParserScriptForNode(node.TextContent(), "document.write", node); err != nil {
+				continue
+			}
+		}
 	}
 }
 

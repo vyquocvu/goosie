@@ -2,21 +2,24 @@ package style
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 )
 
 type ruleIndex struct {
-	byID       map[string][]*indexedSelector
-	byClass    map[string][]*indexedSelector
-	byTag      map[string][]*indexedSelector
-	unkeyed    []*indexedSelector
-	part       []*indexedSelector
-	declCount  int
-	stamp      int
-	properties map[string]dom.PropertyDefinition
-	selectors  []css.Selector
+	byID        map[string][]*indexedSelector
+	byClass     map[string][]*indexedSelector
+	byTag       map[string][]*indexedSelector
+	unkeyed     []*indexedSelector
+	part        []*indexedSelector
+	slotted     []*indexedSelector
+	declCount   int
+	stamp       int
+	properties  map[string]dom.PropertyDefinition
+	selectors   []css.Selector
+	candScratch []*indexedSelector
 }
 
 type indexedSelector struct {
@@ -62,6 +65,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 		}
 		for i := range sheet.Rules {
 			rule := &sheet.Rules[i]
+			if !validWebKitRuleSelectors(rule) {
+				continue
+			}
 			layerOrder := 0
 			if rule.Layer != "" {
 				if order, ok := layerMap[rule.Layer]; ok {
@@ -88,16 +94,42 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 				if selectorHasPart(e.sel) {
 					ix.part = append(ix.part, e)
 				}
+				if selectorHasSlotted(e.sel) {
+					ix.slotted = append(ix.slotted, e)
+				}
 			}
 		}
 	}
 	return ix
 }
 
+func validWebKitRuleSelectors(rule *css.Rule) bool {
+	for _, raw := range rule.SelectorStrs {
+		if !strings.Contains(strings.ToLower(raw), "::-webkit") {
+			continue
+		}
+		if _, err := css.ParseSelectorList(raw); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func selectorHasPart(sel css.Selector) bool {
 	for _, part := range sel.Parts {
 		for _, cond := range part.Conditions {
 			if cond.Type == css.CondPseudoElement && cond.Value == "part" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectorHasSlotted(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoElement && cond.Value == "slotted" {
 				return true
 			}
 		}
@@ -129,9 +161,15 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 	switch {
 	case id != "":
 		ix.byID[id] = append(ix.byID[id], e)
+		if lower := strings.ToLower(id); lower != id {
+			ix.byID[lower] = append(ix.byID[lower], e)
+		}
 	case len(classes) > 0:
 		for _, cls := range classes {
 			ix.byClass[cls] = append(ix.byClass[cls], e)
+			if lower := strings.ToLower(cls); lower != cls {
+				ix.byClass[lower] = append(ix.byClass[lower], e)
+			}
 		}
 	case tag != "":
 		ix.byTag[tag] = append(ix.byTag[tag], e)
@@ -143,7 +181,7 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	ix.stamp++
 	stamp := ix.stamp
-	var out []*indexedSelector
+	out := ix.candScratch[:0]
 	collect := func(list []*indexedSelector) {
 		for _, e := range list {
 			if e.mark == stamp {
@@ -155,9 +193,15 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	}
 	if id := n.GetAttribute("id"); id != "" {
 		collect(ix.byID[id])
+		if n.Doc != nil && n.Doc.QuirksMode {
+			collect(ix.byID[strings.ToLower(id)])
+		}
 	}
 	for _, cls := range n.ClassList() {
 		collect(ix.byClass[cls])
+		if n.Doc != nil && n.Doc.QuirksMode {
+			collect(ix.byClass[strings.ToLower(cls)])
+		}
 	}
 	collect(ix.byTag[n.Data])
 	collect(ix.unkeyed)
@@ -173,6 +217,7 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	default:
 		sort.Slice(out, func(i, j int) bool { return out[i].rank < out[j].rank })
 	}
+	ix.candScratch = out
 	return out
 }
 

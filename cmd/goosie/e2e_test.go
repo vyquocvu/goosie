@@ -136,6 +136,23 @@ func (b *browserE2E) close(t *testing.T) {
 	if f.navResults != nil {
 		close(f.navResults)
 	}
+	select {
+	case <-f.navDrainDone:
+	case <-time.After(e2eWaitLimit):
+		t.Error("navigation drain did not stop after cancellation")
+		return
+	}
+	assetsDone := make(chan struct{})
+	go func() {
+		f.deferredAssetWG.Wait()
+		close(assetsDone)
+	}()
+	select {
+	case <-assetsDone:
+	case <-time.After(e2eWaitLimit):
+		t.Error("deferred assets did not stop after cancellation")
+		return
+	}
 	if f.imgResults != nil {
 		close(f.imgResults)
 	}

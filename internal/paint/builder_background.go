@@ -2,6 +2,8 @@ package paint
 
 import (
 	"image"
+	"math"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
@@ -9,6 +11,96 @@ import (
 )
 
 const maxBgTiles = 4096
+
+func (b *Builder) paintFirstLineBackground(obj *layout.Object, paint boxPaintContext) {
+	if b.arena == nil || len(b.arena.FirstLineStyles) == 0 || obj.Node == nil || obj.Node.Parent == nil || obj.Style == nil || paint.rect.Empty() {
+		return
+	}
+	fl, gen, ok := b.firstLineOwner(obj)
+	if !ok || fl == nil || solidTextClip(fl) {
+		return
+	}
+	if fl.BackgroundColor.A == 0 && fl.BackgroundGradient.Empty() && fl.BackgroundRadialGradient.Empty() {
+		return
+	}
+	generator := b.arena.Get(gen)
+	if generator != nil && generator.Style != nil && samePaintBackground(fl, generator.Style) {
+		return
+	}
+	if b.firstLineBands == nil {
+		b.firstLineBands = make(map[layout.ObjectID]firstLineBand)
+	}
+	band, seen := b.firstLineBands[gen]
+	if seen && (band.y0 != paint.rect.Y0 || band.y1 != paint.rect.Y1) {
+		return
+	}
+	if !seen {
+		b.firstLineBands[gen] = firstLineBand{y0: paint.rect.Y0, y1: paint.rect.Y1}
+	}
+	shadow := *obj
+	shadow.Style = fl
+	b.appendBgFill(&shadow, paint.rect, frame.Corners{}, convertColor(fl.BackgroundColor), paint.opacity)
+	if !fl.BackgroundGradient.Empty() || !fl.BackgroundRadialGradient.Empty() {
+		b.paintGradientTiles(&shadow, paint.rect, frame.Corners{}, &fl.BackgroundGradient, &fl.BackgroundRadialGradient, paint.opacity)
+	}
+}
+
+type firstLineBand struct {
+	y0, y1 int32
+}
+
+func (b *Builder) firstLineOwner(obj *layout.Object) (*style.ComputedStyle, layout.ObjectID, bool) {
+	for n := obj.Node.Parent; n != nil; n = n.Parent {
+		fl, ok := b.arena.FirstLineStyles[n.ID]
+		if !ok {
+			continue
+		}
+		if fl == nil || fl.BackgroundColor != obj.Style.BackgroundColor {
+			return nil, 0, false
+		}
+		gen, ok := b.arena.ForNode(n.ID)
+		if !ok {
+			return nil, 0, false
+		}
+		return fl, gen, true
+	}
+	return nil, 0, false
+}
+
+func samePaintBackground(a, b *style.ComputedStyle) bool {
+	if a == nil || b == nil {
+		return true
+	}
+	return a.BackgroundColor == b.BackgroundColor &&
+		sameGradient(a.BackgroundGradient, b.BackgroundGradient) &&
+		sameRadialGradient(a.BackgroundRadialGradient, b.BackgroundRadialGradient)
+}
+
+func sameGradient(a, b style.Gradient) bool {
+	if a.Angle != b.Angle || len(a.Stops) != len(b.Stops) {
+		return false
+	}
+	for i := range a.Stops {
+		if a.Stops[i] != b.Stops[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRadialGradient(a, b style.RadialGradient) bool {
+	if a.Shape != b.Shape || a.Size != b.Size || a.Cx != b.Cx || a.Cy != b.Cy ||
+		a.CxPx != b.CxPx || a.CyPx != b.CyPx || a.CxPxSet != b.CxPxSet || a.CyPxSet != b.CyPxSet ||
+		len(a.Stops) != len(b.Stops) {
+		return false
+	}
+	for i := range a.Stops {
+		if a.Stops[i] != b.Stops[i] {
+			return false
+		}
+	}
+	return true
+}
 
 func BGTileSize(s *style.ComputedStyle, areaW, areaH, natW, natH float32, noRatio bool) (float32, float32) {
 	tileW, tileH := natW, natH
@@ -82,7 +174,7 @@ func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
 	if natW <= 0 || natH <= 0 {
 		return
 	}
-	tiles := bgLayerTiles(s, obj, natW, natH, obj.BgNoRatio)
+	tiles := b.tilesFor(s, obj, natW, natH, obj.BgNoRatio)
 	var ring *[4]float32
 	if s.BackgroundClip == style.BgBoxBorderArea {
 		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
@@ -126,18 +218,27 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 	}
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
 	areaW, areaH := px1-px0, py1-py0
+	if fixedAttachment(s) && b.arena != nil {
+		areaW, areaH = b.arena.ViewportW, b.arena.ViewportH
+	}
 	if areaW <= 0 || areaH <= 0 {
 		return
 	}
-	for _, t := range bgLayerTiles(s, obj, areaW, areaH, true) {
+	for _, t := range b.tilesFor(s, obj, areaW, areaH, true) {
 		dst := frame.RectF4(float32(t.vx0), float32(t.vy0), float32(t.vx1), float32(t.vy1)).ToDevice(b.scale)
 		if dst.Empty() {
 			continue
 		}
 		w, h := float32(t.vx1-t.vx0), float32(t.vy1-t.vy0)
+		offX := float32(t.vx0) - t.cx
+		offY := float32(t.vy0) - t.cy
 		if srg != nil {
-			rx, ry, cx, cy := radialRadii(*srg, w, h)
+			rx, ry, cx, cy := radialRadii(*srg, t.tw, t.th)
 			rg := radialGradient(*srg, rx, ry, cx, cy, opacity)
+			if w > 0 && h > 0 {
+				rg.Cx = (cx*t.tw - offX) / w
+				rg.Cy = (cy*t.th - offY) / h
+			}
 			b.list.Append(DisplayCmd{
 				Kind:           CmdRadialGradient,
 				Rect:           dst,
@@ -145,7 +246,25 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 				Radius:         radius,
 			})
 		} else {
-			g := gradient(*sg, gradientLineLength(sg.Angle, w, h), opacity)
+			fullLen := gradientLineLength(sg.Angle, t.tw, t.th)
+			g := gradient(*sg, fullLen, opacity)
+			pieceLen := gradientLineLength(sg.Angle, w, h)
+			if pieceLen > 0 && fullLen > 0 {
+				a := float64(sg.Angle) * math.Pi / 180
+				dirX, dirY := float32(math.Sin(a)), float32(-math.Cos(a))
+				pcx := (float32(t.vx0) + float32(t.vx1)) / 2
+				pcy := float32(t.vy0+t.vy1) / 2
+				tcx := t.cx + t.tw/2
+				tcy := t.cy + t.th/2
+				shift := (pcx-tcx)*dirX + (pcy-tcy)*dirY + (fullLen-pieceLen)/2
+				for i := range g.Stops {
+					at := g.Stops[i].At
+					if at > 1 {
+						at /= fullLen
+					}
+					g.Stops[i].At = (at*fullLen - shift) / pieceLen
+				}
+			}
 			b.list.Append(DisplayCmd{
 				Kind:     CmdGradient,
 				Rect:     dst,
@@ -161,8 +280,31 @@ type bgTile struct {
 	vx0, vy0, vx1, vy1 float64
 }
 
+func fixedAttachment(s *style.ComputedStyle) bool {
+	return s != nil && strings.Contains(strings.ToLower(s.BackgroundAttachment), "fixed")
+}
+
+func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
+	if fixedAttachment(s) && b.arena != nil {
+		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
+			ancestor := b.arena.Get(pid)
+			if ancestor.Style != nil && len(ancestor.Style.Transform) > 0 {
+				ax0, ay0, ax1, ay1 := ancestor.BgAreaRect(style.BgBoxPadding)
+				return bgLayerTilesInArea(s, obj, ax0, ay0, ax1, ay1, natW, natH, noRatio)
+			}
+		}
+		return bgLayerTilesInArea(s, obj, b.rootScrollX, b.rootScrollY, b.rootScrollX+b.arena.ViewportW, b.rootScrollY+b.arena.ViewportH, natW, natH, noRatio)
+	}
+	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
+	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, natW, natH, noRatio)
+}
+
 func bgLayerTiles(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
+	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, natW, natH, noRatio)
+}
+
+func bgLayerTilesInArea(s *style.ComputedStyle, obj *layout.Object, px0, py0, px1, py1 float32, natW, natH float32, noRatio bool) []bgTile {
 	cx0, cy0, cx1, cy1 := obj.BgAreaRect(s.BackgroundClip)
 	if px1 < px0 {
 		px0, px1 = px1, px0

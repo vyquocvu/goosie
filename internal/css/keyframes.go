@@ -3,6 +3,7 @@ package css
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -141,7 +142,10 @@ func parseKeyframeDeclarations(s string) map[string]string {
 		if prop == "" || val == "" {
 			continue
 		}
-		decls[strings.ToLower(prop)] = val
+		if !strings.HasPrefix(prop, "--") {
+			prop = strings.ToLower(prop)
+		}
+		decls[prop] = val
 	}
 	return decls
 }
@@ -240,7 +244,9 @@ func ParseAnimationShorthand(value string) (
 		case "forwards", "backwards", "both":
 			fillMode = ParseAnimationFillMode(lower)
 		default:
-			if isTimeValue(lower) {
+			if isTimingFuncKeyword(lower) {
+				timing = ParseTimingFunc(lower)
+			} else if isTimeValue(lower) {
 				d := ParseDuration(lower)
 				if timeIdx == 0 {
 					duration = d
@@ -298,6 +304,158 @@ func splitAnimTokens(s string) []string {
 		tokens = append(tokens, strings.TrimSpace(s[start:]))
 	}
 	return tokens
+}
+
+func ParseAnimationPlayState(s string) string {
+	for _, tok := range splitAnimTokens(s) {
+		switch strings.ToLower(strings.TrimSpace(tok)) {
+		case "paused":
+			return "paused"
+		case "running":
+			return "running"
+		}
+	}
+	return "running"
+}
+
+type Animation struct {
+	Name      string
+	Duration  time.Duration
+	Timing    TimingFunc
+	Delay     time.Duration
+	IterCount int
+	Direction AnimationDirection
+	FillMode  AnimationFillMode
+	PlayState string
+}
+
+type AnimationList struct {
+	Names      []string
+	Durations  []time.Duration
+	Timings    []TimingFunc
+	Delays     []time.Duration
+	IterCounts []int
+	Directions []AnimationDirection
+	FillModes  []AnimationFillMode
+	PlayStates []string
+}
+
+func (l AnimationList) Count() int {
+	return len(l.Names)
+}
+
+func (l AnimationList) At(i int) Animation {
+	if i < 0 {
+		i = 0
+	}
+	return Animation{
+		Name:      listItem(l.Names, i, "none"),
+		Duration:  listItem(l.Durations, i, 0),
+		Timing:    listItem(l.Timings, i, TimingEase),
+		Delay:     listItem(l.Delays, i, 0),
+		IterCount: listItem(l.IterCounts, i, 1),
+		Direction: listItem(l.Directions, i, AnimNormal),
+		FillMode:  listItem(l.FillModes, i, FillNone),
+		PlayState: listItem(l.PlayStates, i, "running"),
+	}
+}
+
+func listItem[T any](items []T, i int, fallback T) T {
+	if len(items) == 0 {
+		return fallback
+	}
+	return items[i%len(items)]
+}
+
+func ParseAnimationShorthandList(value string) AnimationList {
+	var list AnimationList
+	for _, part := range splitCommaList(value) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, duration, timing, delay, iterCount, direction, fillMode := ParseAnimationShorthand(part)
+		list.Names = append(list.Names, name)
+		list.Durations = append(list.Durations, duration)
+		list.Timings = append(list.Timings, timing)
+		list.Delays = append(list.Delays, delay)
+		list.IterCounts = append(list.IterCounts, iterCount)
+		list.Directions = append(list.Directions, direction)
+		list.FillModes = append(list.FillModes, fillMode)
+		list.PlayStates = append(list.PlayStates, ParseAnimationPlayState(part))
+	}
+	return list
+}
+
+func ParseAnimationNameList(value string) []string {
+	return listParts(value, func(s string) (string, bool) {
+		return s, true
+	})
+}
+
+func ParseAnimationDurationList(value string) []time.Duration {
+	return listParts(value, func(s string) (time.Duration, bool) {
+		return ParseDuration(s), true
+	})
+}
+
+func ParseAnimationTimingList(value string) []TimingFunc {
+	return listParts(value, func(s string) (TimingFunc, bool) {
+		return ParseTimingFunc(s), true
+	})
+}
+
+func ParseAnimationDelayList(value string) []time.Duration {
+	return listParts(value, func(s string) (time.Duration, bool) {
+		return ParseDuration(s), true
+	})
+}
+
+func ParseAnimationIterationList(value string) []int {
+	return listParts(value, func(s string) (int, bool) {
+		if strings.EqualFold(s, "infinite") {
+			return 0, true
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 1, false
+		}
+		return int(v), true
+	})
+}
+
+func ParseAnimationDirectionList(value string) []AnimationDirection {
+	return listParts(value, func(s string) (AnimationDirection, bool) {
+		return ParseAnimationDirection(s), true
+	})
+}
+
+func ParseAnimationFillModeList(value string) []AnimationFillMode {
+	return listParts(value, func(s string) (AnimationFillMode, bool) {
+		return ParseAnimationFillMode(s), true
+	})
+}
+
+func ParseAnimationPlayStateList(value string) []string {
+	return listParts(value, func(s string) (string, bool) {
+		return ParseAnimationPlayState(s), true
+	})
+}
+
+func listParts[T any](value string, parse func(string) (T, bool)) []T {
+	var out []T
+	for _, part := range splitCommaList(value) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		item, ok := parse(part)
+		if !ok {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func isTimeValue(s string) bool {

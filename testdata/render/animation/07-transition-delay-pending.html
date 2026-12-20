@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - transition still inside its delay</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; }
+  #t1 { width: 700px; height: 150px; background: #008000; transition: background-color 1s linear 100s; }
+  #t1.on { background: #ff0000; }
+  #t2 { width: 300px; height: 150px; background: #0000aa; transition: width 1s linear 100s; }
+  #t2.on { width: 700px; }
+  #out { font-size: 24px; color: #111; }
+  #marker { width: 700px; height: 100px; background: #222222; }
+</style>
+</head>
+<body>
+  <div id="t1"></div>
+  <div id="t2"></div>
+  <div id="marker"></div>
+  <div id="out"></div>
+  <script>
+    var t1 = document.getElementById("t1");
+    void t1.offsetWidth;
+    t1.classList.add("on");
+    var t2 = document.getElementById("t2");
+    void t2.offsetWidth;
+    t2.classList.add("on");
+    document.getElementById("out").textContent =
+      "computed background: " + getComputedStyle(t1).backgroundColor +
+      " width: " + getComputedStyle(t2).width;
+  </script>
+</body>
+</html>

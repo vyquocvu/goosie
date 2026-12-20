@@ -21,19 +21,45 @@ var (
 	errScriptImageDecode   = errors.New("engine: script image could not be decoded")
 )
 
+type queuedScriptImage struct {
+	src  string
+	done func(js.LoadedImage)
+}
+
 func (s *Session) LoadScriptImage(src string, done func(js.LoadedImage)) {
 	if s == nil || done == nil {
+		return
+	}
+	if !strings.HasPrefix(src, "data:") {
+		s.imgMu.Lock()
+		s.queuedScriptImgs = append(s.queuedScriptImgs, queuedScriptImage{src: src, done: done})
+		s.imgMu.Unlock()
 		return
 	}
 	if !s.beginScriptImage() {
 		done(js.LoadedImage{Src: src, Err: errScriptImageAttempts})
 		return
 	}
-	if strings.HasPrefix(src, "data:") {
-		s.decodeScriptImage(src, done)
-		return
+	defer s.endScriptImage()
+	s.decodeScriptImage(src, done)
+}
+
+func (s *Session) startQueuedScriptImages() {
+	s.imgMu.Lock()
+	queued := s.queuedScriptImgs
+	s.queuedScriptImgs = nil
+	s.imgMu.Unlock()
+	for _, q := range queued {
+		if !s.beginScriptImage() {
+			q.done(js.LoadedImage{Src: q.src, Err: errScriptImageAttempts})
+			continue
+		}
+		q := q
+		go func() {
+			defer s.endScriptImage()
+			s.decodeScriptImage(q.src, q.done)
+		}()
 	}
-	go s.decodeScriptImage(src, done)
 }
 
 func (s *Session) beginScriptImage() bool {
@@ -42,14 +68,26 @@ func (s *Session) beginScriptImage() bool {
 	if s.scriptImgAttempts >= maxLoadedImages {
 		return false
 	}
-	if s.scriptImgDeadline.IsZero() {
+	if s.scriptImgInFlight == 0 {
 		s.scriptImgDeadline = time.Now().Add(ImageFetchBudget)
 	}
 	if time.Now().After(s.scriptImgDeadline) {
 		return false
 	}
 	s.scriptImgAttempts++
+	s.scriptImgInFlight++
 	return true
+}
+
+func (s *Session) endScriptImage() {
+	s.imgMu.Lock()
+	if s.scriptImgInFlight > 0 {
+		s.scriptImgInFlight--
+	}
+	if s.scriptImgInFlight == 0 {
+		s.scriptImgDeadline = time.Time{}
+	}
+	s.imgMu.Unlock()
 }
 
 func (s *Session) decodeScriptImage(src string, done func(js.LoadedImage)) {

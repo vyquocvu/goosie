@@ -1,6 +1,7 @@
 package style
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -8,7 +9,7 @@ import (
 )
 
 func ParseCounterDecls(value string, def int) map[string]int {
-	fields := strings.Fields(value)
+	fields := splitCounterFields(value)
 	if len(fields) == 0 {
 		return nil
 	}
@@ -23,6 +24,12 @@ func ParseCounterDecls(value string, def int) map[string]int {
 			return nil
 		}
 		v := def
+		if i < len(fields) && strings.HasPrefix(strings.ToLower(fields[i]), "calc(") {
+			if value, ok := css.EvalCalc(fields[i], 16, 0, 0); ok {
+				v = int(math.Round(float64(value)))
+				i++
+			}
+		}
 		if i < len(fields) && isDecimalInt(fields[i]) {
 			n, err := strconv.Atoi(fields[i])
 			if err != nil {
@@ -681,4 +688,35 @@ func EvaluateContentWithQuotes(parts []ContentPart, scope *CounterScope, quotes 
 
 func EvaluateContent(parts []ContentPart, scope *CounterScope) string {
 	return EvaluateContentWithQuotes(parts, scope, nil, nil)
+}
+
+func splitCounterFields(value string) []string {
+	var out []string
+	start, depth := -1, 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t', '\n', '\r', '\f':
+			if depth == 0 && start >= 0 {
+				out = append(out, value[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, value[start:])
+	}
+	return out
 }

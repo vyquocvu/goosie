@@ -148,3 +148,40 @@ func TestMatchMedia(t *testing.T) {
 		t.Error("expected 'not print' to match on screen")
 	}
 }
+
+func TestMediaPreferenceBooleanContext(t *testing.T) {
+	cases := []struct {
+		query string
+		opts  css.MediaOptions
+		want  bool
+	}{
+		{"(prefers-reduced-motion)", css.MediaOptions{}, false},
+		{"(prefers-reduced-motion: reduce)", css.MediaOptions{}, false},
+		{"(prefers-reduced-motion: no-preference)", css.MediaOptions{}, true},
+		{"(prefers-color-scheme)", css.MediaOptions{}, true},
+		{"(prefers-color-scheme: light)", css.MediaOptions{}, true},
+		{"(prefers-color-scheme: dark)", css.MediaOptions{}, false},
+		{"(prefers-color-scheme)", css.MediaOptions{DarkMode: true}, true},
+		{"(prefers-color-scheme: dark)", css.MediaOptions{DarkMode: true}, true},
+		{"(prefers-color-scheme: light)", css.MediaOptions{DarkMode: true}, false},
+		{"(prefers-contrast)", css.MediaOptions{}, false},
+		{"(prefers-contrast: no-preference)", css.MediaOptions{}, true},
+		{"(prefers-contrast: more)", css.MediaOptions{}, false},
+		{"(prefers-contrast)", css.MediaOptions{HighContrast: true}, true},
+		{"(prefers-contrast: more)", css.MediaOptions{HighContrast: true}, true},
+		{"(prefers-contrast: no-preference)", css.MediaOptions{HighContrast: true}, false},
+		{"(forced-colors)", css.MediaOptions{}, false},
+		{"(forced-colors: none)", css.MediaOptions{}, true},
+		{"(forced-colors: active)", css.MediaOptions{}, false},
+		{"(prefers-reduced-motion: bananas)", css.MediaOptions{}, false},
+		{"(prefers-color-scheme: bananas)", css.MediaOptions{}, false},
+		{"(prefers-contrast: bananas)", css.MediaOptions{}, false},
+		{"(forced-colors: bananas)", css.MediaOptions{}, false},
+	}
+	for _, tc := range cases {
+		tc.opts.ViewportWidth = 1280
+		if got := css.MatchMediaWithOptions(tc.query, tc.opts); got != tc.want {
+			t.Errorf("MatchMediaWithOptions(%q, %+v) = %v, want %v", tc.query, tc.opts, got, tc.want)
+		}
+	}
+}

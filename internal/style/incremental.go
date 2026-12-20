@@ -146,7 +146,7 @@ func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, font
 	}
 	six := css.NewSiblingIndex()
 	for _, root := range roots {
-		resolveNode(root, r.index, styles, vp, fonts, six)
+		resolveNode(root, r.index, slottedRulesFor(root), styles, vp, fonts, six)
 	}
 	reResolvePseudoSubtree(roots, r.index, styles, fonts, affected, pseudos)
 	out.Visited = len(affected)

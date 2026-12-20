@@ -10,6 +10,7 @@ import (
 
 	_ "image/gif"
 
+	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
 )
 

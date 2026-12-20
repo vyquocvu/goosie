@@ -34,6 +34,9 @@ bin/
 !.claude/skills/verify/
 .claude/skills/verify/*
 !.claude/skills/verify/SKILL.md
+!.claude/skills/perf-scan/
+.claude/skills/perf-scan/*
+!.claude/skills/perf-scan/SKILL.md
 .codegraph/
 
 # OS
@@ -63,3 +66,5 @@ node_modules/
 
 .codegraph/
 .plugins/
+# WPT runner output when a relative --output path is used
+/test/wpt/artifacts/

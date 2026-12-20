@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>JS DOM - requestAnimationFrame style and classList transition</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .box { width: 300px; height: 120px; background: #0044aa; transition: background-color 1ms linear; }
+  .done { background: #cc0000; }
+  #b { width: 300px; height: 120px; background: #0044aa; }
+  #c { width: 100px; height: 60px; background: #111111; }
+</style>
+</head>
+<body>
+  <div id="a" class="box"></div>
+  <div id="b"></div>
+  <div id="c"></div>
+  <script>
+    requestAnimationFrame(function () {
+      document.getElementById("a").classList.add("done");
+      var b = document.getElementById("b");
+      b.style.backgroundColor = "#00aa44";
+      b.style.width = "520px";
+      var c = document.getElementById("c");
+      c.style.width = "600px";
+      c.style.height = "90px";
+      c.style.backgroundColor = "#aa00aa";
+    });
+  </script>
+</body>
+</html>

@@ -483,10 +483,16 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 			continue
 		}
 		var glyph Glyph
-		if g != nil {
-			glyph = g.Get(gl.Rune, gl.Size, gl.Slot)
+		if gl.Rot != 0 {
+			if g != nil {
+				glyph = g.GetRot(gl.Rune, gl.Size, gl.Slot, gl.Rot)
+			} else {
+				glyph = rotateGlyph(f.Glyph(gl.Size, gl.Rune, gl.Slot), gl.Rot)
+			}
+		} else if g != nil {
+			glyph = g.GetSubpixel(gl.Rune, gl.Size, gl.Slot, gl.SubX)
 		} else {
-			glyph = f.Glyph(gl.Size, gl.Rune, gl.Slot)
+			glyph = f.GlyphSubpixel(gl.Size, gl.Rune, gl.Slot, gl.SubX)
 		}
 		if !glyph.Ok || glyph.Mask == nil || glyph.Mask.Bounds().Empty() {
 			continue

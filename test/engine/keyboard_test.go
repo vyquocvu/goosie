@@ -511,4 +511,225 @@ func nodeByID(n *dom.Node, id string) *dom.Node {
 	return nil
 }
 
+func TestKeyboard_CodeRepeatAndLocation(t *testing.T) {
+	sess, rt := newJSSession(t, `<!DOCTYPE html>
+<html><body>
+<input id="a">
+<script>
+__log = '';
+var a = document.getElementById('a');
+function record(type) {
+  return function(e){ __log += type + ':' + e.key + ':' + e.code + ':' + e.repeat + ':' + e.location + ','; };
+}
+a.addEventListener('keydown', record('keydown'));
+a.addEventListener('keyup', record('keyup'));
+</script>
+</body></html>`)
+
+	focusCenter(t, sess, "a")
+
+	sess.KeyDown("a", false, false, false, false)
+	sess.KeyDown("a", false, false, false, false)
+	sess.KeyUp("a", false, false, false, false)
+	sess.KeyDown("Enter", false, false, false, false)
+	sess.KeyDown("Enter", false, false, false, false)
+	sess.KeyUp("Enter", false, false, false, false)
+	sess.KeyDown(" ", false, false, false, false)
+	sess.KeyUp(" ", false, false, false, false)
+	sess.KeyDown("Shift", true, false, false, false)
+	sess.KeyUp("Shift", false, false, false, false)
+	sess.KeyDown("a", false, false, false, false)
+	sess.KeyUp("a", false, false, false, false)
+
+	v, _ := rt.Global("__log")
+	want := "keydown:a:KeyA:false:0,keydown:a:KeyA:true:0,keyup:a:KeyA:false:0," +
+		"keydown:Enter:Enter:false:0,keydown:Enter:Enter:true:0,keyup:Enter:Enter:false:0," +
+		"keydown: :Space:false:0,keyup: :Space:false:0," +
+		"keydown:Shift:ShiftLeft:false:1,keyup:Shift:ShiftLeft:false:1," +
+		"keydown:a:KeyA:false:0,keyup:a:KeyA:false:0,"
+	if v.Str != want {
+		t.Errorf("__log = %q,\n want  %q", v.Str, want)
+	}
+
+	if _, err := sess.EvaluateJS(`__log = ''; document.getElementById('a').dispatchEvent(new KeyboardEvent('keydown', {key: 'x', code: 'KeyX', repeat: true, location: 2, bubbles: true, cancelable: true}));`); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = rt.Global("__log")
+	if v.Str != "keydown:x:KeyX:true:2," {
+		t.Errorf("synthetic __log = %q, want %q", v.Str, "keydown:x:KeyX:true:2,")
+	}
+	if _, err := sess.EvaluateJS(`__locConstants = [KeyboardEvent.DOM_KEY_LOCATION_STANDARD, KeyboardEvent.DOM_KEY_LOCATION_LEFT, KeyboardEvent.DOM_KEY_LOCATION_RIGHT, KeyboardEvent.DOM_KEY_LOCATION_NUMPAD].join(',');`); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = rt.Global("__locConstants")
+	if v.Str != "0,1,2,3" {
+		t.Errorf("__locConstants = %q, want %q", v.Str, "0,1,2,3")
+	}
+}
+
 var _ = engine.EditRune
+
+func TestKeyboard_TrustedKeyDownIsNotComposing(t *testing.T) {
+	sess, rt := newJSSession(t, `<!DOCTYPE html>
+<html><body>
+<input id="a">
+<script>
+__log = '';
+document.getElementById('a').addEventListener('keydown', function(e){ __log += e.key + ':' + e.isComposing + ','; });
+</script>
+</body></html>`)
+
+	focusCenter(t, sess, "a")
+	sess.KeyDown("a", false, false, false, false)
+	sess.KeyUp("a", false, false, false, false)
+
+	v, _ := rt.Global("__log")
+	if v.Str != "a:false," {
+		t.Errorf("__log = %q, want %q", v.Str, "a:false,")
+	}
+
+	if _, err := sess.EvaluateJS(`__log = ''; document.getElementById('a').dispatchEvent(new KeyboardEvent('keydown', {key: 'x', isComposing: true, bubbles: true, cancelable: true}));`); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = rt.Global("__log")
+	if v.Str != "x:true," {
+		t.Errorf("synthetic __log = %q, want %q", v.Str, "x:true,")
+	}
+}
+
+func TestKeyboard_KeyDownCancelledReportsPreventedWithoutDefault(t *testing.T) {
+	sess, _ := newJSSession(t, `<!DOCTYPE html><html><body>
+<input id="a"><input id="b">
+</body></html>`)
+	a := nodeByID(&sess.Doc.Node, "a")
+	b := nodeByID(&sess.Doc.Node, "b")
+	if a == nil || b == nil || !sess.FocusNode(a) {
+		t.Fatal("could not focus first input")
+	}
+	dom.AddEventListener(a, "keydown", func(e *dom.Event) { e.PreventDefault() }, false)
+
+	if !sess.KeyDownCancelled("Tab", false, false, false, false) {
+		t.Fatal("KeyDownCancelled did not report the prevented Tab")
+	}
+	if f := sess.Focused(); f == nil || f.GetAttribute("id") != "a" {
+		t.Fatal("prevented cancelled Tab moved focus")
+	}
+	if !sess.HasKeyDown("Tab") {
+		t.Fatal("cancelled Tab was not recorded in keysDown")
+	}
+	sess.KeyUp("Tab", false, false, false, false)
+	if sess.HasKeyDown("Tab") {
+		t.Fatal("released Tab remained in keysDown")
+	}
+
+	if !sess.FocusNode(b) {
+		t.Fatal("could not focus second input")
+	}
+	if sess.KeyDownCancelled("Tab", false, false, false, false) {
+		t.Fatal("uncancelled KeyDownCancelled reported prevented")
+	}
+	if f := sess.Focused(); f == nil || f.GetAttribute("id") != "b" {
+		t.Fatal("KeyDownCancelled ran the Tab default action")
+	}
+	sess.KeyUp("Tab", false, false, false, false)
+}
+
+func TestKeyboard_KeyDownCancelledHeldSpacePrevented(t *testing.T) {
+	sess, _ := newJSSession(t, `<!DOCTYPE html><html><body>
+<button id="target">Activate</button>
+</body></html>`)
+	target := nodeByID(&sess.Doc.Node, "target")
+	if target == nil || !sess.FocusNode(target) {
+		t.Fatal("could not focus target")
+	}
+	clicks := 0
+	dom.AddEventListener(target, "keydown", func(e *dom.Event) { e.PreventDefault() }, false)
+	dom.AddEventListener(target, "click", func(*dom.Event) { clicks++ }, false)
+
+	if !sess.KeyDownCancelled(" ", false, false, false, false) {
+		t.Fatal("KeyDownCancelled did not report the prevented Space")
+	}
+	if !sess.HasHeldKey(" ") {
+		t.Fatal("cancelled Space did not leave a keyup owed")
+	}
+	if !sess.HeldKeyPrevented(" ") {
+		t.Fatal("cancelled Space was not recorded as prevented")
+	}
+	if sess.KeyUp(" ", false, false, false, false) {
+		t.Fatal("release activated a control whose cancelled keydown was prevented")
+	}
+	if clicks != 0 {
+		t.Fatalf("clicks = %d, want 0", clicks)
+	}
+}
+
+func TestKeyboard_ComposingAndHasKeyDownTrackPhysicalState(t *testing.T) {
+	sess, _ := newJSSession(t, `<!DOCTYPE html><html><body>
+<input id="a">
+</body></html>`)
+
+	focusCenter(t, sess, "a")
+	if sess.Composing() {
+		t.Fatal("session reported composing before any marked text")
+	}
+	if sess.HasKeyDown("a") {
+		t.Fatal("HasKeyDown reported a key that was never pressed")
+	}
+
+	sess.KeyDown("a", false, false, false, false)
+	if !sess.HasKeyDown("a") || !sess.HasKeyDown("KeyA") {
+		t.Fatal("physical keydown was not recorded by key or code identity")
+	}
+	sess.KeyDown("a", false, false, false, false)
+	if !sess.HasKeyDown("a") {
+		t.Fatal("repeated keydown dropped the physical key state")
+	}
+	sess.KeyUp("a", false, false, false, false)
+	if sess.HasKeyDown("a") || sess.HasKeyDown("KeyA") {
+		t.Fatal("released key remained in keysDown")
+	}
+
+	if !sess.SetMarked("に") {
+		t.Fatal("SetMarked reported no change")
+	}
+	if !sess.Composing() {
+		t.Fatal("Composing did not observe the marked text")
+	}
+	sess.SetMarked("")
+	if sess.Composing() {
+		t.Fatal("Composing remained true after the marked text cleared")
+	}
+}
+
+func TestKeyboard_DispatchComposingKeyDownSynthesizesProcess(t *testing.T) {
+	sess, rt := newJSSession(t, `<!DOCTYPE html>
+<html><body>
+<input id="a">
+<script>
+__log = '';
+document.getElementById('a').addEventListener('keydown', function(e){ __log += e.key + ':' + e.code + ':' + e.isComposing + ':' + e.shiftKey + ','; });
+</script>
+</body></html>`)
+
+	focusCenter(t, sess, "a")
+	sess.DispatchComposingKeyDown("KeyA")
+
+	v, _ := rt.Global("__log")
+	if v.Str != "Process:KeyA:true:false," {
+		t.Errorf("__log = %q, want %q", v.Str, "Process:KeyA:true:false,")
+	}
+
+	sess2, rt2 := newJSSession(t, `<!DOCTYPE html>
+<html><body>
+<script>
+__log = '';
+document.body.addEventListener('keydown', function(e){ __log += e.key + ':' + e.code + ':' + e.isComposing + ','; });
+</script>
+</body></html>`)
+	sess2.DispatchComposingKeyDown("KeyB")
+
+	v, _ = rt2.Global("__log")
+	if v.Str != "Process:KeyB:true," {
+		t.Errorf("unfocused __log = %q, want %q", v.Str, "Process:KeyB:true,")
+	}
+}

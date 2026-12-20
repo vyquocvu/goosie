@@ -3,6 +3,7 @@ package raster
 import (
 	"encoding/binary"
 	"image"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -207,6 +208,7 @@ type Fonts struct {
 	rejectedFallbackPaths map[string]bool
 	retainedFallbackPaths map[string]bool
 	fallbackCandidates    []fallbackCandidate
+	runeFaces             map[runeFaceKey]*faceEntry
 	fallbackBytes         int64
 	fallbackFilesRead     atomic.Int64
 	fallbackHook          func(path string)
@@ -215,10 +217,15 @@ type Fonts struct {
 
 type faceEntry struct {
 	face    font.Face
-	glyphs  map[rune]Glyph
+	glyphs  map[glyphMaskKey]Glyph
 	missing map[rune]struct{}
 	adv     map[rune]int32
 	advMiss map[rune]struct{}
+}
+
+type glyphMaskKey struct {
+	r   rune
+	sub int32
 }
 
 const MaxFallbackFontBytes = 4 * 1024 * 1024
@@ -260,9 +267,12 @@ var systemFontCollections = []struct {
 	path string
 	idx  int
 }{
-	{frame.FontSlot{Family: frame.FontHelvetica}, "/System/Library/Fonts/HelveticaNeue.ttc", 2},
-	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true}, "/System/Library/Fonts/HelveticaNeue.ttc", 10},
-	{frame.FontSlot{Family: frame.FontHelvetica, Light: true}, "/System/Library/Fonts/HelveticaNeue.ttc", 12},
+	{frame.FontSlot{Family: frame.FontHelvetica}, "/System/Library/Fonts/Helvetica.ttc", 0},
+	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true}, "/System/Library/Fonts/Helvetica.ttc", 1},
+	{frame.FontSlot{Family: frame.FontHelvetica, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 2},
+	{frame.FontSlot{Family: frame.FontHelvetica, Bold: true, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 3},
+	{frame.FontSlot{Family: frame.FontHelvetica, Light: true}, "/System/Library/Fonts/Helvetica.ttc", 4},
+	{frame.FontSlot{Family: frame.FontHelvetica, Light: true, Italic: true}, "/System/Library/Fonts/Helvetica.ttc", 5},
 }
 
 var systemFallbackCandidates = []fallbackCandidate{
@@ -270,6 +280,7 @@ var systemFallbackCandidates = []fallbackCandidate{
 	{
 		path: hiraginoSansW0Path,
 		runeRanges: runeCoverage{
+			{start: 0x2600, end: 0x26FF},
 			{start: 0x2E80, end: 0x2FDF},
 			{start: 0x3007, end: 0x3007},
 			{start: 0x3400, end: 0x4DBF},
@@ -314,19 +325,31 @@ func NewFonts() (*Fonts, error) {
 		if err != nil {
 			continue
 		}
-		parsed, err := opentype.Parse(data)
+		parsed, err := parseFontData(data)
 		if err != nil {
 			continue
 		}
 		f.sources[sf.slot] = parsed
 	}
+	collections := map[string]*opentype.Collection{}
 	for _, sc := range systemFontCollections {
-		data, err := os.ReadFile(sc.path)
-		if err != nil {
-			continue
+		col, ok := collections[sc.path]
+		if !ok {
+			data, err := os.ReadFile(sc.path)
+			if err != nil {
+				continue
+			}
+			decoded, err := decodeFontData(data)
+			if err != nil {
+				continue
+			}
+			col, err = opentype.ParseCollection(decoded)
+			if err != nil {
+				continue
+			}
+			collections[sc.path] = col
 		}
-		col, err := opentype.ParseCollection(data)
-		if err != nil || sc.idx >= col.NumFonts() {
+		if sc.idx >= col.NumFonts() {
 			continue
 		}
 		parsed, err := col.Font(sc.idx)
@@ -339,11 +362,11 @@ func NewFonts() (*Fonts, error) {
 }
 
 func NewEmbeddedFonts() (*Fonts, error) {
-	regular, err := opentype.Parse(goregular.TTF)
+	regular, err := parseFontData(goregular.TTF)
 	if err != nil {
 		return nil, err
 	}
-	bold, err := opentype.Parse(gobold.TTF)
+	bold, err := parseFontData(gobold.TTF)
 	if err != nil {
 		return nil, err
 	}
@@ -369,6 +392,7 @@ func (f *Fonts) AddFallback(font *opentype.Font) {
 	defer f.mu.Unlock()
 	f.fallbacks = append(f.fallbacks, font)
 	f.fbCache = map[faceKey][]*faceEntry{}
+	f.runeFaces = nil
 }
 
 func (f *Fonts) fallbackFaceLocked(idx int, size int32, src *opentype.Font) *faceEntry {
@@ -389,7 +413,7 @@ func (f *Fonts) fallbackFaceLocked(idx int, size int32, src *opentype.Font) *fac
 	}
 	e := &faceEntry{
 		face:    face,
-		glyphs:  map[rune]Glyph{},
+		glyphs:  map[glyphMaskKey]Glyph{},
 		missing: map[rune]struct{}{},
 		adv:     map[rune]int32{},
 		advMiss: map[rune]struct{}{},
@@ -407,8 +431,13 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 	}
 	var parsed *opentype.Font
 	var face font.Face
-	if len(data) >= 4 && string(data[:4]) == "ttcf" {
-		collection, err := opentype.ParseCollection(data)
+	decoded, err := decodeFontData(data)
+	if err != nil {
+		f.rejectedFallbackPaths[path] = true
+		return nil
+	}
+	if len(decoded) >= 4 && string(decoded[:4]) == "ttcf" {
+		collection, err := opentype.ParseCollection(decoded)
 		if err != nil {
 			f.rejectedFallbackPaths[path] = true
 			return nil
@@ -427,7 +456,7 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 			}
 		}
 	} else {
-		candidate, err := opentype.Parse(data)
+		candidate, err := opentype.Parse(decoded)
 		if err != nil {
 			f.rejectedFallbackPaths[path] = true
 			return nil
@@ -447,11 +476,12 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 	idx := len(f.fallbacks)
 	f.fallbacks = append(f.fallbacks, parsed)
 	f.retainedFallbackPaths[path] = true
+	f.runeFaces = nil
 	f.fallbackBytes += int64(len(data))
 
 	e := &faceEntry{
 		face:    face,
-		glyphs:  map[rune]Glyph{},
+		glyphs:  map[glyphMaskKey]Glyph{},
 		missing: map[rune]struct{}{},
 		adv:     map[rune]int32{},
 		advMiss: map[rune]struct{}{},
@@ -571,6 +601,7 @@ func (f *Fonts) FallbackBytes() int64 {
 func (f *Fonts) SetFallbackCandidates(paths []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.runeFaces = nil
 	if len(paths) == 0 {
 		f.fallbackCandidates = nil
 		return
@@ -588,13 +619,14 @@ func (f *Fonts) SetFallbackHook(fn func(path string)) {
 }
 
 func (f *Fonts) Register(data []byte) (uint16, error) {
-	parsed, err := opentype.Parse(data)
+	parsed, err := parseFontData(data)
 	if err != nil {
 		return 0, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.custom = append(f.custom, parsed)
+	f.runeFaces = nil
 	return uint16(len(f.custom)), nil
 }
 
@@ -607,6 +639,9 @@ func systemFontsDisabled() bool {
 }
 
 func (f *Fonts) Face(size int32, slot frame.FontSlot) font.Face {
+	if f == nil {
+		return nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if e := f.faceLocked(size, slot); e != nil {
@@ -635,7 +670,7 @@ func (f *Fonts) faceLocked(size int32, slot frame.FontSlot) *faceEntry {
 	if err != nil {
 		return nil
 	}
-	e := &faceEntry{face: face, glyphs: map[rune]Glyph{}, missing: map[rune]struct{}{}, adv: map[rune]int32{}, advMiss: map[rune]struct{}{}}
+	e := &faceEntry{face: face, glyphs: map[glyphMaskKey]Glyph{}, missing: map[rune]struct{}{}, adv: map[rune]int32{}, advMiss: map[rune]struct{}{}}
 	f.entries[k] = e
 	f.fbCache = map[faceKey][]*faceEntry{}
 	return e
@@ -799,15 +834,21 @@ func tofuGlyph(size int32) Glyph {
 }
 
 func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
-	if size <= 0 {
+	return f.GlyphSubpixel(size, r, slot, 0)
+}
+
+func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32) Glyph {
+	if f == nil || size <= 0 {
 		return Glyph{}
 	}
 	if isDefaultIgnorable(r) {
 		return Glyph{Ok: true}
 	}
+	sub &= 63
+	k := glyphMaskKey{r: r, sub: sub}
 	f.mu.RLock()
 	if e := f.lookupLocked(size, slot); e != nil {
-		if g, ok := e.glyphs[r]; ok {
+		if g, ok := e.glyphs[k]; ok {
 			if g.Missing {
 				f.missingCount.Add(1)
 			}
@@ -822,22 +863,22 @@ func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 	if e == nil {
 		return Glyph{}
 	}
-	if g, ok := e.glyphs[r]; ok {
+	if g, ok := e.glyphs[k]; ok {
 		if g.Missing {
 			f.missingCount.Add(1)
 		}
 		return g
 	}
-	g := renderGlyph(e.face, r)
+	g := renderGlyph(e.face, r, sub)
 	if !g.Ok {
 		for _, fb := range f.fallbackLocked(size, slot) {
-			if g = renderGlyph(fb.face, r); g.Ok {
+			if g = renderGlyph(fb.face, r, sub); g.Ok {
 				break
 			}
 		}
 		if !g.Ok {
 			if fb := f.lazyFallbackForRuneLocked(r, size); fb != nil {
-				g = renderGlyph(fb.face, r)
+				g = renderGlyph(fb.face, r, sub)
 			}
 		}
 	}
@@ -845,10 +886,10 @@ func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 		e.missing[r] = struct{}{}
 		f.missingCount.Add(1)
 		tofu := tofuGlyph(size)
-		e.glyphs[r] = tofu
+		e.glyphs[k] = tofu
 		return tofu
 	}
-	e.glyphs[r] = g
+	e.glyphs[k] = g
 	return g
 }
 
@@ -857,7 +898,7 @@ func (f *Fonts) GlyphAdvance(size int32, r rune, slot frame.FontSlot) int32 {
 }
 
 func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32 {
-	if size <= 0 {
+	if f == nil || size <= 0 {
 		return 0
 	}
 	if isDefaultIgnorable(r) {
@@ -912,10 +953,16 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 }
 
 func (f *Fonts) MissingCount() int64 {
+	if f == nil {
+		return 0
+	}
 	return f.missingCount.Load()
 }
 
 func (f *Fonts) ResetMissingCount() {
+	if f == nil {
+		return
+	}
 	f.missingCount.Store(0)
 }
 
@@ -927,45 +974,97 @@ func HasGlyph(face font.Face, r rune) bool {
 	return ok
 }
 
+type runeFaceKey struct {
+	size int32
+	slot frame.FontSlot
+	r    rune
+}
+
+const maxRuneFaceEntries = 8192
+
 func (f *Fonts) FaceForRune(size int32, r rune, slot frame.FontSlot) (font.Face, bool) {
-	if size <= 0 {
+	if f == nil || size <= 0 {
 		return nil, false
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	key := runeFaceKey{size: size, slot: slot, r: r}
+	if f.runeFaces != nil {
+		if e, ok := f.runeFaces[key]; ok {
+			if e == nil {
+				return nil, false
+			}
+			return e.face, true
+		}
+	}
+	var chosen *faceEntry
 	e := f.faceLocked(size, slot)
-	if e == nil {
+	if e != nil {
+		if HasGlyph(e.face, r) {
+			chosen = e
+		} else {
+			for _, fb := range f.fallbackLocked(size, slot) {
+				if HasGlyph(fb.face, r) {
+					chosen = fb
+					break
+				}
+			}
+			if chosen == nil {
+				if fb := f.lazyFallbackForRuneLocked(r, size); fb != nil && HasGlyph(fb.face, r) {
+					chosen = fb
+				}
+			}
+		}
+	}
+	if f.runeFaces == nil {
+		f.runeFaces = make(map[runeFaceKey]*faceEntry, 1024)
+	} else if len(f.runeFaces) >= maxRuneFaceEntries {
+		clear(f.runeFaces)
+	}
+	f.runeFaces[key] = chosen
+	if chosen == nil {
 		return nil, false
 	}
-	if HasGlyph(e.face, r) {
-		return e.face, true
-	}
-	for _, fb := range f.fallbackLocked(size, slot) {
-		if HasGlyph(fb.face, r) {
-			return fb.face, true
-		}
-	}
-	if fb := f.lazyFallbackForRuneLocked(r, size); fb != nil {
-		if HasGlyph(fb.face, r) {
-			return fb.face, true
-		}
-	}
-	return nil, false
+	return chosen.face, true
 }
 
 func (f *Fonts) LineMetrics(size int32, slot frame.FontSlot) (int32, int32, int32) {
+	if f == nil {
+		return 0, 0, 0
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e := f.faceLocked(size, slot)
 	if e == nil {
 		return 0, 0, 0
 	}
-	m := e.face.Metrics()
+	return roundedLineMetrics(e.face.Metrics())
+}
+
+func (f *Fonts) RuneLineMetrics(size int32, r rune, slot frame.FontSlot) (int32, int32, int32, bool) {
+	face, ok := f.FaceForRune(size, r, slot)
+	if !ok || face == nil {
+		return 0, 0, 0, false
+	}
+	m := face.Metrics()
 	round := func(v fixed.Int26_6) int32 { return int32((int64(v) + 32) >> 6) }
-	return round(m.Ascent), round(m.Descent), round(m.Height)
+	return round(m.Ascent), round(m.Descent), round(m.Height), true
+}
+
+func roundedLineMetrics(m font.Metrics) (int32, int32, int32) {
+	round := func(v fixed.Int26_6) int32 { return int32((int64(v) + 32) >> 6) }
+	height := round(m.Height)
+	ascent := round(m.Ascent)
+	if ascent > height {
+		ascent = height
+	}
+	return ascent, height - ascent, height
 }
 
 func (f *Fonts) XHeightFixed(size int32, slot frame.FontSlot) int32 {
+	if f == nil {
+		return 0
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e := f.faceLocked(size, slot)
@@ -975,8 +1074,8 @@ func (f *Fonts) XHeightFixed(size int32, slot frame.FontSlot) int32 {
 	return int32(e.face.Metrics().XHeight)
 }
 
-func renderGlyph(face font.Face, r rune) Glyph {
-	dr, mask, maskp, advance, ok := face.Glyph(fixed.Point26_6{}, r)
+func renderGlyph(face font.Face, r rune, sub int32) Glyph {
+	dr, mask, maskp, advance, ok := face.Glyph(fixed.Point26_6{X: fixed.Int26_6(sub & 63)}, r)
 	adv := int32((advance + 32) >> 6)
 	if !ok {
 		return Glyph{Advance: adv}
@@ -1015,6 +1114,26 @@ func renderGlyph(face font.Face, r rune) Glyph {
 			}
 		}
 	}
+	for i, a := range m.Pix {
+		m.Pix[i] = glyphGammaLUT[a]
+	}
 	g.Mask = m
 	return g
+}
+
+var glyphGammaLUT [256]byte
+
+func init() {
+	for i := range glyphGammaLUT {
+		c := float64(i) / 255.0
+		v := 1 - math.Pow(1-c, 1.4)
+		v = (v-0.5)*1.1 + 0.5
+		if v < 0 {
+			v = 0
+		}
+		if v > 1 {
+			v = 1
+		}
+		glyphGammaLUT[i] = byte(v*255.0 + 0.5)
+	}
 }

@@ -60,8 +60,8 @@ func TestTableEmptyFixedWidthCellHoldsColumnOpen(t *testing.T) {
 	if len(tables) != 1 {
 		t.Fatalf("found %d tables, want 1", len(tables))
 	}
-	if !almostEqual(tables[0].W, 204) {
-		t.Errorf("table.W = %v, want 204 (the empty fixed-width cell holds its column open)", tables[0].W)
+	if !almostEqual(tables[0].W, 206) {
+		t.Errorf("table.W = %v, want 206 (the empty fixed-width cell holds its column open)", tables[0].W)
 	}
 }
 

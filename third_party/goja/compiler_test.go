@@ -4425,6 +4425,62 @@ func TestFuncParamScope(t *testing.T) {
 	testScript(SCRIPT, asciiString("inside inside"), t)
 }
 
+func TestFuncParamPatternVarSameName(t *testing.T) {
+	tests := []struct {
+		script   string
+		expected Value
+	}{
+		{`function F({b}){ var b = 2; return b; } F({b:1})`, intToValue(2)},
+		{`function F({b}){ var b; return b; } F({b:7})`, intToValue(7)},
+		{`function F([b]){ var b = 2; return b; } F([9])`, intToValue(2)},
+		{`function F([b]){ var b; return b; } F([9])`, intToValue(9)},
+		{`function F(...b){ var b = 2; return b; } F(1, 2)`, intToValue(2)},
+		{`function F({a:{b}}){ var b = 3; return b; } F({a:{b:1}})`, intToValue(3)},
+		{`class C{ m({b}){ var b = 4; return b; } } new C().m({b:1})`, intToValue(4)},
+		{`var f = ({b}) => { var b = 5; return b; }; f({b:1})`, intToValue(5)},
+		{`var o = { m({pos: b = null} = {}){ let f; var g = 0, b = g + 5; let h = b; return h; } }; o.m()`, intToValue(5)},
+		{`function F({b}){ { var b = 2; } return b; } F({b:7})`, intToValue(2)},
+		{`function F({b}){ var {b} = {b: 3}; return b; } F({b:1})`, intToValue(3)},
+		{`(function G({b}){ var G = 11; return G; })({b:1})`, intToValue(11)},
+		{`(function G({b}){ var G; return typeof G; })({b:1})`, asciiString("undefined")},
+		{`(function G({G}){ var G; return G; })({G:7})`, intToValue(7)},
+		{`function F({b}){ var c = function(){ return b; }; var b = 2; return c(); } F({b:1})`, intToValue(2)},
+		{`function F({b}){ var c = function(){ b = 9; }; c(); return b; } F({b:1})`, intToValue(9)},
+		{`var f = ({b}) => { var c = () => { b = 9; }; c(); return b; }; f({b:1})`, intToValue(9)},
+		{`var f = ({b}) => { var c = () => b; var b = 5; return c(); }; f({b:1})`, intToValue(5)},
+		{`function F({b}){ eval('var b = 78'); return b; } F({b:1})`, intToValue(78)},
+		{`function F({b}){ var c = function(){ return b; }; eval('b = 44'); return c(); } F({b:1})`, intToValue(44)},
+		{`function F({b}){ b = 42; return arguments[0].b; } F({b:1})`, intToValue(1)},
+		{`function F({b}){ arguments[0] = {b: 42}; return b; } F({b:1})`, intToValue(1)},
+		{`function F({b}){ return arguments.length; } F({b:1}, 2, 3)`, intToValue(3)},
+		{`function F({b}){ var arguments; return typeof arguments; } F({b:1})`, asciiString("object")},
+		{`function F({b}){ var arguments; return arguments[0].b; } F({b:33})`, intToValue(33)},
+	}
+	for _, tc := range tests {
+		testScript(tc.script, tc.expected, t)
+	}
+}
+
+func TestFuncParamPatternVarConflicts(t *testing.T) {
+	scripts := []string{
+		`function F({b}){ let b = 1; return b; }`,
+		`function F({b}){ const b = 1; return b; }`,
+		`function F(x){ var b = 1; let b = 2; return b; }`,
+		`function F(x){ let b = 1; { var b = 2; } }`,
+		`function F({b}){ let c = 1; { var c = 2; } }`,
+		`function F({b}){ { let c = 1; var c = 2; } }`,
+		`function F({b}){ class b{} }`,
+		`function F({b, b}){ return b; }`,
+	}
+	for _, script := range scripts {
+		if _, err := Compile("test.js", script, false); err == nil {
+			t.Errorf("Expected syntax error for %q", script)
+		} else if _, ok := err.(*CompilerSyntaxError); !ok {
+			t.Errorf("Expected CompilerSyntaxError for %q, got %T: %v", script, err, err)
+		}
+	}
+}
+
 func TestDefParamsStackPtr(t *testing.T) {
 	const SCRIPT = `
 	function A() {};

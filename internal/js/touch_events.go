@@ -78,6 +78,7 @@ func (r *Runtime) installTouchEvents() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
+		_ = obj.Set("timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "TouchEvent")
 		_ = obj.Set("detail", int64(0))
 		_ = obj.Set("view", goja.Null())

@@ -14,6 +14,14 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 		return
 	}
 	r.htmlCollectionProto = r.vm.NewObject()
+	r.installLiveCollectionProto(r.htmlCollectionProto)
+	_ = r.htmlCollectionProto.Set("namedItem", func(call goja.FunctionCall) goja.Value {
+		fns := r.liveFns(call.This)
+		if fns == nil || fns.named == nil {
+			return goja.Null()
+		}
+		return fns.named(call.Argument(0).String())
+	})
 	_ = r.vm.Set("__htmlCollectionProto__", r.htmlCollectionProto)
 	_, _ = r.vm.RunString(`Object.defineProperty(__htmlCollectionProto__, Symbol.iterator, {value: Array.prototype[Symbol.iterator], configurable: true, writable: true})`)
 	_ = r.vm.Set("__htmlCollectionProto__", nil)
@@ -29,10 +37,10 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 	_ = r.documentProto.Set("getElementsByName", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		documentNode := r.getNode(call.This)
 		if documentNode == nil || documentNode.Type != dom.NodeDocument || documentNode.Doc == nil || len(call.Arguments) == 0 {
-			return r.newLiveCollectionMatching(func() []*dom.Node { return nil }, r.ensureCollectionProto())
+			return r.newLiveNodeListMatching(func() []*dom.Node { return nil })
 		}
 		name := call.Argument(0).String()
-		return r.newLiveCollectionMatching(func() []*dom.Node {
+		return r.newLiveNodeListMatching(func() []*dom.Node {
 			var nodes []*dom.Node
 			documentNode.Doc.Node.Walk(func(node *dom.Node) bool {
 				if node.Element() && node.GetAttribute("name") == name {
@@ -41,7 +49,7 @@ func (r *Runtime) setupHTMLFormCollectionInterfaces() {
 				return true
 			})
 			return nodes
-		}, r.ensureCollectionProto())
+		})
 	}))
 
 	_ = r.documentProto.DefineAccessorProperty("forms", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -847,7 +855,7 @@ func (r *Runtime) activateLinkFragment(href string) {
 	}
 	newURL := resolved.String()
 	r.setLocation(newURL)
-	r.revealFragmentTarget(newFragment)
+	r.revealFragmentTarget(newFragment, true)
 	event := dom.NewHashChangeEvent("hashchange", false, false, oldURL, newURL)
 	r.fireWindowListeners(&event.Event, true)
 	if !event.Event.PropagationStopped() {
@@ -1034,7 +1042,7 @@ func relContainsToken(rel, token string) bool {
 	return false
 }
 
-func (r *Runtime) revealFragmentTarget(fragment string) {
+func (r *Runtime) revealFragmentTarget(fragment string, allowSmooth bool) {
 	if r == nil || r.domDoc == nil || fragment == "" {
 		return
 	}
@@ -1074,7 +1082,17 @@ func (r *Runtime) revealFragmentTarget(fragment string) {
 			}
 		}
 		if ok {
-			r.SetWindowScrollY(info.Y + r.WindowScrollY())
+			if allowSmooth && r.effectiveScrollBehavior(r.documentScrollingElementNode(), "") {
+				r.scrollMu.Lock()
+				curX := r.windowScrollX
+				r.scrollMu.Unlock()
+				r.startWindowSmoothScroll(curX, info.Y)
+			} else {
+				r.scrollMu.Lock()
+				curX := r.windowScrollX
+				r.scrollMu.Unlock()
+				r.setWindowScroll(curX, info.Y, false)
+			}
 		}
 	}
 }
@@ -1141,6 +1159,10 @@ func (r *Runtime) dispatchClickActivation(node *dom.Node, event *dom.Event) bool
 	}
 
 	allowed := r.dispatchWithWindowStep(node, event)
+	if allowed && node.Data == "select" {
+		node.PickerOpen = true
+		r.notifyMutation()
+	}
 	if allowed && node.Data == "input" && r.HasTransientUserActivation() {
 		typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
 		switch typ {
@@ -1309,34 +1331,7 @@ func (r *Runtime) checkFormValidityWithReport(form *dom.Node, report bool) bool 
 			dispatchInvalid(control)
 			continue
 		}
-		if !control.HasAttribute("required") {
-			continue
-		}
-		wrapper, _ := r.wrapNode(control).(*goja.Object)
-		if wrapper == nil {
-			continue
-		}
-		typ := strings.ToLower(control.GetAttribute("type"))
-		if typ == "" {
-			typ = "text"
-		}
-		invalid := false
-		if control.Data == "select" {
-			invalid = dom.SelectValueMissing(control)
-		} else {
-			switch typ {
-			case "checkbox":
-				invalid = !wrapper.Get("checked").ToBoolean()
-			case "radio":
-				invalid = !r.radioGroupHasChecked(control)
-			default:
-				if typ != "button" && typ != "reset" && typ != "submit" && typ != "image" && typ != "hidden" {
-					value := wrapper.Get("value")
-					invalid = value == nil || goja.IsNull(value) || value.String() == ""
-				}
-			}
-		}
-		if invalid {
+		if r.formControlValueMissing(control) {
 			valid = false
 			dispatchInvalid(control)
 		}

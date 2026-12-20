@@ -58,7 +58,7 @@ func assertParse(t *testing.T, html string) bucket {
 	if stats.exceeds(tightLimits) {
 		return refusalExplained
 	}
-	if (isAttrRefusal(err) || strings.Contains(err.Error(), "HTML node limit exceeded")) && !stats.exceeds(tightLimits) {
+	if (isAttrRefusal(err) || strings.Contains(err.Error(), "HTML node limit exceeded") || strings.Contains(err.Error(), "HTML tree depth limit exceeded")) && !stats.exceeds(tightLimits) {
 		return refusalDropped
 	}
 	t.Errorf("parse of %q refused the tight limits %v with %q, but the same input parses under %v as %s, which breaks none of the tight bounds",

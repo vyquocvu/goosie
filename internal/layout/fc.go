@@ -27,9 +27,43 @@ func init() {
 	}
 }
 
+func flexWritingVertical(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.WritingMode {
+	case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		return true
+	}
+	return false
+}
+
+func flexMainIsColumn(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	column := s.FlexDirection == style.FlexColumn || s.FlexDirection == style.FlexColumnReverse
+	return column != flexWritingVertical(s)
+}
+
 func layoutFlex(a *Arena, id ObjectID, containingW float32) float32 {
 	s := a.Get(id).Style
-	if s != nil && (s.FlexDirection == style.FlexColumn || s.FlexDirection == style.FlexColumnReverse) {
+	column := flexMainIsColumn(s)
+	if flexWritingVertical(s) {
+		orig := s.FlexDirection
+		defer func() { s.FlexDirection = orig }()
+		switch orig {
+		case style.FlexColumn:
+			s.FlexDirection = style.FlexRow
+		case style.FlexColumnReverse:
+			s.FlexDirection = style.FlexRowReverse
+		case style.FlexRowReverse:
+			s.FlexDirection = style.FlexColumnReverse
+		default:
+			s.FlexDirection = style.FlexColumn
+		}
+	}
+	if column {
 		return layoutFlexColumn(a, id, containingW)
 	}
 	return layoutFlexRow(a, id, containingW)
@@ -45,7 +79,7 @@ func lookupPass(s *style.ComputedStyle) (layoutPassFunc, FCKind, bool) {
 	case style.DisplayGrid, style.DisplayInlineGrid:
 		return fcRegistry[s.Display], FCGrid, true
 	case style.DisplayFlex, style.DisplayInlineFlex:
-		if s.FlexDirection == style.FlexColumn || s.FlexDirection == style.FlexColumnReverse {
+		if flexMainIsColumn(s) {
 			return fcRegistry[s.Display], FCFlexColumn, true
 		}
 		return fcRegistry[s.Display], FCFlexRow, true

@@ -9,13 +9,14 @@ import (
 )
 
 type gridTrack struct {
-	min        float32
-	max        float32
-	fr         float32
-	content    bool
-	fill       bool
-	autoRepeat bool
-	fit        bool
+	min         float32
+	max         float32
+	fr          float32
+	content     bool
+	fill        bool
+	autoRepeat  bool
+	fit         bool
+	stretchAuto bool
 }
 
 type gridArea struct {
@@ -62,6 +63,8 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	areaRows, areaCols, areas := parseGridAreas(container.GridTemplateAreas)
+	autoColSpecs := parseGridTracks(container.GridAutoColumns, container.FontSize, contentW, a.ViewportW, a.ViewportH)
+	autoRowSpecs := parseGridTracks(container.GridAutoRows, container.FontSize, contentH, a.ViewportW, a.ViewportH)
 	var cols []gridTrack
 	var colLines map[string][]int
 	var rowSpecs []gridTrack
@@ -145,11 +148,15 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		rowSpecs, rowLines = parseGridTracksAndLines(container.GridTemplateRows, container.FontSize, contentH, a.ViewportW, a.ViewportH)
 	}
 
+	explicitCols := len(cols)
+	explicitRows := len(rowSpecs)
 	switch {
 	case len(cols) == 0:
-		cols = autoTracks(max(areaCols, 1))
+		cols = implicitTracks(autoColSpecs, max(areaCols, 1))
 	case areaCols > len(cols):
-		cols = append(cols, autoTracks(areaCols-len(cols))...)
+		for i := len(cols); i < areaCols; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
 	}
 	fit := false
 	for _, t := range cols {
@@ -163,7 +170,16 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	if len(items) == 0 {
 		return 0
 	}
-	maxRow := autoPlaceGridItems(items, len(cols))
+	maxRow := 0
+	if gridColumnFlow(container.GridAutoFlow) {
+		maxCol, lastRow := autoPlaceGridItemsColumn(items, max(len(rowSpecs), 1))
+		for i := len(cols); i <= maxCol; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
+		maxRow = lastRow
+	} else {
+		maxRow = autoPlaceGridItems(items, len(cols))
+	}
 	if fit {
 		used := 0
 		for _, p := range items {
@@ -246,10 +262,13 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		nRows = 1
 	}
 	for len(rowSpecs) < nRows {
-		rowSpecs = append(rowSpecs, gridTrack{min: -1, max: -1})
-	}
-	for len(rowH) < nRows {
-		rowH = append(rowH, 0)
+		tr := implicitTrack(autoRowSpecs, len(rowSpecs)-explicitRows)
+		rowSpecs = append(rowSpecs, tr)
+		h := float32(0)
+		if tr.min > 0 {
+			h = tr.min
+		}
+		rowH = append(rowH, h)
 	}
 	for i := range items {
 		p := &items[i]
@@ -339,6 +358,15 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 				(it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom)
 			if inner > it.H {
 				it.H = inner
+				it.DefiniteH = inner
+				if imposedHeightAffectsContent(a, p.id) {
+					clearInlineLaidOut(a, p.id)
+					blockIntoSized(a, p.id, it.W)
+					inlineInto(a, p.id)
+					it = a.Get(p.id)
+					it.H = inner
+					it.DefiniteH = inner
+				}
 				p.borderH = it.BorderH()
 			}
 		}
@@ -436,10 +464,10 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 			name:    k.Style.GridArea,
 			colSpan: k.Style.GridColumnSpan,
 			rowSpan: k.Style.GridRowSpan,
-			mLeft:   flexMarginLeft(k.Style),
-			mRight:  flexMarginRight(k.Style),
-			mTop:    flexMarginTop(k.Style),
-			mBottom: flexMarginBottom(k.Style),
+			mLeft:   flexMarginLeft(a, k.Style, obj.W),
+			mRight:  flexMarginRight(a, k.Style, obj.W),
+			mTop:    flexMarginTop(a, k.Style, obj.W),
+			mBottom: flexMarginBottom(a, k.Style, obj.W),
 			justify: justify,
 			align:   align,
 		}
@@ -470,8 +498,30 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 }
 
 func autoPlaceGridItems(items []gridItem, k int) int {
+	return autoPlaceGridItemsFlow(items, k, false)
+}
+
+func autoPlaceGridItemsColumn(items []gridItem, k int) (maxCol, maxRow int) {
+	maxCol = autoPlaceGridItemsFlow(items, k, true)
+	maxRow = 0
+	for _, p := range items {
+		if end := p.row + p.rowSpan; end > maxRow {
+			maxRow = end
+		}
+	}
+	return maxCol, maxRow - 1
+}
+
+func autoPlaceGridItemsFlow(items []gridItem, k int, column bool) int {
 	if k < 1 {
 		k = 1
+	}
+	if column {
+		for i := range items {
+			if items[i].rowSpan > k {
+				k = items[i].rowSpan
+			}
+		}
 	}
 
 	type iv struct{ s, e int }
@@ -525,41 +575,74 @@ func autoPlaceGridItems(items []gridItem, k int) int {
 		}
 	}
 
+	spanOf := func(p *gridItem) int {
+		if column {
+			return p.rowSpan
+		}
+		return p.colSpan
+	}
+	place := func(p *gridItem, line, pos int) {
+		if column {
+			p.col, p.row = line, pos
+		} else {
+			p.row, p.col = line, pos
+		}
+	}
+	lineOf := func(p *gridItem) (line, pos int) {
+		if column {
+			return p.col, p.row
+		}
+		return p.row, p.col
+	}
+
 	for i := range items {
-		if items[i].colSpan > k {
-			items[i].colSpan = k
+		span := spanOf(&items[i])
+		if span > k {
+			if column {
+				items[i].rowSpan = k
+			} else {
+				items[i].colSpan = k
+			}
+			span = k
 		}
 		if items[i].fixedPos {
-			mark(items[i].row, items[i].col, items[i].colSpan)
+			line, pos := lineOf(&items[i])
+			mark(line, pos, span)
 		}
 	}
 
-	curRow := 0
+	cursor := 0
 	for i := range items {
 		p := &items[i]
 		if p.fixedPos {
 			continue
 		}
+		span := spanOf(p)
 
 		placed := false
-		for curRow < 4096 && !placed {
-			for col := 0; col <= k-p.colSpan; col++ {
-				if fits(curRow, col, p.colSpan) {
-					p.row, p.col = curRow, col
-					mark(curRow, p.col, p.colSpan)
+		for cursor < 4096 && !placed {
+			for pos := 0; pos <= k-span; pos++ {
+				if fits(cursor, pos, span) {
+					place(p, cursor, pos)
+					line, at := lineOf(p)
+					mark(line, at, span)
 					placed = true
 					break
 				}
 			}
 			if !placed {
-				curRow++
+				cursor++
 			}
 		}
 	}
 
 	lowest := 0
 	for _, p := range items {
-		if end := p.row + p.rowSpan; end > lowest {
+		end := p.row + p.rowSpan
+		if column {
+			end = p.col + p.colSpan
+		}
+		if end > lowest {
 			lowest = end
 		}
 	}
@@ -807,12 +890,16 @@ func parseGridTrack(tok string, fontSize, inlineSize, viewportW, viewportH float
 			lo := parseGridTrack(strings.TrimSpace(parts[0]), fontSize, inlineSize, viewportW, viewportH)
 			hi := parseGridTrack(strings.TrimSpace(parts[1]), fontSize, inlineSize, viewportW, viewportH)
 			t := gridTrack{min: lo.min, max: -1}
-			if hi.fr > 0 {
+			switch {
+			case hi.fr > 0:
 				t.fr = hi.fr
-			} else if hi.min >= 0 {
+			case hi.min >= 0:
 				t.max = hi.min
 				t.content = true
 				t.fill = !hi.content
+			case hi.stretchAuto:
+				t.content = true
+				t.stretchAuto = true
 			}
 			return t
 		}
@@ -822,6 +909,9 @@ func parseGridTrack(tok string, fontSize, inlineSize, viewportW, viewportH float
 		if maxLen, ok := gridLen(inner, fontSize, inlineSize, viewportW, viewportH); ok {
 			return gridTrack{min: -1, max: maxLen, content: true}
 		}
+	}
+	if tok == "auto" {
+		return gridTrack{min: -1, max: -1, stretchAuto: true}
 	}
 	if tok == "min-content" || tok == "max-content" {
 		return gridTrack{min: -1, max: -1, content: true}
@@ -954,6 +1044,28 @@ func autoTracks(n int) []gridTrack {
 	return out
 }
 
+func gridColumnFlow(flow string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(flow)), "column")
+}
+
+func implicitTracks(specs []gridTrack, n int) []gridTrack {
+	out := make([]gridTrack, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, implicitTrack(specs, i))
+	}
+	return out
+}
+
+func implicitTrack(specs []gridTrack, i int) gridTrack {
+	if len(specs) == 0 {
+		return gridTrack{min: -1, max: -1}
+	}
+	if i < 0 {
+		i = 0
+	}
+	return specs[i%len(specs)]
+}
+
 func measureAutoCols(a *Arena, items []gridItem, cols []gridTrack) []float32 {
 	frs, hasContent, hasAuto := 0, false, false
 	for _, t := range cols {
@@ -1026,7 +1138,7 @@ func gridItemMaxContentW(a *Arena, id ObjectID) float32 {
 		contentW = 0
 	}
 	clearInlineLaidOut(a, id)
-	mLeft, mRight := it.Style.MarginLeft, it.Style.MarginRight
+	mLeft, mRight := marginPctLen(a, it.Style.MarginLeft, -1), marginPctLen(a, it.Style.MarginRight, -1)
 	if it.Style.MarginLeftAuto {
 		mLeft = 0
 	}
@@ -1036,6 +1148,106 @@ func gridItemMaxContentW(a *Arena, id ObjectID) float32 {
 	return contentW + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight + mLeft + mRight
 }
 
+func gridMaxContentW(a *Arena, id ObjectID) float32 {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return 0
+	}
+	s := obj.Style
+	_, areaCols, areas := parseGridAreas(s.GridTemplateAreas)
+	autoColSpecs := parseGridTracks(s.GridAutoColumns, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	cols, colLines := parseGridTracksAndLines(s.GridTemplateColumns, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	rowSpecs, rowLines := parseGridTracksAndLines(s.GridTemplateRows, s.FontSize, 0, a.ViewportW, a.ViewportH)
+	explicitCols := len(cols)
+	switch {
+	case len(cols) == 0:
+		cols = implicitTracks(autoColSpecs, max(areaCols, 1))
+	case areaCols > len(cols):
+		for i := len(cols); i < areaCols; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
+	}
+	cols = expandAutoTracks(cols, 0, s.ColumnGap)
+	items := collectGridItems(a, id, obj.X+obj.BorderLeft+obj.PaddingLeft, obj.Y+obj.BorderTop+obj.PaddingTop, s, areas, colLines, rowLines, len(cols), len(rowSpecs))
+	if len(items) == 0 {
+		return 0
+	}
+	if gridColumnFlow(s.GridAutoFlow) {
+		maxCol, _ := autoPlaceGridItemsColumn(items, max(len(rowSpecs), 1))
+		for i := len(cols); i <= maxCol; i++ {
+			cols = append(cols, implicitTrack(autoColSpecs, i-explicitCols))
+		}
+	} else {
+		autoPlaceGridItems(items, len(cols))
+	}
+	nCols := len(cols)
+	for _, p := range items {
+		if end := p.col + p.colSpan; end > nCols {
+			nCols = end
+		}
+	}
+	sizes := make([]float32, nCols)
+	for i := range sizes {
+		if i >= len(cols) {
+			continue
+		}
+		t := cols[i]
+		switch {
+		case t.max > 0 && t.fill:
+			floor := t.max
+			if t.min > floor {
+				floor = t.min
+			}
+			sizes[i] = floor
+		case t.min > 0:
+			sizes[i] = t.min
+		}
+	}
+	var spanning []gridItem
+	for _, p := range items {
+		if p.col < 0 || p.col >= nCols {
+			continue
+		}
+		if p.colSpan > 1 {
+			spanning = append(spanning, p)
+			continue
+		}
+		if w := gridItemMaxContentW(a, p.id); w > sizes[p.col] {
+			sizes[p.col] = w
+		}
+	}
+	sort.SliceStable(spanning, func(i, j int) bool { return spanning[i].colSpan < spanning[j].colSpan })
+	for _, p := range spanning {
+		last := p.col + p.colSpan - 1
+		if last >= nCols {
+			last = nCols - 1
+		}
+		cur := gapsOf(s.ColumnGap, last-p.col+1)
+		for c := p.col; c <= last; c++ {
+			cur += sizes[c]
+		}
+		if w := gridItemMaxContentW(a, p.id); w > cur {
+			sizes[last] += w - cur
+		}
+	}
+	for i := 0; i < len(cols) && i < nCols; i++ {
+		limit := cols[i].max
+		if limit <= 0 || cols[i].fill || sizes[i] <= limit {
+			continue
+		}
+		floor := limit
+		if cols[i].min > floor {
+			floor = cols[i].min
+		}
+		sizes[i] = floor
+	}
+	total := gapsOf(s.ColumnGap, nCols)
+	for _, w := range sizes {
+		total += w
+	}
+	return total
+}
+
 func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, stretch bool, content []float32) {
 	n := len(tracks)
 	if n == 0 || len(sizes) < n {
@@ -1043,66 +1255,161 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 	}
 	used := float32(0)
 	sumFr := float32(0)
+	limit := make([]float32, n)
+	bounded := make([]bool, n)
 	for i, t := range tracks {
 		sizes[i] = 0
 		if t.fr > 0 {
+			if t.min > 0 {
+				sizes[i] = t.min
+				used += t.min
+			}
 			sumFr += t.fr
 			continue
 		}
-		if t.content {
-			s := float32(0)
-			if t.fill && t.max >= 0 {
-				s = t.max
-			} else if i < len(content) && content[i] > 0 {
-				s = content[i]
-			} else if t.min > 0 {
-				s = t.min
+		lo, hi := float32(0), float32(0)
+		switch {
+		case t.content && t.max >= 0:
+			hi = t.max
+			switch {
+			case t.min >= 0:
+				lo = t.min
+			case i < len(content) && content[i] > 0:
+				lo = content[i]
+				if lo > hi {
+					lo = hi
+				}
 			}
-			if t.max >= 0 && s > t.max {
-				s = t.max
+		case t.content:
+			if i < len(content) && content[i] > 0 {
+				lo = content[i]
 			}
-			if t.min > 0 && s < t.min {
-				s = t.min
+			hi = lo
+			if t.max >= 0 && hi > t.max {
+				hi = t.max
+				if lo > hi {
+					lo = hi
+				}
 			}
-			sizes[i] = s
-			used += s
-			continue
+		case t.min >= 0:
+			lo, hi = t.min, t.min
+		default:
+			if i < len(content) && content[i] > 0 {
+				lo = content[i]
+			}
+			hi = lo
 		}
-		if t.min < 0 && !t.content && i < len(content) && content[i] > 0 {
-			sizes[i] = content[i]
-			used += content[i]
-			continue
-		}
-		if t.min > 0 {
-			sizes[i] = t.min
-			used += t.min
-		}
+		sizes[i] = lo
+		limit[i] = hi
+		bounded[i] = true
+		used += lo
 	}
 	room := avail - gapsOf(gap, n)
 	if room < 0 {
 		room = 0
 	}
 	if used > room {
-		autoSum := float32(0)
-		for i, t := range tracks {
-			if t.min < 0 && !t.content && sizes[i] > 0 {
-				autoSum += sizes[i]
-			}
-		}
-		if autoSum > room {
+		excess := used - room
+		frozen := make([]bool, n)
+		for excess > 0.01 {
+			slack := float32(0)
 			for i, t := range tracks {
-				if t.min < 0 && !t.content && sizes[i] > 0 {
-					sizes[i] *= room / autoSum
+				if frozen[i] || t.fr > 0 {
+					continue
+				}
+				floor := t.min
+				if floor < 0 {
+					floor = 0
+				}
+				if sizes[i] > floor {
+					slack += sizes[i] - floor
 				}
 			}
-			used -= autoSum - room
+			if slack <= 0.01 {
+				break
+			}
+			want := excess
+			if want > slack {
+				want = slack
+			}
+			removed := float32(0)
+			for i, t := range tracks {
+				if frozen[i] || t.fr > 0 {
+					continue
+				}
+				floor := t.min
+				if floor < 0 {
+					floor = 0
+				}
+				avail := sizes[i] - floor
+				if avail <= 0 {
+					continue
+				}
+				share := want * avail / slack
+				if share > avail {
+					share = avail
+				}
+				sizes[i] -= share
+				removed += share
+				if sizes[i] <= floor+0.01 {
+					frozen[i] = true
+				}
+			}
+			if removed <= 0.01 {
+				break
+			}
+			excess -= removed
+		}
+		used = 0
+		for _, s := range sizes {
+			used += s
 		}
 	}
 	leftover := room - used
 	if leftover < 0 {
 		leftover = 0
 	}
+	if leftover > 0 {
+		for leftover > 0.01 {
+			count := 0
+			for i := range tracks {
+				if bounded[i] && limit[i] > sizes[i]+0.01 {
+					count++
+				}
+			}
+			if count == 0 {
+				break
+			}
+			share := leftover / float32(count)
+			var moved float32
+			for i := range tracks {
+				if !bounded[i] || limit[i] <= sizes[i] {
+					continue
+				}
+				add := limit[i] - sizes[i]
+				if add > share {
+					add = share
+				}
+				sizes[i] += add
+				moved += add
+			}
+			if moved <= 0.01 {
+				break
+			}
+			leftover -= moved
+		}
+	}
 	if sumFr > 0 {
+		nonFr := float32(0)
+		for i, t := range tracks {
+			if t.fr <= 0 {
+				nonFr += sizes[i]
+			}
+		}
+		free := room - nonFr
+		if free < 0 {
+			free = 0
+		}
 		freeze := make([]bool, n)
 		for {
 			weight := float32(0)
@@ -1114,13 +1421,13 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 			if weight <= 0 {
 				break
 			}
-			hyp := leftover / weight
+			hyp := free / weight
 			frozen := false
 			for i, t := range tracks {
 				if t.fr > 0 && !freeze[i] && t.min > hyp*t.fr {
 					freeze[i] = true
 					sizes[i] = t.min
-					leftover -= t.min
+					free -= t.min
 					frozen = true
 				}
 			}
@@ -1132,8 +1439,8 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 				}
 				break
 			}
-			if leftover < 0 {
-				leftover = 0
+			if free < 0 {
+				free = 0
 			}
 		}
 		return
@@ -1141,18 +1448,22 @@ func sizeGridTracks(tracks []gridTrack, sizes []float32, avail, gap float32, str
 	if stretch && leftover > 0 {
 		auto := 0
 		for _, t := range tracks {
-			if t.fr <= 0 && !t.content && t.min < 0 {
+			if stretchesAuto(t) {
 				auto++
 			}
 		}
 		if auto > 0 {
 			for i, t := range tracks {
-				if t.fr <= 0 && !t.content && t.min < 0 {
+				if stretchesAuto(t) {
 					sizes[i] += leftover / float32(auto)
 				}
 			}
 		}
 	}
+}
+
+func stretchesAuto(t gridTrack) bool {
+	return t.fr <= 0 && (t.stretchAuto || (!t.content && t.min < 0))
 }
 
 func axisPacking(mode string, avail, gap float32, n int, sizes []float32) (lead, trackGap float32) {

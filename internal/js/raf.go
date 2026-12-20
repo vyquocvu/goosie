@@ -117,10 +117,15 @@ func (r *Runtime) TickRAF(timestamp time.Time) {
 		}
 	}
 
+	r.TickIdle(timestamp)
+
 	r.TickAnimations()
 }
 
 func (r *Runtime) HasPendingRAF() bool {
+	if r.HasPendingIdle() {
+		return true
+	}
 	fs := rafOf(r)
 	if fs != nil {
 		fs.mu.Lock()

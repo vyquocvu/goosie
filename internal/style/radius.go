@@ -12,8 +12,8 @@ func (s *ComputedStyle) UsedBorderRadius(w, h, scale float32) frame.Corners {
 	}
 	sideW, sideH := float64(w), float64(h)
 	resolve := func(v float32, side float64) float64 {
-		if v < -2 {
-			return float64(-2-v) * side / 100
+		if v <= -9000 {
+			return float64(-10000-v) * side / 100
 		}
 		if v <= 0 {
 			return 0

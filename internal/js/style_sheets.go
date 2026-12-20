@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -38,8 +39,20 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 	r.cssStyleRuleProto = r.vm.NewObject()
 	_ = r.cssStyleRuleProto.SetPrototype(r.cssRuleProto)
+	r.cssImportRuleProto = r.vm.NewObject()
+	_ = r.cssImportRuleProto.SetPrototype(r.cssRuleProto)
+	r.cssFontFeatureValuesRuleProto = r.vm.NewObject()
+	_ = r.cssFontFeatureValuesRuleProto.SetPrototype(r.cssRuleProto)
+	ctor := r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+	ctorObj := ctor.ToObject(r.vm)
+	_ = ctorObj.Set("prototype", r.cssFontFeatureValuesRuleProto)
+	_ = r.cssFontFeatureValuesRuleProto.Set("constructor", ctor)
+	_ = r.vm.GlobalObject().Set("CSSFontFeatureValuesRule", ctor)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		r.requireCSSRuleInfo(call.This)
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil {
+			return r.vm.ToValue(3)
+		}
 		return r.vm.ToValue(1)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.cssRuleProto.DefineAccessorProperty("cssText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -47,6 +60,9 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		rule, ok := info.rule()
 		if !ok {
 			return r.vm.ToValue("")
+		}
+		if rule.Import != nil {
+			return r.vm.ToValue(r.cssImportRuleText(info, rule))
 		}
 		return r.vm.ToValue(cssRuleStyleText(rule))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -68,8 +84,13 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 			return r.vm.ToValue("")
 		}
 		return r.vm.ToValue(cssRuleSelectorText(rule))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	r.cssStyleDeclarationProto = r.vm.NewObject()
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		r.setCSSStyleRuleSelector(call.This, call.Argument(0).String())
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	if r.cssStyleDeclarationProto == nil {
+		r.cssStyleDeclarationProto = r.vm.NewObject()
+	}
 	r.defineInterfaceToStringTag("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 	_ = r.cssStyleDeclarationProto.DefineDataPropertySymbol(goja.SymIterator, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		self, ok := call.This.(*goja.Object)
@@ -104,6 +125,43 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.defineInterfaceToStringTag("CSSRule", r.cssRuleProto)
 	r.defineInterfaceToStringTag("CSSStyleRule", r.cssStyleRuleProto)
+	r.defineInterfaceToStringTag("CSSImportRule", r.cssImportRuleProto)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("href", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil {
+			return r.vm.ToValue(rule.Import.Href)
+		}
+		return r.vm.ToValue("")
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("media", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		return r.cssImportMediaList(info)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		text := r.cssomRuleArgument(call.Argument(0))
+		if state := r.cssImportMediaState(info); state != nil {
+			state.setMediaText(text)
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("styleSheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		return r.cssImportStyleSheet(info)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("layerName", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil && rule.Import.HasLayer {
+			return r.vm.ToValue(rule.Import.Layer)
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssImportRuleProto.DefineAccessorProperty("supportsText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if rule, ok := info.rule(); ok && rule.Import != nil && rule.Import.HasSupports {
+			return r.vm.ToValue(rule.Import.Supports)
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.cssStyleSheetProto = r.vm.NewObject()
 	if state != nil {
 		_ = r.cssStyleSheetProto.DefineDataProperty(cssomStateKey, r.vm.NewDynamicObject(&cssomStateObject{state: state}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
@@ -117,13 +175,25 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("ownerNode", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.wrapNode(r.sheetOwner(call.This))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.cssStyleSheetProto.DefineAccessorProperty("parentStyleSheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.parentObject != nil {
+			return view.parentObject
+		}
+		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("href", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.href != "" {
+			return r.vm.ToValue(view.href)
+		}
 		if url, ok := r.linkedSheetHref(r.sheetOwner(call.This)); ok {
 			return r.vm.ToValue(url)
 		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("media", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if view := r.constructedSheetView(call.This); view != nil && view.href != "" {
+			return r.cssImportChildMediaList(view)
+		}
 		return r.mediaListOf(r.sheetOwner(call.This))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.cssStyleSheetProto.DefineAccessorProperty("title", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -220,6 +290,15 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 
 	r.defineConstructor("CSSRule", r.cssRuleProto)
+	if ctor := r.ifaceCtors["CSSRule"]; ctor != nil {
+		for name, value := range map[string]int{
+			"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
+			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+		} {
+			_ = ctor.Set(name, value)
+		}
+	}
+	r.defineConstructor("CSSImportRule", r.cssImportRuleProto)
 	r.defineConstructor("CSSStyleRule", r.cssStyleRuleProto)
 	r.defineConstructor("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 
@@ -444,6 +523,9 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 		return ""
 	}
 	if owner.Element() && owner.Data == "link" {
+		if text, ok := r.dynamicLinkCSSText(owner); ok {
+			return text
+		}
 		url, ok := r.linkedSheetHref(owner)
 		if !ok {
 			return ""
@@ -459,22 +541,172 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 }
 
 type cachedCSSRules struct {
-	text        string
-	sourceNode  *dom.Node
-	effective   string
-	parsed      []css.Rule
-	rules       []*goja.Object
-	owner       *dom.Node
-	object      *goja.Object
-	constructed bool
-	disabled    bool
-	list        goja.Value
+	text         string
+	sourceNode   *dom.Node
+	effective    string
+	parsed       []css.Rule
+	rules        []*goja.Object
+	owner        *dom.Node
+	object       *goja.Object
+	constructed  bool
+	disabled     bool
+	list         goja.Value
+	href         string
+	base         string
+	parentObject *goja.Object
+	mediaList    goja.Value
+}
+
+func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rule) {
+	if r.fontFeatureValueMaps == nil {
+		r.fontFeatureValueMaps = make(map[*goja.Object]map[string]*goja.Object)
+	}
+	maps := make(map[string]*goja.Object, len(rule.FeatureValues))
+	for name, values := range rule.FeatureValues {
+		maps[name] = r.newFontFeatureValuesMap(values)
+		_ = ruleObj.Set(name, maps[name])
+	}
+	r.fontFeatureValueMaps[ruleObj] = maps
+}
+
+func (r *Runtime) newFontFeatureValuesMap(values map[string][]int) *goja.Object {
+	obj := r.vm.NewObject()
+	_ = obj.Set("get", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return r.vm.ToValue([]int{})
+		}
+		key := call.Arguments[0].String()
+		return r.vm.ToValue(append([]int(nil), values[key]...))
+	})
+	_ = obj.Set("set", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			return goja.Undefined()
+		}
+		key := call.Arguments[0].String()
+		values[key] = fontFeatureValueSequence(call.Arguments[1])
+		return goja.Undefined()
+	})
+	_ = obj.Set("delete", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return r.vm.ToValue(false)
+		}
+		key := call.Arguments[0].String()
+		_, ok := values[key]
+		delete(values, key)
+		return r.vm.ToValue(ok)
+	})
+	_ = obj.Set("entries", func(goja.FunctionCall) goja.Value {
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		index := 0
+		iterator := r.vm.NewObject()
+		_ = iterator.Set("next", func(goja.FunctionCall) goja.Value {
+			result := r.vm.NewObject()
+			if index >= len(keys) {
+				_ = result.Set("value", goja.Undefined())
+				_ = result.Set("done", true)
+				return result
+			}
+			key := keys[index]
+			index++
+			entry := r.vm.NewArray(key, append([]int(nil), values[key]...))
+			_ = result.Set("value", entry)
+			_ = result.Set("done", false)
+			return result
+		})
+		return iterator
+	})
+	return obj
+}
+
+func fontFeatureValueSequence(value goja.Value) []int {
+	exported := value.Export()
+	switch v := exported.(type) {
+	case []interface{}:
+		out := make([]int, 0, len(v))
+		for _, item := range v {
+			if n, ok := fontFeatureValueInt(item); ok {
+				out = append(out, n)
+			}
+		}
+		return out
+	case []int:
+		return append([]int(nil), v...)
+	default:
+		if n, ok := fontFeatureValueInt(exported); ok {
+			return []int{n}
+		}
+	}
+	return nil
+}
+
+func fontFeatureValueInt(value interface{}) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int32:
+		return int(v), true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	case float32:
+		return int(v), true
+	}
+	return 0, false
+}
+
+func cssRulesForCSSOM(text string) []css.Rule {
+	parsed := css.Parse(text)
+	imports := make([]css.Rule, 0, len(parsed.Imports))
+	for i := range parsed.Imports {
+		imp := parsed.Imports[i]
+		imports = append(imports, css.Rule{SelectorStrs: []string{"@import"}, Import: &imp})
+	}
+	if len(parsed.Rules) > 0 {
+		valid := parsed.Rules[:0]
+		for _, rule := range parsed.Rules {
+			ok := true
+			for _, sel := range rule.SelectorStrs {
+				trimmed := strings.TrimSpace(sel)
+				if strings.HasPrefix(trimmed, "@") {
+					continue
+				}
+				if strings.Contains(strings.ToLower(trimmed), ":nth-") || strings.Contains(strings.ToLower(trimmed), "::-webkit") {
+					if _, err := css.ParseSelectorList(sel); err != nil {
+						ok = false
+						break
+					}
+				}
+			}
+			if ok {
+				valid = append(valid, rule)
+			}
+		}
+		parsed.Rules = valid
+	}
+	if len(parsed.Rules) == 0 {
+		rules := make([]css.Rule, 0, len(imports)+len(parsed.FontFaces)+len(parsed.FontFeatureValues))
+		rules = append(rules, imports...)
+		for _, face := range parsed.FontFaces {
+			raw := "@font-face {" + face.Raw + "}"
+			rules = append(rules, css.Rule{Raw: raw, SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
+		}
+		for _, feature := range parsed.FontFeatureValues {
+			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values})
+		}
+		return rules
+	}
+	return append(imports, parsed.Rules...)
 }
 
 func (r *Runtime) sheetRuleView(owner *dom.Node) *cachedCSSRules {
 	text := r.sheetCSSText(owner)
 	if owner == nil {
-		parsed := css.Parse(text).Rules
+		parsed := cssRulesForCSSOM(text)
 		return &cachedCSSRules{text: text, effective: text, parsed: parsed, rules: r.wrapCSSRules(nil, parsed)}
 	}
 	view, ok := r.cssRuleLists[owner]
@@ -485,7 +717,7 @@ func (r *Runtime) sheetRuleView(owner *dom.Node) *cachedCSSRules {
 	if ok && view.text == text && view.sourceNode == sourceNode {
 		return view
 	}
-	view = &cachedCSSRules{owner: owner, object: r.wrapCSSStyleSheet(owner), text: text, sourceNode: sourceNode}
+	view = &cachedCSSRules{owner: owner, object: r.wrapCSSStyleSheet(owner), text: text, sourceNode: sourceNode, base: r.sheetBaseURL(owner)}
 	if r.cssRuleLists == nil {
 		r.cssRuleLists = make(map[*dom.Node]*cachedCSSRules)
 	}
@@ -717,14 +949,24 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 	if view != nil {
 		info.owner = view.owner
 	}
+	if rule, ok := info.rule(); ok && rule.Import != nil {
+		if r.cssImportRuleProto != nil {
+			_ = obj.SetPrototype(r.cssImportRuleProto)
+		}
+		info.importState = &cssImportRuleState{}
+	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
+		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
+		r.installFontFeatureValueMaps(obj, rule)
+	}
 	r.cssRuleWrappers[obj] = info
 	return obj
 }
 
 type cssRuleInfo struct {
-	owner *dom.Node
-	view  *cachedCSSRules
-	index int
+	owner       *dom.Node
+	view        *cachedCSSRules
+	index       int
+	importState *cssImportRuleState
 }
 
 func (i cssRuleInfo) rule() (css.Rule, bool) {
@@ -793,12 +1035,336 @@ func (r *Runtime) ruleStyleDeclaration(ruleWrapper *goja.Object) *goja.Object {
 	return obj
 }
 
+func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
+	info := r.requireCSSRuleInfo(this)
+	rule, ok := info.rule()
+	if !ok || info.view == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+	}
+	if _, err := css.ParseSelectorList(trimmed); err != nil {
+		lower := strings.ToLower(trimmed)
+		if !strings.Contains(lower, ":is(") && !strings.Contains(lower, ":where(") {
+			panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+		}
+	}
+	parsed := css.Parse(trimmed + " {}")
+	if len(parsed.Rules) != 1 || len(parsed.Rules[0].SelectorStrs) == 0 {
+		panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
+	}
+	replacement := cssRuleSelectorText(parsed.Rules[0]) + " { " + cssRuleDeclarationText(rule.Declarations) + " }"
+	text, ok := mutateCSSOMRuleText(info.view.effective, info.index, replacement, false)
+	if !ok {
+		return
+	}
+	r.admitCSSOMText(text)
+	info.view.effective = text
+	info.view.parsed = cssRulesForCSSOM(text)
+	r.notifyCSSOMChange(info.view)
+}
+
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = normalizeSelectorFunctionWhitespace(part)
+		parts[i] = normalizeWebkitPseudoElements(canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part)))))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func canonicalizeNth(selector string) string {
+	names := []string{"nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type"}
+	var out []byte
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if ch != ':' || i+1 >= len(selector) || selector[i+1] == ':' {
+			out = append(out, ch)
+			continue
+		}
+		matched := ""
+		for _, name := range names {
+			if len(selector) >= i+1+len(name) && strings.EqualFold(selector[i+1:i+1+len(name)], name) {
+				matched = name
+				break
+			}
+		}
+		if matched == "" {
+			out = append(out, ch)
+			continue
+		}
+		open := i + 1 + len(matched)
+		if open >= len(selector) || selector[open] != '(' {
+			out = append(out, ch)
+			continue
+		}
+		depth := 0
+		end := -1
+		for j := open; j < len(selector); j++ {
+			if selector[j] == '(' {
+				depth++
+			} else if selector[j] == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			out = append(out, ch)
+			continue
+		}
+		inner := selector[open+1 : end]
+		if canonical, ok := css.CanonicalNth(strings.TrimSpace(inner)); ok {
+			out = append(out, []byte(":"+matched+"("+canonical+")")...)
+			i = end
+			continue
+		}
+		out = append(out, selector[i:end+1]...)
+		i = end
+	}
+	return string(out)
+}
+
+func normalizeWebkitPseudoElements(selector string) string {
+	lower := strings.ToLower(selector)
+	idx := strings.Index(lower, "::-webkit-")
+	for idx >= 0 {
+		start := idx + len("::-")
+		end := start
+		for end < len(selector) {
+			if selector[end] == '\\' && end+1 < len(selector) {
+				end += 2
+				continue
+			}
+			if !isIdentByte(selector[end]) {
+				break
+			}
+			end++
+		}
+		selector = selector[:start] + strings.ToLower(selector[start:end]) + selector[end:]
+		idx = strings.Index(strings.ToLower(selector[end:]), "::-webkit-")
+		if idx >= 0 {
+			idx += end
+		}
+	}
+	return selector
+}
+
+func canonicalSelectorAtoms(selector string) string {
+	out := make([]byte, 0, len(selector))
+	var quote byte
+	escaped := false
+	compoundStart := true
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			out = append(out, ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			out = append(out, ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			out = append(out, ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			out = append(out, ch)
+			continue
+		}
+		if ch == '[' {
+			end := i + 1
+			var innerQuote byte
+			var innerEscape bool
+			for end < len(selector) {
+				c := selector[end]
+				if innerEscape {
+					innerEscape = false
+				} else if c == '\\' {
+					innerEscape = true
+				} else if innerQuote != 0 {
+					if c == innerQuote {
+						innerQuote = 0
+					}
+				} else if c == '\'' || c == '"' {
+					innerQuote = c
+				} else if c == ']' {
+					break
+				}
+				end++
+			}
+			if end < len(selector) {
+				out = append(out, canonicalAttributeSelector(selector[i+1:end])...)
+				i = end
+				compoundStart = false
+				continue
+			}
+		}
+		if ch == ',' {
+			for len(out) > 0 && out[len(out)-1] == ' ' {
+				out = out[:len(out)-1]
+			}
+			out = append(out, ',', ' ')
+			for i+1 < len(selector) && selector[i+1] == ' ' {
+				i++
+			}
+			compoundStart = true
+			continue
+		}
+		if ch == '*' && i+2 < len(selector) && selector[i+1] == '|' && selector[i+2] == '*' {
+			if compoundStart {
+				if i+3 < len(selector) && selector[i+3] == ')' {
+					out = append(out, '*')
+					i += 2
+					compoundStart = false
+					continue
+				}
+				i += 2
+				continue
+			}
+			out = append(out, '*')
+			i += 2
+			compoundStart = false
+			continue
+		}
+		if ch == ' ' || ch == '>' || ch == '+' || ch == '~' || ch == '(' {
+			compoundStart = true
+		} else if ch != ')' {
+			compoundStart = false
+		}
+		out = append(out, ch)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func canonicalAttributeSelector(body string) string {
+	b := strings.TrimSpace(body)
+	if strings.HasPrefix(b, "|") {
+		b = strings.TrimSpace(b[1:])
+	}
+	opStart, opEnd := -1, -1
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '=':
+			opEnd = i + 1
+			opStart = i
+			if i > 0 && strings.ContainsRune("~|^$*", rune(b[i-1])) {
+				opStart = i - 1
+			}
+		}
+		if opEnd >= 0 {
+			break
+		}
+	}
+	if opEnd < 0 {
+		return "[" + b + "]"
+	}
+	name := strings.TrimSpace(b[:opStart])
+	op := b[opStart:opEnd]
+	rest := strings.TrimSpace(b[opEnd:])
+	flag := ""
+	if n := len(rest); n >= 2 && (rest[n-2] == ' ' || rest[n-2] == '\t') {
+		last := rest[n-1]
+		if last == 'i' || last == 'I' || last == 's' || last == 'S' {
+			flag = " " + strings.ToLower(string(last))
+			rest = strings.TrimSpace(rest[:n-1])
+		}
+	}
+	var value string
+	if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') {
+		value = css.DecodeEscapes(rest[1 : len(rest)-1])
+	} else {
+		value = css.DecodeEscapes(rest)
+	}
+	value = strings.ReplaceAll(value, "\\", "\\\\")
+	value = strings.ReplaceAll(value, "\"", "\\\"")
+	return "[" + name + op + "\"" + value + "\"" + flag + "]"
+}
+
+func canonicalSelectorCombinators(selector string) string {
+	out := make([]byte, 0, len(selector))
+	depth := 0
+	var quote byte
+	escaped := false
+	pendingSpace := false
+	writePending := func() {
+		if pendingSpace && len(out) > 0 && out[len(out)-1] != ' ' {
+			out = append(out, ' ')
+		}
+		pendingSpace = false
+	}
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			out = append(out, ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			writePending()
+			out = append(out, ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			out = append(out, ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			writePending()
+			quote = ch
+			out = append(out, ch)
+			continue
+		}
+		if ch == '(' || ch == '[' {
+			writePending()
+			depth++
+			out = append(out, ch)
+			continue
+		}
+		if ch == ')' || ch == ']' {
+			if depth > 0 {
+				depth--
+			}
+			out = append(out, ch)
+			continue
+		}
+		if depth > 0 {
+			out = append(out, ch)
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' {
+			pendingSpace = true
+			continue
+		}
+		if ch == '>' || ch == '+' || ch == '~' {
+			for len(out) > 0 && out[len(out)-1] == ' ' {
+				out = out[:len(out)-1]
+			}
+			if len(out) > 0 {
+				out = append(out, ' ')
+			}
+			out = append(out, ch, ' ')
+			pendingSpace = false
+			continue
+		}
+		writePending()
+		out = append(out, ch)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func cssRuleDeclarationText(declarations []css.Declaration) string {
@@ -1537,7 +2103,89 @@ func isIdentByte(c byte) bool {
 	return isDigitByte(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c >= 0x80
 }
 
+func normalizeFontFaceRuleText(raw string) string {
+	out := raw
+	for _, fn := range []string{"local(", "url("} {
+		pos := 0
+		for {
+			rel := strings.Index(out[pos:], fn)
+			if rel < 0 {
+				break
+			}
+			start := pos + rel
+			depth := 0
+			end := start + len(fn) - 1
+			for end < len(out) {
+				if out[end] == '(' {
+					depth++
+				} else if out[end] == ')' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				end++
+			}
+			if end >= len(out) || depth != 0 {
+				break
+			}
+			inner := strings.TrimSpace(out[start+len(fn) : end])
+			if inner == "" {
+				pos = end + 1
+				continue
+			}
+			if inner[0] != '"' && inner[0] != '\'' {
+				inner = "\"" + inner + "\""
+			} else {
+				inner = canonicalizeCSSEscapes(inner)
+			}
+			out = out[:start+len(fn)] + inner + out[end:]
+			pos = start + len(fn) + len(inner) + 1
+		}
+	}
+	return out
+}
+
+func canonicalizeCSSEscapes(value string) string {
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] != '\\' || i+1 >= len(value) {
+			b.WriteByte(value[i])
+			continue
+		}
+		if value[i+1] == '"' || value[i+1] == '\'' || value[i+1] == '\\' {
+			b.WriteByte(value[i])
+			b.WriteByte(value[i+1])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(value) && isHexDigit(value[j]) {
+			j++
+		}
+		if j == i+1 {
+			b.WriteByte(value[i])
+			continue
+		}
+		b.WriteByte('\\')
+		b.WriteString(strings.ToLower(value[i+1 : j]))
+		for j < len(value) && (value[j] == ' ' || value[j] == '\t') {
+			b.WriteByte(value[j])
+			j++
+		}
+		i = j - 1
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
 func cssRuleStyleText(rule css.Rule) string {
+	if rule.Raw != "" {
+		return normalizeFontFaceRuleText(rule.Raw)
+	}
 	decls := cssRuleDeclarationText(rule.Declarations)
 	if decls == "" {
 		return cssRuleSelectorText(rule) + " { }"

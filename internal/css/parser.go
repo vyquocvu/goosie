@@ -19,6 +19,8 @@ type Declaration struct {
 }
 
 type Rule struct {
+	Raw            string
+	FeatureValues  map[string]map[string][]int
 	Selectors      []Selector
 	SelectorStrs   []string
 	Declarations   []Declaration
@@ -27,10 +29,27 @@ type Rule struct {
 	ScopeRoot      string
 	ScopeLimit     string
 	StartingStyle  bool
+	Import         *ImportRule
+}
+
+type ImportRule struct {
+	Href        string
+	Media       string
+	Layer       string
+	HasLayer    bool
+	Supports    string
+	HasSupports bool
 }
 
 type FontFaceRule struct {
 	Declarations []Declaration
+	Raw          string
+}
+
+type FontFeatureValuesRule struct {
+	Family string
+	Values map[string]map[string][]int
+	Raw    string
 }
 
 type FontPaletteValuesRule struct {
@@ -41,12 +60,14 @@ type FontPaletteValuesRule struct {
 }
 
 type Stylesheet struct {
-	Rules        []Rule
-	FontFaces    []FontFaceRule
-	Keyframes    []KeyframesRule
-	Layers       []string
-	Properties   []dom.PropertyDefinition
-	FontPalettes []FontPaletteValuesRule
+	Rules             []Rule
+	Imports           []ImportRule
+	FontFaces         []FontFaceRule
+	FontFeatureValues []FontFeatureValuesRule
+	Keyframes         []KeyframesRule
+	Layers            []string
+	Properties        []dom.PropertyDefinition
+	FontPalettes      []FontPaletteValuesRule
 }
 
 type MediaOptions struct {
@@ -69,6 +90,7 @@ func ParseWithOptions(input string, opts MediaOptions) *Stylesheet {
 		mediaWidth:   vw,
 		darkMode:     opts.DarkMode,
 		highContrast: opts.HighContrast,
+		topLevel:     true,
 	}
 	return p.parse()
 }
@@ -138,6 +160,7 @@ type parser struct {
 	mediaWidth            float32
 	darkMode              bool
 	highContrast          bool
+	topLevel              bool
 	currentLayer          string
 	currentContainerQuery string
 	currentScopeRoot      string
@@ -152,38 +175,65 @@ func (p *parser) parse() *Stylesheet {
 }
 
 func (p *parser) parseInto(sheet *Stylesheet) {
+	seenOther := false
 	for p.pos < len(p.input) {
 		p.skipWhitespace()
 		if p.pos >= len(p.input) {
 			break
 		}
 		if p.input[p.pos] == '@' {
-			switch p.atRuleName() {
+			atName := p.atRuleName()
+			switch atName {
+			case "import":
+				if p.topLevel && !seenOther {
+					p.parseImportRule(sheet)
+				} else {
+					p.skipAtRule()
+				}
 			case "media":
+				seenOther = true
 				p.parseMediaRule(sheet)
 			case "supports":
+				seenOther = true
 				p.parseSupportsRule(sheet)
 			case "layer":
+				if !p.layerStatementAhead() {
+					seenOther = true
+				}
 				p.parseLayerRule(sheet)
 			case "container":
+				seenOther = true
 				p.parseContainerRule(sheet)
 			case "scope":
+				seenOther = true
 				p.parseScopeRule(sheet)
 			case "font-face":
+				seenOther = true
 				p.parseFontFaceRule(sheet)
+			case "font-feature-values":
+				seenOther = true
+				p.parseFontFeatureValuesRule(sheet)
 			case "keyframes", "-webkit-keyframes":
+				seenOther = true
 				p.parseKeyframesRule(sheet)
 			case "property":
+				seenOther = true
 				p.parsePropertyRule(sheet)
 			case "font-palette-values":
+				seenOther = true
 				p.parseFontPaletteValuesRule(sheet)
 			case "starting-style":
+				seenOther = true
 				p.parseStartingStyleRule(sheet)
 			default:
+				if atName != "charset" {
+					seenOther = true
+				}
 				p.skipAtRule()
 			}
 			continue
 		}
+		seenOther = true
 		rule, nestedRules := p.parseRule()
 		if len(rule.Selectors) > 0 {
 			if p.currentLayer != "" && rule.Layer == "" {
@@ -202,6 +252,154 @@ func (p *parser) parseInto(sheet *Stylesheet) {
 		}
 		sheet.Rules = append(sheet.Rules, nestedRules...)
 	}
+}
+
+func (p *parser) layerStatementAhead() bool {
+	for i := p.pos; i < len(p.input); i++ {
+		switch p.input[i] {
+		case '"', '\'':
+			i = quotedRunEnd(p.input, i) - 1
+		case ';':
+			return true
+		case '{':
+			return false
+		}
+	}
+	return false
+}
+
+func (p *parser) parseImportRule(sheet *Stylesheet) {
+	start := p.pos
+	end := importStatementEnd(p.input, start)
+	if end < 0 {
+		p.pos = len(p.input)
+		return
+	}
+	stmt := p.input[start:end]
+	p.pos = end
+	imp, ok := parseImportStatement(stmt)
+	if !ok {
+		return
+	}
+	if imp.HasSupports && !supportsConditionTrue("("+imp.Supports+")") {
+		return
+	}
+	sheet.Imports = append(sheet.Imports, imp)
+}
+
+func importStatementEnd(s string, start int) int {
+	depth := 0
+	for j := start; j < len(s); j++ {
+		switch s[j] {
+		case '"', '\'':
+			j = quotedRunEnd(s, j) - 1
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ';':
+			if depth == 0 {
+				return j + 1
+			}
+		case '}':
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func parseImportStatement(stmt string) (ImportRule, bool) {
+	rest := strings.TrimSpace(stmt[len("@import"):])
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+	var imp ImportRule
+	var remainder string
+	if len(rest) >= 4 && strings.EqualFold(rest[:4], "url(") {
+		tok, ok := ScanURLAt(rest, 0)
+		if !ok {
+			return ImportRule{}, false
+		}
+		imp.Href = URLPayload(tok)
+		remainder = strings.TrimSpace(rest[tok.End:])
+	} else if len(rest) > 0 && (rest[0] == '"' || rest[0] == '\'') {
+		end := quotedRunEnd(rest, 0)
+		if end < 2 || end > len(rest) || rest[end-1] != rest[0] {
+			return ImportRule{}, false
+		}
+		imp.Href = DecodeEscapes(rest[1 : end-1])
+		remainder = strings.TrimSpace(rest[end:])
+	} else {
+		return ImportRule{}, false
+	}
+	if imp.Href == "" {
+		return ImportRule{}, false
+	}
+	s := remainder
+	if after, ok := consumeImportKeyword(s, "layer"); ok {
+		imp.HasLayer = true
+		s = strings.TrimSpace(after)
+		if strings.HasPrefix(s, "(") {
+			close := importParenEnd(s, 0)
+			if close < 0 {
+				return ImportRule{}, false
+			}
+			imp.Layer = strings.TrimSpace(s[1 : close-1])
+			s = strings.TrimSpace(s[close:])
+		}
+	}
+	if after, ok := consumeImportKeyword(s, "supports"); ok {
+		s = strings.TrimSpace(after)
+		if !strings.HasPrefix(s, "(") {
+			return ImportRule{}, false
+		}
+		close := importParenEnd(s, 0)
+		if close < 0 {
+			return ImportRule{}, false
+		}
+		imp.HasSupports = true
+		imp.Supports = strings.TrimSpace(s[1 : close-1])
+		s = strings.TrimSpace(s[close:])
+	}
+	imp.Media = strings.TrimSpace(s)
+	return imp, true
+}
+
+func consumeImportKeyword(s, keyword string) (string, bool) {
+	if len(s) < len(keyword) || !strings.EqualFold(s[:len(keyword)], keyword) {
+		return s, false
+	}
+	if len(s) > len(keyword) {
+		c := s[len(keyword)]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '(' {
+			return s, false
+		}
+	}
+	return s[len(keyword):], true
+}
+
+func importParenEnd(s string, start int) int {
+	depth := 0
+	for j := start; j < len(s); j++ {
+		switch s[j] {
+		case '"', '\'':
+			j = quotedRunEnd(s, j) - 1
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j + 1
+			}
+		}
+	}
+	return -1
 }
 
 func (p *parser) parseLayerRule(sheet *Stylesheet) {
@@ -555,6 +753,130 @@ func (p *parser) parseSupportsRule(sheet *Stylesheet) {
 	}
 }
 
+func (p *parser) parseFontFeatureValuesRule(sheet *Stylesheet) {
+	p.pos++
+	nameStart := p.pos
+	for p.pos < len(p.input) && p.input[p.pos] != '{' && p.input[p.pos] != ';' {
+		p.pos++
+	}
+	if p.pos >= len(p.input) || p.input[p.pos] == ';' {
+		if p.pos < len(p.input) {
+			p.pos++
+		}
+		return
+	}
+	family := strings.TrimSpace(p.input[nameStart:p.pos])
+	family = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(family), "font-feature-values"))
+	p.pos++
+	bodyStart := p.pos
+	depth := 1
+	for p.pos < len(p.input) && depth > 0 {
+		switch p.input[p.pos] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+		if depth == 0 {
+			break
+		}
+		p.pos++
+	}
+	body := p.input[bodyStart:p.pos]
+	if p.pos < len(p.input) {
+		p.pos++
+	}
+	values := map[string]map[string][]int{}
+	i := 0
+	for i < len(body) {
+		for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
+			i++
+		}
+		if i >= len(body) || body[i] != '@' {
+			break
+		}
+		j := i + 1
+		for j < len(body) && body[j] != '{' && body[j] != ';' && body[j] != ' ' && body[j] != '\t' && body[j] != '\n' && body[j] != '\r' {
+			j++
+		}
+		feature := strings.ToLower(body[i+1 : j])
+		for j < len(body) && body[j] != '{' && body[j] != ';' {
+			j++
+		}
+		if j >= len(body) || body[j] == ';' {
+			i = j + 1
+			continue
+		}
+		j++
+		declStart := j
+		depth = 1
+		for j < len(body) && depth > 0 {
+			switch body[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+			j++
+		}
+		declBody := body[declStart:j]
+		if j < len(body) {
+			j++
+		}
+		i = j
+		canonical := canonicalFeatureValuesName(feature)
+		if canonical == "" {
+			continue
+		}
+		if values[canonical] == nil {
+			values[canonical] = map[string][]int{}
+		}
+		for _, decl := range parseDeclarations(declBody) {
+			nums := parseFeatureValuesNumbers(decl.Value)
+			if len(nums) == 0 {
+				continue
+			}
+			values[canonical][strings.TrimSpace(decl.Property)] = nums
+		}
+	}
+	sheet.FontFeatureValues = append(sheet.FontFeatureValues, FontFeatureValuesRule{Family: family, Values: values, Raw: body})
+}
+
+func canonicalFeatureValuesName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "annotation":
+		return "annotation"
+	case "ornaments":
+		return "ornaments"
+	case "stylistic":
+		return "stylistic"
+	case "swash":
+		return "swash"
+	case "styleset":
+		return "styleset"
+	case "character-variant", "charactervariant":
+		return "characterVariant"
+	}
+	return ""
+}
+
+func parseFeatureValuesNumbers(value string) []int {
+	var out []int
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(part); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func (p *parser) parseFontFaceRule(sheet *Stylesheet) {
 	p.pos++
 	for p.pos < len(p.input) && p.input[p.pos] != '{' && p.input[p.pos] != ';' {
@@ -590,9 +912,7 @@ func (p *parser) parseFontFaceRule(sheet *Stylesheet) {
 		p.pos++
 	}
 	decls := parseDeclarations(body)
-	if len(decls) > 0 {
-		sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls})
-	}
+	sheet.FontFaces = append(sheet.FontFaces, FontFaceRule{Declarations: decls, Raw: body})
 }
 
 func (p *parser) parseKeyframesRule(sheet *Stylesheet) {
@@ -681,8 +1001,20 @@ func supportsConditionTrue(cond string) bool {
 	return supportsFeatureTrue(cond)
 }
 
+func SupportsSelector(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	selectors, err := ParseSelectorList(text)
+	return err == nil && len(selectors) > 0
+}
+
 func supportsFeatureTrue(test string) bool {
 	test = strings.TrimSpace(test)
+	if strings.HasPrefix(test, "selector(") && strings.HasSuffix(test, ")") {
+		return SupportsSelector(test[len("selector(") : len(test)-1])
+	}
 	if !strings.HasPrefix(test, "(") || !strings.HasSuffix(test, ")") {
 		return false
 	}
@@ -697,16 +1029,21 @@ func supportsFeatureTrue(test string) bool {
 		_, ok := ParseColor(value)
 		return ok
 	}
-	if prop != "display" {
+	if !SupportsProperty(prop) {
 		return false
 	}
-	switch value {
-	case "grid", "inline-grid", "flex", "inline-flex", "subgrid":
-		return value != "subgrid"
-	case "block", "inline-block", "table", "table-row", "table-cell", "table-row-group":
-		return true
+	if value == "" {
+		return false
 	}
-	return false
+	if prop == "display" {
+		switch value {
+		case "grid", "inline-grid", "flex", "inline-flex", "subgrid":
+			return value != "subgrid"
+		case "block", "inline-block", "table", "table-row", "table-cell", "table-row-group":
+			return true
+		}
+	}
+	return true
 }
 
 func SplitOutsideParens(s, sep string) []string {
@@ -775,97 +1112,312 @@ func (p *parser) mediaGroupTrue(group string) bool {
 		return true
 	}
 	negate := false
-	if strings.HasPrefix(group, "not") {
+	if strings.HasPrefix(group, "not") && !mediaIdentContinues(group, len("not")) && !mediaFunctionAt(group, len("not")) {
 		negate = true
-		group = strings.TrimSpace(strings.TrimPrefix(group, "not"))
+		group = strings.TrimSpace(group[len("not"):])
 	}
-	result := p.mediaPartsTrue(group)
+	result := p.mediaPartsValue(group)
 	if negate {
-		return !result
+		result = mediaInvert(result)
 	}
-	return result
+	return result == mediaTrue
 }
 
-func (p *parser) mediaPartsTrue(group string) bool {
-	if alts := splitOutsideParens(group, " or "); len(alts) > 1 {
-		for _, a := range alts {
-			if p.mediaPartsTrue(strings.TrimSpace(a)) {
-				return true
-			}
-		}
-		return false
+type mediaTruth int
+
+const (
+	mediaFalse mediaTruth = iota
+	mediaTrue
+	mediaUnknown
+)
+
+func mediaInvert(v mediaTruth) mediaTruth {
+	switch v {
+	case mediaTrue:
+		return mediaFalse
+	case mediaFalse:
+		return mediaTrue
 	}
-	for _, part := range splitTopLevel(group, ' ') {
-		if holds, ok := p.mediaRangeHolds(part); ok {
-			if !holds {
-				return false
+	return mediaUnknown
+}
+
+func mediaConjoin(a, b mediaTruth) mediaTruth {
+	if a == mediaFalse || b == mediaFalse {
+		return mediaFalse
+	}
+	if a == mediaUnknown || b == mediaUnknown {
+		return mediaUnknown
+	}
+	return mediaTrue
+}
+
+func mediaDisjoin(a, b mediaTruth) mediaTruth {
+	if a == mediaTrue || b == mediaTrue {
+		return mediaTrue
+	}
+	if a == mediaUnknown || b == mediaUnknown {
+		return mediaUnknown
+	}
+	return mediaFalse
+}
+
+func (p *parser) mediaPartsValue(group string) mediaTruth {
+	value := mediaUnknown
+	connected := false
+	operator := byte(0)
+	kind := byte(0)
+	for _, part := range splitMediaParts(group) {
+		switch part {
+		case "and", "or":
+			if !connected || operator != 0 {
+				return mediaUnknown
 			}
+			operator = part[0]
+			if kind != 0 && kind != operator {
+				return mediaUnknown
+			}
+			kind = operator
+			continue
+		case "only":
+			continue
+		case "not":
+			return mediaUnknown
+		}
+		next := p.mediaPartValue(part)
+		if !connected {
+			value = next
+			connected = true
 			continue
 		}
-		part = strings.TrimSpace(part)
-		if part == "" || part == "and" || part == "only" {
-			continue
+		if operator == 0 {
+			return mediaUnknown
 		}
-		if !strings.Contains(part, "(") {
-			if part == "print" {
-				return false
-			}
-			continue
+		if operator == 'o' {
+			value = mediaDisjoin(value, next)
+		} else {
+			value = mediaConjoin(value, next)
 		}
-		name, val, ok := mediaFeature(part)
-		if !ok {
-			continue
+		operator = 0
+	}
+	if !connected || operator != 0 {
+		return mediaUnknown
+	}
+	return value
+}
+
+func (p *parser) mediaPartValue(part string) mediaTruth {
+	if holds, ok := p.mediaRangeHolds(part); ok {
+		if holds {
+			return mediaTrue
 		}
-		switch name {
-		case "min-width", "min-device-width":
-			if px, ok := cssPx(val); ok && p.mediaWidth < px {
-				return false
+		return mediaFalse
+	}
+	if part == "" {
+		return mediaUnknown
+	}
+	if !strings.Contains(part, "(") {
+		if part == "print" {
+			return mediaFalse
+		}
+		return mediaTrue
+	}
+	name, val, ok := mediaFeature(part)
+	if !ok {
+		return mediaUnknown
+	}
+	switch name {
+	case "all":
+		if val == "" {
+			return mediaTrue
+		}
+	case "min-width", "min-device-width":
+		if px, isLen := cssPx(val); isLen {
+			if p.mediaWidth < px {
+				return mediaFalse
 			}
-		case "max-width", "max-device-width":
-			if px, ok := cssPx(val); ok && p.mediaWidth > px {
-				return false
+			return mediaTrue
+		}
+		return mediaUnknown
+	case "max-width", "max-device-width":
+		if px, isLen := cssPx(val); isLen {
+			if p.mediaWidth > px {
+				return mediaFalse
 			}
-		case "orientation":
-			if val == "portrait" {
-				return false
-			}
-		case "prefers-color-scheme":
+			return mediaTrue
+		}
+		return mediaUnknown
+	case "orientation":
+		if val == "portrait" {
+			return mediaFalse
+		}
+	case "prefers-color-scheme":
+		switch val {
+		case "":
+			return mediaTrue
+		case "light":
 			if p.darkMode {
-				if val == "light" {
-					return false
-				}
-			} else {
-				if val == "dark" {
-					return false
-				}
+				return mediaFalse
 			}
-		case "prefers-reduced-motion":
-			if val == "reduce" {
-				return false
+			return mediaTrue
+		case "dark":
+			if !p.darkMode {
+				return mediaFalse
 			}
-		case "prefers-contrast":
-			if p.highContrast {
-				if val != "" && val != "more" && val != "custom" {
-					return false
-				}
-			} else {
-				if val != "" && val != "no-preference" {
-					return false
-				}
-			}
-		case "min-device-pixel-ratio", "-webkit-min-device-pixel-ratio":
-			if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {
-				return false
+			return mediaTrue
+		default:
+			return mediaFalse
+		}
+	case "prefers-reduced-motion":
+		switch val {
+		case "no-preference":
+			return mediaTrue
+		default:
+			return mediaFalse
+		}
+	case "prefers-contrast":
+		if p.highContrast {
+			switch val {
+			case "", "more", "custom":
+				return mediaTrue
+			default:
+				return mediaFalse
 			}
 		}
+		switch val {
+		case "no-preference":
+			return mediaTrue
+		default:
+			return mediaFalse
+		}
+	case "forced-colors":
+		switch val {
+		case "none":
+			return mediaTrue
+		default:
+			return mediaFalse
+		}
+	case "min-device-pixel-ratio", "-webkit-min-device-pixel-ratio":
+		if f, err := strconv.ParseFloat(val, 32); err == nil && mediaDevicePixelRatio < float32(f) {
+			return mediaFalse
+		}
+	case "pointer", "any-pointer":
+		if val == "coarse" {
+			return mediaFalse
+		}
+	case "hover", "any-hover":
+		if val == "none" {
+			return mediaFalse
+		}
+	case "-moz-touch-enabled":
+		return mediaFalse
 	}
-	return true
+	if mediaFeatureKnown(name) {
+		return mediaTrue
+	}
+	return mediaUnknown
+}
+
+func mediaFeatureKnown(name string) bool {
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "min-"), "max-")
+	switch name {
+	case "width", "height", "device-width", "device-height", "aspect-ratio", "device-aspect-ratio",
+		"orientation", "overflow-block", "overflow-inline", "display-mode",
+		"color", "color-index", "monochrome", "color-gamut", "dynamic-range", "video-dynamic-range",
+		"resolution", "scan", "grid", "update", "script", "forced-colors", "invert-colors",
+		"prefers-color-scheme", "prefers-contrast", "prefers-reduced-motion", "prefers-reduced-transparency",
+		"pointer", "hover", "any-pointer", "any-hover", "device-posture",
+		"horizontal-viewport-segments", "vertical-viewport-segments", "nav-controls",
+		"device-pixel-ratio", "-webkit-device-pixel-ratio", "-webkit-min-device-pixel-ratio",
+		"-webkit-max-device-pixel-ratio", "-moz-touch-enabled":
+		return true
+	}
+	return false
+}
+
+func splitMediaParts(group string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(group); {
+		switch group[i] {
+		case '(':
+			depth++
+			i++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		default:
+			if depth > 0 {
+				i++
+				continue
+			}
+			if isMediaSpace(group[i]) {
+				if i > start {
+					parts = append(parts, group[start:i])
+				}
+				i++
+				start = i
+				continue
+			}
+			kw, n := mediaOperatorAt(group, i)
+			if n == 0 {
+				i++
+				continue
+			}
+			if i > start {
+				parts = append(parts, group[start:i])
+			}
+			parts = append(parts, kw)
+			i += n
+			start = i
+		}
+	}
+	if start < len(group) {
+		parts = append(parts, group[start:])
+	}
+	return parts
+}
+
+func mediaOperatorAt(s string, i int) (string, int) {
+	for _, kw := range []string{"and", "or", "not", "only"} {
+		if i+len(kw) > len(s) || !strings.EqualFold(s[i:i+len(kw)], kw) {
+			continue
+		}
+		if i > 0 && isMediaIdentByte(s[i-1]) {
+			continue
+		}
+		if mediaIdentContinues(s, i+len(kw)) || mediaFunctionAt(s, i+len(kw)) {
+			continue
+		}
+		return kw, len(kw)
+	}
+	return "", 0
+}
+
+func mediaIdentContinues(s string, i int) bool {
+	return i < len(s) && isMediaIdentByte(s[i])
+}
+
+func mediaFunctionAt(s string, i int) bool {
+	return i < len(s) && s[i] == '('
+}
+
+func isMediaIdentByte(c byte) bool {
+	return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isMediaSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
 func cssPx(v string) (float32, bool) {
 	v = strings.TrimSpace(v)
 	if strings.HasPrefix(v, "calc(") && strings.HasSuffix(v, ")") {
 		return calcPx(v[len("calc(") : len(v)-1])
+	}
+	if f, err := strconv.ParseFloat(v, 32); err == nil {
+		return 0, f == 0
 	}
 	switch {
 	case strings.HasSuffix(v, "px"):
@@ -894,64 +1446,7 @@ func mediaFeature(part string) (name, value string, ok bool) {
 }
 
 func calcPx(expr string) (float32, bool) {
-	expr = strings.ReplaceAll(expr, " ", "")
-	if expr == "" {
-		return 0, false
-	}
-	var terms []string
-	start := 0
-	depth := 0
-	for i := 0; i < len(expr); i++ {
-		switch expr[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case '+', '-':
-			if depth == 0 && i > start {
-				terms = append(terms, expr[start:i])
-				start = i
-			}
-		}
-	}
-	terms = append(terms, expr[start:])
-	total := float32(0)
-	for _, t := range terms {
-		neg := strings.HasPrefix(t, "-")
-		if neg || strings.HasPrefix(t, "+") {
-			t = t[1:]
-		}
-		px, ok := productPx(t)
-		if !ok {
-			return 0, false
-		}
-		if neg {
-			total -= px
-		} else {
-			total += px
-		}
-	}
-	return total, true
-}
-
-func productPx(term string) (float32, bool) {
-	scale := float32(1)
-	base := float32(-1)
-	for _, f := range strings.Split(term, "*") {
-		if n, err := strconv.ParseFloat(f, 32); err == nil {
-			scale *= float32(n)
-			continue
-		}
-		px, ok := cssPx(f)
-		if !ok || base >= 0 {
-			return 0, false
-		}
-		base = px
-	}
-	if base < 0 {
-		return 0, false
-	}
-	return base * scale, true
+	return EvalCalc(expr, 16, 0, 0)
 }
 
 func splitRange(inner string) (operands, ops []string) {
@@ -1205,12 +1700,29 @@ func (p *parser) parseRule() (Rule, []Rule) {
 		p.pos++
 	}
 
+	selectorValid := true
 	for _, sel := range splitSelectors(selectorText) {
 		sel = strings.TrimSpace(sel)
-		if sel != "" {
+		if sel == "" {
+			continue
+		}
+		parsed, ok := parseSelector(sel, &selBudget{})
+		if !ok {
+			lower := strings.ToLower(sel)
+			if strings.Contains(lower, "::x-") || strings.Contains(lower, "::slotted") {
+				selectorValid = false
+				break
+			}
 			rule.Selectors = append(rule.Selectors, ParseSelector(sel))
 			rule.SelectorStrs = append(rule.SelectorStrs, sel)
+			continue
 		}
+		rule.Selectors = append(rule.Selectors, parsed)
+		rule.SelectorStrs = append(rule.SelectorStrs, sel)
+	}
+	if !selectorValid {
+		rule.Selectors = nil
+		rule.SelectorStrs = nil
 	}
 
 	decls, nestedRules := p.parseBlockWithRules(declText, rule.SelectorStrs)
@@ -1616,6 +2128,49 @@ func ExpandNestedSelectors(parentSelectors, nestedSelectors []string) []string {
 	return result
 }
 
+func selectorFunctionAt(selector string, pos int) string {
+	var stack []string
+	var quote byte
+	escaped := false
+	for i := 0; i < pos && i < len(selector); i++ {
+		ch := selector[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		switch ch {
+		case '(':
+			start := i
+			for start > 0 && isIdentChar(selector[start-1]) {
+				start--
+			}
+			stack = append(stack, strings.ToLower(selector[start:i]))
+		case ')':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	if len(stack) == 0 {
+		return ""
+	}
+	return stack[len(stack)-1]
+}
+
 func ExpandSingleNestedSelector(parent, nested string) string {
 	hasAmpersand := false
 	var quote byte
@@ -1655,7 +2210,11 @@ func ExpandSingleNestedSelector(parent, nested string) string {
 				quote = c
 				buf.WriteByte(c)
 			} else if c == '&' {
-				buf.WriteString(parent)
+				if selectorFunctionAt(nested, i) == "has" {
+					buf.WriteString(":is(" + parent + ")")
+				} else {
+					buf.WriteString(parent)
+				}
 			} else {
 				buf.WriteByte(c)
 			}
@@ -1719,8 +2278,11 @@ func parseDeclarations(s string) []Declaration {
 			val = strings.TrimSpace(val[:idx])
 		}
 
+		if !strings.HasPrefix(prop, "--") {
+			prop = strings.ToLower(prop)
+		}
 		decls = append(decls, Declaration{
-			Property:  strings.ToLower(prop),
+			Property:  prop,
 			Value:     val,
 			Parsed:    ParseValue(val),
 			Important: important,
@@ -1779,6 +2341,7 @@ func (s *Stylesheet) Merge(other *Stylesheet) {
 		return
 	}
 	s.Rules = append(s.Rules, other.Rules...)
+	s.Imports = append(s.Imports, other.Imports...)
 	s.Keyframes = append(s.Keyframes, other.Keyframes...)
 	s.Properties = append(s.Properties, other.Properties...)
 }

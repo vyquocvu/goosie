@@ -2,16 +2,34 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/style"
 )
+
+func (s *Session) staticComputedStyleValues(n *dom.Node) map[string]string {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return nil
+	}
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return nil
+	}
+	return styleValuesFrom(cs, 0, 0, false)
+}
 
 func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil {
@@ -48,7 +66,74 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if cs == nil {
 		return nil
 	}
-	return styleValuesFrom(cs, boxW, boxH, hasBox)
+	if display, applied := s.inFlightStyle(n.ID, cs, time.Now()); applied {
+		cs = display
+		if hasBox && s.inFlightSize(n.ID) {
+			hasBox = false
+		}
+	}
+	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
+		values["font-stretch"] = canonicalFontWidthComputed(cs.FontStretch)
+	}
+	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
+		values["position"] = "absolute"
+	}
+	if src := values["border-image-source"]; strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "url(") && s.Doc != nil {
+		base := s.Doc.FinalURL
+		if base == "" {
+			base = s.documentURL
+		}
+		if resolved := resolveComputedCSSURL(src, base); resolved != "" {
+			values["border-image-source"] = resolved
+		}
+	}
+	if s.withinDisplayNone(n) {
+		if values["min-width"] == "auto" {
+			values["min-width"] = "0px"
+		}
+		if values["min-height"] == "auto" {
+			values["min-height"] = "0px"
+		}
+	}
+	return values
+}
+
+func resolveComputedCSSURL(value, base string) string {
+	if base == "" {
+		return ""
+	}
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "url(") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return ""
+	}
+	raw := strings.TrimSpace(value)
+	inner := strings.TrimSpace(raw[4 : len(raw)-1])
+	inner = strings.Trim(inner, "\"'")
+	if inner == "" || strings.Contains(inner, "://") || strings.HasPrefix(inner, "data:") {
+		return ""
+	}
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(inner)
+	if err != nil {
+		return ""
+	}
+	return "url(\"" + baseURL.ResolveReference(ref).String() + "\")"
+}
+
+func (s *Session) withinDisplayNone(n *dom.Node) bool {
+	for node := n; node != nil; node = node.Parent {
+		if !node.Element() {
+			continue
+		}
+		if cs := s.Styles[node.ID]; cs != nil && cs.Display == style.DisplayNone {
+			return true
+		}
+	}
+	return false
 }
 
 func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) map[string]string {
@@ -72,10 +157,19 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("overflow", overflowKeyword(cs.Overflow))
 	put("overflow-x", overflowKeyword(cs.OverflowX))
 	put("overflow-y", overflowKeyword(cs.OverflowY))
+	put("touch-action", defaultKeyword(cs.TouchAction, "auto"))
+	put("scroll-behavior", defaultKeyword(cs.ScrollBehavior, "auto"))
+	put("scroll-snap-type", scrollSnapTypeValue(cs))
+	put("scroll-snap-align", defaultKeyword(cs.ScrollSnapAlign, "none"))
+	put("scroll-snap-stop", defaultKeyword(cs.ScrollSnapStop, "normal"))
+	put("scroll-padding-top", px(cs.ScrollPaddingTop))
+	put("scroll-padding-right", px(cs.ScrollPaddingRight))
+	put("scroll-padding-bottom", px(cs.ScrollPaddingBottom))
+	put("scroll-padding-left", px(cs.ScrollPaddingLeft))
 	put("direction", cs.Direction)
 	put("text-align", textAlignKeyword(cs.TextAlign))
 	put("white-space", whiteSpaceKeyword(cs.WhiteSpace))
-	put("font-style", fontStyleKeyword(cs.FontStyle))
+	put("font-style", computedFontStyle(cs))
 
 	out["opacity"] = formatCSSNumber(float64(cs.Opacity))
 	if cs.HasZIndex {
@@ -84,24 +178,82 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("z-index", "auto")
 	}
 	put("font-size", px(cs.FontSize))
-	if cs.FontFamily.String() != "" {
-		family := cs.FontFamily.String()
+	familyValue := ""
+	if cs.FontFamilyRaw != "" {
+		familyValue = cs.FontFamilyRaw
+	} else if cs.FontFamily.String() != "" {
+		familyValue = cs.FontFamily.String()
 		if cs.CustomFamily != "" {
-			family = cs.CustomFamily
+			familyValue = cs.CustomFamily
 		}
-		put("font-family", family)
 	}
+	put("font-family", familyValue)
 	if cs.FontWeight > 0 {
-		put("font-weight", strconv.FormatInt(int64(cs.FontWeight), 10))
+		put("font-weight", formatCSSNumber(float64(cs.FontWeight)))
+	}
+	fontParts := make([]string, 0, 6)
+	if cs.FontStyle != style.FontStyleNormal {
+		fontParts = append(fontParts, computedFontStyle(cs))
+	}
+	if cs.FontVariant != "" && !strings.EqualFold(cs.FontVariant, "normal") {
+		fontParts = append(fontParts, cs.FontVariant)
+	}
+	if cs.FontWeight > 0 && cs.FontWeight != style.WeightNormal {
+		fontParts = append(fontParts, formatCSSNumber(float64(cs.FontWeight)))
+	}
+	if cs.FontSize > 0 {
+		size := px(cs.FontSize)
+		if cs.LineHeight > 0 {
+			size += "/" + px(cs.LineHeight)
+		}
+		fontParts = append(fontParts, size)
+	}
+	if familyValue != "" {
+		fontParts = append(fontParts, familyValue)
+	}
+	if len(fontParts) > 0 {
+		put("font", strings.Join(fontParts, " "))
 	}
 	if cs.LineHeight > 0 {
 		put("line-height", px(cs.LineHeight))
 	} else {
 		put("line-height", "normal")
 	}
-	put("color", cssColor(cs.Color))
-	put("background-color", cssColor(cs.BackgroundColor))
+	if cs.ColorRaw != "" {
+		if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(cs.ColorRaw, cs.Color)); canonOK {
+			put("color", canon)
+		} else {
+			put("color", cssColor(cs.Color))
+		}
+	} else {
+		put("color", cssColor(cs.Color))
+	}
+	if cs.BackgroundColorRaw != "" {
+		put("background-color", computedColorFunction(cs.BackgroundColorRaw, cs.Color))
+	} else {
+		put("background-color", cssColor(cs.BackgroundColor))
+	}
 
+	if cs.MinWidthAuto {
+		put("min-width", "auto")
+	} else if cs.MinWidth >= 0 {
+		put("min-width", px(cs.MinWidth))
+	}
+	if cs.MinHeightAuto {
+		put("min-height", "auto")
+	} else if cs.MinHeight >= 0 {
+		put("min-height", px(cs.MinHeight))
+	}
+	if cs.MaxWidth >= 0 {
+		put("max-width", px(cs.MaxWidth))
+	} else {
+		put("max-width", "none")
+	}
+	if cs.MaxHeight >= 0 {
+		put("max-height", px(cs.MaxHeight))
+	} else {
+		put("max-height", "none")
+	}
 	if hasBox {
 		put("width", px(boxW))
 		put("height", px(boxH))
@@ -114,34 +266,4568 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		}
 	}
 
-	put("margin-top", px(cs.MarginTop))
-	put("margin-right", px(cs.MarginRight))
-	put("margin-bottom", px(cs.MarginBottom))
-	put("margin-left", px(cs.MarginLeft))
+	put("margin-top", marginComputedValue(cs.MarginTop, cs.MarginTopAuto))
+	put("margin-right", marginComputedValue(cs.MarginRight, cs.MarginRightAuto))
+	put("margin-bottom", marginComputedValue(cs.MarginBottom, cs.MarginBottomAuto))
+	put("margin-left", marginComputedValue(cs.MarginLeft, cs.MarginLeftAuto))
 	put("padding-top", px(cs.PaddingTop))
 	put("padding-right", px(cs.PaddingRight))
 	put("padding-bottom", px(cs.PaddingBottom))
 	put("padding-left", px(cs.PaddingLeft))
-	put("border-top-width", px(cs.BorderTopWidth))
-	put("border-right-width", px(cs.BorderRightWidth))
-	put("border-bottom-width", px(cs.BorderBottomWidth))
-	put("border-left-width", px(cs.BorderLeftWidth))
-	put("border-top-style", cs.BorderTopStyle)
-	if cs.BorderTopStyle == cs.BorderRightStyle && cs.BorderTopStyle == cs.BorderBottomStyle && cs.BorderTopStyle == cs.BorderLeftStyle {
-		put("border-style", cs.BorderTopStyle)
-	}
-	put("border-right-style", cs.BorderRightStyle)
-	put("border-bottom-style", cs.BorderBottomStyle)
-	put("border-left-style", cs.BorderLeftStyle)
+	borderTopStyle := defaultKeyword(cs.BorderTopStyle, "none")
+	borderRightStyle := defaultKeyword(cs.BorderRightStyle, "none")
+	borderBottomStyle := defaultKeyword(cs.BorderBottomStyle, "none")
+	borderLeftStyle := defaultKeyword(cs.BorderLeftStyle, "none")
+	borderTopWidth := visibleBorderWidth(cs.BorderTopWidth, borderTopStyle)
+	borderRightWidth := visibleBorderWidth(cs.BorderRightWidth, borderRightStyle)
+	borderBottomWidth := visibleBorderWidth(cs.BorderBottomWidth, borderBottomStyle)
+	borderLeftWidth := visibleBorderWidth(cs.BorderLeftWidth, borderLeftStyle)
+	put("border-top-width", px(borderTopWidth))
+	put("border-right-width", px(borderRightWidth))
+	put("border-bottom-width", px(borderBottomWidth))
+	put("border-left-width", px(borderLeftWidth))
+	put("border-width", collapseBox(px(borderTopWidth), px(borderRightWidth), px(borderBottomWidth), px(borderLeftWidth)))
+	put("border-top-style", borderTopStyle)
+	put("border-style", collapseBox(borderTopStyle, borderRightStyle, borderBottomStyle, borderLeftStyle))
+	put("border-right-style", borderRightStyle)
+	put("border-bottom-style", borderBottomStyle)
+	put("border-left-style", borderLeftStyle)
 	put("border-top-color", cssColor(cs.BorderTopColor))
 	put("border-right-color", cssColor(cs.BorderRightColor))
 	put("border-bottom-color", cssColor(cs.BorderBottomColor))
 	put("border-left-color", cssColor(cs.BorderLeftColor))
+	put("border-color", collapseBox(cssColor(cs.BorderTopColor), cssColor(cs.BorderRightColor), cssColor(cs.BorderBottomColor), cssColor(cs.BorderLeftColor)))
+	put("border", px(borderTopWidth)+" "+borderTopStyle+" "+cssColor(cs.BorderTopColor))
+	put("border-top", px(borderTopWidth)+" "+borderTopStyle+" "+cssColor(cs.BorderTopColor))
+	put("border-right", px(borderRightWidth)+" "+borderRightStyle+" "+cssColor(cs.BorderRightColor))
+	put("border-bottom", px(borderBottomWidth)+" "+borderBottomStyle+" "+cssColor(cs.BorderBottomColor))
+	put("border-left", px(borderLeftWidth)+" "+borderLeftStyle+" "+cssColor(cs.BorderLeftColor))
+
+	for _, inset := range []struct {
+		name string
+		has  bool
+		v    float32
+		pct  bool
+		calc string
+	}{
+		{"top", cs.HasTop, cs.Top, cs.TopPct, cs.TopCalc},
+		{"right", cs.HasRight, cs.Right, cs.RightPct, cs.RightCalc},
+		{"bottom", cs.HasBottom, cs.Bottom, cs.BottomPct, cs.BottomCalc},
+		{"left", cs.HasLeft, cs.Left, cs.LeftPct, cs.LeftCalc},
+	} {
+		if !inset.has {
+			put(inset.name, "auto")
+			continue
+		}
+		if inset.calc != "" {
+			put(inset.name, inset.calc)
+			continue
+		}
+		if inset.pct {
+			put(inset.name, formatCSSNumber(float64(-10000-inset.v))+"%")
+			continue
+		}
+		put(inset.name, px(inset.v))
+	}
+	inlineStart, inlineEnd := cs.HasLeft, cs.HasRight
+	inlineStartPct, inlineEndPct := cs.LeftPct, cs.RightPct
+	inlineStartCalc, inlineEndCalc := cs.LeftCalc, cs.RightCalc
+	inlineStartV, inlineEndV := cs.Left, cs.Right
+	if cs.Direction == "rtl" {
+		inlineStart, inlineEnd = cs.HasRight, cs.HasLeft
+		inlineStartPct, inlineEndPct = cs.RightPct, cs.LeftPct
+		inlineStartCalc, inlineEndCalc = cs.RightCalc, cs.LeftCalc
+		inlineStartV, inlineEndV = cs.Right, cs.Left
+	}
+	put("inset-block-start", insetComputedValue(cs.HasTop, cs.TopPct, cs.TopCalc, cs.Top))
+	put("inset-block-end", insetComputedValue(cs.HasBottom, cs.BottomPct, cs.BottomCalc, cs.Bottom))
+	put("inset-inline-start", insetComputedValue(inlineStart, inlineStartPct, inlineStartCalc, inlineStartV))
+	put("inset-inline-end", insetComputedValue(inlineEnd, inlineEndPct, inlineEndCalc, inlineEndV))
+	put("align-content", axisKeywordValue(cs.AlignContent, "normal"))
+	put("align-items", axisKeywordValue(cs.AlignItems, "normal"))
+	put("align-self", axisKeywordValue(cs.AlignSelf, "auto"))
+	put("justify-content", axisKeywordValue(cs.JustifyContent, "normal"))
+	put("justify-items", axisKeywordValue(cs.JustifyItems, "normal"))
+	put("justify-self", axisKeywordValue(cs.JustifySelf, "auto"))
+	direction := flexDirectionKeyword(cs.FlexDirection)
+	wrap := flexWrapKeyword(cs.FlexWrap)
+	put("flex-direction", direction)
+	put("flex-wrap", wrap)
+	put("flex-flow", direction+" "+wrap)
+	put("flex-grow", formatCSSNumber(float64(cs.FlexGrow)))
+	put("flex-shrink", formatCSSNumber(float64(cs.FlexShrink)))
+	basis := "auto"
+	if cs.FlexBasisRaw != "" {
+		basis = cs.FlexBasisRaw
+		if basis == "0" {
+			basis = "0px"
+		}
+	} else if cs.FlexBasis >= 0 {
+		basis = px(cs.FlexBasis)
+	}
+	put("flex-basis", basis)
+	put("flex", formatCSSNumber(float64(cs.FlexGrow))+" "+formatCSSNumber(float64(cs.FlexShrink))+" "+basis)
+	put("order", strconv.Itoa(cs.Order))
+	rowGap, columnGap := "normal", "normal"
+	if cs.RowGap != 0 {
+		rowGap = px(cs.RowGap)
+	}
+	if cs.ColumnGap != 0 {
+		columnGap = px(cs.ColumnGap)
+	}
+	put("row-gap", rowGap)
+	put("column-gap", columnGap)
+	put("gap", rowGap+" "+columnGap)
+
+	listType := cs.ListStyleTypeRaw
+	if listType == "" {
+		listType = listStyleTypeKeyword(cs.ListStyleType)
+		if listType == "" || listType == "none" {
+			listType = "disc"
+		}
+	}
+	listPosition := cs.ListStylePosition
+	if listPosition == "" {
+		listPosition = "outside"
+	}
+	listImage := cs.ListStyleImage
+	if listImage == "" {
+		listImage = "none"
+	} else if listImage != "none" {
+		listImage = listStyleImageValue(cs)
+	}
+	var listStyleParts []string
+	if listPosition != "outside" {
+		listStyleParts = append(listStyleParts, listPosition)
+	}
+	if listImage != "none" {
+		listStyleParts = append(listStyleParts, listImage)
+	}
+	if listType != "disc" {
+		listStyleParts = append(listStyleParts, listType)
+	}
+	listStyle := strings.Join(listStyleParts, " ")
+	if listStyle == "" {
+		listStyle = "outside"
+	}
+	put("list-style-type", listType)
+	put("list-style-position", listPosition)
+	put("list-style-image", listImage)
+	put("list-style", listStyle)
+
+	put("background-image", backgroundImageValue(cs))
+	put("background-repeat", backgroundRepeatValue(cs))
+	put("background-attachment", defaultKeyword(cs.BackgroundAttachment, "scroll"))
+	put("background-position", backgroundPositionValue(cs))
+	put("background-position-x", backgroundPositionAxisValue(cs, 0))
+	put("background-position-y", backgroundPositionAxisValue(cs, 1))
+	put("background-size", backgroundSizeValue(cs))
+	put("background-origin", backgroundBoxList(cs.BackgroundOriginRaw, bgBoxKeyword(cs.BackgroundOrigin), false))
+	put("background-clip", backgroundBoxList(cs.BackgroundClipRaw, bgBoxKeyword(cs.BackgroundClip), true))
+	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
+		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
+
+	put("border-top-left-radius", borderCornerRadius(cs, 0))
+	put("border-top-right-radius", borderCornerRadius(cs, 1))
+	put("border-bottom-right-radius", borderCornerRadius(cs, 2))
+	put("border-bottom-left-radius", borderCornerRadius(cs, 3))
+	put("border-radius", borderRadiusShorthand(cs))
+	put("outline-width", px(cs.OutlineWidth))
+	put("outline-style", defaultKeyword(cs.OutlineStyle, "none"))
+	put("outline-color", cssColor(cs.OutlineColor))
+	put("outline-offset", px(cs.OutlineOffset))
+	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
+	put("border-image-source", borderImageSourceValue(cs.BorderImage, cs.Color, cs.FontSize, cs.LineHeight, cs.UsedColorScheme()))
+	put("border-image-slice", borderImageSliceValue(cs.BorderImage))
+	put("border-image-width", borderImageWidthValue(cs.BorderImage))
+	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
+	put("border-image-repeat", borderImageRepeatValue(cs.BorderImage))
+	put("box-shadow", boxShadowValue(cs))
+	put("text-shadow", textShadowValue(cs.TextShadow))
+	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
+	put("caption-side", defaultKeyword(cs.CaptionSide, "top"))
+	put("empty-cells", defaultKeyword(cs.EmptyCells, "show"))
+	put("overlay", "none")
+	if cs.BorderCollapse {
+		put("border-collapse", "collapse")
+	} else {
+		put("border-collapse", "separate")
+	}
+	if cs.BorderSpacingH == cs.BorderSpacingV {
+		put("border-spacing", px(cs.BorderSpacingH))
+	} else {
+		put("border-spacing", px(cs.BorderSpacingH)+" "+px(cs.BorderSpacingV))
+	}
+	put("grid-template-columns", defaultKeyword(cs.GridTemplateColumns, "none"))
+	put("grid-template-rows", defaultKeyword(cs.GridTemplateRows, "none"))
+	put("grid-template-areas", defaultKeyword(cs.GridTemplateAreas, "none"))
+	put("grid-area", defaultKeyword(cs.GridArea, "auto / auto / auto / auto"))
+	put("grid-column", defaultKeyword(cs.GridColumn, "auto"))
+	put("grid-row", defaultKeyword(cs.GridRow, "auto"))
+	put("object-fit", defaultKeyword(cs.ObjectFit, "fill"))
+	put("writing-mode", defaultKeyword(cs.WritingMode, "horizontal-tb"))
+	put("color-scheme", defaultKeyword(cs.ColorScheme, "normal"))
+	put("text-transform", defaultKeyword(cs.TextTransform, "none"))
+	put("text-indent", px(cs.TextIndent))
+	put("letter-spacing", spacingValue(cs.LetterSpacing))
+	put("word-spacing", spacingValue(cs.WordSpacing))
+	put("vertical-align", defaultKeyword(cs.VerticalAlign, "baseline"))
+	content := defaultKeyword(cs.ContentRaw, "normal")
+	if strings.Contains(strings.ToLower(content), "light-dark(") {
+		content = resolveLightDark(content, cs.UsedColorScheme())
+		if strings.HasPrefix(strings.ToLower(content), "url(") {
+			content = canonicalBackgroundImageURLs(content)
+		}
+	}
+	put("content", content)
+	put("will-change", defaultKeyword(cs.WillChange, "auto"))
+	put("counter-reset", counterRawValue(cs.CounterResetRaw, 0, cs.CounterReset))
+	put("counter-set", counterRawValue(cs.CounterSetRaw, 0, cs.CounterSet))
+	put("counter-increment", counterRawValue(cs.CounterIncrementRaw, 1, cs.CounterIncrement))
+
+	put("font-variant-caps", fontInitial(cs.FontVariantCaps, "normal"))
+	put("font-variant-ligatures", fontInitial(cs.FontVariantLigatures, "normal"))
+	put("font-variant-east-asian", fontInitial(cs.FontVariantEastAsian, "normal"))
+	put("font-variant-alternates", fontInitial(cs.FontVariantAlternates, "normal"))
+	put("font-variant-position", fontInitial(cs.FontVariantPosition, "normal"))
+	put("font-variant-emoji", fontInitial(cs.FontVariantEmoji, "normal"))
+	put("font-variant-numeric", fontInitial(cs.FontVariantNumeric, "normal"))
+	put("font-variant", fontVariantValue(cs))
+	put("font-feature-settings", fontSettingsValue(cs.FontFeatureSettings, false))
+	put("font-variation-settings", fontSettingsValue(cs.FontVariationSettings, true))
+	put("font-kerning", fontInitial(cs.FontKerning, "auto"))
+	put("font-optical-sizing", fontInitial(cs.FontOpticalSizing, "auto"))
+	put("font-size-adjust", fontInitial(cs.FontSizeAdjust, "none"))
+	put("font-synthesis", fontInitial(cs.FontSynthesis, "weight style small-caps position"))
+	put("font-synthesis-weight", fontInitial(cs.FontSynthesisWeight, "auto"))
+	put("font-synthesis-style", fontInitial(cs.FontSynthesisStyle, "auto"))
+	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
+	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
+	put("font-width", canonicalFontWidthComputed(cs.FontWidth))
+	_ = cs.FontStretchSpecified
+	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
+	put("math-style", defaultKeyword(cs.MathStyle, "normal"))
+	put("font-language-override", canonicalLanguageOverride(fontInitial(cs.FontLanguageOverride, "normal")))
 
 	for name, value := range cs.Custom {
 		put(name, value)
 	}
 	return out
+}
+
+func axisKeywordValue(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "revert" {
+		return initial
+	}
+	return value
+}
+
+func scrollSnapTypeValue(cs *style.ComputedStyle) string {
+	axis := strings.TrimSpace(strings.ToLower(cs.ScrollSnapType))
+	strictness := strings.TrimSpace(strings.ToLower(cs.ScrollSnapStrictness))
+	if axis == "" {
+		axis = "none"
+	}
+	if strictness == "" {
+		strictness = "proximity"
+	}
+	if axis == "none" && strictness == "mandatory" {
+		return "both mandatory"
+	}
+	if axis == "none" {
+		return "none"
+	}
+	return axis + " " + strictness
+}
+
+func defaultKeyword(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return initial
+	}
+	return value
+}
+
+func canonicalLanguageOverride(value string) string {
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		content := strings.TrimRight(value[1:len(value)-1], " ")
+		return value[:1] + content + value[len(value)-1:]
+	}
+	return value
+}
+
+func fontInitial(value, initial string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "inherit" {
+		return initial
+	}
+	return value
+}
+
+func flexDirectionKeyword(d style.FlexDirection) string {
+	switch d {
+	case style.FlexRowReverse:
+		return "row-reverse"
+	case style.FlexColumn:
+		return "column"
+	case style.FlexColumnReverse:
+		return "column-reverse"
+	}
+	return "row"
+}
+
+func flexWrapKeyword(w style.FlexWrap) string {
+	switch w {
+	case style.FlexWrapValue:
+		return "wrap"
+	case style.FlexWrapReverse:
+		return "wrap-reverse"
+	}
+	return "nowrap"
+}
+
+func listStyleTypeKeyword(t style.ListStyleType) string {
+	switch t {
+	case style.ListStyleNone:
+		return "none"
+	case style.ListStyleDisc:
+		return "disc"
+	case style.ListStyleCircle:
+		return "circle"
+	case style.ListStyleSquare:
+		return "square"
+	case style.ListStyleDecimal:
+		return "decimal"
+	case style.ListStyleDecimalLeadingZero:
+		return "decimal-leading-zero"
+	case style.ListStyleUpperRoman:
+		return "upper-roman"
+	case style.ListStyleLowerRoman:
+		return "lower-roman"
+	case style.ListStyleUpperAlpha:
+		return "upper-alpha"
+	case style.ListStyleLowerAlpha:
+		return "lower-alpha"
+	case style.ListStyleGeorgian:
+		return "georgian"
+	case style.ListStyleArmenian:
+		return "armenian"
+	}
+	return ""
+}
+
+func bgBoxKeyword(b style.BgBox) string {
+	switch b {
+	case style.BgBoxPadding:
+		return "padding-box"
+	case style.BgBoxContent:
+		return "content-box"
+	case style.BgBoxText:
+		return "text"
+	case style.BgBoxBorderArea:
+		return "border-area"
+	}
+	return "border-box"
+}
+
+func bgRepeatKeyword(r style.BgRepeat) string {
+	switch r {
+	case style.BgRepeatRepeatX:
+		return "repeat-x"
+	case style.BgRepeatRepeatY:
+		return "repeat-y"
+	case style.BgRepeatNoRepeat:
+		return "no-repeat"
+	case style.BgRepeatRound:
+		return "round"
+	case style.BgRepeatSpace:
+		return "space"
+	}
+	return "repeat"
+}
+
+func borderImageSourceValue(bi css.BorderImage, color css.Color, fontSize, lineHeight float32, colorScheme string) string {
+	if strings.TrimSpace(bi.SourceRaw) != "" {
+		return canonicalBackgroundImageSpecifiedValue(bi.SourceRaw, color, fontSize, lineHeight, colorScheme)
+	}
+	if bi.Source == "" {
+		return "none"
+	}
+	return "url(\"" + bi.Source + "\")"
+}
+
+func borderImageSliceValue(bi css.BorderImage) string {
+	if bi.SliceComputed != "" {
+		return bi.SliceComputed
+	}
+	if !bi.HasSlice {
+		return "100%"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		if bi.SlicePct[i] {
+			parts[i] = formatCSSNumber(float64(bi.Slice[i])) + "%"
+		} else {
+			parts[i] = formatCSSNumber(float64(bi.Slice[i]))
+		}
+	}
+	out := collapseFour(parts)
+	if bi.Fill {
+		out += " fill"
+	}
+	return out
+}
+
+func borderImageWidthValue(bi css.BorderImage) string {
+	if bi.WidthComputed != "" {
+		return bi.WidthComputed
+	}
+	if !bi.HasWidth {
+		return "1"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		switch bi.WidthU[i] {
+		case css.BiWidthAuto:
+			parts[i] = "auto"
+		case css.BiWidthLength:
+			if bi.WidthPct[i] {
+				parts[i] = formatCSSNumber(float64(bi.Width[i])) + "%"
+			} else {
+				parts[i] = px(bi.Width[i])
+			}
+		default:
+			parts[i] = formatCSSNumber(float64(bi.Width[i]))
+		}
+	}
+	return collapseFour(parts)
+}
+
+func borderImageOutsetValue(bi css.BorderImage) string {
+	if bi.OutsetComputed != "" {
+		return bi.OutsetComputed
+	}
+	if !bi.HasOutset {
+		return "0"
+	}
+	parts := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		if bi.OutsetN[i] {
+			parts[i] = formatCSSNumber(float64(bi.Outset[i]))
+		} else {
+			parts[i] = px(bi.Outset[i])
+		}
+	}
+	return collapseFour(parts)
+}
+
+func borderImageRepeatKeyword(r css.BorderImageRepeat) string {
+	switch r {
+	case css.BiRepeatRepeat:
+		return "repeat"
+	case css.BiRepeatRound:
+		return "round"
+	case css.BiRepeatSpace:
+		return "space"
+	}
+	return "stretch"
+}
+
+func borderImageRepeatValue(bi css.BorderImage) string {
+	x := borderImageRepeatKeyword(bi.RepeatX)
+	y := borderImageRepeatKeyword(bi.RepeatY)
+	if x == y {
+		return x
+	}
+	return x + " " + y
+}
+
+func collapseFour(parts []string) string {
+	if parts[0] == parts[1] && parts[1] == parts[2] && parts[2] == parts[3] {
+		return parts[0]
+	}
+	if parts[0] == parts[2] && parts[1] == parts[3] {
+		return parts[0] + " " + parts[1]
+	}
+	if parts[1] == parts[3] {
+		return parts[0] + " " + parts[1] + " " + parts[2]
+	}
+	return strings.Join(parts, " ")
+}
+func backgroundImageValue(cs *style.ComputedStyle) string {
+	lineHeight := cs.FontSize
+	if cs.LineHeight > 0 && cs.LineHeight != cs.FontSize {
+		lineHeight = cs.LineHeight
+	}
+	if cs.BackgroundImageRaw != "" {
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImageRaw, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
+	}
+	if cs.BackgroundImage != "" {
+		return canonicalBackgroundImageSpecifiedValue(cs.BackgroundImage, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
+	}
+	return "none"
+}
+
+func canonicalListStyleImageSpecified(value string) string {
+	trimmed := strings.TrimSpace(value)
+	open := strings.Index(trimmed, "(")
+	if open < 0 || !strings.HasSuffix(trimmed, ")") {
+		return trimmed
+	}
+	name := strings.TrimSpace(trimmed[:open])
+	lowerName := strings.ToLower(name)
+	if !strings.Contains(lowerName, "gradient") {
+		return trimmed
+	}
+	inner := trimmed[open+1 : len(trimmed)-1]
+	parts := splitTopLevelComma(inner)
+	for i, part := range parts {
+		fields := strings.Fields(part)
+		for j, field := range fields {
+			if strings.HasPrefix(field, "#") {
+				fields[j] = canonicalOpaqueColor(field)
+			}
+		}
+		parts[i] = strings.Join(fields, " ")
+	}
+	return name + "(" + strings.Join(parts, ", ") + ")"
+}
+
+func listStyleImageValue(cs *style.ComputedStyle) string {
+	if cs.ListStyleImage == "" {
+		return "none"
+	}
+	lineHeight := cs.FontSize
+	if cs.LineHeight > 0 && cs.LineHeight != cs.FontSize {
+		lineHeight = cs.LineHeight
+	}
+	return canonicalBackgroundImageSpecifiedValue(cs.ListStyleImage, cs.Color, cs.FontSize, lineHeight, cs.UsedColorScheme())
+}
+
+func canonicalBackgroundImageSpecifiedValue(value string, color css.Color, fontSize, lineHeight float32, colorScheme string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		trimmed := strings.TrimSpace(layer)
+		hadLightDark := strings.Contains(strings.ToLower(trimmed), "light-dark(")
+		trimmed = resolveLightDark(trimmed, colorScheme)
+		lower := strings.ToLower(trimmed)
+		if hadLightDark && lower == "none" {
+			out = append(out, "image(rgba(0, 0, 0, 0))")
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") {
+			out = append(out, canonicalBackgroundImageURLs(trimmed))
+			continue
+		}
+		out = append(out, canonicalGradientLayer(trimmed, color, fontSize, lineHeight))
+	}
+	return strings.Join(out, ", ")
+}
+
+func resolveLightDark(value, colorScheme string) string {
+	lower := strings.ToLower(value)
+	start := strings.Index(lower, "light-dark(")
+	if start < 0 {
+		return value
+	}
+	open := start + len("light-dark")
+	close := matchingCloseParen(value, open)
+	if close < 0 {
+		return value
+	}
+	parts := splitTopLevelComma(value[open+1 : close])
+	if len(parts) != 2 {
+		return value
+	}
+	chosen := strings.TrimSpace(parts[0])
+	if colorScheme == "dark" {
+		chosen = strings.TrimSpace(parts[1])
+	}
+	chosen = resolveLightDark(chosen, colorScheme)
+	return resolveLightDark(value[:start]+chosen+value[close+1:], colorScheme)
+}
+
+func matchingCloseParen(value string, open int) int {
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := open; i < len(value); i++ {
+		ch := value[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func canonicalCrossFade(value string) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "cross-fade(") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return value
+	}
+	trimmed := strings.TrimSpace(value)
+	inner := trimmed[len("cross-fade(") : len(trimmed)-1]
+	args := splitTopLevelComma(inner)
+	out := make([]string, 0, len(args))
+	for _, arg := range args {
+		fields := splitTopLevelSpaceTokens(strings.TrimSpace(arg))
+		percent := ""
+		var others []string
+		for _, field := range fields {
+			if parsed := css.ParseValue(field); parsed.Type == css.ValuePercentage {
+				percent = field
+				continue
+			}
+			others = append(others, field)
+		}
+		parts := append(others, percent)
+		if percent == "" {
+			parts = others
+		}
+		out = append(out, strings.Join(parts, " "))
+	}
+	return "cross-fade(" + strings.Join(out, ", ") + ")"
+}
+
+func canonicalBackgroundImageSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		trimmed := strings.TrimSpace(layer)
+		if strings.HasPrefix(strings.ToLower(trimmed), "cross-fade(") {
+			out = append(out, canonicalCrossFade(trimmed))
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalBackgroundImageURLs(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		layer = strings.TrimSpace(layer)
+		lower := strings.ToLower(layer)
+		if strings.HasPrefix(lower, "url(") && strings.HasSuffix(layer, ")") {
+			inner := strings.TrimSpace(layer[4 : len(layer)-1])
+			if len(inner) >= 2 && inner[0] == '\'' && inner[len(inner)-1] == '\'' {
+				body := strings.ReplaceAll(inner[1:len(inner)-1], `"`, `\"`)
+				inner = `"` + body + `"`
+			}
+			if inner != "" && inner[0] != '"' && inner[0] != '\'' {
+				inner = "\"" + inner + "\""
+			}
+			out = append(out, "url("+inner+")")
+			continue
+		}
+		out = append(out, layer)
+	}
+	return strings.Join(out, ", ")
+}
+
+func backgroundRepeatValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundRepeatRaw != "" {
+		return canonicalBackgroundRepeat(cs.BackgroundRepeatRaw)
+	}
+	x := bgRepeatKeyword(cs.BackgroundRepeat)
+	y := bgRepeatKeyword(cs.BackgroundRepeatY)
+	if x == y {
+		return x
+	}
+	return x + " " + y
+}
+
+func splitTopLevelSlash(value string) []string {
+	var out []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func splitBorderImageSlice(value string) (numbers []string, fill bool, ok bool) {
+	slicesBeforeFill := false
+	for _, token := range splitTopLevelSpaceTokens(strings.ToLower(value)) {
+		if token == "fill" {
+			if fill {
+				return nil, false, false
+			}
+			fill = true
+			slicesBeforeFill = len(numbers) > 0
+			continue
+		}
+		if fill && slicesBeforeFill {
+			return nil, false, false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueNumber, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return nil, false, false
+			}
+			numbers = append(numbers, token)
+		case css.ValueFunc:
+			if !strings.HasPrefix(strings.ToLower(token), "calc(") {
+				return nil, false, false
+			}
+			numbers = append(numbers, token)
+		default:
+			return nil, false, false
+		}
+	}
+	if len(numbers) == 0 || len(numbers) > 4 {
+		return nil, false, false
+	}
+	return numbers, fill, true
+}
+
+func canonicalBorderImageSlice(value string) string {
+	numbers, fill, ok := splitBorderImageSlice(value)
+	if !ok {
+		return value
+	}
+	out := strings.Join(numbers, " ")
+	if fill {
+		out += " fill"
+	}
+	return out
+}
+
+func stripCalcSignCalls(field string) string {
+	for {
+		idx := strings.Index(field, "sign(")
+		if idx < 0 {
+			return field
+		}
+		depth := 0
+		end := idx + len("sign(") - 1
+		for end < len(field) {
+			if field[end] == '(' {
+				depth++
+			} else if field[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		field = field[:idx] + field[end:]
+	}
+}
+
+func calcExpressionHasUnit(field string) bool {
+	lower := strings.ToLower(stripCalcSignCalls(field))
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidCounterStyleArgument(arg string) bool {
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "", "none", "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
+}
+
+func validContentValue(value string) bool {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		lower := strings.ToLower(value[i:])
+		name := ""
+		switch {
+		case strings.HasPrefix(lower, "counters("):
+			name = "counters("
+		case strings.HasPrefix(lower, "counter("):
+			name = "counter("
+		}
+		if name == "" {
+			continue
+		}
+		depth := 0
+		var innerQuote byte
+		var innerEscaped bool
+		end := -1
+		for j := i + len(name) - 1; j < len(value); j++ {
+			c := value[j]
+			if innerQuote != 0 {
+				if innerEscaped {
+					innerEscaped = false
+				} else if c == '\\' {
+					innerEscaped = true
+				} else if c == innerQuote {
+					innerQuote = 0
+				}
+				continue
+			}
+			if c == '\'' || c == '"' {
+				innerQuote = c
+				continue
+			}
+			if c == '(' {
+				depth++
+			} else if c == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			return true
+		}
+		args := splitTopLevelComma(value[i+len(name) : end])
+		if name == "counter(" {
+			if len(args) >= 2 && invalidCounterStyleArgument(args[1]) {
+				return false
+			}
+		} else if len(args) >= 3 && invalidCounterStyleArgument(args[2]) {
+			return false
+		}
+		i = end
+	}
+	return true
+}
+
+func splitCounterTokens(value string) []string {
+	var out []string
+	var cur strings.Builder
+	depth := 0
+	escaped := false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range value {
+		if escaped {
+			cur.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			cur.WriteRune(r)
+			escaped = true
+			continue
+		}
+		if r == '(' {
+			depth++
+			cur.WriteRune(r)
+			continue
+		}
+		if r == ')' {
+			if depth > 0 {
+				depth--
+			}
+			cur.WriteRune(r)
+			continue
+		}
+		if depth == 0 && unicode.IsSpace(r) {
+			flush()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	flush()
+	return out
+}
+
+func validCounterName(name string) bool {
+	lower := strings.ToLower(name)
+	switch lower {
+	case "", "none", "inherit", "initial", "unset", "revert", "revert-layer", "default":
+		return false
+	}
+	escaped := false
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == ',' || ch == '(' || ch == ')' || ch == '"' || ch == '\'' || ch == ' ' || ch == '\t' {
+			return false
+		}
+		if i == 0 && (ch >= '0' && ch <= '9' || ch == '+' || ch == '-') {
+			return false
+		}
+	}
+	return !escaped
+}
+
+func counterValueToken(token string) bool {
+	lower := strings.ToLower(token)
+	if strings.HasPrefix(lower, "calc(") || strings.HasPrefix(lower, "min(") || strings.HasPrefix(lower, "max(") || strings.HasPrefix(lower, "clamp(") {
+		return true
+	}
+	if token == "" {
+		return false
+	}
+	start := 0
+	if token[0] == '+' || token[0] == '-' {
+		start = 1
+	}
+	if start >= len(token) {
+		return false
+	}
+	for i := start; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalCounterList(value string, defaultValue string, allowReversed bool) (string, bool) {
+	tokens := splitCounterTokens(strings.TrimSpace(value))
+	if len(tokens) == 0 {
+		return "", false
+	}
+	if len(tokens) == 1 {
+		lower := strings.ToLower(tokens[0])
+		switch lower {
+		case "none", "inherit", "initial", "unset", "revert", "revert-layer":
+			return lower, true
+		}
+	}
+	if strings.EqualFold(tokens[0], "none") {
+		return "", false
+	}
+	out := make([]string, 0, len(tokens)*2)
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		lower := strings.ToLower(token)
+		reversed := false
+		name := token
+		if allowReversed && strings.HasPrefix(lower, "reversed(") && strings.HasSuffix(token, ")") {
+			name = token[len("reversed(") : len(token)-1]
+			reversed = true
+		} else if strings.HasPrefix(lower, "reversed(") {
+			return "", false
+		}
+		if !validCounterName(name) {
+			return "", false
+		}
+		part := name
+		if reversed {
+			part = "reversed(" + name + ")"
+		}
+		if i+1 < len(tokens) && counterValueToken(tokens[i+1]) {
+			part += " " + tokens[i+1]
+			i++
+		} else if !reversed {
+			part += " " + defaultValue
+		}
+		out = append(out, part)
+	}
+	return strings.Join(out, " "), true
+}
+
+func canonicalFlexCalc(value string, evaluate bool) string {
+	raw := strings.TrimSpace(value)
+	lower := strings.ToLower(raw)
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(raw, ")") {
+		return value
+	}
+	inner := strings.TrimSpace(raw[len("calc(") : len(raw)-1])
+	if strings.Contains(inner, "sign(") {
+		return "calc(" + swapSignMultiplication(inner) + ")"
+	}
+	if evaluate {
+		if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+			return "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		}
+	}
+	return value
+}
+
+func validFlexShorthand(value string) bool {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+	if len(fields) == 0 || len(fields) > 3 {
+		return false
+	}
+	numbers := 0
+	basisTokens := 0
+	for _, field := range fields {
+		switch field {
+		case "none", "auto":
+			if len(fields) != 1 {
+				return false
+			}
+			return true
+		case "content", "max-content", "min-content", "fit-content":
+			basisTokens++
+			continue
+		}
+		if strings.HasPrefix(field, "calc(") {
+			if calcExpressionHasUnit(field) {
+				basisTokens++
+			} else {
+				numbers++
+			}
+			continue
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueNumber:
+			if parsed.Num < 0 {
+				return false
+			}
+			if basisTokens > 0 && parsed.Num != 0 {
+				return false
+			}
+			if numbers >= 2 {
+				if parsed.Num != 0 {
+					return false
+				}
+				basisTokens++
+				continue
+			}
+			numbers++
+		case css.ValueLength, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+			basisTokens++
+		default:
+			return false
+		}
+	}
+	if numbers > 2 || basisTokens > 1 {
+		return false
+	}
+	if basisTokens > 0 && numbers == 0 && len(fields) > 1 {
+		return false
+	}
+	return true
+}
+
+func isBorderCornerRadius(prop string) bool {
+	switch prop {
+	case "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+		"border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius":
+		return true
+	}
+	return false
+}
+
+func validRadiusGroup(value string) bool {
+	fields := splitTopLevelSpaceTokens(value)
+	if len(fields) == 0 || len(fields) > 4 {
+		return false
+	}
+	for _, field := range fields {
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueLength, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+		case css.ValueNumber:
+			if parsed.Num != 0 {
+				return false
+			}
+		case css.ValueFunc:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validBorderRadius(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	parts := splitTopLevelSlash(value)
+	if len(parts) > 2 {
+		return false
+	}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return false
+		}
+		if !validRadiusGroup(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func validCornerRadius(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	fields := splitTopLevelSpaceTokens(value)
+	return len(fields) >= 1 && len(fields) <= 2 && validRadiusGroup(value)
+}
+
+func canonicalFlexFlow(value string) (string, bool) {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+	if len(fields) == 0 || len(fields) > 2 {
+		return "", false
+	}
+	direction := "row"
+	wrap := "nowrap"
+	directionSeen, wrapSeen := false, false
+	for _, field := range fields {
+		switch field {
+		case "row", "row-reverse", "column", "column-reverse":
+			if directionSeen {
+				return "", false
+			}
+			direction = field
+			directionSeen = true
+		case "nowrap", "wrap", "wrap-reverse":
+			if wrapSeen {
+				return "", false
+			}
+			wrap = field
+			wrapSeen = true
+		default:
+			return "", false
+		}
+	}
+	if direction != "row" && wrap != "nowrap" {
+		return direction + " " + wrap, true
+	}
+	if direction != "row" {
+		return direction, true
+	}
+	if wrap != "nowrap" {
+		return wrap, true
+	}
+	return "row", true
+}
+
+func canonicalBoxShadow(value string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "none" {
+		return "none", true
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(strings.TrimSpace(layer))
+		if len(fields) == 0 {
+			return "", false
+		}
+		var lengths []string
+		color := ""
+		inset := false
+		colorAfterLength := false
+		insetAfterLength := false
+		for _, field := range fields {
+			lowerField := strings.ToLower(field)
+			if lowerField == "inset" {
+				if inset {
+					return "", false
+				}
+				inset = true
+				insetAfterLength = len(lengths) > 0
+				continue
+			}
+			if lowerField == "auto" {
+				return "", false
+			}
+			if lowerField == "currentcolor" {
+				if color != "" {
+					return "", false
+				}
+				colorAfterLength = len(lengths) > 0
+				color = "currentcolor"
+				continue
+			}
+			parsed := css.ParseValue(field)
+			if parsed.Type == css.ValueColor {
+				if color != "" {
+					return "", false
+				}
+				colorAfterLength = len(lengths) > 0
+				if strings.HasPrefix(field, "#") {
+					color = cssColor(parsed.Color)
+				} else {
+					color = lowerField
+				}
+				continue
+			}
+			if colorAfterLength || insetAfterLength {
+				return "", false
+			}
+			switch parsed.Type {
+			case css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueFunc && strings.Contains(field, "%") {
+					return "", false
+				}
+				lengths = append(lengths, field)
+			case css.ValueNumber:
+				if parsed.Num != 0 {
+					return "", false
+				}
+				lengths = append(lengths, "0px")
+			default:
+				return "", false
+			}
+		}
+		if len(lengths) < 2 || len(lengths) > 4 {
+			return "", false
+		}
+		if len(lengths) >= 3 {
+			if blur := css.ParseValue(lengths[2]); blur.Type == css.ValueLength && blur.Num < 0 {
+				return "", false
+			}
+		}
+		parts := make([]string, 0, len(lengths)+2)
+		if color != "" {
+			parts = append(parts, color)
+		}
+		parts = append(parts, lengths...)
+		if inset {
+			parts = append(parts, "inset")
+		}
+		out = append(out, strings.Join(parts, " "))
+	}
+	return strings.Join(out, ", "), true
+}
+
+func validBorderShorthandValue(value string) bool {
+	widths, styles := 0, 0
+	colorSeen := false
+	for _, token := range splitTopLevelSpaceTokens(value) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "thin", "medium", "thick":
+			widths++
+			continue
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			styles++
+			continue
+		case "auto":
+			return false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueColor:
+			colorSeen = true
+		case css.ValueLength, css.ValueFunc:
+			if parsed.Type == css.ValueLength && parsed.Num < 0 {
+				return false
+			}
+			widths++
+		case css.ValueNumber:
+			if parsed.Num != 0 {
+				return false
+			}
+			widths++
+		default:
+			lower2 := strings.ToLower(token)
+			for _, fn := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "color(", "color-mix(", "light-dark(", "currentcolor"} {
+				if strings.HasPrefix(lower2, fn) || lower2 == "currentcolor" {
+					colorSeen = true
+					parsed = css.Value{Type: css.ValueColor}
+					break
+				}
+			}
+			if parsed.Type != css.ValueColor {
+				return false
+			}
+		}
+	}
+	if widths > 1 || styles > 1 {
+		return false
+	}
+	_ = colorSeen
+	return true
+}
+
+func validFontSizeAdjust(value string) bool {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || len(fields) > 2 {
+		return false
+	}
+	if len(fields) == 1 {
+		switch fields[0] {
+		case "none", "from-font":
+			return true
+		}
+		if strings.HasPrefix(fields[0], "calc(") {
+			return true
+		}
+		n, err := strconv.ParseFloat(fields[0], 64)
+		return err == nil && n >= 0
+	}
+	switch fields[0] {
+	case "ex-height", "cap-height", "ch-width", "ic-width", "ic-height":
+	default:
+		return false
+	}
+	second := fields[1]
+	switch second {
+	case "none":
+		return false
+	case "from-font":
+		return true
+	}
+	if strings.HasPrefix(second, "calc(") {
+		return true
+	}
+	n, err := strconv.ParseFloat(second, 64)
+	return err == nil && n >= 0
+}
+
+func canonicalFontWeight(value string) string {
+	raw := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(raw, "calc(") {
+		return value
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(raw, "calc("), ")")
+	if strings.Contains(inner, "sign(") {
+		return "calc(" + swapSignMultiplication(inner) + ")"
+	}
+	if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+		return "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+	}
+	return value
+}
+
+func canonicalFontSizeAdjust(value string) string {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 {
+		return value
+	}
+	basis := "ex-height"
+	item := fields[0]
+	if len(fields) == 2 {
+		basis = fields[0]
+		item = fields[1]
+	}
+	if item == "none" || item == "from-font" {
+		if basis == "ex-height" {
+			return item
+		}
+		return basis + " " + item
+	}
+	if strings.HasPrefix(item, "calc(") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(item, "calc("), ")")
+		if strings.Contains(inner, "sign(") {
+			item = "calc(" + swapSignMultiplication(inner) + ")"
+		} else if v, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+			item = "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		}
+	}
+	if basis == "ex-height" {
+		return item
+	}
+	return basis + " " + item
+}
+
+func canonicalSpecifiedFontStyle(value string) string {
+	raw := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if strings.HasPrefix(raw, "oblique") {
+		angle := strings.TrimSpace(strings.TrimPrefix(raw, "oblique"))
+		if angle == "" {
+			return "oblique"
+		}
+		if angle == "0deg" {
+			return "normal"
+		}
+		if strings.HasPrefix(angle, "calc(") {
+			inner := angle[len("calc("):]
+			inner = strings.TrimSuffix(inner, ")")
+			if strings.Contains(inner, "sign(") {
+				return "oblique calc(" + swapSignMultiplication(inner) + ")"
+			}
+			if v, ok := css.EvalCalc(angle, 16, 1440, 900); ok {
+				if strings.Contains(angle, "deg") {
+					v *= 57.29577951308232
+				}
+				return "oblique calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + "deg)"
+			}
+		}
+		return raw
+	}
+	return raw
+}
+
+func swapSignMultiplication(expr string) string {
+	idx := strings.Index(expr, "sign(")
+	if idx < 0 {
+		return expr
+	}
+	depth := 0
+	end := idx + len("sign(") - 1
+	for end < len(expr) {
+		if expr[end] == '(' {
+			depth++
+		} else if expr[end] == ')' {
+			depth--
+			if depth == 0 {
+				end++
+				break
+			}
+		}
+		end++
+	}
+	rest := expr[end:]
+	trimmed := strings.TrimLeft(rest, " ")
+	if !strings.HasPrefix(trimmed, "*") {
+		return expr
+	}
+	after := strings.TrimSpace(strings.TrimPrefix(trimmed, "*"))
+	factorEnd := 0
+	for factorEnd < len(after) && (after[factorEnd] == '.' || after[factorEnd] == '-' || after[factorEnd] == '+' || after[factorEnd] == '%' || after[factorEnd] >= '0' && after[factorEnd] <= '9') {
+		factorEnd++
+	}
+	for factorEnd < len(after) && after[factorEnd] >= 'a' && after[factorEnd] <= 'z' {
+		factorEnd++
+	}
+	if factorEnd == 0 {
+		return expr
+	}
+	factor := strings.TrimSpace(after[:factorEnd])
+	tail := strings.TrimSpace(after[factorEnd:])
+	left := strings.TrimSpace(expr[:idx])
+	right := strings.TrimSpace(tail)
+	replacement := factor + " * " + expr[idx:end]
+	if left != "" {
+		if strings.HasSuffix(left, "(") {
+			replacement = left + replacement
+		} else {
+			replacement = left + " " + replacement
+		}
+	}
+	if right != "" {
+		if strings.HasPrefix(right, ")") {
+			replacement += right
+		} else {
+			replacement += " " + right
+		}
+	}
+	return replacement
+}
+
+func escapeFontTag(tag string) string {
+	decoded := css.DecodeEscapes(tag)
+	var b strings.Builder
+	for _, r := range decoded {
+		if r == '"' || r == '\\' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isMathFunctionValue(value string) bool {
+	s := strings.ToLower(strings.TrimSpace(value))
+	open := strings.IndexByte(s, '(')
+	if open < 1 || !strings.HasSuffix(s, ")") {
+		return false
+	}
+	name := s[:open]
+	for _, known := range []string{"sign", "abs", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "sibling-index", "sibling-count"} {
+		if name == known {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRelativeUnit(value string) bool {
+	lower := strings.ToLower(value)
+	for _, unit := range []string{"em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "%"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalFontSettingsSpecified(value string, variation bool) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "normal" {
+		return "normal"
+	}
+	parts := splitTopLevelComma(value)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var tag, rest string
+		if part[0] == '"' || part[0] == '\'' {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 {
+				continue
+			}
+			tag = part[1 : 1+end]
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			continue
+		}
+		canonicalTag := "\"" + escapeFontTag(tag) + "\""
+		if variation {
+			if n, err := strconv.ParseFloat(rest, 64); err == nil {
+				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
+			} else if isMathFunctionValue(rest) && !hasRelativeUnit(rest) && !strings.Contains(strings.ToLower(rest), "sibling-") {
+				parsed := css.ParseValue(rest)
+				if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
+					canonicalTag += " calc(" + strconv.FormatFloat(float64(v), 'f', -1, 32) + ")"
+				} else {
+					canonicalTag += " " + rest
+				}
+			} else {
+				canonicalTag += " " + rest
+			}
+			out = append(out, canonicalTag)
+			continue
+		}
+		lowerRest := strings.ToLower(rest)
+		switch lowerRest {
+		case "", "on", "1":
+		case "off":
+			canonicalTag += " 0"
+		default:
+			if strings.HasPrefix(lowerRest, "calc(") || strings.HasPrefix(lowerRest, "min(") || strings.HasPrefix(lowerRest, "max(") || strings.HasPrefix(lowerRest, "clamp(") {
+				canonicalTag += " " + rest
+				break
+			}
+			if n, err := strconv.ParseFloat(rest, 64); err == nil && n != 1 {
+				canonicalTag += " " + strconv.FormatFloat(n, 'f', -1, 64)
+			}
+		}
+		out = append(out, canonicalTag)
+	}
+	return strings.Join(out, ", ")
+}
+
+var fontVariantTokens = map[string]bool{
+	"all-small-caps": true, "petite-caps": true, "titling-caps": true, "unicase": true,
+	"lining-nums": true, "oldstyle-nums": true, "proportional-nums": true,
+	"tabular-nums": true, "diagonal-fractions": true, "stacked-fractions": true,
+	"ordinal": true, "slashed-zero": true, "common-ligatures": true,
+	"no-common-ligatures": true, "discretionary-ligatures": true,
+	"no-discretionary-ligatures": true, "historical-ligatures": true,
+	"no-historical-ligatures": true, "contextual": true, "no-contextual": true,
+	"full-width": true, "full-size-kana": true,
+}
+
+func validFontShorthand(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	switch lower {
+	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
+		return true
+	}
+	rawFields := splitTopLevelSpaceTokens(value)
+	fields := make([]string, 0, len(rawFields))
+	for _, raw := range rawFields {
+		fields = append(fields, strings.Split(raw, "/")...)
+	}
+	styles, weights, stretches, variants, sizes := 0, 0, 0, 0, 0
+	normals := 0
+	for i, field := range fields {
+		token := strings.ToLower(field)
+		if token == "/" {
+			continue
+		}
+		if fontVariantTokens[token] {
+			return false
+		}
+		switch token {
+		case "normal":
+			normals++
+			continue
+		case "italic", "oblique":
+			styles++
+			continue
+		case "small-caps":
+			variants++
+			continue
+		case "bold", "bolder", "lighter":
+			weights++
+			continue
+		case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+			stretches++
+			continue
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger":
+			sizes++
+			if sizes > 1 || i+1 >= len(fields) {
+				return false
+			}
+			continue
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueLength, css.ValuePercentage:
+			sizes++
+			if sizes > 1 || i+1 >= len(fields) {
+				return false
+			}
+		case css.ValueFunc:
+			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
+				sizes++
+				if sizes > 1 || i+1 >= len(fields) {
+					return false
+				}
+			}
+		}
+	}
+	if styles > 1 || weights > 1 || stretches > 1 || variants > 1 || normals > 4 || sizes != 1 {
+		return false
+	}
+	if styles+weights+stretches+variants+normals > 4 {
+		return false
+	}
+	return true
+}
+
+func validFontLanguageOverride(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "normal" {
+		return true
+	}
+	if len(value) < 3 || value[0] != '"' || value[len(value)-1] != '"' {
+		return false
+	}
+	content := value[1 : len(value)-1]
+	if len(content) < 1 || len(content) > 4 || strings.TrimSpace(content) == "" {
+		return false
+	}
+	for i := 0; i < len(content); i++ {
+		if content[i] < 0x20 || content[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func validFontSynthesis(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false
+	}
+	allowed := map[string]int{"weight": 0, "style": 1, "oblique-only": 1, "small-caps": 2, "position": 3}
+	seen := map[string]bool{}
+	for _, field := range fields {
+		if field == "none" {
+			return len(fields) == 1
+		}
+		if _, ok := allowed[field]; !ok {
+			return false
+		}
+		if seen[field] {
+			return false
+		}
+		seen[field] = true
+	}
+	if seen["style"] && seen["oblique-only"] {
+		return false
+	}
+	return true
+}
+
+func canonicalFontSynthesis(value string) string {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	order := map[string]int{"weight": 0, "style": 1, "oblique-only": 1, "small-caps": 2, "position": 3}
+	sort.SliceStable(fields, func(i, j int) bool { return order[fields[i]] < order[fields[j]] })
+	return strings.Join(fields, " ")
+}
+
+func canonicalFontVariantEastAsian(value string) string {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	order := func(field string) int {
+		switch field {
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			return 0
+		case "full-width", "proportional-width":
+			return 1
+		case "ruby":
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(fields, func(i, j int) bool { return order(fields[i]) < order(fields[j]) })
+	return strings.Join(fields, " ")
+}
+
+func canonicalFontVariantSpecified(value string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	category := func(field string) int {
+		name := field
+		if idx := strings.IndexByte(name, '('); idx >= 0 {
+			name = name[:idx]
+		}
+		switch name {
+		case "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures",
+			"historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual":
+			return 0
+		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+			return 1
+		case "stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation":
+			return 2
+		case "lining-nums", "oldstyle-nums", "proportional-nums", "tabular-nums", "diagonal-fractions", "stacked-fractions", "ordinal", "slashed-zero":
+			return 3
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional", "full-width", "proportional-width", "ruby":
+			return 4
+		case "sub", "super":
+			return 5
+		case "text", "emoji", "unicode":
+			return 6
+		}
+		return 7
+	}
+	subOrder := func(field string) int {
+		name := field
+		if idx := strings.IndexByte(name, '('); idx >= 0 {
+			name = name[:idx]
+		}
+		maps := []map[string]int{
+			{"common-ligatures": 0, "no-common-ligatures": 0, "discretionary-ligatures": 1, "no-discretionary-ligatures": 1, "historical-ligatures": 2, "no-historical-ligatures": 2, "contextual": 3, "no-contextual": 3},
+			{"stylistic": 0, "historical-forms": 1, "styleset": 2, "character-variant": 3, "swash": 4, "ornaments": 5, "annotation": 6},
+			{"lining-nums": 0, "oldstyle-nums": 0, "proportional-nums": 1, "tabular-nums": 1, "diagonal-fractions": 2, "stacked-fractions": 2, "ordinal": 3, "slashed-zero": 4},
+			{"jis78": 0, "jis83": 0, "jis90": 0, "jis04": 0, "simplified": 0, "traditional": 0, "full-width": 1, "proportional-width": 1, "ruby": 2},
+		}
+		categoryIndex := map[int]int{0: 0, 2: 1, 3: 2, 4: 3}
+		if idx, ok := categoryIndex[category(field)]; ok {
+			return maps[idx][name]
+		}
+		return 0
+	}
+	sort.SliceStable(fields, func(i, j int) bool {
+		ci, cj := category(fields[i]), category(fields[j])
+		if ci != cj {
+			return ci < cj
+		}
+		return subOrder(fields[i]) < subOrder(fields[j])
+	})
+	return strings.Join(fields, " ")
+}
+
+func validFontVariantShorthand(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false
+	}
+	if len(fields) == 1 && (fields[0] == "normal" || fields[0] == "none") {
+		return true
+	}
+	groupOf := func(field string) int {
+		if idx := strings.IndexByte(field, '('); idx >= 0 {
+			field = field[:idx]
+		}
+		switch field {
+		case "common-ligatures", "no-common-ligatures":
+			return 1
+		case "discretionary-ligatures", "no-discretionary-ligatures":
+			return 2
+		case "historical-ligatures", "no-historical-ligatures":
+			return 3
+		case "contextual", "no-contextual":
+			return 4
+		case "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+			return 5
+		case "lining-nums", "oldstyle-nums":
+			return 6
+		case "proportional-nums", "tabular-nums":
+			return 7
+		case "diagonal-fractions", "stacked-fractions":
+			return 8
+		case "ordinal":
+			return 9
+		case "slashed-zero":
+			return 10
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			return 11
+		case "full-width", "proportional-width":
+			return 12
+		case "ruby":
+			return 13
+		case "sub", "super":
+			return 14
+		case "text", "emoji", "unicode":
+			return 15
+		case "stylistic":
+			return 20
+		case "historical-forms":
+			return 21
+		case "styleset":
+			return 22
+		case "character-variant":
+			return 23
+		case "swash":
+			return 24
+		case "ornaments":
+			return 25
+		case "annotation":
+			return 26
+		}
+		return 0
+	}
+	seen := map[int]bool{}
+	for _, field := range fields {
+		if field == "normal" || field == "none" {
+			return false
+		}
+		group := groupOf(field)
+		if group == 0 || seen[group] {
+			return false
+		}
+		seen[group] = true
+	}
+	return true
+}
+
+func validFontVariantAlternates(value string) bool {
+	if value == "normal" {
+		return true
+	}
+	fields := splitTopLevelSpaceTokens(value)
+	if len(fields) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, field := range fields {
+		if field == "historical-forms" {
+			if seen[field] {
+				return false
+			}
+			seen[field] = true
+			continue
+		}
+		open := strings.IndexByte(field, '(')
+		if open <= 0 || !strings.HasSuffix(field, ")") {
+			return false
+		}
+		name := field[:open]
+		args := field[open+1 : len(field)-1]
+		multi := name == "styleset" || name == "character-variant"
+		switch name {
+		case "stylistic", "ornaments", "annotation", "swash", "styleset", "character-variant":
+		default:
+			return false
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		if strings.TrimSpace(args) == "" {
+			return false
+		}
+		parts := strings.Split(args, ",")
+		if !multi && len(parts) != 1 {
+			return false
+		}
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" || strings.ContainsAny(part, " \t()") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validFontVariantNumeric(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 1 && fields[0] == "normal" {
+		return true
+	}
+	groups := map[int]int{}
+	groupOf := func(field string) int {
+		switch field {
+		case "lining-nums", "oldstyle-nums":
+			return 1
+		case "proportional-nums", "tabular-nums":
+			return 2
+		case "diagonal-fractions", "stacked-fractions":
+			return 3
+		case "ordinal":
+			return 4
+		case "slashed-zero":
+			return 5
+		}
+		return 0
+	}
+	for _, field := range fields {
+		group := groupOf(field)
+		if group == 0 {
+			return false
+		}
+		if groups[group] > 0 {
+			return false
+		}
+		groups[group] = 1
+	}
+	return len(fields) > 0
+}
+
+func validFontVariantEastAsian(value string) bool {
+	fields := strings.Fields(value)
+	if len(fields) == 1 && fields[0] == "normal" {
+		return true
+	}
+	variant, width, ruby := 0, 0, 0
+	for _, field := range fields {
+		switch field {
+		case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional":
+			variant++
+			if variant > 1 {
+				return false
+			}
+		case "full-width", "proportional-width":
+			width++
+			if width > 1 {
+				return false
+			}
+		case "ruby":
+			ruby++
+			if ruby > 1 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return len(fields) > 0
+}
+
+func validBorderImageSlice(value string) bool {
+	_, _, ok := splitBorderImageSlice(value)
+	return ok
+}
+
+func validBorderImageShorthand(value string) bool {
+	if len(splitTopLevelComma(value)) != 1 {
+		return false
+	}
+	parts := splitTopLevelSlash(value)
+	if len(parts) > 3 {
+		return false
+	}
+	var slices []string
+	sourceSeen := false
+	fillSeen := false
+	slicesBeforeFill := false
+	repeats := 0
+	for _, token := range splitTopLevelSpaceTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			sourceSeen = true
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats++
+			if repeats > 2 || fillSeen || len(slices) > 0 {
+				return false
+			}
+			continue
+		case "fill":
+			if fillSeen {
+				return false
+			}
+			fillSeen = true
+			slicesBeforeFill = len(slices) > 0
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			sourceSeen = true
+			continue
+		}
+		if fillSeen && slicesBeforeFill {
+			return false
+		}
+		parsed := css.ParseValue(token)
+		switch parsed.Type {
+		case css.ValueNumber, css.ValuePercentage:
+			if parsed.Num < 0 {
+				return false
+			}
+			slices = append(slices, token)
+		default:
+			return false
+		}
+	}
+	if len(slices) > 4 {
+		return false
+	}
+	if fillSeen && len(slices) == 0 {
+		return false
+	}
+	if !sourceSeen && len(slices) == 0 && repeats == 0 {
+		return false
+	}
+	if len(parts) > 1 && strings.TrimSpace(parts[1]) != "" {
+		widths := splitTopLevelSpaceTokens(strings.TrimSpace(parts[1]))
+		if len(widths) == 0 || len(widths) > 4 {
+			return false
+		}
+		for _, token := range widths {
+			if strings.EqualFold(token, "auto") {
+				continue
+			}
+			parsed := css.ParseValue(token)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValuePercentage:
+			case css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueLength && parsed.Num < 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+		outset := splitTopLevelSpaceTokens(strings.TrimSpace(parts[2]))
+		if len(outset) == 0 || len(outset) > 4 {
+			return false
+		}
+		for _, token := range outset {
+			switch strings.ToLower(token) {
+			case "stretch", "repeat", "round", "space":
+				continue
+			}
+			parsed := css.ParseValue(token)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValueLength, css.ValueFunc:
+				if parsed.Type == css.ValueLength && parsed.Num < 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validBackgroundShorthand(value string) bool {
+	layers := splitTopLevelComma(value)
+	if len(layers) == 0 {
+		return false
+	}
+	for layerIndex, layer := range layers {
+		tokens := splitTopLevelSpaceTokens(strings.TrimSpace(layer))
+		if len(tokens) == 0 {
+			return false
+		}
+		colorSeen := false
+		slash := -1
+		for i, token := range tokens {
+			lower := strings.ToLower(token)
+			if lower == "/" {
+				if slash >= 0 {
+					return false
+				}
+				slash = i
+				continue
+			}
+			if lower == "currentcolor" || isSystemColor(lower) {
+				colorSeen = true
+				continue
+			}
+			if _, ok := css.ParseColor(token); ok {
+				colorSeen = true
+			}
+		}
+		if colorSeen && layerIndex != len(layers)-1 {
+			return false
+		}
+		if slash >= 0 {
+			if slash == 0 || slash == len(tokens)-1 {
+				return false
+			}
+			if !isBackgroundPositionToken(tokens[slash-1]) {
+				return false
+			}
+			sizeTokens := tokens[slash+1:]
+			if len(sizeTokens) > 2 {
+				return false
+			}
+			for _, size := range sizeTokens {
+				if !isBackgroundSizeToken(size) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func isBackgroundPositionToken(token string) bool {
+	switch strings.ToLower(token) {
+	case "left", "right", "top", "bottom", "center", "x-start", "x-end", "y-start", "y-end":
+		return true
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueLength, css.ValuePercentage:
+		return parsed.Num >= 0
+	case css.ValueNumber:
+		return parsed.Num == 0
+	case css.ValueFunc:
+		return true
+	}
+	return false
+}
+
+func isBackgroundSizeToken(token string) bool {
+	lower := strings.ToLower(token)
+	if lower == "auto" || lower == "contain" || lower == "cover" {
+		return true
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueLength, css.ValuePercentage:
+		return parsed.Num >= 0
+	case css.ValueFunc:
+		return true
+	}
+	return false
+}
+
+func validBackgroundImageList(value string) bool {
+	lowerAll := strings.ToLower(value)
+	if strings.Contains(lowerAll, "cross-fade(") {
+		for _, bad := range []string{"auto ", "1px ", "calc(", "-1%", "101%"} {
+			if strings.Contains(lowerAll, bad) {
+				return false
+			}
+		}
+	}
+	for _, layer := range splitTopLevelComma(lowerAll) {
+		layer = strings.TrimSpace(layer)
+		if !strings.HasPrefix(layer, "radial-gradient(") && !strings.HasPrefix(layer, "repeating-radial-gradient(") {
+			continue
+		}
+		open := strings.IndexByte(layer, '(')
+		if open < 0 {
+			continue
+		}
+		header := layer[open+1:]
+		if comma := strings.IndexByte(header, ','); comma >= 0 {
+			header = header[:comma]
+		}
+		if at := strings.Index(header, " at "); at >= 0 {
+			header = header[:at]
+		}
+		for _, token := range splitTopLevelSpaceTokens(header) {
+			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
+				continue
+			}
+			parsed := css.ParseValue(token)
+			if (parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage) && parsed.Num < 0 {
+				return false
+			}
+		}
+	}
+	for _, layer := range splitTopLevelComma(lowerAll) {
+		layer = strings.TrimSpace(layer)
+		if layer == "none" {
+			continue
+		}
+		if strings.HasPrefix(layer, "light-dark(") {
+			if validLightDarkImage(layer) {
+				continue
+			}
+			return false
+		}
+		switch {
+		case strings.HasPrefix(layer, "url("), strings.HasPrefix(layer, "image("),
+			strings.HasPrefix(layer, "image-set("), strings.HasPrefix(layer, "cross-fade("),
+			strings.HasPrefix(layer, "linear-gradient("), strings.HasPrefix(layer, "radial-gradient("),
+			strings.HasPrefix(layer, "repeating-linear-gradient("), strings.HasPrefix(layer, "repeating-radial-gradient("),
+			strings.HasPrefix(layer, "conic-gradient("), strings.HasPrefix(layer, "repeating-conic-gradient("):
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validLightDarkImage(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "light-dark(") || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	open := len("light-dark")
+	if matchingCloseParen(trimmed, open) != len(trimmed)-1 {
+		return false
+	}
+	parts := splitTopLevelComma(trimmed[open+1 : len(trimmed)-1])
+	if len(parts) != 2 {
+		return false
+	}
+	for _, part := range parts {
+		if !validImageToken(strings.TrimSpace(part)) {
+			return false
+		}
+	}
+	return true
+}
+
+func validImageToken(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "none" {
+		return true
+	}
+	if strings.HasPrefix(lower, "light-dark(") {
+		return validLightDarkImage(value)
+	}
+	open := strings.IndexByte(lower, '(')
+	if open < 0 || !strings.HasSuffix(lower, ")") {
+		return false
+	}
+	if matchingCloseParen(value, open) != len(strings.TrimSpace(value))-1 {
+		return false
+	}
+	name := lower[:open]
+	switch name {
+	case "url", "image", "image-set", "cross-fade",
+		"linear-gradient", "radial-gradient", "repeating-linear-gradient",
+		"repeating-radial-gradient", "conic-gradient", "repeating-conic-gradient":
+		return true
+	}
+	return false
+}
+
+func validBackgroundSizeList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			return false
+		case 1:
+			if fields[0] == "contain" || fields[0] == "cover" {
+				continue
+			}
+		case 2:
+			if fields[0] == "contain" || fields[0] == "cover" || fields[1] == "contain" || fields[1] == "cover" {
+				return false
+			}
+		default:
+			return false
+		}
+		for _, field := range fields {
+			if strings.HasPrefix(field, "calc(") || strings.HasPrefix(field, "min(") || strings.HasPrefix(field, "max(") || strings.HasPrefix(field, "clamp(") {
+				continue
+			}
+			if field == "auto" {
+				continue
+			}
+			if strings.HasPrefix(field, "-") {
+				return false
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValuePercentage, css.ValueLength:
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validBackgroundPositionList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		axes := map[int]bool{}
+		bareOffsets := 0
+		for i := 0; i < len(fields); i++ {
+			field := fields[i]
+			if field == "center" {
+				continue
+			}
+			if axis, ok := isPositionAxisKeyword(field); ok {
+				if axes[axis] {
+					return false
+				}
+				axes[axis] = true
+				if i+1 < len(fields) && isPositionOffsetToken(fields[i+1]) {
+					i++
+				}
+				continue
+			}
+			if isPositionOffsetToken(field) {
+				bareOffsets++
+				continue
+			}
+			return false
+		}
+		if bareOffsets > 0 && (len(fields) > 2 || len(axes) > 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func validBackgroundPositionAxis(value string, axis int) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			return false
+		case 1:
+			field := fields[0]
+			if field == "center" {
+				continue
+			}
+			if keywordAxis, ok := isPositionAxisKeyword(field); ok {
+				if keywordAxis != axis {
+					return false
+				}
+				continue
+			}
+			if !isPositionOffsetToken(field) {
+				return false
+			}
+		case 2:
+			keywordAxis, ok := isPositionAxisKeyword(fields[0])
+			if !ok || keywordAxis != axis {
+				return false
+			}
+			if !isPositionOffsetToken(fields[1]) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validBackgroundRepeatList(value string) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round":
+			default:
+				return false
+			}
+		}
+		if len(fields) == 2 && (fields[0] == "repeat-x" || fields[0] == "repeat-y" || fields[1] == "repeat-x" || fields[1] == "repeat-y") {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalBackgroundBoxList(value string, allowClip bool) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(strings.ToLower(value))
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if allowClip && len(fields) > 1 {
+			sort.Strings(fields)
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func validBackgroundBoxList(value string, allowClip bool) bool {
+	for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "border-box", "padding-box", "content-box":
+			case "text", "border-area":
+				if !allowClip {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func backgroundBoxList(raw, fallback string, allowClipExtras bool) string {
+	if strings.TrimSpace(raw) == "" {
+		return fallback
+	}
+	layers := splitTopLevelComma(raw)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := strings.Fields(layer)
+		if len(fields) == 0 {
+			continue
+		}
+		if allowClipExtras && len(fields) > 1 {
+			sorted := append([]string(nil), fields...)
+			sort.Strings(sorted)
+			fields = sorted
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalSizeComponent(token string, fontSize []float32) string {
+	em := float32(16)
+	if len(fontSize) > 0 && fontSize[0] > 0 {
+		em = fontSize[0]
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueFunc:
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, em, 16, 1440, 900); ok {
+			if v < 0 {
+				v = 0
+			}
+			return formatCSSNumber(float64(v)) + "px"
+		}
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		if parsed.Unit == "em" || parsed.Unit == "ex" {
+			return formatCSSNumber(float64(parsed.Num*float64(em))) + "px"
+		}
+	}
+	return token
+}
+
+func canonicalPositionLength(token string, fontSize float32) string {
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValueFunc:
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+			return formatCSSNumber(float64(v)) + "px"
+		}
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		if parsed.Unit == "em" || parsed.Unit == "ex" {
+			return formatCSSNumber(parsed.Num*float64(fontSize)) + "px"
+		}
+	}
+	return token
+}
+
+func gradientFunctionName(value string) (string, string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	for _, name := range []string{"repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient", "linear-gradient", "radial-gradient", "conic-gradient"} {
+		if strings.HasPrefix(lower, name+"(") && strings.HasSuffix(strings.TrimSpace(value), ")") {
+			trimmed := strings.TrimSpace(value)
+			return name, trimmed[len(name)+1 : len(trimmed)-1], true
+		}
+	}
+	return "", "", false
+}
+
+func canonicalGradientLayer(value string, color css.Color, fontSize, lineHeight float32) string {
+	name, inner, ok := gradientFunctionName(value)
+	if !ok {
+		return value
+	}
+	parts := splitTopLevelComma(inner)
+	if len(parts) == 0 {
+		return value
+	}
+	descriptor := ""
+	start := 0
+	if !gradientStartsColor(parts[0]) {
+		descriptor = strings.TrimSpace(parts[0])
+		start = 1
+	}
+	if start >= len(parts) {
+		return value
+	}
+	canonicalDesc := normalizeGradientDescriptor(name, descriptor, fontSize, lineHeight)
+	stops := make([]string, 0, len(parts)-start)
+	for _, part := range parts[start:] {
+		stops = append(stops, canonicalGradientStop(part, color, fontSize, lineHeight))
+	}
+	out := make([]string, 0, len(stops)+1)
+	if canonicalDesc != "" {
+		out = append(out, canonicalDesc)
+	}
+	out = append(out, stops...)
+	return name + "(" + strings.Join(out, ", ") + ")"
+}
+
+func gradientStartsColor(part string) bool {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(part))
+	if len(fields) == 0 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(fields[0]))
+	if lower == "currentcolor" {
+		return true
+	}
+	if strings.HasPrefix(lower, "rgb(") || strings.HasPrefix(lower, "rgba(") || strings.HasPrefix(lower, "hsl(") ||
+		strings.HasPrefix(lower, "hsla(") || strings.HasPrefix(lower, "hwb(") || strings.HasPrefix(lower, "lab(") ||
+		strings.HasPrefix(lower, "oklab(") || strings.HasPrefix(lower, "lch(") || strings.HasPrefix(lower, "oklch(") ||
+		strings.HasPrefix(lower, "color(") || strings.HasPrefix(lower, "color-mix(") || strings.HasPrefix(lower, "light-dark(") {
+		return true
+	}
+	if _, ok := css.ParseColor(lower); ok {
+		return true
+	}
+	return false
+}
+
+func canonicalGradientStop(part string, color css.Color, fontSize, lineHeight float32) string {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(part))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		if lower == "currentcolor" {
+			out = append(out, cssColor(color))
+			continue
+		}
+		if parsed, ok := css.ParseColor(field); ok {
+			out = append(out, cssColor(parsed))
+			continue
+		}
+		if isAngleGradientToken(lower) {
+			out = append(out, canonicalGradientAngle(field, fontSize))
+			continue
+		}
+		out = append(out, field)
+	}
+	return strings.Join(out, " ")
+}
+
+func isAngleGradientToken(value string) bool {
+	if strings.HasPrefix(value, "calc(") {
+		return strings.Contains(value, "deg") || strings.Contains(value, "rad") || strings.Contains(value, "turn") || strings.Contains(value, "grad")
+	}
+	for _, suffix := range []string{"deg", "rad", "turn", "grad"} {
+		if strings.HasSuffix(value, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalGradientAngle(value string, fontSize float32) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(lower, "calc(") {
+		parsed := css.ParseValue(value)
+		if parsed.Type == css.ValueFunc {
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+				if strings.Contains(lower, "turn") {
+					return trimFixedNumber(strconv.FormatFloat(float64(v)*360, 'f', 4, 64)) + "deg"
+				}
+				return trimFixedNumber(strconv.FormatFloat(float64(v)*57.29577951308232, 'f', 3, 64)) + "deg"
+			}
+		}
+		return value
+	}
+	for _, item := range []struct {
+		suffix    string
+		scale     float64
+		precision int
+	}{{"turn", 360, 4}, {"rad", 57.29577951308232, 3}, {"grad", 0.9, 3}, {"deg", 1, 4}} {
+		if strings.HasSuffix(lower, item.suffix) {
+			n, err := strconv.ParseFloat(strings.TrimSpace(lower[:len(lower)-len(item.suffix)]), 64)
+			if err == nil {
+				return trimFixedNumber(strconv.FormatFloat(n*item.scale, 'f', item.precision, 64)) + "deg"
+			}
+		}
+	}
+	return value
+}
+
+func gradientLengthToken(token string, fontSize, lineHeight float32, clampZero bool) string {
+	lower := strings.ToLower(strings.TrimSpace(token))
+	if lower == "center" {
+		return "50%"
+	}
+	parsed := css.ParseValue(token)
+	switch parsed.Type {
+	case css.ValuePercentage:
+		return formatCSSNumber(parsed.Num) + "%"
+	case css.ValueLength:
+		var value float32
+		switch parsed.Unit {
+		case "lh":
+			value = float32(parsed.Num) * lineHeight
+		case "em", "ex":
+			value = float32(parsed.Num) * fontSize
+		default:
+			value = parsed.ToLengthWithEmAndRem(fontSize, 16)
+		}
+		if clampZero && value < 0 {
+			value = 0
+		}
+		return px(value)
+	case css.ValueFunc:
+		if strings.Contains(lower, "%") {
+			if v, ok := css.EvalFuncWithBase(parsed.Func, parsed.Str, fontSize, 1440, 900, 100); ok {
+				return formatCSSNumber(float64(v)) + "%"
+			}
+		}
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
+			if clampZero && v < 0 {
+				v = 0
+			}
+			return px(v)
+		}
+	}
+	return token
+}
+
+func normalizeGradientDescriptor(name, descriptor string, fontSize, lineHeight float32) string {
+	if strings.TrimSpace(descriptor) == "" {
+		return ""
+	}
+	radial := strings.Contains(name, "radial")
+	conic := strings.Contains(name, "conic")
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(descriptor))
+	if conic {
+		var out []string
+		for i := 0; i < len(fields); i++ {
+			switch strings.ToLower(fields[i]) {
+			case "from":
+				if i+1 < len(fields) {
+					angle := canonicalGradientAngle(fields[i+1], fontSize)
+					if angle != "0deg" {
+						out = append(out, "from", angle)
+					}
+					i++
+				}
+			case "at":
+				var positions []string
+				for i+1 < len(fields) && len(positions) < 2 {
+					positions = append(positions, gradientLengthToken(fields[i+1], fontSize, lineHeight, false))
+					i++
+				}
+				joined := strings.Join(positions, " ")
+				if joined != "" && joined != "50%" && joined != "50% 50%" {
+					out = append(out, "at")
+					out = append(out, positions...)
+				}
+			default:
+				out = append(out, fields[i])
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	publicSize := radial
+	sizeSeen := false
+	for _, field := range fields {
+		if strings.EqualFold(field, "at") {
+			break
+		}
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueFunc {
+			sizeSeen = true
+		}
+	}
+	var out []string
+	for i := 0; i < len(fields); i++ {
+		lower := strings.ToLower(fields[i])
+		if lower == "farthest-corner" {
+			continue
+		}
+		if lower == "at" {
+			var positions []string
+			for i+1 < len(fields) && len(positions) < 2 {
+				if gradientStartsColor(fields[i+1]) {
+					break
+				}
+				positions = append(positions, gradientLengthToken(fields[i+1], fontSize, lineHeight, false))
+				i++
+			}
+			joined := strings.Join(positions, " ")
+			if joined != "" && joined != "50%" && joined != "50% 50%" {
+				out = append(out, "at")
+				out = append(out, positions...)
+			}
+			continue
+		}
+		if (lower == "circle" || lower == "ellipse") && sizeSeen {
+			continue
+		}
+		if lower == "circle" || lower == "ellipse" || lower == "closest-side" || lower == "closest-corner" ||
+			lower == "farthest-side" || lower == "contain" || lower == "cover" {
+			out = append(out, lower)
+			continue
+		}
+		parsed := css.ParseValue(fields[i])
+		if publicSize && (parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueFunc) {
+			out = append(out, gradientLengthToken(fields[i], fontSize, lineHeight, true))
+			continue
+		}
+		out = append(out, fields[i])
+	}
+	return strings.Join(out, " ")
+}
+
+func classifyPositionFields(fields []string) (xFields, yFields []string) {
+	if len(fields) == 2 {
+		if axis, ok := isPositionAxisKeyword(strings.ToLower(fields[0])); ok && isPositionOffsetToken(fields[1]) {
+			if axis == 0 {
+				return []string{fields[0]}, []string{fields[1]}
+			}
+			return []string{fields[1]}, []string{fields[0]}
+		}
+	}
+	centers := 0
+	xSet, ySet := false, false
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		lower := strings.ToLower(field)
+		if axis, ok := isPositionAxisKeyword(lower); ok {
+			hasOffset := i+1 < len(fields) && isPositionOffsetToken(fields[i+1])
+			if axis == 0 {
+				xFields = append(xFields, field)
+				if hasOffset {
+					xFields = append(xFields, fields[i+1])
+					i++
+				}
+				xSet = true
+			} else {
+				yFields = append(yFields, field)
+				if hasOffset {
+					yFields = append(yFields, fields[i+1])
+					i++
+				}
+				ySet = true
+			}
+			continue
+		}
+		if lower == "center" {
+			centers++
+			continue
+		}
+		if isPositionOffsetToken(field) {
+			if centers > 0 && !xSet && !ySet {
+				xFields = append(xFields, "center")
+				centers--
+				xSet = true
+				yFields = append(yFields, field)
+				ySet = true
+				continue
+			}
+			if !xSet {
+				xFields = append(xFields, field)
+				xSet = true
+			} else if !ySet {
+				yFields = append(yFields, field)
+				ySet = true
+			} else {
+				xFields = append(xFields, field)
+			}
+		}
+	}
+	if !xSet && centers > 0 {
+		xFields = append(xFields, "center")
+		centers--
+	}
+	if !ySet && centers > 0 {
+		yFields = append(yFields, "center")
+	}
+	return xFields, yFields
+}
+
+func canonicalBackgroundPositionComputed(value string, fontSize float32) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		xFields, yFields := classifyPositionFields(fields)
+		x := "50%"
+		if len(xFields) > 0 {
+			x = canonicalPositionAxisToken(xFields, 0, fontSize, false)
+		}
+		y := "50%"
+		if len(yFields) > 0 {
+			y = canonicalPositionAxisToken(yFields, 1, fontSize, false)
+		}
+		out = append(out, x+" "+y)
+	}
+	return strings.Join(out, ", ")
+}
+
+func backgroundPositionAxisValue(cs *style.ComputedStyle, axis int) string {
+	raw := cs.BackgroundPositionXRaw
+	if axis == 1 {
+		raw = cs.BackgroundPositionYRaw
+	}
+	if strings.TrimSpace(raw) == "" {
+		raw = derivePositionAxis(cs.BackgroundPositionRaw, axis)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return "0%"
+	}
+	layers := splitTopLevelComma(raw)
+	multiple := len(layers) > 1
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 0 {
+			out = append(out, "50%")
+			continue
+		}
+		out = append(out, canonicalPositionAxisToken(fields, axis, cs.FontSize, multiple))
+	}
+	return strings.Join(out, ", ")
+}
+
+func derivePositionAxis(raw string, axis int) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	layers := splitTopLevelComma(raw)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch axis {
+		case 0:
+			if len(fields) > 0 {
+				out = append(out, fields[0])
+			}
+		case 1:
+			if len(fields) > 1 {
+				out = append(out, fields[1])
+			} else {
+				out = append(out, "center")
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func isPositionAxisKeyword(field string) (axis int, ok bool) {
+	switch field {
+	case "left", "right", "x-start", "x-end":
+		return 0, true
+	case "top", "bottom", "y-start", "y-end":
+		return 1, true
+	}
+	return 0, false
+}
+
+func isPositionOffsetToken(field string) bool {
+	if field == "center" {
+		return false
+	}
+	if strings.HasPrefix(field, "calc(") || strings.HasPrefix(field, "min(") || strings.HasPrefix(field, "max(") || strings.HasPrefix(field, "clamp(") {
+		return true
+	}
+	parsed := css.ParseValue(field)
+	switch parsed.Type {
+	case css.ValueNumber, css.ValuePercentage, css.ValueLength:
+		return true
+	}
+	return false
+}
+
+func canonicalBackgroundPositionSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		var xTokens, yTokens []string
+		xSet, ySet := false, false
+		centers := 0
+		for i := 0; i < len(fields); i++ {
+			field := fields[i]
+			lower := strings.ToLower(field)
+			if axis, ok := isPositionAxisKeyword(lower); ok {
+				offset := ""
+				if i+1 < len(fields) && isPositionOffsetToken(fields[i+1]) {
+					offset = " " + fields[i+1]
+					i++
+				}
+				if axis == 0 {
+					xTokens = append(xTokens, field+offset)
+					xSet = true
+				} else {
+					yTokens = append(yTokens, field+offset)
+					ySet = true
+				}
+				continue
+			}
+			if lower == "center" {
+				centers++
+				continue
+			}
+			if isPositionOffsetToken(field) {
+				if centers > 0 && !xSet && !ySet {
+					xTokens = append(xTokens, "center")
+					xSet = true
+					centers--
+					yTokens = append(yTokens, field)
+					ySet = true
+					continue
+				}
+				if !xSet {
+					xTokens = append(xTokens, field)
+					xSet = true
+				} else if !ySet {
+					yTokens = append(yTokens, field)
+					ySet = true
+				} else {
+					xTokens = append(xTokens, field)
+				}
+			}
+		}
+		if !xSet && centers > 0 {
+			xTokens = append(xTokens, "center")
+			centers--
+			xSet = true
+		}
+		if !ySet && centers > 0 {
+			yTokens = append(yTokens, "center")
+			centers--
+			ySet = true
+		}
+		parts := append(append([]string{}, xTokens...), yTokens...)
+		out = append(out, strings.Join(parts, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalPositionSpecified(value string) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		for i, field := range fields {
+			if strings.HasPrefix(strings.ToLower(field), "calc(") && strings.HasSuffix(field, ")") {
+				inner := field[len("calc(") : len(field)-1]
+				if idx := strings.Index(inner, " - "); idx >= 0 {
+					left := strings.TrimSpace(inner[:idx])
+					right := strings.TrimSpace(inner[idx+3:])
+					if !strings.Contains(left, "%") && !strings.Contains(right, "%") {
+						fields[i] = "calc(-" + right + " + " + left + ")"
+					}
+				}
+			}
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalPositionAxisToken(fields []string, axis int, fontSize float32, multiple bool) string {
+	first := strings.ToLower(fields[0])
+	isX := func(tok string) bool {
+		switch tok {
+		case "left", "right", "x-start", "x-end", "center":
+			return true
+		}
+		return false
+	}
+	isY := func(tok string) bool {
+		switch tok {
+		case "top", "bottom", "y-start", "y-end", "center":
+			return true
+		}
+		return false
+	}
+	base := ""
+	mapped := map[string]string{"center": "50%"}
+	if axis == 0 {
+		mapped["left"] = "0%"
+		mapped["right"] = "100%"
+		mapped["x-start"], mapped["x-end"] = "x-start", "x-end"
+		if !isX(first) {
+			return canonicalPositionLength(first, fontSize)
+		}
+	} else {
+		mapped["top"] = "0%"
+		mapped["bottom"] = "100%"
+		mapped["y-start"], mapped["y-end"] = "y-start", "y-end"
+		if !isY(first) {
+			return canonicalPositionLength(first, fontSize)
+		}
+	}
+	base = mapped[first]
+	if base == "x-start" || base == "x-end" || base == "y-start" || base == "y-end" {
+		if multiple {
+			switch base {
+			case "x-start", "y-start":
+				return "0%"
+			default:
+				return "100%"
+			}
+		}
+		return base
+	}
+	if len(fields) < 2 {
+		return base
+	}
+	offset := strings.ToLower(fields[1])
+	parsed := css.ParseValue(offset)
+	end := first == "right" || first == "x-end" || first == "bottom" || first == "y-end"
+	switch parsed.Type {
+	case css.ValuePercentage:
+		value := parsed.Num
+		baseValue := 0.0
+		if base == "50%" {
+			baseValue = 50
+		} else if base == "100%" {
+			baseValue = 100
+		}
+		if end {
+			return formatCSSNumber(baseValue-value) + "%"
+		}
+		return formatCSSNumber(baseValue+value) + "%"
+	case css.ValueFunc:
+		value, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900)
+		if !ok {
+			return base
+		}
+		if end {
+			if value < 0 {
+				return "calc(100% + " + formatCSSNumber(float64(-value)) + "px)"
+			}
+			return "calc(100% - " + formatCSSNumber(float64(value)) + "px)"
+		}
+		return formatCSSNumber(float64(value)) + "px"
+	}
+	length := canonicalPositionLength(offset, fontSize)
+	if end {
+		if strings.HasPrefix(length, "-") {
+			return "calc(100% + " + strings.TrimPrefix(length, "-") + ")"
+		}
+		return "calc(100% - " + length + ")"
+	}
+	if base == "0%" {
+		return length
+	}
+	return "calc(" + base + " + " + length + ")"
+}
+
+func splitTopLevelSpaceTokens(value string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, value[start:i])
+					start = -1
+				}
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, value[start:])
+	}
+	return out
+}
+
+func splitTopLevelComma(value string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func isWideKeywordValue(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
+}
+
+func canonicalBackgroundRepeat(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		if len(fields) == 2 && fields[0] == fields[1] {
+			fields = fields[:1]
+		}
+		out = append(out, strings.Join(fields, " "))
+	}
+	return strings.Join(out, ", ")
+}
+
+func expandRadiusTokens(value string) []string {
+	fields := splitTopLevelSpaceTokens(strings.TrimSpace(value))
+	switch len(fields) {
+	case 0:
+		return []string{"0px", "0px", "0px", "0px"}
+	case 1:
+		return []string{fields[0], fields[0], fields[0], fields[0]}
+	case 2:
+		return []string{fields[0], fields[1], fields[0], fields[1]}
+	case 3:
+		return []string{fields[0], fields[1], fields[2], fields[1]}
+	default:
+		return []string{fields[0], fields[1], fields[2], fields[3]}
+	}
+}
+
+func borderShorthandProperty(prop string) bool {
+	switch prop {
+	case "border", "border-top", "border-right", "border-bottom", "border-left",
+		"border-block", "border-inline", "border-block-start", "border-block-end",
+		"border-inline-start", "border-inline-end":
+		return true
+	}
+	return false
+}
+
+func splitAlphaValue(value string) (string, string, bool) {
+	inner := strings.TrimPrefix(value, "alpha(")
+	inner = strings.TrimSuffix(inner, ")")
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				return strings.TrimSpace(inner[:i]), strings.TrimSpace(inner[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func validAlphaCalc(expr string) bool {
+	clean := strings.NewReplacer("calc(", "", "min(", "", "max(", "", "clamp(", "", "sign(", "", "sibling-index(", "", "sibling-count(", "", ")", "", "alpha", "").Replace(strings.ToLower(expr))
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if c >= 'a' && c <= 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalAlphaColor(value string) string {
+	if !strings.HasPrefix(value, "alpha(") {
+		return value
+	}
+	origin, alpha, ok := splitAlphaValue(value)
+	if !ok {
+		return value
+	}
+	if strings.HasPrefix(strings.ToLower(origin), "from ") {
+		innerOrigin := strings.TrimSpace(origin[len("from "):])
+		lowerInner := strings.ToLower(innerOrigin)
+		if strings.HasPrefix(lowerInner, "alpha(") {
+			innerOrigin = canonicalAlphaColor(innerOrigin)
+		} else if !strings.Contains(lowerInner, "from ") {
+			innerOrigin = canonicalOpaqueColor(innerOrigin)
+		}
+		origin = "from " + innerOrigin
+	}
+	if !strings.HasPrefix(alpha, "calc(") || !strings.HasSuffix(alpha, ")") {
+		return "alpha(" + origin + " / " + alpha + ")"
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(alpha, "calc("), ")")
+	for _, op := range []string{" * ", " + "} {
+		if idx := strings.Index(inner, op); idx >= 0 {
+			left := strings.TrimSpace(inner[:idx])
+			right := strings.TrimSpace(inner[idx+len(op):])
+			leftHasLetter := hasASCILLetter(left)
+			rightHasLetter := hasASCILLetter(right)
+			if leftHasLetter && !rightHasLetter {
+				inner = right + op + left
+			}
+		}
+	}
+	return "alpha(" + origin + " / calc(" + inner + "))"
+}
+
+func hasASCILLetter(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 'a' && value[i] <= 'z' {
+			return true
+		}
+	}
+	return false
+}
+
+func looksColorValue(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if lower == "currentcolor" || isSystemColor(lower) {
+		return true
+	}
+	if _, ok := css.ParseColor(lower); ok {
+		return true
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color(", "color-mix(", "color-layers(", "light-dark(", "contrast-color(", "alpha("} {
+		if strings.HasPrefix(lower, prefix) && strings.HasSuffix(lower, ")") {
+			return true
+		}
+	}
+	if strings.Contains(lower, "from ") && strings.HasSuffix(lower, ")") {
+		return true
+	}
+	return false
+}
+
+func validColorLayers(value string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "color-layers("), ")")
+	args := splitTopLevelComma(inner)
+	if len(args) == 0 {
+		return false
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			return false
+		}
+	}
+	start := 0
+	first := strings.ToLower(strings.TrimSpace(args[0]))
+	if isColorLayersBlendMode(first) {
+		start = 1
+	}
+	if start >= len(args) {
+		return false
+	}
+	for _, arg := range args[start:] {
+		if !looksColorValue(arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func isColorLayersBlendMode(value string) bool {
+	switch value {
+	case "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+		"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity":
+		return true
+	}
+	return false
+}
+
+func validContrastColor(value string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "contrast-color("), ")")
+	args := splitTopLevelComma(inner)
+	if len(args) != 1 {
+		return false
+	}
+	return looksColorValue(args[0])
+}
+
+func resolveCurrentColorToken(raw string, current css.Color) string {
+	if !strings.Contains(strings.ToLower(raw), "currentcolor") {
+		return raw
+	}
+	return strings.Replace(strings.ToLower(strings.TrimSpace(raw)), "currentcolor", cssColor(current), 1)
+}
+
+func computedColorFunction(raw string, current css.Color) string {
+	if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(raw, current)); canonOK {
+		return canon
+	}
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "rgb(from currentcolor") {
+		return colorSRGBString(current)
+	}
+	if strings.HasPrefix(lower, "color(") {
+		return lower
+	}
+	if strings.HasPrefix(lower, "color-mix(") && strings.Contains(lower, "currentcolor") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(lower, "color-mix("), ")")
+		args := splitTopLevelComma(inner)
+		if len(args) == 3 {
+			other := strings.TrimSpace(args[2])
+			if strings.TrimSpace(args[1]) == "currentcolor" && other != "" {
+				if c, ok := css.ParseColor(other); ok {
+					r := (float64(current.R) + float64(c.R)) / 2 / 255
+					g := (float64(current.G) + float64(c.G)) / 2 / 255
+					b := (float64(current.B) + float64(c.B)) / 2 / 255
+					return "color(srgb " + formatCSSNumber(r) + " " + formatCSSNumber(g) + " " + formatCSSNumber(b) + ")"
+				}
+			}
+		}
+	}
+	return computedContrastColor(raw, current)
+}
+
+func colorSRGBString(c css.Color) string {
+	return "color(srgb " + formatCSSNumber(float64(c.R)/255) + " " + formatCSSNumber(float64(c.G)/255) + " " + formatCSSNumber(float64(c.B)/255) + ")"
+}
+
+func computedContrastColor(raw string, current css.Color) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasPrefix(lower, "contrast-color(") || !strings.HasSuffix(lower, ")") {
+		return cssColor(current)
+	}
+	inner := strings.TrimSpace(lower[len("contrast-color(") : len(lower)-1])
+	if inner != "currentcolor" {
+		if c, ok := css.ParseColor(inner); ok {
+			return cssColor(c)
+		}
+		return cssColor(current)
+	}
+	luminance := 0.2126*linearColor(current.R) + 0.7152*linearColor(current.G) + 0.0722*linearColor(current.B)
+	if luminance > 0.5 {
+		return "rgb(0, 0, 0)"
+	}
+	return "rgb(255, 255, 255)"
+}
+
+func linearColor(channel uint8) float64 {
+	v := float64(channel) / 255
+	if v <= 0.03928 {
+		return v / 12.92
+	}
+	return math.Pow((v+0.055)/1.055, 2.4)
+}
+
+func canonicalContrastColor(value string) string {
+	out := value
+	pos := 0
+	for pos < len(out) {
+		rel := strings.Index(out[pos:], "calc(")
+		if rel < 0 {
+			break
+		}
+		idx := pos + rel
+		depth := 0
+		end := idx + len("calc(") - 1
+		for end < len(out) {
+			if out[end] == '(' {
+				depth++
+			} else if out[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		if depth != 0 {
+			break
+		}
+		expr := out[idx:end]
+		parsed := css.ParseValue(expr)
+		if parsed.Type != css.ValueFunc {
+			pos = end
+			continue
+		}
+		v, ok := css.EvalCalc(parsed.Str, 16, 1440, 900)
+		if !ok {
+			pos = end
+			continue
+		}
+		replacement := "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
+		out = out[:idx] + replacement + out[end:]
+		pos = idx + len(replacement)
+	}
+	out = strings.ReplaceAll(out, "/ .", "/ 0.")
+	return out
+}
+
+func isRelativeCurrentColor(value string) bool {
+	if !strings.Contains(value, "from currentcolor") || !strings.HasSuffix(strings.TrimSpace(value), ")") {
+		return false
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color("} {
+		if strings.HasPrefix(value, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func legacyRGBMixedUnits(value string) bool {
+	open := strings.IndexByte(value, '(')
+	if open < 0 || !strings.HasSuffix(value, ")") {
+		return false
+	}
+	inner := value[open+1 : len(value)-1]
+	args := strings.Split(inner, ",")
+	if len(args) < 3 {
+		return false
+	}
+	percent, number := 0, 0
+	for _, arg := range args[:3] {
+		arg = strings.TrimSpace(arg)
+		lowerArg := strings.ToLower(arg)
+		if strings.HasPrefix(lowerArg, "calc(") || strings.HasPrefix(lowerArg, "min(") || strings.HasPrefix(lowerArg, "max(") || strings.HasPrefix(lowerArg, "clamp(") || strings.HasPrefix(lowerArg, "var(") {
+			continue
+		}
+		if strings.HasSuffix(arg, "%") {
+			percent++
+		} else {
+			number++
+		}
+	}
+	return percent > 0 && number > 0
+}
+
+func legacyColorNumber(token string, allowPercent, allowAngle bool) bool {
+	token = strings.TrimSpace(token)
+	if token == "" || token == "none" {
+		return false
+	}
+	lowerToken := strings.ToLower(token)
+	if strings.HasPrefix(lowerToken, "calc(") || strings.HasPrefix(lowerToken, "min(") || strings.HasPrefix(lowerToken, "max(") || strings.HasPrefix(lowerToken, "clamp(") {
+		return !legacyCalcTypeInvalid(token)
+	}
+	if strings.HasSuffix(token, "%") {
+		if !allowPercent {
+			return false
+		}
+		_, err := strconv.ParseFloat(token[:len(token)-1], 64)
+		return err == nil
+	}
+	for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+		if strings.HasSuffix(token, unit) {
+			if !allowAngle {
+				return false
+			}
+			_, err := strconv.ParseFloat(token[:len(token)-len(unit)], 64)
+			return err == nil
+		}
+	}
+	_, err := strconv.ParseFloat(token, 64)
+	return err == nil
+}
+
+func operandHasUnit(s string) bool {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+			if depth == 1 {
+				continue
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			if depth == 0 {
+				continue
+			}
+		}
+		if depth == 0 {
+			b.WriteByte(s[i])
+		}
+	}
+	flat := b.String()
+	for _, unit := range []string{"deg", "grad", "rad", "turn", "px", "em", "rem", "vw", "vh", "%"} {
+		if strings.Contains(flat, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func legacyCalcTypeInvalid(token string) bool {
+	inner := token
+	if strings.HasPrefix(strings.ToLower(inner), "calc(") && strings.HasSuffix(inner, ")") {
+		inner = inner[len("calc(") : len(inner)-1]
+	}
+	isBinary := func(idx int) bool {
+		for j := idx - 1; j >= 0; j-- {
+			c := inner[j]
+			if c == ' ' || c == '\t' {
+				continue
+			}
+			return c != '(' && c != '*' && c != '/' && c != '+' && c != '-' && c != ','
+		}
+		return false
+	}
+	depth := 0
+	lastBoundary := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '+', '-':
+			if depth == 0 && i > 0 && isBinary(i) {
+				lastBoundary = i + 1
+			}
+		case '*', '/':
+			if depth != 0 {
+				continue
+			}
+			left := inner[lastBoundary:i]
+			rightEnd := len(inner)
+			d2 := 0
+			for j := i + 1; j < len(inner); j++ {
+				switch inner[j] {
+				case '(':
+					d2++
+				case ')':
+					if d2 > 0 {
+						d2--
+					}
+				case '+', '-':
+					if d2 == 0 && isBinary(j) {
+						rightEnd = j
+					}
+				case '*', '/':
+					if d2 == 0 {
+						rightEnd = j
+					}
+				}
+				if rightEnd != len(inner) {
+					break
+				}
+			}
+			right := inner[i+1 : rightEnd]
+			if inner[i] == '*' {
+				if operandHasUnit(left) && operandHasUnit(right) {
+					return true
+				}
+			} else {
+				if operandHasUnit(right) {
+					return true
+				}
+			}
+			lastBoundary = i + 1
+		}
+	}
+	return false
+}
+
+func invalidLegacyColorSyntax(value string) bool {
+	trimmed := strings.TrimSpace(strings.ToLower(css.StripComments(value)))
+	open := strings.IndexByte(trimmed, '(')
+	if open < 0 || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	name := trimmed[:open]
+	inner := trimmed[open+1 : len(trimmed)-1]
+	switch name {
+	case "rgb", "rgba":
+		return invalidLegacyRGB(inner, name == "rgba")
+	case "hsl", "hsla":
+		return invalidLegacyHSL(inner, name == "hsla")
+	case "lab", "oklab", "lch", "oklch":
+		return invalidLabFamily(inner, name)
+	}
+	return false
+}
+
+func splitLegacyColorArgs(inner string) ([]string, bool) {
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				return nil, false
+			}
+		}
+	}
+	parts := splitTopLevelComma(inner)
+	for _, part := range parts {
+		if len(splitTopLevelSpaceTokens(strings.TrimSpace(part))) != 1 {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func invalidLegacyRGB(inner string, alphaAllowed bool) bool {
+	if !strings.Contains(inner, ",") {
+		return false
+	}
+	parts, ok := splitLegacyColorArgs(inner)
+	if !ok {
+		return true
+	}
+	if len(parts) != 3 && len(parts) != 4 {
+		return true
+	}
+	percentSet := false
+	percent := false
+	for i, part := range parts {
+		trimmedPart := strings.TrimSpace(part)
+		lowerPart := strings.ToLower(trimmedPart)
+		isFunc := strings.HasPrefix(lowerPart, "calc(") || strings.HasPrefix(lowerPart, "min(") || strings.HasPrefix(lowerPart, "max(") || strings.HasPrefix(lowerPart, "clamp(")
+		if i < 3 {
+			if !legacyColorNumber(part, true, false) {
+				return true
+			}
+			if isFunc {
+				continue
+			}
+			isPercent := strings.HasSuffix(trimmedPart, "%")
+			if !percentSet {
+				percent = isPercent
+				percentSet = true
+			} else if isPercent != percent {
+				return true
+			}
+		} else if !legacyColorNumber(part, true, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidLegacyHSL(inner string, alphaAllowed bool) bool {
+	if !strings.Contains(inner, ",") {
+		return false
+	}
+	parts, ok := splitLegacyColorArgs(inner)
+	if !ok {
+		return true
+	}
+	if len(parts) != 3 && len(parts) != 4 {
+		return true
+	}
+	if !legacyColorNumber(parts[0], false, true) {
+		return true
+	}
+	for i, part := range parts[1:] {
+		if i < 2 {
+			lowerPart := strings.ToLower(strings.TrimSpace(part))
+			isFunc := strings.HasPrefix(lowerPart, "calc(") || strings.HasPrefix(lowerPart, "min(") || strings.HasPrefix(lowerPart, "max(") || strings.HasPrefix(lowerPart, "clamp(")
+			if !legacyColorNumber(part, true, false) || (!isFunc && !strings.HasSuffix(strings.TrimSpace(part), "%")) {
+				return true
+			}
+		} else if !legacyColorNumber(part, true, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidLabFamily(inner string, name string) bool {
+	fields := strings.Fields(inner)
+	if len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		if strings.Contains(field, "/") {
+			return false
+		}
+	}
+	if len(fields) == 4 {
+		return true
+	}
+	if len(fields) != 3 {
+		return false
+	}
+	limit := 3
+	if name == "lch" || name == "oklch" {
+		limit = 2
+	}
+	for i := 1; i < limit; i++ {
+		token := strings.ToLower(fields[i])
+		for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+			if strings.HasSuffix(token, unit) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isRelativeOpaqueAlpha(value string) bool {
+	if !strings.Contains(value, "from currentcolor") {
+		return false
+	}
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasSuffix(trimmed, "/ 1)") {
+		return false
+	}
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color("} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func validAlphaColor(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(trimmed, "alpha(") || !strings.HasSuffix(trimmed, ")") {
+		return false
+	}
+	inner := trimmed[len("alpha(") : len(trimmed)-1]
+	depth := 0
+	slash := -1
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				if slash >= 0 {
+					return false
+				}
+				slash = i
+			}
+		}
+	}
+	if slash < 0 {
+		return false
+	}
+	origin := strings.TrimSpace(inner[:slash])
+	alpha := strings.TrimSpace(inner[slash+1:])
+	if origin == "" || alpha == "" {
+		return false
+	}
+	if strings.Contains(alpha, " ") && !strings.HasPrefix(alpha, "calc(") && !strings.HasPrefix(alpha, "min(") && !strings.HasPrefix(alpha, "max(") && !strings.HasPrefix(alpha, "clamp(") {
+		return false
+	}
+	lowerOrigin := strings.ToLower(origin)
+	if strings.HasPrefix(lowerOrigin, "from ") {
+		lowerOrigin = strings.TrimSpace(lowerOrigin[len("from "):])
+	} else {
+		return false
+	}
+	if lowerOrigin == "" || lowerOrigin == "none" {
+		return false
+	}
+	originOK := false
+	if lowerOrigin == "currentcolor" {
+		originOK = true
+	} else if strings.HasPrefix(lowerOrigin, "alpha(") {
+		originOK = validAlphaColor(lowerOrigin)
+	} else if _, ok := css.ParseColor(lowerOrigin); ok {
+		originOK = true
+	} else {
+		for _, prefix := range []string{"color-mix(", "light-dark(", "contrast-color(", "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklab(", "lch(", "oklch(", "color(", "color-layers(", "palette-mix("} {
+			if strings.HasPrefix(lowerOrigin, prefix) {
+				originOK = true
+				break
+			}
+		}
+	}
+	if !originOK {
+		return false
+	}
+	if alpha == "none" || alpha == "alpha" {
+		return true
+	}
+	parsed := css.ParseValue(alpha)
+	switch parsed.Type {
+	case css.ValueNumber:
+		return true
+	case css.ValuePercentage:
+		return true
+	case css.ValueFunc:
+		if strings.HasPrefix(alpha, "calc(") || strings.HasPrefix(alpha, "min(") || strings.HasPrefix(alpha, "max(") || strings.HasPrefix(alpha, "clamp(") {
+			return validAlphaCalc(alpha)
+		}
+		return false
+	}
+	return false
+}
+
+func isSystemColor(value string) bool {
+	switch value {
+	case "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
+		"field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
+		"mark", "marktext", "visitedtext", "selecteditem", "selecteditemtext",
+		"accentcolor", "accentcolortext", "activeborder", "activecaption", "appworkspace",
+		"background", "buttonhighlight", "buttonshadow", "captiontext", "inactiveborder",
+		"inactivecaption", "inactivecaptiontext", "infobackground", "infotext", "menu",
+		"menutext", "scrollbar", "threeddarkshadow", "threedface", "threedhighlight",
+		"threedlightshadow", "threedshadow", "window", "windowframe", "windowtext":
+		return true
+	}
+	return false
+}
+
+func canonicalHWBSignCalc(value string) string {
+	inner := strings.TrimSpace(value[len("hwb(") : len(value)-1])
+	fields := splitTopLevelSpaceTokens(inner)
+	alphaIdx := -1
+	for i, field := range fields {
+		if field == "/" {
+			alphaIdx = i
+		}
+	}
+	limit := len(fields)
+	if alphaIdx >= 0 {
+		limit = alphaIdx
+	}
+	for i := 0; i < limit; i++ {
+		field := fields[i]
+		lowerField := strings.ToLower(field)
+		if strings.HasPrefix(lowerField, "calc(") && strings.HasSuffix(field, ")") {
+			fields[i] = "calc(" + swapSignMultiplication(field[len("calc("):len(field)-1]) + ")"
+			continue
+		}
+		if i == 1 || i == 2 {
+			fields[i] = strings.TrimSuffix(field, "%")
+		} else if i == 0 {
+			fields[i] = strings.TrimSuffix(field, "deg")
+		}
+	}
+	if alphaIdx >= 0 && alphaIdx+1 < len(fields) {
+		alpha := fields[alphaIdx+1]
+		lowerAlpha := strings.ToLower(alpha)
+		if strings.HasPrefix(lowerAlpha, "calc(") && strings.HasSuffix(alpha, ")") {
+			fields[alphaIdx+1] = "calc(" + swapSignMultiplication(alpha[len("calc("):len(alpha)-1]) + ")"
+		} else if strings.HasSuffix(alpha, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(alpha, "%"), 64); err == nil {
+				fields[alphaIdx+1] = strconv.FormatFloat(n/100, 'f', -1, 64)
+			}
+		}
+	}
+	return "hwb(" + strings.Join(fields, " ") + ")"
+}
+
+func canonicalHWBWithNone(value string) string {
+	inner := strings.TrimSpace(value[len("hwb(") : len(value)-1])
+	singleQuote := strings.ToLower(inner)
+	alphaIdx := -1
+	fields := splitTopLevelSpaceTokens(inner)
+	for i, field := range fields {
+		if field == "/" {
+			alphaIdx = i
+		}
+	}
+	_ = singleQuote
+	limit := len(fields)
+	if alphaIdx >= 0 {
+		limit = alphaIdx
+	}
+	for i := 1; i < limit && i < 3; i++ {
+		token := fields[i]
+		if token == "none" || strings.HasSuffix(token, "%") {
+			continue
+		}
+		if parsed := css.ParseValue(token); parsed.Type == css.ValueNumber {
+			fields[i] = token + "%"
+		}
+	}
+	return "hwb(" + strings.Join(fields, " ") + ")"
+}
+
+func hasContextDependentCalc(value string) bool {
+	lower := strings.ToLower(value)
+	if !strings.Contains(lower, "calc(") && !strings.Contains(lower, "sign(") && !strings.Contains(lower, "min(") && !strings.Contains(lower, "max(") && !strings.Contains(lower, "clamp(") {
+		return false
+	}
+	for _, unit := range []string{"em", "rem", "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "dvw", "dvh", "dvmin", "dvmax", "lvw", "lvh", "lvmin", "lvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "ch", "ex"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalOpaqueColor(value string) string {
+	trimmed := strings.TrimSpace(value)
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "var(") {
+		return value
+	}
+	if strings.Contains(lower, "from ") {
+		return value
+	}
+	if strings.HasPrefix(lower, "hwb(") {
+		if strings.Contains(lower, "sign(") {
+			return canonicalHWBSignCalc(trimmed)
+		}
+		if strings.Contains(lower, "none") {
+			return canonicalHWBWithNone(trimmed)
+		}
+		if color, ok := css.ParseColor(trimmed); ok {
+			return cssColor(color)
+		}
+		return value
+	}
+	if !strings.HasPrefix(lower, "alpha(") {
+		if canon, canonOK := css.CanonicalSpecifiedColor(trimmed); canonOK {
+			return canon
+		}
+	}
+	if hasContextDependentCalc(trimmed) {
+		return value
+	}
+	if !strings.HasPrefix(lower, "alpha(") {
+		if canon, canonOK := css.CanonicalComputedColor(trimmed); canonOK {
+			return canon
+		}
+	}
+	if !strings.HasPrefix(lower, "rgb(") && !strings.HasPrefix(lower, "rgba(") && !strings.HasPrefix(lower, "hsl(") && !strings.HasPrefix(lower, "hsla(") && !strings.HasPrefix(trimmed, "#") {
+		return value
+	}
+	if color, ok := css.ParseColor(trimmed); ok {
+		return cssColor(color)
+	}
+	return value
+}
+
+func isInsetProperty(prop string) bool {
+	switch prop {
+	case "inset", "inset-block", "inset-inline",
+		"inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end":
+		return true
+	}
+	return false
+}
+
+func canonicalInsetValue(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	for i, field := range fields {
+		if field == "0" {
+			fields[i] = "0px"
+			continue
+		}
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueNumber && parsed.Num == 0 {
+			fields[i] = "0px"
+		}
+	}
+	if len(fields) == 2 && fields[0] == fields[1] {
+		fields = fields[:1]
+	}
+	return strings.Join(fields, " ")
+}
+
+func canonicalBorderImageShorthand(value string) string {
+	parts := splitTopLevelSlash(value)
+	var sources, slices, repeats []string
+	noneSeen, fill := false, false
+	for _, token := range splitTopLevelSpaceTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			noneSeen = true
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats = append(repeats, lower)
+			continue
+		case "fill":
+			fill = true
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			sources = append(sources, token)
+			continue
+		}
+		slices = append(slices, token)
+	}
+	fields := append([]string{}, sources...)
+	if noneSeen && len(sources) == 0 {
+		fields = append(fields, "none")
+	}
+	fields = append(fields, slices...)
+	if fill {
+		fields = append(fields, "fill")
+	}
+	fields = append(fields, repeats...)
+	out := strings.Join(fields, " ")
+	for i := 1; i < len(parts); i++ {
+		out += " /"
+		if trimmed := strings.TrimSpace(parts[i]); trimmed != "" {
+			out += " " + trimmed
+		}
+	}
+	return out
+}
+
+func canonicalBorderShorthand(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	width, style, color := "", "", ""
+	other := false
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		switch lower {
+		case "thin", "medium", "thick":
+			width = field
+			continue
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			style = field
+			continue
+		case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
+			return value
+		}
+		if strings.Contains(field, "var(") || strings.Contains(field, "calc(") || strings.Contains(field, "color-mix(") || strings.Contains(field, "color-contrast(") {
+			other = true
+			continue
+		}
+		if strings.HasPrefix(field, "#") {
+			if parsed, ok := css.ParseColor(field); ok {
+				color = cssColor(parsed)
+				continue
+			}
+		}
+		parsed := css.ParseValue(field)
+		switch parsed.Type {
+		case css.ValueColor:
+			color = strings.ToLower(field)
+		case css.ValueLength, css.ValueNumber, css.ValueFunc:
+			width = field
+		default:
+			other = true
+		}
+	}
+	if other || width == "" || style == "" || color == "" {
+		return value
+	}
+	return width + " " + style + " " + color
+}
+
+func canonicalBorderRadius(value string) string {
+	horizontal, vertical := value, ""
+	if i := strings.Index(value, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(value[:i]), strings.TrimSpace(value[i+1:])
+	}
+	h := expandRadiusTokens(horizontal)
+	hc := collapseBox(h[0], h[1], h[2], h[3])
+	if strings.TrimSpace(vertical) == "" {
+		return hc
+	}
+	v := expandRadiusTokens(vertical)
+	vc := collapseBox(v[0], v[1], v[2], v[3])
+	if hc == vc {
+		return hc
+	}
+	return hc + " / " + vc
+}
+
+func canonicalBackgroundSizeSpecified(value string) string {
+	if isWideKeywordValue(value) {
+		return value
+	}
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			out = append(out, "auto")
+		case 1:
+			switch fields[0] {
+			case "contain", "cover", "auto":
+				out = append(out, fields[0])
+			default:
+				out = append(out, fields[0]+" auto")
+			}
+		default:
+			if fields[0] == fields[1] && fields[0] == "auto" {
+				out = append(out, "auto")
+			} else {
+				out = append(out, fields[0]+" "+fields[1])
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func canonicalBackgroundSize(value string, fontSize ...float32) string {
+	layers := splitTopLevelComma(value)
+	out := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		fields := splitTopLevelSpaceTokens(layer)
+		switch len(fields) {
+		case 0:
+			out = append(out, "auto")
+		case 1:
+			switch fields[0] {
+			case "contain", "cover":
+				out = append(out, fields[0])
+			case "auto":
+				out = append(out, "auto")
+			default:
+				out = append(out, canonicalSizeComponent(fields[0], fontSize)+" auto")
+			}
+		default:
+			if fields[0] == fields[1] && fields[0] == "auto" {
+				out = append(out, "auto")
+			} else {
+				out = append(out, canonicalSizeComponent(fields[0], fontSize)+" "+canonicalSizeComponent(fields[1], fontSize))
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func insetComputedValue(has, pct bool, calc string, v float32) string {
+	if !has {
+		return "auto"
+	}
+	if calc != "" {
+		return calc
+	}
+	if pct {
+		return formatCSSNumber(float64(-10000-v)) + "%"
+	}
+	return px(v)
+}
+
+func visibleBorderWidth(width float32, style string) float32 {
+	if style == "none" || style == "hidden" {
+		return 0
+	}
+	if width < 0 {
+		return 0
+	}
+	return width
+}
+func collapseBox(top, right, bottom, left string) string {
+	if top == bottom && right == left {
+		if top == right {
+			return top
+		}
+		return top + " " + right
+	}
+	if right == left {
+		return top + " " + right + " " + bottom
+	}
+	return top + " " + right + " " + bottom + " " + left
+}
+
+func borderRadiusShorthand(cs *style.ComputedStyle) string {
+	horizontal := collapseBox(
+		radiusComponent(cs, 0, 0),
+		radiusComponent(cs, 1, 0),
+		radiusComponent(cs, 2, 0),
+		radiusComponent(cs, 3, 0),
+	)
+	vertical := collapseBox(
+		radiusComponent(cs, 0, 1),
+		radiusComponent(cs, 1, 1),
+		radiusComponent(cs, 2, 1),
+		radiusComponent(cs, 3, 1),
+	)
+	if horizontal == vertical {
+		return horizontal
+	}
+	return horizontal + " / " + vertical
+}
+
+func backgroundPositionValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundPositionRaw != "" {
+		return canonicalBackgroundPositionComputed(cs.BackgroundPositionRaw, cs.FontSize)
+	}
+	xSet := cs.BgPosXPct || cs.BackgroundPosX != 0 || cs.BackgroundPosXMode != style.BgPosStart
+	ySet := cs.BgPosYPct || cs.BackgroundPosY != 0 || cs.BackgroundPosYMode != style.BgPosStart
+	if !xSet && !ySet {
+		return "0% 0%"
+	}
+	x, y := "50%", "50%"
+	if xSet {
+		if cs.BgPosXPct {
+			x = formatCSSNumber(float64(cs.BackgroundPosX)*100) + "%"
+		} else {
+			x = px(cs.BackgroundPosX)
+		}
+	}
+	if ySet {
+		if cs.BgPosYPct {
+			y = formatCSSNumber(float64(cs.BackgroundPosY)*100) + "%"
+		} else {
+			y = px(cs.BackgroundPosY)
+		}
+	}
+	return x + " " + y
+}
+
+func backgroundSizeValue(cs *style.ComputedStyle) string {
+	if cs.BackgroundSizeRaw != "" {
+		return canonicalBackgroundSize(cs.BackgroundSizeRaw, cs.FontSize)
+	}
+	if cs.BgSizeW == 0 && cs.BgSizeH == 0 {
+		return "auto"
+	}
+	w := "auto"
+	h := "auto"
+	if cs.BgSizeW != 0 || cs.BgSizeWPct {
+		if cs.BgSizeWPct {
+			w = formatCSSNumber(float64(cs.BgSizeW)*100) + "%"
+		} else {
+			w = px(cs.BgSizeW)
+		}
+	}
+	if cs.BgSizeH != 0 || cs.BgSizeHPct {
+		if cs.BgSizeHPct {
+			h = formatCSSNumber(float64(cs.BgSizeH)*100) + "%"
+		} else {
+			h = px(cs.BgSizeH)
+		}
+	}
+	return w + " " + h
+}
+
+func borderCornerRadius(cs *style.ComputedStyle, corner int) string {
+	x, y := radiusComponent(cs, corner, 0), radiusComponent(cs, corner, 1)
+	if x == y {
+		return x
+	}
+	return x + " " + y
+}
+
+func radiusComponent(cs *style.ComputedStyle, corner, axis int) string {
+	v := cs.BorderRadius[corner][axis]
+	if cs.BorderRadiusPct[corner][axis] {
+		if v <= -9000 {
+			v = -10000 - v
+		}
+		return formatCSSNumber(float64(v)) + "%"
+	}
+	if v < 0 {
+		v = 0
+	}
+	return px(v)
+}
+
+func boxShadowValue(cs *style.ComputedStyle) string {
+	shadows := cs.BoxShadow
+	if len(shadows) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(shadows))
+	for _, shadow := range shadows {
+		part := ""
+		color := shadow.Color
+		if shadow.ColorIsCurrent {
+			color = cs.Color
+		}
+		part += cssColor(color) + " " + px(shadow.OffsetX) + " " + px(shadow.OffsetY) + " " + px(shadow.Blur) + " " + px(shadow.Spread)
+		if shadow.Inset {
+			part += " inset"
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func textShadowValue(shadows []css.TextShadow) string {
+	if len(shadows) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(shadows))
+	for _, shadow := range shadows {
+		parts = append(parts, cssColor(shadow.Color)+" "+px(shadow.OffsetX)+" "+px(shadow.OffsetY)+" "+px(shadow.Blur))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func spacingValue(value float32) string {
+	if value == 0 {
+		return "normal"
+	}
+	return px(value)
+}
+
+func counterRawValue(raw string, def int, parsed map[string]int) string {
+	if len(parsed) == 0 {
+		return "none"
+	}
+	fields := strings.Fields(raw)
+	if len(fields) == 0 || strings.EqualFold(raw, "none") || strings.Contains(strings.ToLower(raw), "calc(") {
+		return counterValue(parsed)
+	}
+	var parts []string
+	for i := 0; i < len(fields); {
+		name := fields[i]
+		i++
+		value := def
+		if i < len(fields) {
+			if n, err := strconv.Atoi(fields[i]); err == nil {
+				value = n
+				i++
+			}
+		}
+		parts = append(parts, name+" "+strconv.Itoa(value))
+	}
+	if len(parts) == 0 {
+		return counterValue(parsed)
+	}
+	return strings.Join(parts, " ")
+}
+
+func counterValue(counters map[string]int) string {
+	if len(counters) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(counters))
+	for name := range counters {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, name+" "+strconv.Itoa(counters[name]))
+	}
+	return strings.Join(parts, " ")
+}
+
+func fontVariantValue(cs *style.ComputedStyle) string {
+	if cs.FontVariant != "" && cs.FontVariant != "normal" {
+		return cs.FontVariant
+	}
+	tokens := make([]string, 0, 4)
+	for _, value := range []string{cs.FontVariantLigatures, cs.FontVariantCaps, cs.FontVariantNumeric, cs.FontVariantEastAsian, cs.FontVariantAlternates, cs.FontVariantPosition, cs.FontVariantEmoji} {
+		value = strings.TrimSpace(value)
+		if value != "" && value != "normal" {
+			tokens = append(tokens, value)
+		}
+	}
+	if len(tokens) == 0 {
+		return "normal"
+	}
+	return strings.Join(tokens, " ")
+}
+
+func trimFixedNumber(value string) string {
+	if strings.Contains(value, ".") {
+		value = strings.TrimRight(value, "0")
+		value = strings.TrimSuffix(value, ".")
+	}
+	if value == "" || value == "-" {
+		return "0"
+	}
+	return value
+}
+
+func evaluateUnitlessSetting(value string) string {
+	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(value, ")") {
+		inner := evalFontWidthSign(value[len("calc(") : len(value)-1])
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		if v, ok := css.EvalCalc("calc("+inner+")", 16, 0, 0); ok {
+			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
+		}
+	}
+	parsed := css.ParseValue(value)
+	if parsed.Type == css.ValueFunc {
+		if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, 0, 16, 1440, 900); ok {
+			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 32))
+		}
+	}
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "ch", "ex", "cm", "mm", "in", "pt", "pc"} {
+		if strings.Contains(lower, unit) {
+			return value
+		}
+	}
+	return value
+}
+
+func fontSettingsValue(value string, variation bool) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "initial" || value == "unset" || value == "inherit" || strings.EqualFold(value, "normal") {
+		return "normal"
+	}
+	type setting struct {
+		tag   string
+		value string
+	}
+	var settings []setting
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var tag, rest string
+		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 {
+				continue
+			}
+			tag = part[1 : 1+end]
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			fields := strings.Fields(part)
+			if len(fields) == 0 {
+				continue
+			}
+			tag = fields[0]
+			rest = strings.Join(fields[1:], " ")
+		}
+		if len(tag) != 4 {
+			continue
+		}
+		settings = append(settings, setting{tag: tag, value: rest})
+	}
+	if len(settings) == 0 {
+		return value
+	}
+	merged := make(map[string]string, len(settings))
+	for _, item := range settings {
+		merged[item.tag] = item.value
+	}
+	tags := make([]string, 0, len(merged))
+	for tag := range merged {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	parts := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		item := setting{tag: tag, value: merged[tag]}
+		text := "\"" + escapeFontTag(item.tag) + "\""
+		item.value = strings.ToLower(item.value)
+		if item.value == "on" {
+			item.value = ""
+		} else if item.value == "off" {
+			item.value = "0"
+		}
+		if item.value != "" && (variation || item.value != "1") {
+			text += " " + evaluateUnitlessSetting(item.value)
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *Session) pseudoStyleValues(n *dom.Node, pseudo string) map[string]string {
@@ -168,6 +4854,28 @@ func (s *Session) pseudoStyleValues(n *dom.Node, pseudo string) map[string]strin
 	}
 	if _, ok := values["height"]; !ok {
 		values["height"] = "auto"
+	}
+	if parent := s.Styles[n.ID]; parent != nil {
+		for name, value := range parent.Custom {
+			if _, exists := values[name]; !exists && strings.HasPrefix(name, "--") {
+				values[name] = value
+			}
+		}
+	}
+	if pseudo == "backdrop" {
+		values["position"] = "fixed"
+		if !cs.HasTop {
+			values["top"] = "0px"
+		}
+		if !cs.HasRight {
+			values["right"] = "0px"
+		}
+		if !cs.HasBottom {
+			values["bottom"] = "0px"
+		}
+		if !cs.HasLeft {
+			values["left"] = "0px"
+		}
 	}
 	if pseudo == "first-line" {
 		values["width"] = "auto"
@@ -226,6 +4934,15 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if err := s.flushCSSOMStyles(false); err != nil {
 		return
 	}
+	s.opMu.Lock()
+	focusPending := s.focusStylePending
+	if focusPending {
+		s.focusStylePending = false
+	}
+	s.opMu.Unlock()
+	if focusPending {
+		s.styleDirty.Store(true)
+	}
 	if !s.styleDirty.Swap(false) {
 		return
 	}
@@ -235,6 +4952,7 @@ func (s *Session) refreshStylesForCSSOMRead() {
 		return
 	}
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
 	s.Styles = styles
 	s.workCounts.styleResolves.Add(1)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
@@ -262,13 +4980,28 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s == nil || s.jsRT == nil || s.Doc == nil {
 		return nil
 	}
+	if s.cssomOverlay == nil && s.jsRT != nil && !s.loadSheetsInstalled && s.jsRT.CSSOMRevision() == s.cssomRevision {
+		return nil
+	}
 	overlay := s.cssomOverlaySnapshot()
 	if !s.opMu.TryLock() {
 		s.styleDirty.Store(true)
 		s.layoutDirty.Store(true)
 		return nil
 	}
-	if overlay.Revision == s.cssomRevision {
+	domDue := false
+	domSignature := s.styleInstalled
+	if s.loadSheetsInstalled {
+		domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+		domSig := s.styleInstalled.dom
+		if domSeq != s.styleDOMSeqInstalled || domSig == "" {
+			domSig = stylesheetDOMSignature(s.Doc)
+			s.styleDOMSeqInstalled = domSeq
+		}
+		domSignature = styleInstall{dom: domSig, media: s.mediaOptions()}
+		domDue = domSignature != s.styleInstalled
+	}
+	if overlay.Revision == s.cssomRevision && !domDue {
 		s.opMu.Unlock()
 		return nil
 	}
@@ -281,11 +5014,15 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	resolver := style.NewResolver(sheets)
 	styles := resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	pseudoStyles := resolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
 	s.sheets = sheets
 	s.styleResolver = resolver
 	s.Styles = styles
 	s.PseudoStyles = pseudoStyles
 	s.cssomRevision = overlay.Revision
+	if s.loadSheetsInstalled {
+		s.styleInstalled = domSignature
+	}
 	s.workCounts.styleResolves.Add(1)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
 	s.styleDirty.Store(false)
@@ -297,7 +5034,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	s.loadFonts(sheets)
 	s.opMu.Lock()
 	if s.customFonts != previousFonts {
-		s.Styles = resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		styles := resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
 		s.PseudoStyles = resolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
@@ -308,6 +5047,968 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 		return s.Reflow(viewportW)
 	}
 	return nil
+}
+
+func validFontDeclaration(prop, value string) (bool, bool) {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	switch prop {
+	case "font":
+		return true, validFontShorthand(value)
+	case "font-family":
+		return true, validFontFamilyList(value)
+	case "font-feature-settings":
+		return true, validFontSettingList(value, false)
+	case "font-variation-settings":
+		return true, validFontSettingList(value, true)
+	case "font-language-override":
+		return true, validFontLanguageOverride(value)
+	case "font-kerning":
+		switch normalized {
+		case "auto", "normal", "none":
+			return true, true
+		}
+		return true, false
+	case "font-optical-sizing":
+		switch normalized {
+		case "auto", "none":
+			return true, true
+		}
+		return true, false
+	case "font-size-adjust":
+		return true, validFontSizeAdjust(value)
+	case "font-synthesis":
+		return true, validFontSynthesis(normalized)
+	case "font-synthesis-weight", "font-synthesis-small-caps", "font-synthesis-position":
+		switch normalized {
+		case "auto", "none":
+			return true, true
+		}
+		return true, false
+	case "font-synthesis-style":
+		switch normalized {
+		case "auto", "none", "oblique-only":
+			return true, true
+		}
+		return true, false
+	case "font-size":
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true, true
+		}
+		switch normalized {
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+			return true, true
+		}
+		if strings.HasSuffix(normalized, "%") || strings.HasPrefix(normalized, "-") {
+			if strings.HasPrefix(normalized, "-") {
+				return true, false
+			}
+			if _, err := strconv.ParseFloat(strings.TrimSuffix(normalized, "%"), 64); err == nil {
+				return true, true
+			}
+		}
+		parsed := css.ParseValue(normalized)
+		return true, parsed.Type == css.ValueLength && parsed.Num > 0
+	case "font-style":
+		if normalized == "normal" || normalized == "italic" {
+			return true, true
+		}
+		return true, strings.HasPrefix(normalized, "oblique")
+	case "font-weight":
+		switch normalized {
+		case "normal", "bold", "bolder", "lighter":
+			return true, true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true, true
+		}
+		if n, err := strconv.ParseFloat(normalized, 64); err == nil && n >= 1 && n <= 1000 {
+			return true, true
+		}
+		return true, false
+	case "font-stretch", "font-width":
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true, true
+		}
+		switch normalized {
+		case "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+			return true, true
+		}
+		if strings.HasSuffix(normalized, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(normalized, "%"), 64); err == nil && n >= 0 {
+				return true, true
+			}
+		}
+		return true, false
+	case "font-variant-caps":
+		return true, matchKeywords(normalized, "normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps")
+	case "font-variant-ligatures":
+		return true, matchKeywords(normalized, "normal", "none", "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures", "historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual")
+	case "font-variant-position":
+		return true, matchKeywords(normalized, "normal", "sub", "super")
+	case "font-variant-emoji":
+		return true, matchKeywords(normalized, "normal", "text", "emoji", "unicode")
+	case "font-palette":
+		if normalized == "normal" || normalized == "light" || normalized == "dark" || strings.HasPrefix(normalized, "--") || strings.HasPrefix(normalized, "palette-mix(") {
+			return true, true
+		}
+		return true, false
+	}
+	return false, false
+}
+
+func matchKeywords(value string, allowed ...string) bool {
+	for _, candidate := range allowed {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func validFontFamilyList(value string) bool {
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
+	for _, family := range splitFontFamilyList(value) {
+		family = strings.TrimSpace(family)
+		if family == "" {
+			return false
+		}
+		if family[0] == '"' || family[0] == '\'' {
+			quote := family[0]
+			end := strings.IndexByte(family[1:], quote)
+			if end < 0 || strings.TrimSpace(family[end+2:]) != "" {
+				return false
+			}
+			continue
+		}
+		fields := strings.Fields(family)
+		if len(fields) == 0 {
+			return false
+		}
+		for _, field := range fields {
+			switch strings.ToLower(field) {
+			case "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default":
+				return false
+			}
+		}
+		genericCount := 0
+		for _, field := range fields {
+			lower := strings.ToLower(field)
+			if generic[lower] {
+				genericCount++
+				continue
+			}
+			for i := 0; i < len(field); i++ {
+				c := field[i]
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_' || c >= 0x80) {
+					return false
+				}
+			}
+		}
+		if genericCount > 1 || (genericCount == 1 && len(fields) != 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func validFontSettingList(value string, requireValue bool) bool {
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if normalized == "normal" {
+		return true
+	}
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return false
+		}
+		var rest string
+		if len(part) >= 2 && (part[0] == '"' || part[0] == '\'') {
+			quote := part[0]
+			end := strings.IndexByte(part[1:], quote)
+			if end < 0 {
+				return false
+			}
+			if len(css.DecodeEscapes(part[1:1+end])) != 4 {
+				return false
+			}
+			rest = strings.TrimSpace(part[end+2:])
+		} else {
+			return false
+		}
+		if rest == "" {
+			if requireValue {
+				return false
+			}
+		} else if rest != "on" && rest != "off" {
+			if isMathFunctionValue(rest) {
+				continue
+			}
+			if strings.HasPrefix(rest, "calc(") || strings.HasPrefix(rest, "min(") || strings.HasPrefix(rest, "max(") || strings.HasPrefix(rest, "clamp(") {
+				if requireValue {
+					lowerRest := strings.ToLower(rest)
+					for _, unit := range []string{"px", "%", "em", "rem", "vw", "vh", "cqw", "cqh", "cqi", "cqb"} {
+						if strings.Contains(lowerRest, unit) {
+							return false
+						}
+					}
+				}
+				continue
+			}
+			if _, err := strconv.ParseFloat(rest, 64); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var initialComputedStyleValues = func() map[string]string {
+	cs := style.DefaultStyle()
+	return styleValuesFrom(&cs, 0, 0, false)
+}()
+
+func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
+	if !s.acceptsCSSOMDeclaration(prop, value) {
+		return "", false
+	}
+	if isWideKeywordValue(value) {
+		return strings.TrimSpace(value), true
+	}
+	counterProp := strings.ToLower(strings.TrimSpace(prop))
+	if counterProp == "counter-increment" || counterProp == "counter-reset" || counterProp == "counter-set" {
+		defaultValue := "1"
+		if counterProp != "counter-increment" {
+			defaultValue = "0"
+		}
+		canonical, ok := canonicalCounterList(value, defaultValue, counterProp == "counter-reset")
+		if ok {
+			return canonical, true
+		}
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(prop)) {
+	case "list-style-type":
+		if style.ValidListStyleType(value) {
+			return style.CanonicalListStyleType(value), true
+		}
+	case "list-style-image":
+		return canonicalListStyleImageSpecified(value), true
+	case "flex-grow", "flex-shrink":
+		if strings.Contains(strings.ToLower(value), "calc(") {
+			return canonicalFlexCalc(value, true), true
+		}
+	case "flex-basis":
+		if strings.Contains(strings.ToLower(value), "calc(") {
+			return canonicalFlexCalc(value, false), true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-width") || strings.EqualFold(strings.TrimSpace(prop), "font-stretch") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "calc(") {
+			return canonicalFontWidthSpecified(strings.TrimSpace(value)), true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
+		return canonicalFontFamily(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-style") {
+		return canonicalSpecifiedFontStyle(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-weight") {
+		return canonicalFontWeight(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-size-adjust") {
+		return canonicalFontSizeAdjust(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-language-override") {
+		return canonicalLanguageOverride(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-feature-settings") {
+		return canonicalFontSettingsSpecified(value, false), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variation-settings") {
+		return canonicalFontSettingsSpecified(value, true), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-synthesis") {
+		return canonicalFontSynthesis(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-color") {
+		if canonical, ok := style.CanonicalBorderColorList(value); ok {
+			fields := strings.Fields(canonical)
+			for i, field := range fields {
+				fields[i] = canonicalOpaqueColor(field)
+			}
+			return strings.Join(fields, " "), true
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(prop)), "-color") || strings.EqualFold(strings.TrimSpace(prop), "color") {
+		if converted := canonicalOpaqueColor(value); converted != value {
+			return converted, true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(value), "currentcolor") {
+		return "currentcolor", true
+	}
+	if isSystemColor(strings.ToLower(strings.TrimSpace(value))) {
+		return strings.ToLower(strings.TrimSpace(value)), true
+	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); strings.HasPrefix(lowerColor, "color-layers(") {
+		return strings.ReplaceAll(lowerColor, "color-layers(normal, ", "color-layers("), true
+	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); strings.Contains(lowerColor, "contrast-color(") {
+		return canonicalContrastColor(lowerColor), true
+	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); validAlphaColor(lowerColor) || isRelativeOpaqueAlpha(lowerColor) {
+		return canonicalAlphaColor(lowerColor), true
+	}
+	if lowerColor := strings.ToLower(strings.TrimSpace(value)); isRelativeCurrentColor(lowerColor) || (strings.HasPrefix(lowerColor, "color-mix(") && strings.Contains(lowerColor, "currentcolor")) {
+		return lowerColor, true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "opacity") {
+		return css.CanonicalOpacity(value)
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-spacing") || strings.EqualFold(strings.TrimSpace(prop), "borderspacing") {
+		return canonicalBorderSpacingSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-position-x") || strings.EqualFold(strings.TrimSpace(prop), "background-position-y") {
+		return canonicalPositionSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-image") {
+		return canonicalBackgroundImageSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-size") {
+		return canonicalBackgroundSizeSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-radius") {
+		if !validBorderRadius(value) {
+			return "", false
+		}
+		return canonicalBorderRadius(value), true
+	}
+	if isBorderCornerRadius(strings.ToLower(strings.TrimSpace(prop))) {
+		if !validCornerRadius(value) {
+			return "", false
+		}
+		return value, true
+	}
+	if isInsetProperty(strings.ToLower(strings.TrimSpace(prop))) {
+		return canonicalInsetValue(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "flex-flow") {
+		canonical, ok := canonicalFlexFlow(value)
+		if !ok {
+			return "", false
+		}
+		return canonical, true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variant") {
+		return canonicalFontVariantSpecified(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-variant-east-asian") {
+		return canonicalFontVariantEastAsian(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "box-shadow") {
+		canonical, ok := canonicalBoxShadow(value)
+		if !ok {
+			return "", false
+		}
+		return canonical, true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "flex-grow") || strings.EqualFold(strings.TrimSpace(prop), "flex-shrink") {
+		if n, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+			return strconv.FormatFloat(n, 'f', -1, 64), true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image") {
+		return canonicalBorderImageShorthand(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image-slice") {
+		return canonicalBorderImageSlice(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border-image-repeat") {
+		return canonicalBackgroundRepeat(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "border") || strings.EqualFold(strings.TrimSpace(prop), "border-top") ||
+		strings.EqualFold(strings.TrimSpace(prop), "border-right") || strings.EqualFold(strings.TrimSpace(prop), "border-bottom") ||
+		strings.EqualFold(strings.TrimSpace(prop), "border-left") {
+		if !validBorderShorthandValue(value) {
+			return "", false
+		}
+	}
+	if borderShorthandProperty(strings.ToLower(strings.TrimSpace(prop))) {
+		lowerValue := strings.ToLower(value)
+		if strings.Contains(lowerValue, "color-contrast(") {
+			return "", false
+		}
+		if idx := strings.Index(lowerValue, "color-mix("); idx >= 0 && !strings.Contains(lowerValue[idx:], " in ") {
+			return "", false
+		}
+		return canonicalBorderShorthand(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-repeat") {
+		return canonicalBackgroundRepeat(value), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-clip") || strings.EqualFold(strings.TrimSpace(prop), "-webkit-background-clip") {
+		return canonicalBackgroundBoxList(value, true), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-origin") {
+		return canonicalBackgroundBoxList(value, false), true
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "background-position") {
+		return canonicalBackgroundPositionSpecified(value), true
+	}
+	return value, true
+}
+
+func serializableFontFamilyName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "math": true, "emoji": true}
+	for _, field := range strings.Fields(name) {
+		lower := strings.ToLower(field)
+		if generic[lower] || lower == "inherit" || lower == "initial" || lower == "unset" ||
+			lower == "revert" || lower == "revert-layer" || lower == "revert-rule" || lower == "default" {
+			return false
+		}
+		if field[0] >= '0' && field[0] <= '9' {
+			return false
+		}
+		for i := 0; i < len(field); i++ {
+			c := field[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func splitFontFamilyList(value string) []string {
+	var out []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ',':
+			out = append(out, value[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, value[start:])
+	return out
+}
+func canonicalFontFamily(value string) string {
+	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
+	var out []string
+	for _, family := range splitFontFamilyList(value) {
+		family = strings.TrimSpace(family)
+		if family == "" {
+			continue
+		}
+		if family[0] == '"' || family[0] == '\'' {
+			quote := family[0]
+			if end := strings.IndexByte(family[1:], quote); end >= 0 {
+				content := family[1 : 1+end]
+				if serializableFontFamilyName(content) {
+					family = content
+				} else {
+					family = "\"" + content + "\""
+				}
+			}
+		} else {
+			fields := strings.Fields(family)
+			if len(fields) == 1 && generic[strings.ToLower(fields[0])] {
+				family = strings.ToLower(fields[0])
+			}
+		}
+		out = append(out, family)
+	}
+	return strings.Join(out, ", ")
+}
+
+func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	if prop == "" || value == "" {
+		return false
+	}
+	if strings.HasPrefix(prop, "--") {
+		return true
+	}
+	if !css.SupportsProperty(prop) {
+		return false
+	}
+	if strings.Contains(value, "var(") || strings.Contains(value, "env(") {
+		return true
+	}
+	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {
+		switch normalized {
+		case "currentcolor", "transparent", "inherit", "initial", "unset", "revert", "revert-layer":
+			return true
+		}
+		if isSystemColor(normalized) {
+			return true
+		}
+		if strings.HasPrefix(normalized, "color-layers(") {
+			return validColorLayers(normalized)
+		}
+		if strings.HasPrefix(normalized, "contrast-color(") {
+			return validContrastColor(normalized)
+		}
+		if strings.Contains(normalized, "contrast-color(") {
+			return true
+		}
+		if strings.HasPrefix(normalized, "hwb(") && strings.Contains(normalized, ",") {
+			return false
+		}
+		if invalidLegacyColorSyntax(normalized) {
+			return false
+		}
+		if (strings.HasPrefix(normalized, "rgb(") || strings.HasPrefix(normalized, "rgba(")) && !strings.Contains(normalized, "from ") {
+			if legacyRGBMixedUnits(normalized) {
+				return false
+			}
+		}
+		if validAlphaColor(normalized) || isRelativeOpaqueAlpha(normalized) || isRelativeCurrentColor(normalized) {
+			return true
+		}
+		if strings.HasPrefix(normalized, "color-mix(") && strings.Contains(normalized, "currentcolor") {
+			return true
+		}
+		_, ok := css.ParseColor(value)
+		return ok
+	}
+	if normalized == "inherit" || normalized == "initial" || normalized == "unset" ||
+		normalized == "revert" || normalized == "revert-layer" {
+		return true
+	}
+	if prop == "opacity" {
+		_, ok := css.CanonicalOpacity(value)
+		return ok
+	}
+	if prop == "border-color" {
+		_, ok := style.CanonicalBorderColorList(value)
+		return ok
+	}
+	if prop == "box-shadow" {
+		_, ok := canonicalBoxShadow(value)
+		return ok
+	}
+	if prop == "background" {
+		return validBackgroundShorthand(value)
+	}
+	if prop == "background-image" {
+		return validBackgroundImageList(value)
+	}
+	if prop == "background-size" {
+		return validBackgroundSizeList(value)
+	}
+	if prop == "background-repeat" {
+		return validBackgroundRepeatList(value)
+	}
+	if prop == "background-clip" || prop == "-webkit-background-clip" || prop == "background-origin" {
+		return validBackgroundBoxList(value, prop != "background-origin")
+	}
+	if prop == "background-position-x" {
+		return validBackgroundPositionAxis(value, 0)
+	}
+	if prop == "background-position-y" {
+		return validBackgroundPositionAxis(value, 1)
+	}
+	if prop == "background-position" {
+		return validBackgroundPositionList(value)
+	}
+	if prop == "background-attachment" {
+		for _, part := range splitTopLevelComma(strings.ToLower(value)) {
+			switch strings.TrimSpace(part) {
+			case "scroll", "fixed", "local":
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "background-color" {
+		if _, ok := css.ParseColor(value); ok {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "currentcolor", "transparent":
+			return true
+		}
+		return false
+	}
+	if prop == "border-width" || prop == "border-top-width" || prop == "border-right-width" || prop == "border-bottom-width" || prop == "border-left-width" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		if len(fields) > 1 && prop != "border-width" {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "thin", "medium", "thick":
+				continue
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueNumber, css.ValueLength:
+				if parsed.Num < 0 {
+					return false
+				}
+			case css.ValueFunc:
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "z-index" {
+		switch normalized {
+		case "auto":
+			return true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		if parsed.Type != css.ValueNumber {
+			return false
+		}
+		return parsed.Num == float64(int64(parsed.Num))
+	}
+	if prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
+		prop == "inset-block-start" || prop == "inset-block-end" || prop == "inset-inline-start" || prop == "inset-inline-end" {
+		if normalized == "auto" {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		switch parsed.Type {
+		case css.ValueLength:
+			switch parsed.Unit {
+			case "deg", "rad", "grad", "turn":
+				return false
+			}
+			return true
+		case css.ValuePercentage:
+			return true
+		case css.ValueFunc:
+			lower := strings.ToLower(normalized)
+			for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+				if strings.Contains(lower, unit) {
+					return false
+				}
+			}
+			return true
+		case css.ValueNumber:
+			return parsed.Num == 0
+		}
+		return false
+	}
+	if prop == "inset" || prop == "inset-block" || prop == "inset-inline" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			if field == "auto" {
+				continue
+			}
+			parsed := css.ParseValue(field)
+			switch parsed.Type {
+			case css.ValueLength:
+				switch parsed.Unit {
+				case "deg", "rad", "grad", "turn":
+					return false
+				}
+			case css.ValuePercentage:
+			case css.ValueFunc:
+				for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+					if strings.Contains(field, unit) {
+						return false
+					}
+				}
+			case css.ValueNumber:
+				if parsed.Num != 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "flex-grow" || prop == "flex-shrink" {
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return !calcExpressionHasUnit(normalized)
+		}
+		if strings.HasSuffix(normalized, ".") || strings.HasPrefix(normalized, "-") || strings.HasPrefix(normalized, "-+") {
+			return false
+		}
+		n, err := strconv.ParseFloat(normalized, 64)
+		return err == nil && n >= 0 && !strings.Contains(normalized, ",")
+	}
+	if prop == "flex-basis" {
+		if normalized == "auto" || normalized == "content" || normalized == "max-content" || normalized == "min-content" || normalized == "fit-content" {
+			return true
+		}
+		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+			return true
+		}
+		parsed := css.ParseValue(normalized)
+		switch parsed.Type {
+		case css.ValueLength:
+			return parsed.Num >= 0
+		case css.ValuePercentage:
+			return parsed.Num >= 0
+		case css.ValueNumber:
+			return parsed.Num == 0
+		}
+		return false
+	}
+	if prop == "flex" {
+		return validFlexShorthand(value)
+	}
+	if prop == "flex-flow" {
+		_, ok := canonicalFlexFlow(value)
+		return ok
+	}
+	if prop == "list-style-image" {
+		fields := splitTopLevelSpaceTokens(normalized)
+		if len(fields) != 1 {
+			return false
+		}
+		field := fields[0]
+		switch {
+		case field == "none":
+			return true
+		case strings.HasPrefix(field, "light-dark("):
+			return validLightDarkImage(field)
+		case strings.HasPrefix(field, "url("), strings.HasPrefix(field, "image("),
+			strings.Contains(field, "gradient("):
+			return true
+		}
+		return false
+	}
+	if prop == "font-variant" {
+		return validFontVariantShorthand(normalized)
+	}
+	if prop == "font-variant-alternates" {
+		return validFontVariantAlternates(normalized)
+	}
+	if prop == "font-variant-numeric" {
+		return validFontVariantNumeric(normalized)
+	}
+	if prop == "font-variant-east-asian" {
+		return validFontVariantEastAsian(normalized)
+	}
+	if prop == "list-style-type" {
+		return style.ValidListStyleType(value)
+	}
+	if prop == "list-style" {
+		return style.ValidListStyleShorthand(value)
+	}
+	if prop == "content" {
+		return validContentValue(value)
+	}
+	if prop == "counter-increment" || prop == "counter-reset" || prop == "counter-set" {
+		defaultValue := "1"
+		if prop != "counter-increment" {
+			defaultValue = "0"
+		}
+		_, ok := canonicalCounterList(value, defaultValue, prop == "counter-reset")
+		return ok
+	}
+	if prop == "table-layout" {
+		return normalized == "auto" || normalized == "fixed"
+	}
+	if prop == "caption-side" {
+		return normalized == "top" || normalized == "bottom"
+	}
+	if prop == "empty-cells" {
+		return normalized == "show" || normalized == "hide"
+	}
+	if prop == "border-collapse" {
+		return normalized == "collapse" || normalized == "separate"
+	}
+	if prop == "border-spacing" {
+		fields := splitTopLevelSpaceTokens(normalized)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, field := range fields {
+			if strings.HasPrefix(strings.ToLower(field), "calc(") {
+				if _, ok := css.EvalCalc(field, 16, 0, 0); !ok {
+					return false
+				}
+				continue
+			}
+			parsed := css.ParseValue(field)
+			if parsed.Type != css.ValueLength || parsed.Num < 0 {
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" || prop == "border-bottom-style" || prop == "border-left-style" {
+		fields := splitTopLevelSpaceTokens(strings.ToLower(value))
+		if len(fields) == 1 && prop != "border-style" {
+		} else if prop != "border-style" {
+			return false
+		}
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		for _, field := range fields {
+			switch field {
+			case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if prop == "border-image" {
+		return validBorderImageShorthand(value)
+	}
+	if prop == "border-image-slice" {
+		return validBorderImageSlice(value)
+	}
+	if prop == "border-image-repeat" {
+		for _, layer := range splitTopLevelComma(strings.ToLower(value)) {
+			fields := splitTopLevelSpaceTokens(layer)
+			if len(fields) == 0 || len(fields) > 2 {
+				return false
+			}
+			for _, field := range fields {
+				switch field {
+				case "stretch", "repeat", "round", "space":
+				default:
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if prop == "border-image-source" {
+		if len(splitTopLevelComma(value)) != 1 {
+			return false
+		}
+		lower := strings.ToLower(strings.TrimSpace(value))
+		switch {
+		case lower == "none":
+			return true
+		case strings.HasPrefix(lower, "light-dark("):
+			return validLightDarkImage(lower)
+		case strings.HasPrefix(lower, "url("), strings.HasPrefix(lower, "image("),
+			strings.HasPrefix(lower, "linear-gradient("), strings.HasPrefix(lower, "radial-gradient("),
+			strings.HasPrefix(lower, "repeating-linear-gradient("), strings.HasPrefix(lower, "repeating-radial-gradient("),
+			strings.HasPrefix(lower, "repeating-conic-gradient("),
+			strings.HasPrefix(lower, "conic-gradient("):
+			return true
+		}
+		return false
+	}
+	if handled, ok := validFontDeclaration(prop, value); handled {
+		return ok
+	}
+	if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") ||
+		strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+		return true
+	}
+	if style.DeclarationChanges(prop, value) {
+		return true
+	}
+	if initial, ok := initialComputedStyleValues[prop]; ok {
+		if strings.ToLower(strings.Join(strings.Fields(initial), " ")) == normalized {
+			return true
+		}
+	}
+	switch prop {
+	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
+		switch normalized {
+		case "thin", "medium", "thick":
+			return true
+		}
+	case "font-size":
+		switch normalized {
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+			return true
+		}
+	case "background-origin", "background-clip":
+		for _, part := range strings.Split(normalized, ",") {
+			switch strings.TrimSpace(part) {
+			case "border-box", "padding-box", "content-box", "text", "border-area":
+			default:
+				return false
+			}
+		}
+		return true
+	case "font-palette":
+		switch normalized {
+		case "normal", "light", "dark":
+			return true
+		}
+		if strings.HasPrefix(normalized, "--") || (len(normalized) > 0 && normalized[0] != '-') {
+			return true
+		}
+	case "border-image-source":
+		switch {
+		case normalized == "none":
+			return true
+		case strings.HasPrefix(normalized, "url("), strings.HasPrefix(normalized, "image("),
+			strings.HasPrefix(normalized, "linear-gradient("), strings.HasPrefix(normalized, "radial-gradient("),
+			strings.HasPrefix(normalized, "conic-gradient("):
+			return true
+		}
+	case "flex-line-count":
+		if n, err := strconv.Atoi(normalized); err == nil && n >= 1 {
+			return true
+		}
+	case "overlay":
+		switch normalized {
+		case "auto", "none":
+			return true
+		}
+	case "caption-side":
+		switch normalized {
+		case "top", "bottom", "block-start", "block-end", "inline-start", "inline-end":
+			return true
+		}
+	case "empty-cells":
+		switch normalized {
+		case "show", "hide":
+			return true
+		}
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"top", "right", "bottom", "left", "inset", "inset-block", "inset-inline",
+		"margin", "padding", "border", "border-width", "border-style",
+		"outline", "outline-width", "flex", "flex-basis", "grid", "gap",
+		"row-gap", "column-gap", "list-style", "background", "background-image",
+		"background-position", "background-size", "font", "font-family",
+		"box-shadow", "text-shadow", "transform", "filter", "transition",
+		"animation", "content", "counter-reset", "counter-set", "counter-increment":
+		switch normalized {
+		case "auto", "none", "normal", "0", "0px", "0%", "initial", "inherit", "unset", "revert":
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) admitCSSOMText(text string) error {
@@ -408,6 +6109,10 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 		text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
 		all = append(all, cssSource{text: text})
 	}
+	return parseCSSOMSources(all, stats, budget, s.mediaOptions())
+}
+
+func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions) ([]*css.Stylesheet, error) {
 	sheets := make([]*css.Stylesheet, 0, len(all))
 	work := int64(0)
 	declarations := 0
@@ -418,7 +6123,7 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 			}
 			return nil, err
 		}
-		sheet := css.ParseWithOptions(source.text, s.mediaOptions())
+		sheet := css.ParseWithOptions(source.text, mediaOpts)
 		kept := sheet.Rules[:0]
 		reject := false
 		for _, rule := range sheet.Rules {
@@ -471,6 +6176,32 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 	return sheets, nil
 }
 
+func (s *Session) appendAdoptedSheets(sheets []*css.Stylesheet, overlay js.CSSOMOverlay) ([]*css.Stylesheet, error) {
+	adopted := make([]cssSource, 0, len(overlay.Sheets))
+	for _, sheet := range overlay.Sheets {
+		if !sheet.Constructed || !sheet.Apply || sheet.Disabled || !css.MatchMediaWithOptions(sheet.Media, s.mediaOptions()) {
+			continue
+		}
+		base := strings.TrimSpace(sheet.BaseURL)
+		if base == "" {
+			base = s.linkBase
+		}
+		adopted = append(adopted, cssSource{text: absolutizeCSSURLs(sheet.Text, base)})
+	}
+	if len(adopted) == 0 {
+		return sheets, nil
+	}
+	stats, err := walkDocument(s.Doc, nil)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions())
+	if err != nil {
+		return nil, err
+	}
+	return append(sheets, extra...), nil
+}
+
 func (s *Session) cssomCSSLinker(deadline time.Time) CSSLinker {
 	return func(base, href string) (string, error) {
 		if s.linker == nil || time.Now().After(deadline) {
@@ -481,6 +6212,16 @@ func (s *Session) cssomCSSLinker(deadline time.Time) CSSLinker {
 		}
 		return s.linker(base, href)
 	}
+}
+
+func marginComputedValue(v float32, auto bool) string {
+	if auto {
+		return "auto"
+	}
+	if v < -9000 {
+		return formatCSSNumber(float64(-10000-v)) + "%"
+	}
+	return px(v)
 }
 
 func px(v float32) string {
@@ -505,7 +6246,7 @@ func cssColor(c css.Color) string {
 	if c.A == 255 {
 		return "rgb(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ")"
 	}
-	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + formatCSSNumber(float64(c.A)/255) + ")"
+	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + formatAlphaByte(c.A) + ")"
 }
 
 func displayKeyword(d style.Display) string {
@@ -652,6 +6393,75 @@ func whiteSpaceKeyword(w style.WhiteSpace) string {
 	return ""
 }
 
+func computedFontStyle(cs *style.ComputedStyle) string {
+	raw := strings.ToLower(strings.Join(strings.Fields(cs.FontStyleRaw), " "))
+	if raw == "" {
+		return fontStyleKeyword(cs.FontStyle)
+	}
+	if raw == "italic" || raw == "normal" {
+		return raw
+	}
+	if !strings.HasPrefix(raw, "oblique") {
+		return fontStyleKeyword(cs.FontStyle)
+	}
+	angle := strings.TrimSpace(strings.TrimPrefix(raw, "oblique"))
+	if angle == "" {
+		return "oblique"
+	}
+	parts := strings.Fields(angle)
+	if strings.HasPrefix(angle, "calc(") {
+		parts = []string{angle}
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		value, ok := obliqueAngleDegrees(part)
+		if !ok {
+			return "oblique " + angle
+		}
+		if value > 90 {
+			value = 90
+		}
+		if value < -90 {
+			value = -90
+		}
+		out = append(out, formatCSSNumber(value)+"deg")
+	}
+	if len(out) == 1 && out[0] == "0deg" {
+		return "normal"
+	}
+	return "oblique " + strings.Join(out, " ")
+}
+
+func obliqueAngleDegrees(token string) (float64, bool) {
+	token = strings.TrimSpace(strings.ToLower(token))
+	if strings.HasPrefix(token, "calc(") {
+		eval := strings.ReplaceAll(token, "deg", "")
+		v, ok := css.EvalCalc(eval, 16, 0, 0)
+		return float64(v), ok
+	}
+	unit := "deg"
+	for _, candidate := range []string{"grad", "rad", "turn", "deg"} {
+		if strings.HasSuffix(token, candidate) {
+			unit = candidate
+			token = strings.TrimSuffix(token, candidate)
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(token, 64)
+	if err != nil {
+		return 0, false
+	}
+	switch unit {
+	case "grad":
+		return n * 0.9, true
+	case "rad":
+		return n * 180 / 3.141592653589793, true
+	case "turn":
+		return n * 360, true
+	}
+	return n, true
+}
+
 func fontStyleKeyword(f style.FontStyle) string {
 	switch f {
 	case style.FontStyleNormal:
@@ -662,4 +6472,147 @@ func fontStyleKeyword(f style.FontStyle) string {
 		return "oblique"
 	}
 	return ""
+}
+
+func canonicalBorderSpacingSpecified(value string) string {
+	fields := splitTopLevelSpaceTokens(value)
+	for i, field := range fields {
+		fields[i] = canonicalBorderSpacingToken(field)
+	}
+	return strings.Join(fields, " ")
+}
+
+func canonicalBorderSpacingToken(field string) string {
+	lower := strings.ToLower(field)
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(field, ")") {
+		return field
+	}
+	inner := field[len("calc(") : len(field)-1]
+	for _, op := range []string{" + ", " - "} {
+		idx := strings.Index(inner, op)
+		if idx < 0 {
+			continue
+		}
+		left := strings.TrimSpace(inner[:idx])
+		right := strings.TrimSpace(inner[idx+len(op):])
+		if !strings.Contains(strings.ToLower(left), "px") || strings.Contains(strings.ToLower(right), "px") {
+			return field
+		}
+		if op == " - " {
+			right = "-" + right
+		}
+		return "calc(" + right + " + " + left + ")"
+	}
+	return field
+}
+
+var calcPlainSum = regexp.MustCompile(`^calc\(\s*(-?[\d.]+)(%|px|em|rem)?\s*\+\s*(-?[\d.]+)(%|px|em|rem)?\s*\)$`)
+var calcFunctionProduct = regexp.MustCompile(`^calc\((.+?) \+ \(([a-z-]+\([^()]*\)) \* ([^()]+)\)\)$`)
+
+func canonicalFontWidthSpecified(value string) string {
+	if m := calcPlainSum.FindStringSubmatch(value); m != nil {
+		left, err1 := strconv.ParseFloat(m[1], 64)
+		right, err2 := strconv.ParseFloat(m[3], 64)
+		if err1 == nil && err2 == nil && m[2] == m[4] {
+			return "calc(" + strconv.FormatFloat(left+right, 'f', -1, 64) + m[2] + ")"
+		}
+	}
+	if m := calcFunctionProduct.FindStringSubmatch(value); m != nil {
+		return "calc(" + m[1] + " + (" + m[3] + " * " + m[2] + "))"
+	}
+	return value
+}
+
+var fontWidthCQW = regexp.MustCompile(`\d+(?:\.\d+)?cqw`)
+
+func canonicalFontWidthComputed(value string) string {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return "100%"
+	}
+	switch strings.ToLower(raw) {
+	case "ultra-condensed":
+		return "50%"
+	case "extra-condensed":
+		return "62.5%"
+	case "condensed":
+		return "75%"
+	case "semi-condensed":
+		return "87.5%"
+	case "normal":
+		return "100%"
+	case "semi-expanded":
+		return "112.5%"
+	case "expanded":
+		return "125%"
+	case "extra-expanded":
+		return "150%"
+	case "ultra-expanded":
+		return "200%"
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "calc(") && strings.HasSuffix(raw, ")") {
+		inner := fontWidthCQW.ReplaceAllString(raw[5:len(raw)-1], "0px")
+		inner = evalFontWidthSign(inner)
+		inner = strings.ReplaceAll(inner, "%", "")
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		if v, ok := css.EvalCalc("calc("+inner+")", 16, 0, 0); ok {
+			if v < 0 {
+				v = 0
+			}
+			return strconv.FormatFloat(float64(v), 'f', -1, 32) + "%"
+		}
+	}
+	return fontInitial(raw, "100%")
+}
+
+func evalFontWidthSign(expr string) string {
+	for {
+		lower := strings.ToLower(expr)
+		idx := strings.Index(lower, "sign(")
+		if idx < 0 {
+			return expr
+		}
+		depth := 1
+		end := idx + 5
+		for end < len(expr) && depth > 0 {
+			if expr[end] == '(' {
+				depth++
+			} else if expr[end] == ')' {
+				depth--
+			}
+			end++
+		}
+		if depth != 0 {
+			return expr
+		}
+		inner := strings.ReplaceAll(expr[idx+5:end-1], "%", "")
+		inner = strings.ReplaceAll(inner, "px", "")
+		inner = strings.ReplaceAll(inner, " ", "")
+		value, err := strconv.ParseFloat(inner, 64)
+		if err != nil {
+			return expr
+		}
+		sign := "1"
+		if value < 0 {
+			sign = "-1"
+		} else if value == 0 {
+			sign = "0"
+		}
+		expr = expr[:idx] + sign + expr[end:]
+	}
+}
+
+func formatAlphaByte(alpha uint8) string {
+	for digits := 1; digits <= 6; digits++ {
+		text := strconv.FormatFloat(float64(alpha)/255, 'f', digits, 64)
+		v, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			continue
+		}
+		if int(math.Round(v*255)) == int(alpha) {
+			return strings.TrimRight(strings.TrimRight(text, "0"), ".")
+		}
+	}
+	return formatCSSNumber(float64(alpha) / 255)
 }

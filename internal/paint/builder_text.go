@@ -4,6 +4,7 @@ import (
 	"math"
 	"unicode/utf16"
 
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -43,7 +44,41 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 	if len(s.TextShadow) > 0 {
 		b.paintTextShadow(text, rect, s, opacity, order, levels)
 	}
-	b.appendRunOrdered(text, rect, s, convertColor(s.Color), opacity, order, levels)
+	color := s.Color
+	if solidTextClip(s) {
+		color = compositeOverBackground(color, s.BackgroundColor)
+	} else {
+		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
+			parent := b.arena.Get(pid)
+			if parent == nil || parent.Style == nil {
+				break
+			}
+			if solidTextClip(parent.Style) {
+				color = compositeOverBackground(color, parent.Style.BackgroundColor)
+				break
+			}
+		}
+	}
+	b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
+}
+
+func compositeOverBackground(fg, bg css.Color) css.Color {
+	fa := float64(fg.A) / 255
+	ba := float64(bg.A) / 255
+	outA := fa + ba*(1-fa)
+	if outA <= 0 {
+		return css.Color{}
+	}
+	mix := func(f, b uint8) uint8 {
+		v := (float64(f)*fa + float64(b)*ba*(1-fa)) / outA
+		if v < 0 {
+			v = 0
+		} else if v > 255 {
+			v = 255
+		}
+		return uint8(v + 0.5)
+	}
+	return css.Color{R: mix(fg.R, bg.R), G: mix(fg.G, bg.G), B: mix(fg.B, bg.B), A: uint8(outA*255 + 0.5)}
 }
 
 func (b *Builder) composingEditableText(obj *layout.Object) bool {
@@ -96,7 +131,7 @@ func (b *Builder) appendRunOrdered(text string, rect frame.Rect, s *style.Comput
 }
 
 func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte, decorate bool) {
-	fontSize := int32(s.FontSize * b.scale)
+	fontSize := int32(s.FontSize*b.scale + 0.5)
 	if fontSize <= 0 {
 		return
 	}
@@ -108,6 +143,18 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
+	if glyphs, ok := b.verticalGlyphs(runes, rect, s, slot, fontSize, letterSpacing, wordSpacing, order, levels); ok {
+		b.list.Append(DisplayCmd{
+			Kind: CmdText,
+			Rect: rect,
+			Text: TextRun{
+				Glyphs: glyphs,
+				Color:  color,
+			},
+			Opacity: opacity,
+		})
+		return
+	}
 	glyphs := make([]GlyphRun, 0, len(runes))
 	if b.metrics != nil {
 		pen := int32(0)
@@ -115,8 +162,8 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 			logical := logicalRune(order, k)
 			r := runes[logical]
 			drawRune := mirrorRune(r, bidiLevel(levels, k))
-			x := rect.X0 + (pen+32)>>6
-			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, Y: baseline, Size: fontSize, Slot: slot})
+			x := rect.X0 + pen>>6
+			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot})
 			pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
 			if k < len(runes)-1 {
 				pen += letterSpacing * 64
@@ -152,12 +199,12 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		Opacity: opacity,
 	})
 	if decorate {
-		b.appendTextDecoration(text, rect, s, baseline, color, opacity, nil)
+		b.appendTextDecoration(text, rect, s, baseline, color, opacity, nil, true)
 	}
 }
 
 func (b *Builder) runBaseline(rect frame.Rect, s *style.ComputedStyle) int32 {
-	fontSize := int32(s.FontSize * b.scale)
+	fontSize := int32(s.FontSize*b.scale + 0.5)
 	if b.metrics != nil {
 		ascent, _, _ := b.metrics.LineMetrics(fontSize, s.FontSlot())
 		return rect.Y0 + ascent
@@ -165,7 +212,7 @@ func (b *Builder) runBaseline(rect frame.Rect, s *style.ComputedStyle) int32 {
 	return rect.Y0 + int32(s.FontSize*b.scale*0.8)
 }
 
-func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.ComputedStyle, baseline int32, color frame.Color, opacity float32, clip *frame.Rect) {
+func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.ComputedStyle, baseline int32, color frame.Color, opacity float32, clip *frame.Rect, declaredColor bool) {
 	if s == nil || s.TextDecoration == style.TextDecorationNone || isBlankText(text) || b.scale <= 0 {
 		return
 	}
@@ -224,7 +271,7 @@ func (b *Builder) appendTextDecoration(text string, rect frame.Rect, s *style.Co
 		}
 	}
 	deco := color
-	if s.TextDecorationColor.A > 0 {
+	if declaredColor && s.TextDecorationColor.A > 0 {
 		deco = convertColor(s.TextDecorationColor)
 	}
 	appendLine := func(top, doubleHeight, doubleGap int32) {
@@ -367,8 +414,138 @@ func bidiLevel(levels []byte, k int) byte {
 	return levels[k]
 }
 
+func paintWritingVertical(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.WritingMode {
+	case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		return true
+	}
+	return false
+}
+
+func paintUprightRune(r rune) bool {
+	return (r >= 0x1100 && r <= 0x11FF) ||
+		(r >= 0x2E80 && r <= 0x9FFF) ||
+		(r >= 0xA960 && r <= 0xA97F) ||
+		(r >= 0xAC00 && r <= 0xD7AF) ||
+		(r >= 0xF900 && r <= 0xFAFF) ||
+		(r >= 0xFE30 && r <= 0xFE6F) ||
+		(r >= 0xFF00 && r <= 0xFF60) ||
+		(r >= 0x2600 && r <= 0x27BF) ||
+		(r >= 0x1F000 && r <= 0x1FAFF) ||
+		(r >= 0x20000 && r <= 0x2FA1F)
+}
+
+func paintStrongRTL(runes []rune) bool {
+	for _, r := range runes {
+		if (r >= 0x0590 && r <= 0x08FF) || (r >= 0xFB1D && r <= 0xFDFF) || (r >= 0xFE70 && r <= 0xFEFF) {
+			return true
+		}
+	}
+	return false
+}
+
+func verticalGlyphRot(s *style.ComputedStyle, r rune) int8 {
+	switch s.WritingMode {
+	case "sideways-rl":
+		return 1
+	case "sideways-lr":
+		return -1
+	}
+	if s.TextOrientation == "upright" {
+		return 0
+	}
+	if s.TextOrientation == "sideways" {
+		return 1
+	}
+	if paintUprightRune(r) {
+		return 0
+	}
+	return 1
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func (b *Builder) verticalGlyphs(runes []rune, rect frame.Rect, s *style.ComputedStyle, slot frame.FontSlot, fontSize, letterSpacing, wordSpacing int32, order []int, levels []byte) ([]GlyphRun, bool) {
+	if s == nil || !paintWritingVertical(s) || paintStrongRTL(runes) {
+		return nil, false
+	}
+	advances := make([]int32, len(runes))
+	total := int32(0)
+	for k := range runes {
+		r := runes[logicalRune(order, k)]
+		var adv int32
+		if b.metrics != nil {
+			adv = int32(b.metrics.GlyphAdvanceFixed(fontSize, r, slot))
+		} else {
+			adv = (fontSize / 2) << 6
+		}
+		advances[k] = adv
+		total += adv
+		if k < len(runes)-1 {
+			total += letterSpacing * 64
+		}
+		if r == ' ' {
+			total += wordSpacing * 64
+		}
+	}
+	advPx := total >> 6
+	rectW := rect.X1 - rect.X0
+	rectH := rect.Y1 - rect.Y0
+	if abs32(rectH-advPx) > abs32(rectW-advPx) {
+		return nil, false
+	}
+	var ascent int32
+	if b.metrics != nil {
+		ascent, _, _ = b.metrics.LineMetrics(fontSize, slot)
+	} else {
+		ascent = int32(float32(fontSize) * 0.8)
+	}
+	baselineCW := rect.X1 - ascent
+	baselineCCW := rect.X0 + ascent
+	glyphs := make([]GlyphRun, 0, len(runes))
+	pen := int32(0)
+	for k := range runes {
+		logical := logicalRune(order, k)
+		r := runes[logical]
+		drawRune := mirrorRune(r, bidiLevel(levels, k))
+		rot := verticalGlyphRot(s, r)
+		var gx, gy int32
+		switch rot {
+		case 1:
+			gx, gy = baselineCW, rect.Y0+((pen+32)>>6)
+		case -1:
+			gx, gy = baselineCCW, rect.Y1-(pen>>6)
+		default:
+			advPx := advances[k] >> 6
+			gx = rect.X0
+			if rectW > advPx {
+				gx += (rectW - advPx) / 2
+			}
+			gy = rect.Y0 + (pen >> 6) + ascent
+		}
+		glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: gx, Y: gy, Size: fontSize, Slot: slot, Rot: rot})
+		pen += advances[k]
+		if k < len(runes)-1 {
+			pen += letterSpacing * 64
+		}
+		if r == ' ' {
+			pen += wordSpacing * 64
+		}
+	}
+	return glyphs, true
+}
+
 func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.ComputedStyle, opacity float32, order []int, levels []byte) {
-	for _, sh := range s.TextShadow {
+	for i := len(s.TextShadow) - 1; i >= 0; i-- {
+		sh := s.TextShadow[i]
 		dx := int32(sh.OffsetX * b.scale)
 		dy := int32(sh.OffsetY * b.scale)
 		shadowRect := frame.Rect4(
@@ -384,6 +561,67 @@ func (b *Builder) paintTextShadow(text string, rect frame.Rect, s *style.Compute
 		if sh.ColorIsCurrent {
 			color = convertColor(s.Color)
 		}
-		b.appendRunGlyphs(text, shadowRect, s, color, opacity, order, levels, false)
+		sigma := float32(int32(sh.Blur*b.scale)) / 2
+		if sigma <= 0 {
+			b.appendTextShadowLayer(text, shadowRect, s, color, opacity, order, levels)
+			continue
+		}
+		for _, tap := range textShadowTaps(sigma, len([]rune(text))) {
+			tapRect := frame.Rect4(
+				shadowRect.X0+tap.X,
+				shadowRect.Y0+tap.Y,
+				shadowRect.X1+tap.X,
+				shadowRect.Y1+tap.Y,
+			)
+			b.appendTextShadowLayer(text, tapRect, s, color, opacity*tap.Weight, order, levels)
+		}
 	}
+}
+
+func (b *Builder) appendTextShadowLayer(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte) {
+	if opacity <= 0 || color.A() == 0 {
+		return
+	}
+	b.appendRunGlyphs(text, rect, s, color, opacity, order, levels, false)
+	b.appendTextDecoration(text, rect, s, b.runBaseline(rect, s), color, opacity, nil, false)
+}
+
+type textShadowTap struct {
+	X, Y   int32
+	Weight float32
+}
+
+const textShadowTapGrid = 5
+
+const textShadowTapBudget = 1 << 18
+
+const textShadowStackLift = 1.25
+
+func textShadowTaps(sigma float32, runes int) []textShadowTap {
+	step := int32(math.Ceil(float64(sigma)))
+	if step < 1 {
+		step = 1
+	}
+	side := int32(textShadowTapGrid)
+	if runes > 1 {
+		for side > 1 && int64(side)*int64(side)*int64(runes) > textShadowTapBudget {
+			side -= 2
+		}
+	}
+	radius := side / 2
+	taps := make([]textShadowTap, 0, (2*radius+1)*(2*radius+1))
+	var total float64
+	twoSigmaSquared := 2 * float64(sigma) * float64(sigma)
+	for y := -radius; y <= radius; y++ {
+		for x := -radius; x <= radius; x++ {
+			ox, oy := x*step, y*step
+			w := math.Exp(-(float64(ox)*float64(ox) + float64(oy)*float64(oy)) / twoSigmaSquared)
+			taps = append(taps, textShadowTap{X: ox, Y: oy, Weight: float32(w)})
+			total += w
+		}
+	}
+	for i := range taps {
+		taps[i].Weight = float32(float64(taps[i].Weight) / total * textShadowStackLift)
+	}
+	return taps
 }

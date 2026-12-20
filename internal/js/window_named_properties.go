@@ -14,10 +14,8 @@ func (r *Runtime) installInitialWindowNamedProperties() {
 			if id := n.GetAttribute("id"); id != "" {
 				r.installWindowNamedProperty(id)
 			}
-			if n.Data == "iframe" {
-				if name := n.GetAttribute("name"); name != "" {
-					r.installWindowNamedProperty(name)
-				}
+			if name := n.GetAttribute("name"); name != "" && isWindowNamedElement(n) {
+				r.installWindowNamedProperty(name)
 			}
 		}
 		return true
@@ -34,15 +32,49 @@ func (r *Runtime) installWindowNamedProperties(nodes []*dom.Node) {
 				if id := node.GetAttribute("id"); id != "" {
 					r.installWindowNamedProperty(id)
 				}
-				if node.Data == "iframe" {
-					if name := node.GetAttribute("name"); name != "" {
-						r.installWindowNamedProperty(name)
-					}
+				if name := node.GetAttribute("name"); name != "" && isWindowNamedElement(node) {
+					r.installWindowNamedProperty(name)
 				}
 			}
 			return true
 		})
 	}
+}
+
+func isWindowNamedElement(node *dom.Node) bool {
+	if node == nil || !node.Element() || node.Namespace != dom.NSHTML {
+		return false
+	}
+	switch node.Data {
+	case "a", "applet", "area", "embed", "form", "frameset", "iframe", "img", "object":
+		return true
+	}
+	return false
+}
+
+func (r *Runtime) windowNamedElement(name string) *dom.Node {
+	if name == "" || r.domDoc == nil {
+		return nil
+	}
+	var found *dom.Node
+	r.domDoc.Node.Walk(func(node *dom.Node) bool {
+		if found != nil {
+			return false
+		}
+		if !node.Element() {
+			return true
+		}
+		if node.GetAttribute("id") == name {
+			found = node
+			return false
+		}
+		if isWindowNamedElement(node) && node.GetAttribute("name") == name {
+			found = node
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func (r *Runtime) installWindowNamedProperty(name string) {
@@ -68,7 +100,7 @@ func (r *Runtime) installWindowNamedProperty(name string) {
 				return r.iframeWindow(frame)
 			}
 		}
-		node := r.domDoc.ElementByID(name)
+		node := r.windowNamedElement(name)
 		if node == nil {
 			return goja.Undefined()
 		}

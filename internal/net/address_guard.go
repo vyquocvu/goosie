@@ -72,6 +72,10 @@ func dialAddressGuarded(ctx context.Context, network, addr string) (stdnet.Conn,
 	return nil, fmt.Errorf("%w: %s resolves to %s", ErrBlockedAddress, host, joinIPs(addrs))
 }
 
+func DialAddressGuarded(ctx context.Context, network, addr string) (stdnet.Conn, error) {
+	return dialAddressGuarded(ctx, network, addr)
+}
+
 func joinIPs(addrs []stdnet.IP) string {
 	out := make([]string, 0, len(addrs))
 	for _, ip := range addrs {

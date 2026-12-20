@@ -202,3 +202,98 @@ func TestMutationObserverBatchesEachTurnIntoOneCallback(t *testing.T) {
 		t.Fatalf("extra drain re-delivered mutations: callbackCount=%v totalRecords=%v, want 1 and 3", count.Num, records.Num)
 	}
 }
+
+func TestResizeObserverBoxOptionSelectsObservedSize(t *testing.T) {
+	doc := observerTestDocument()
+	target := doc.NewElement("div")
+	doc.Body.AppendChild(target)
+	r, err := js.New(js.Options{URL: "https://example.test/resize", DOM: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	info := js.LayoutBoxInfo{
+		Width: 100, Height: 50,
+		BorderTop: 10, BorderRight: 10, BorderBottom: 10, BorderLeft: 10,
+		PaddingTop: 5, PaddingRight: 5, PaddingBottom: 5, PaddingLeft: 5,
+	}
+	r.SetLayoutGeometryProvider(func(node *dom.Node) (js.LayoutBoxInfo, bool) {
+		if node == target {
+			return info, true
+		}
+		return js.LayoutBoxInfo{}, false
+	})
+	if err := r.Run(`
+		globalThis.contentLog = [];
+		globalThis.borderLog = [];
+		var target = document.querySelector("div");
+		new ResizeObserver(function (entries) {
+			contentLog.push(entries[0].contentBoxSize[0].inlineSize + "x" + entries[0].contentBoxSize[0].blockSize);
+		}).observe(target);
+		new ResizeObserver(function (entries) {
+			borderLog.push(entries[0].borderBoxSize[0].inlineSize + "x" + entries[0].borderBoxSize[0].blockSize);
+		}, { box: "border-box" }).observe(target);
+	`, "resize-box.js"); err != nil {
+		t.Fatal(err)
+	}
+	r.DrainResizeObservers()
+	r.Tick()
+	info.PaddingLeft, info.PaddingRight = 20, 20
+	r.DrainResizeObservers()
+	r.Tick()
+	info.Width, info.Height = 140, 70
+	r.DrainResizeObservers()
+	r.Tick()
+	got, err := r.Evaluate(`JSON.stringify([contentLog, borderLog])`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[["70x20","40x20","80x40"],["100x50","140x70"]]`
+	if got != want {
+		t.Fatalf("box option logs = %s, want %s", got, want)
+	}
+}
+
+func TestResizeObserverRejectsInvalidBox(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	err = r.Run(`
+		var threw = false;
+		try {
+			new ResizeObserver(function () {}, { box: "margin-box" });
+		} catch (e) {
+			threw = e instanceof TypeError;
+		}
+		if (!threw) throw new Error("invalid box did not throw TypeError");
+	`, "resize-box-invalid.js")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestResizeObserverTakeRecordsDrainsPendingEntries(t *testing.T) {
+	r, target := resizeObserverRuntime(t)
+	r.SetElementSize(target, 120, 40)
+	r.DrainResizeObservers()
+	if err := r.Run(`globalThis.records = ro.takeRecords();`, "resize-take-records.js"); err != nil {
+		t.Fatalf("takeRecords: %v", err)
+	}
+	r.Tick()
+	got, err := r.Evaluate(`JSON.stringify([
+		globalThis.records.map(function (entry) {
+			return [entry.contentRect.width, entry.contentRect.height, entry.contentBoxSize[0].inlineSize, entry.borderBoxSize[0].inlineSize];
+		}),
+		globalThis.deliveries,
+		ro.takeRecords().length
+	])`)
+	if err != nil {
+		t.Fatalf("read records: %v", err)
+	}
+	want := `[[[120,40,120,120]],[],0]`
+	if got != want {
+		t.Fatalf("takeRecords = %s, want %s: pending entries are returned and cleared, so the queued callback sees nothing", got, want)
+	}
+}

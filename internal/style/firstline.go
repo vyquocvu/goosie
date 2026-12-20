@@ -82,6 +82,14 @@ func FirstLineMetrics(base, firstLine *ComputedStyle) *ComputedStyle {
 	}
 	if mask&firstLineFontSize != 0 {
 		effective.FontSize = firstLine.FontSize
+		if mask&firstLineLineHeight == 0 {
+			if effective.LineHeightRatio > 0 {
+				effective.LineHeight = effective.LineHeightRatio * effective.FontSize
+			}
+			if effective.LineHeightEm > 0 {
+				effective.LineHeight = effective.LineHeightEm * effective.FontSize
+			}
+		}
 	}
 	if mask&firstLineFontWeight != 0 {
 		effective.FontWeight = firstLine.FontWeight

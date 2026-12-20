@@ -36,8 +36,10 @@ const (
 	classStringIterator       = "String Iterator"
 	classRegExpStringIterator = "RegExp String Iterator"
 
-	classGenerator         = "Generator"
-	classGeneratorFunction = "GeneratorFunction"
+	classGenerator              = "Generator"
+	classGeneratorFunction      = "GeneratorFunction"
+	classAsyncGenerator         = "AsyncGenerator"
+	classAsyncGeneratorFunction = "AsyncGeneratorFunction"
 )
 
 var (

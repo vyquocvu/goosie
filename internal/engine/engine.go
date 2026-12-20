@@ -2,12 +2,15 @@ package engine
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	stdimage "image"
 	"math"
 	"mime"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,13 +41,14 @@ type Session struct {
 	linker      CSSLinker
 	documentURL string
 
-	scriptBase       string
-	scriptFetch      ScriptFetcher
-	moduleFetch      ModuleFetcher
-	contentLanguage  string
-	documentEncoding string
-	iframeLoader     IFrameDocumentLoader
-	iframeFormSubmit IFrameFormSubmitter
+	scriptBase         string
+	scriptFetch        ScriptFetcher
+	scriptFetchContext ContextScriptFetcher
+	moduleFetch        ModuleFetcher
+	contentLanguage    string
+	documentEncoding   string
+	iframeLoader       IFrameDocumentLoader
+	iframeFormSubmit   IFrameFormSubmitter
 
 	sheets        []*css.Stylesheet
 	authorCSS     []string
@@ -54,6 +58,8 @@ type Session struct {
 
 	imgBase                 string
 	imgFetch                ImageFetcher
+	generatedImageAllowed   func(string) bool
+	generatedImages         map[string]stdimage.Image
 	natural                 map[dom.NodeID]layout.NaturalSize
 	decodedNatural          map[dom.NodeID]layout.NaturalSize
 	sourceNatural           map[dom.NodeID]layout.NaturalSize
@@ -62,20 +68,26 @@ type Session struct {
 	pendingScriptImgs       map[dom.NodeID]scriptImagePixels
 	scriptImgsLayoutPending bool
 	bgImages                map[dom.NodeID]stdimage.Image
-	pseudoBgImages          map[*style.ComputedStyle]stdimage.Image
-	pseudoBgVectorRef       map[*style.ComputedStyle]string
+	pseudoBgImages          map[style.PseudoKey]stdimage.Image
+	pseudoBgVectorRef       map[style.PseudoKey]string
 	borderImages            map[dom.NodeID]stdimage.Image
 	masks                   map[dom.NodeID]stdimage.Image
 	bgVectorSrc             map[string][]byte
 	bgVectorRef             map[dom.NodeID]string
 	bgNoRatio               map[string]bool
+	imageCache              map[string]stdimage.Image
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
+	scriptImgInFlight       int
 	scriptImgDeadline       time.Time
+	queuedScriptImgs        []queuedScriptImage
 	sub                     *subBudget
 	cssText                 *cssTextCache
 	styleInstalled          styleInstall
+	loadSheetsInstalled     bool
+	styleDOMSeq             uint64
+	styleDOMSeqInstalled    uint64
 
 	imgMu sync.Mutex
 
@@ -94,6 +106,8 @@ type Session struct {
 	pendingFonts []fontJob
 
 	customFonts *style.CustomFonts
+	jsFontFaces []jsFontFace
+	fontDoc     *dom.Document
 
 	focus                  *dom.Node
 	focusState             atomic.Pointer[dom.Node]
@@ -101,7 +115,11 @@ type Session struct {
 	active                 *dom.Node
 	keyboardActive         *dom.Node
 	keyboardActiveMarked   []*dom.Node
+	keyboardFocusModality  bool
 	pendingKey             *heldKey
+	keysDown               map[string]bool
+	lastKeyDownIdentity    string
+	lastKeyDownRepeat      bool
 	caret                  int
 	controlSelectionAnchor int
 	controlSelectionActive bool
@@ -113,6 +131,10 @@ type Session struct {
 	focusValue             string
 	focusUserChanged       bool
 	focusStylePending      bool
+	lastRestyleStart       time.Time
+	lastRestyleDuration    time.Duration
+	restyleDeferredAt      time.Time
+	animatedArena          map[dom.NodeID]bool
 	submittedForm          *FormSubmission
 	navigationMu           sync.Mutex
 	pendingNavigations     []js.NavigationRequest
@@ -121,6 +143,9 @@ type Session struct {
 	rangePointerNode       *dom.Node
 	rangePointerMoved      bool
 	press                  pressSequence
+	pressRight             pressSequence
+	pressMiddle            pressSequence
+	auxPress               *auxPressSequence
 	pressFocusChanged      bool
 
 	pendingFilePicker *dom.Node
@@ -141,17 +166,25 @@ type Session struct {
 
 	jsRT                  *js.Runtime
 	providedDoc           *dom.Document
+	moduleLinkers         map[*js.Runtime]*moduleLinker
+	moduleMu              sync.Mutex
 	parserExecutedScripts map[*dom.Node]bool
 	parserExternalCount   int
 	runtimeBound          bool
+	iframeLayouts         map[*dom.Document]*iframeDocumentLayout
+	iframeLayoutMu        sync.Mutex
 	onViewportScroll      func(x, y float64)
+	scrollCbMu            sync.Mutex
+	onPrint               func()
+	printCbMu             sync.Mutex
 	documentStartRan      bool
 
 	drag           *dragState
 	testDriverDrag *testDriverDragCandidate
 
-	touches  map[string]*dom.Touch
-	touchSeq int
+	touches       map[string]*dom.Touch
+	touchGestures map[string]*touchGesture
+	touchSeq      int
 
 	scriptErrMu        sync.Mutex
 	scriptErrs         []ScriptError
@@ -165,6 +198,8 @@ type Session struct {
 	Transitions *TransitionTracker
 
 	Animations *AnimationController
+
+	pendingTransitionEnds []*ActiveTransition
 
 	workCounts  pipelineWorkCounts
 	styleDirty  atomic.Bool
@@ -214,7 +249,13 @@ func (s *Session) WorkCounts() WorkCounts {
 
 func (s *Session) collectSheets(doc *dom.Document, authorCSS []string) ([]*css.Stylesheet, error) {
 	s.workCounts.cssCollections.Add(1)
-	return checkedSheets(doc, authorCSS, s.linkBase, s.linker, s.mediaOptions(), s.sub, s.cssText, s.reportMixed)
+	sheets, err := checkedSheets(doc, authorCSS, s.linkBase, s.linker, s.mediaOptions(), s.sub, s.cssText, s.reportMixed)
+	if err != nil || s.jsRT == nil {
+		return sheets, err
+	}
+	overlay := s.cssomOverlaySnapshot()
+	s.cssomRevision = overlay.Revision
+	return s.appendAdoptedSheets(sheets, overlay)
 }
 
 func (s *Session) LayoutPassCounts() [5]uint64 {
@@ -248,7 +289,13 @@ type FontRegistry interface {
 type Option func(*Session)
 
 func WithMetrics(m layout.Metrics) Option {
-	return func(s *Session) { s.metrics = m }
+	return func(s *Session) {
+		if isNilMetrics(m) {
+			s.metrics = nil
+			return
+		}
+		s.metrics = m
+	}
 }
 
 func WithViewportH(h float32) Option {
@@ -368,6 +415,10 @@ func WithScripts(base string, fetch ScriptFetcher) Option {
 	}
 }
 
+func WithScriptFetchContext(fetch ContextScriptFetcher) Option {
+	return func(s *Session) { s.scriptFetchContext = fetch }
+}
+
 func WithModuleFetcher(fetch ModuleFetcher) Option {
 	return func(s *Session) { s.moduleFetch = fetch }
 }
@@ -446,7 +497,7 @@ type fontJob struct {
 }
 
 func NewSession(html string, authorCSS []string, viewportW float32, opts ...Option) (*Session, error) {
-	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}}
+	s := &Session{sub: &subBudget{}, cssText: &cssTextCache{}, keyboardFocusModality: true, Transitions: NewTransitionTracker()}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -454,6 +505,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		return nil, err
 	}
 	s.viewportW = viewportW
+	s.authorCSS = append([]string(nil), authorCSS...)
 	if s.dpr <= 0 {
 		s.dpr = 1.0
 	}
@@ -508,7 +560,6 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	}
 	s.Doc = doc
 	doc.ContentLanguage = s.contentLanguage
-	s.authorCSS = append([]string(nil), authorCSS...)
 	s.bindJSRuntime(doc)
 	s.initImageMaps()
 	preScriptSheets, err := s.collectSheets(doc, authorCSS)
@@ -522,7 +573,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.layoutDirty.Store(true)
 	s.runScripts()
 	s.clearDetachedFocus()
-	sheets := preScriptSheets
+	sheets := s.sheets
 	if sig := s.installSignature(doc); sig != s.styleInstalled {
 		sheets, err = s.collectSheets(doc, authorCSS)
 		if err != nil {
@@ -530,21 +581,33 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		}
 		s.styleInstalled = sig
 	}
+	if s.jsRT != nil {
+		if overlay := s.cssomOverlaySnapshot(); overlay.Revision != s.cssomRevision {
+			sheets, err = s.collectCSSOMSheets(overlay)
+			if err != nil {
+				return nil, err
+			}
+			s.cssomRevision = overlay.Revision
+		}
+	}
 	s.loadFonts(sheets)
 	s.sheets = sheets
 	s.styleResolver = style.NewResolver(sheets)
 	s.workCounts.styleResolves.Add(1)
-	s.Styles = s.styleResolver.ResolveViewport(doc, s.styleViewport(), s.customFonts)
+	styles := s.styleResolver.ResolveViewport(doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
+	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(doc, s.Styles, s.customFonts)
 	s.styleDirty.Store(false)
-	if s.jsRT != nil {
-		s.cssomRevision = s.cssomOverlaySnapshot().Revision
-	}
+	s.loadSheetsInstalled = true
 	s.startAnimations()
 	s.loadImages()
 	if err := s.Reflow(viewportW); err != nil {
 		return nil, err
+	}
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
 	}
 	startupTaskRan := s.jsRT != nil && s.jsRT.TickDeferredTimer()
 	lifecycleMutated := false
@@ -559,6 +622,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 			return nil, err
 		}
 	}
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
+	}
 	s.noteScriptTimeout()
 	return s, nil
 }
@@ -567,9 +633,12 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 	if doc == nil {
 		return ""
 	}
-	var signature strings.Builder
-	appendField := func(value string) {
-		fmt.Fprintf(&signature, "%d:%s", len(value), value)
+	h := fnv.New64a()
+	var buf [8]byte
+	writeField := func(value string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(value)))
+		_, _ = h.Write(buf[:])
+		_, _ = h.Write([]byte(value))
 	}
 	doc.Node.Walk(func(node *dom.Node) bool {
 		if !node.Element() {
@@ -577,19 +646,24 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 		}
 		switch node.Data {
 		case "style":
-			appendField("style")
-			appendField(node.GetAttribute("type"))
-			appendField(node.GetAttribute("media"))
-			appendField(node.TextContent())
+			writeField("style")
+			writeField(node.GetAttribute("type"))
+			writeField(node.GetAttribute("media"))
+			writeField(node.TextContent())
 		case "link":
-			appendField("link")
-			appendField(node.GetAttribute("rel"))
-			appendField(node.GetAttribute("href"))
-			appendField(node.GetAttribute("media"))
+			writeField("link")
+			writeField(node.GetAttribute("rel"))
+			writeField(node.GetAttribute("href"))
+			writeField(node.GetAttribute("media"))
+			if node.HasAttribute("disabled") {
+				writeField("disabled")
+			} else {
+				writeField("")
+			}
 		}
 		return true
 	})
-	return signature.String()
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 type styleInstall struct {
@@ -601,11 +675,25 @@ func (s *Session) installSignature(doc *dom.Document) styleInstall {
 	return styleInstall{dom: stylesheetDOMSignature(doc), media: s.mediaOptions()}
 }
 
+func (s *Session) fetchScript(fetchCtx ScriptFetchContext, base, url string) ([]byte, error) {
+	if s.scriptFetchContext != nil {
+		return s.scriptFetchContext(fetchCtx, base, url)
+	}
+	if s.scriptFetch == nil {
+		return nil, errors.New("script fetcher unavailable")
+	}
+	return s.scriptFetch(base, url)
+}
+
 func (s *Session) bindJSRuntime(doc *dom.Document) {
 	s.Doc = doc
 	s.initImageMaps()
 	if s.jsRT == nil || doc == nil {
 		return
+	}
+	if s.fontDoc != doc {
+		s.jsRT.DeferFontsReady()
+		s.fontDoc = doc
 	}
 	firstBind := !s.runtimeBound
 	if firstBind {
@@ -616,16 +704,34 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		if s.iframeFormSubmit != nil {
 			s.jsRT.SetIFrameFormSubmitter(s.iframeFormSubmit)
 		}
-		if s.scriptFetch != nil {
-			s.jsRT.SetIFrameScriptFetcher(s.scriptFetch)
+		if s.scriptFetch != nil || s.scriptFetchContext != nil {
+			if s.scriptFetch != nil {
+				s.jsRT.SetIFrameScriptFetcher(s.scriptFetch)
+			}
 			s.jsRT.SetDynamicScriptLimit(maxExternalScripts)
 			s.jsRT.SetDynamicScriptFetcher(func(base, src string) ([]byte, error) {
 				abs, ok := s.resolveScriptURL(base, src)
 				if !ok || !s.jsRT.AllowsScriptURL(abs, base) {
 					return nil, errors.New("external script blocked")
 				}
-				return s.scriptFetch(base, abs)
+				return s.fetchScript(ScriptFetchContext{Dynamic: true}, base, abs)
 			})
+			if s.scriptFetch != nil {
+				workerBase := s.scriptBase
+				s.jsRT.SetWorkerScriptFetcherIfUnset(func(scriptURL string) ([]byte, error) {
+					abs, ok := s.resolveScriptURL(workerBase, scriptURL)
+					if !ok || !s.jsRT.AllowsWorkerURL(abs, workerBase) {
+						return nil, errors.New("worker script blocked")
+					}
+					if baseURL, baseErr := url.Parse(workerBase); baseErr == nil && isWebScheme(baseURL.Scheme) {
+						targetURL, targetErr := url.Parse(abs)
+						if targetErr != nil || !isWebScheme(targetURL.Scheme) || !sameOrigin(baseURL, targetURL) {
+							return nil, errors.New("worker script must be same-origin")
+						}
+					}
+					return s.scriptFetch(workerBase, abs)
+				})
+			}
 		}
 		s.jsRT.SetIFrameModuleRunner(func(runtime *js.Runtime, childDoc *dom.Document, documentURL string) {
 			if childDoc == nil {
@@ -638,11 +744,24 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			s.runModuleScripts(runtime, root, documentURL, maxExternalScripts, time.Now().Add(ScriptFetchBudget))
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
+		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
+		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })
 		s.jsRT.SetPseudoStyleProvider(s.pseudoStyleValues)
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
 		s.cssomOverlay = s.jsRT.CSSOMOverlayProvider()
 		s.jsRT.SetCSSOMAdmissionProvider(s.admitCSSOMText)
+		s.jsRT.SetCSSOMDeclarationProvider(s.acceptsCSSOMDeclaration)
+		s.jsRT.SetCSSOMDeclarationValueProvider(s.cssomDeclarationValue)
 		s.installLayoutProviders()
+		s.jsRT.SetFindProvider(s.WindowFind)
+		s.jsRT.SetPrintProvider(func() {
+			s.printCbMu.Lock()
+			fn := s.onPrint
+			s.printCbMu.Unlock()
+			if fn != nil {
+				fn()
+			}
+		})
 		s.jsRT.SetSubresourceBudget(s.sub)
 		s.jsRT.SetImageLoader(s)
 		s.jsRT.SetImagePixelSink(s.retainScriptImage)
@@ -710,20 +829,68 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 				return
 			}
 			switch key {
+			case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+				if isRangeInput(s.focus) {
+					s.keyDefaultAction(key, shift)
+					return
+				}
+				if s.FocusedEditable() {
+					switch key {
+					case "ArrowLeft":
+						s.Edit(EditLeft, 0)
+					case "ArrowRight":
+						s.Edit(EditRight, 0)
+					case "ArrowUp":
+						if s.focus != nil && s.focus.DataAtom == dom.AtomInput {
+							s.Edit(EditHome, 0)
+						} else {
+							s.Edit(EditUp, 0)
+						}
+					case "ArrowDown":
+						if s.focus != nil && s.focus.DataAtom == dom.AtomInput {
+							s.Edit(EditEnd, 0)
+						} else {
+							s.Edit(EditDown, 0)
+						}
+					case "Home":
+						s.Edit(EditHome, 0)
+					case "End":
+						s.Edit(EditEnd, 0)
+					}
+					return
+				}
+				s.keyDefaultAction(key, shift)
+				return
+			}
+			switch key {
 			case "Backspace":
 				s.Edit(EditBackspace, 0)
 			case "Delete":
 				s.Edit(EditDelete, 0)
-			case "ArrowLeft":
-				s.Edit(EditLeft, 0)
-			case "ArrowRight":
-				s.Edit(EditRight, 0)
 			case "Enter":
 				s.Edit(EditEnter, '\n')
 			default:
 				runes := []rune(key)
 				if len(runes) == 1 && runes[0] >= 0x20 {
 					s.Edit(EditRune, runes[0])
+				}
+			}
+		})
+		s.jsRT.ChainOnTestDriverKeyDefaultAt(func(target *dom.Node, key string, shift, ctrl, alt, meta bool) {
+			if ctrl || alt || meta || target == nil {
+				return
+			}
+			switch key {
+			case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+				if isRangeInput(s.focus) || s.FocusedEditable() {
+					s.keyDefaultAction(key, shift)
+					return
+				}
+				s.opMu.Lock()
+				rt := s.jsRT
+				s.opMu.Unlock()
+				if rt != nil {
+					rt.ScrollForKey(target, key, shift)
 				}
 			}
 		})
@@ -744,9 +911,9 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.ChainOnMutation(s.cssomMutationChanged)
 		s.jsRT.ChainOnViewportScroll(func(x, y float64) {
-			s.opMu.Lock()
+			s.scrollCbMu.Lock()
 			fn := s.onViewportScroll
-			s.opMu.Unlock()
+			s.scrollCbMu.Unlock()
 			if fn != nil {
 				fn(x, y)
 			}
@@ -759,6 +926,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.jsRT.QueueExistingIFrames()
 	}
 	s.jsRT.RefreshDocumentTreeReferences()
+	s.jsRT.RefreshDocumentPatternMismatches()
 	s.jsNodeBudget = newDocNodeBudget(doc)
 	s.jsRT.SetMutationBudget(s.jsNodeBudget)
 	if !s.documentStartRan {
@@ -837,6 +1005,7 @@ func (s *Session) runParserScript(doc *dom.Document, node *dom.Node, authorCSS [
 			s.styleInstalled = sig
 		}
 	}
+	s.ensureTransitionBaseline()
 	if err := s.jsRT.RunParserScriptForNode(source, name, node); err != nil {
 		s.recordScriptError(err)
 	}
@@ -888,9 +1057,14 @@ func (s *Session) RefreshAfterFonts() {
 	if s.styleResolver == nil {
 		s.styleResolver = style.NewResolver(s.sheets)
 	}
-	s.Styles = s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	s.syncTransitions(s.Styles, styles, time.Now())
+	s.Styles = styles
 	s.workCounts.styleNodeVisits.Add(uint64(len(s.Styles)))
 	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, s.Styles, s.customFonts)
+	if s.jsRT != nil {
+		s.jsRT.ResolveFontsReady()
+	}
 }
 
 func (s *Session) applyFontJobs(jobs []fontJob) {
@@ -943,8 +1117,128 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		fonts.Register(j.family, idx, bold, italic, light)
 	}
 	s.opMu.Lock()
+	for _, jf := range s.jsFontFaces {
+		fonts.Register(jf.family, jf.idx, jf.bold, jf.italic, jf.light)
+	}
 	s.customFonts = fonts
 	s.opMu.Unlock()
+}
+
+type jsFontFace struct {
+	family string
+	idx    uint16
+	bold   bool
+	italic bool
+	light  bool
+}
+
+func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors map[string]string) error {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return fmt.Errorf("engine: font face family is empty")
+	}
+	if len(data) == 0 {
+		ref := ""
+		if t, ok := css.ScanURL(source); ok {
+			ref = strings.TrimSpace(css.URLPayload(t))
+		}
+		if ref == "" {
+			return fmt.Errorf("engine: unsupported font source %q", source)
+		}
+		if strings.HasPrefix(strings.ToLower(ref), "data:") {
+			decoded, err := decodeFontDataURL(ref)
+			if err != nil {
+				return err
+			}
+			data = decoded
+		} else {
+			if s.fontFetch == nil {
+				return fmt.Errorf("engine: font loading is unavailable")
+			}
+			abs, ok := resolveSubresourceURL(s.fontBase, ref)
+			if !ok {
+				return fmt.Errorf("engine: font source %q cannot be resolved", ref)
+			}
+			fetched, err := s.fontFetch(s.fontBase, abs)
+			if err != nil {
+				return err
+			}
+			if !s.sub.take(len(fetched.Data)) {
+				return fmt.Errorf("engine: font budget exhausted")
+			}
+			data = fetched.Data
+		}
+	}
+	if len(data) > maxFontBytes {
+		return fmt.Errorf("engine: font face exceeds the font byte limit")
+	}
+	if s.fontReg == nil {
+		return fmt.Errorf("engine: no font registry is configured")
+	}
+	idx, err := s.fontReg.Register(data)
+	if err != nil {
+		return err
+	}
+	weight := strings.ToLower(strings.TrimSpace(descriptors["weight"]))
+	fontStyle := strings.ToLower(strings.TrimSpace(descriptors["style"]))
+	bold := weight == "bold" || weight == "700" || weight == "800" || weight == "900"
+	light := weight == "300" || weight == "200" || weight == "100"
+	italic := fontStyle == "italic" || fontStyle == "oblique"
+	s.opMu.Lock()
+	s.jsFontFaces = append(s.jsFontFaces, jsFontFace{family: family, idx: idx, bold: bold, italic: italic, light: light})
+	if s.customFonts == nil {
+		s.customFonts = &style.CustomFonts{}
+	}
+	s.customFonts.Register(family, idx, bold, italic, light)
+	s.opMu.Unlock()
+	s.RefreshAfterFonts()
+	return nil
+}
+
+func decodeFontDataURL(u string) ([]byte, error) {
+	rest := strings.TrimPrefix(u, "data:")
+	comma := strings.IndexByte(rest, ',')
+	if comma < 0 {
+		return nil, fmt.Errorf("engine: malformed data URI (no payload)")
+	}
+	meta, payload := rest[:comma], rest[comma+1:]
+	isB64 := strings.HasSuffix(meta, ";base64")
+	media := strings.TrimSuffix(meta, ";base64")
+	if i := strings.IndexByte(media, ';'); i >= 0 {
+		media = media[:i]
+	}
+	media = strings.TrimSpace(media)
+	if media != "" && !strings.HasPrefix(media, "font/") && !strings.HasPrefix(media, "application/font") && !strings.HasPrefix(media, "application/octet-stream") {
+		return nil, fmt.Errorf("engine: data URI is %q, not a font", media)
+	}
+	var data []byte
+	var err error
+	if isB64 {
+		payload = strings.TrimSpace(payload)
+		if len(payload) > maxFontBytes*4/3+8 {
+			return nil, fmt.Errorf("engine: data URI payload exceeds font byte limit")
+		}
+		data, err = base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			data, err = base64.RawStdEncoding.DecodeString(payload)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("engine: data URI base64: %w", err)
+		}
+	} else {
+		if len(payload) > maxFontBytes*3 {
+			return nil, fmt.Errorf("engine: data URI payload exceeds font byte limit")
+		}
+		s, decErr := url.PathUnescape(payload)
+		if decErr != nil {
+			return nil, fmt.Errorf("engine: data URI escape: %w", decErr)
+		}
+		data = []byte(s)
+	}
+	if len(data) > maxFontBytes {
+		return nil, fmt.Errorf("engine: data URI decodes past the font byte limit")
+	}
+	return data, nil
 }
 
 func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
@@ -998,6 +1292,12 @@ const maxLoadedImages = 256
 
 type ScriptFetcher func(base, url string) ([]byte, error)
 
+type ScriptFetchContext struct {
+	Dynamic bool
+}
+
+type ContextScriptFetcher func(fetchCtx ScriptFetchContext, base, url string) ([]byte, error)
+
 type ModuleFetchResult struct {
 	Body       []byte
 	Headers    map[string]string
@@ -1042,12 +1342,14 @@ func (r *imageReservation) release(pixels int64) {
 }
 
 type imgRef struct {
-	id     dom.NodeID
-	abs    string
-	bg     bool
-	pseudo *style.ComputedStyle
-	border bool
-	mask   bool
+	id        dom.NodeID
+	abs       string
+	bg        bool
+	pseudo    style.PseudoKey
+	hasPseudo bool
+	border    bool
+	mask      bool
+	generated string
 }
 
 func (s *Session) loadImages() {
@@ -1071,16 +1373,18 @@ func (s *Session) initImageMaps() {
 	s.decodedNatural = make(map[dom.NodeID]layout.NaturalSize)
 	s.sourceNatural = make(map[dom.NodeID]layout.NaturalSize)
 	s.images = make(map[dom.NodeID]stdimage.Image)
+	s.generatedImages = make(map[string]stdimage.Image)
 	s.scriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.pendingScriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	s.bgImages = make(map[dom.NodeID]stdimage.Image)
-	s.pseudoBgImages = make(map[*style.ComputedStyle]stdimage.Image)
-	s.pseudoBgVectorRef = make(map[*style.ComputedStyle]string)
+	s.pseudoBgImages = make(map[style.PseudoKey]stdimage.Image)
+	s.pseudoBgVectorRef = make(map[style.PseudoKey]string)
 	s.borderImages = make(map[dom.NodeID]stdimage.Image)
 	s.masks = make(map[dom.NodeID]stdimage.Image)
 	s.bgVectorSrc = make(map[string][]byte)
 	s.bgVectorRef = make(map[dom.NodeID]string)
 	s.bgNoRatio = make(map[string]bool)
+	s.imageCache = make(map[string]stdimage.Image)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -1111,7 +1415,9 @@ func (s *Session) LoadDeferredImages(onReady func(loaded int)) {
 
 func (s *Session) collectImageRefs() []imgRef {
 	s.updateImgSourceSizes()
-	var refs []imgRef
+	var refs, generatedRefs []imgRef
+	seenGeneratedStyles := make(map[string]bool)
+	seenGeneratedURLs := make(map[string]bool)
 	var uniq []string
 	seen := make(map[string]bool)
 	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
@@ -1119,7 +1425,7 @@ func (s *Session) collectImageRefs() []imgRef {
 			return nil
 		}
 		if n.Data == "img" || dom.IsImageInput(n) {
-			candidate := resolveImgSource(n, s.viewportW)
+			candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
 			if src := strings.TrimSpace(candidate.Src); src != "" {
 				if strings.HasPrefix(src, "data:") {
 					refs = append(refs, imgRef{id: n.ID, abs: src})
@@ -1138,77 +1444,35 @@ func (s *Session) collectImageRefs() []imgRef {
 				}
 			}
 		}
-		if st, ok := s.Styles[n.ID]; ok && st.BackgroundImage != "" {
-			bg := st.BackgroundImage
-			if strings.HasPrefix(bg, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: bg, bg: true})
-				if !seen[bg] {
-					seen[bg] = true
-					uniq = append(uniq, bg)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, bg); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, bg: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
+		if st, ok := s.Styles[n.ID]; ok {
+			for _, u := range backgroundImageURLs(st.BackgroundImageRaw, st.BackgroundImage) {
+				s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true}, u)
 			}
 		}
 		for _, pseudo := range []string{"before", "after", "first-letter"} {
-			ps, ok := s.PseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: pseudo}]
-			if !ok || ps.BackgroundImage == "" {
+			key := style.PseudoKey{NodeID: n.ID, Pseudo: pseudo}
+			ps, ok := s.PseudoStyles[key]
+			if !ok {
 				continue
 			}
-			bg := ps.BackgroundImage
-			if strings.HasPrefix(bg, "data:") {
-				refs = append(refs, imgRef{abs: bg, bg: true, pseudo: ps})
-				if !seen[bg] {
-					seen[bg] = true
-					uniq = append(uniq, bg)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, bg); ok {
-				refs = append(refs, imgRef{abs: abs, bg: true, pseudo: ps})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
+			if pseudo != "first-letter" && ps.Display != style.DisplayNone && !seenGeneratedStyles[ps.ContentRaw] {
+				seenGeneratedStyles[ps.ContentRaw] = true
+				generatedRefs = s.appendGeneratedImageRefs(generatedRefs, ps, seenGeneratedURLs)
+			}
+			if ps.BackgroundImage == "" {
+				continue
+			}
+			for _, u := range backgroundImageURLs(ps.BackgroundImageRaw, ps.BackgroundImage) {
+				s.appendImageRef(&refs, &uniq, seen, imgRef{bg: true, pseudo: key, hasPseudo: true}, u)
 			}
 		}
-		if st, ok := s.Styles[n.ID]; ok && st.MaskImage != "" {
-			m := st.MaskImage
-			if strings.HasPrefix(m, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: m, mask: true})
-				if !seen[m] {
-					seen[m] = true
-					uniq = append(uniq, m)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, m); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, mask: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
-			}
-		}
-		if st, ok := s.Styles[n.ID]; ok && st.BorderImage.Source != "" {
-			src := st.BorderImage.Source
-			if strings.HasPrefix(src, "data:") {
-				refs = append(refs, imgRef{id: n.ID, abs: src, bg: true, border: true})
-				if !seen[src] {
-					seen[src] = true
-					uniq = append(uniq, src)
-				}
-			} else if abs, ok := s.resolveImageURL(s.imgBase, src); ok {
-				refs = append(refs, imgRef{id: n.ID, abs: abs, bg: true, border: true})
-				if !seen[abs] {
-					seen[abs] = true
-					uniq = append(uniq, abs)
-				}
-			}
+		if st, ok := s.Styles[n.ID]; ok {
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true}, st.MaskImage)
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImage.Source)
 		}
 		return nil
 	})
-	return refs
+	return append(refs, generatedRefs...)
 }
 
 func (s *Session) fetchImageBytes(u string) ([]byte, error) {
@@ -1239,6 +1503,21 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 		}
 	}
 	byURL := make(map[string]stdimage.Image, len(uniq))
+	s.imgMu.Lock()
+	for _, u := range uniq {
+		if img, ok := s.imageCache[u]; ok {
+			byURL[u] = img
+		}
+	}
+	s.imgMu.Unlock()
+	fresh := uniq[:0]
+	for _, u := range uniq {
+		if _, ok := byURL[u]; ok {
+			continue
+		}
+		fresh = append(fresh, u)
+	}
+	uniq = fresh
 	var mu sync.Mutex
 	loaded := 0
 	if len(uniq) > maxLoadedImages {
@@ -1315,46 +1594,84 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 		}()
 	}
 	wg.Wait()
+	s.imgMu.Lock()
+	for u, img := range byURL {
+		s.imageCache[u] = img
+	}
+	s.imgMu.Unlock()
 	return byURL
 }
 
 func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 	s.imgMu.Lock()
 	defer s.imgMu.Unlock()
+	claimed := make(map[dom.NodeID]bool)
+	claimedPseudo := make(map[style.PseudoKey]bool)
+	claimedBorder := make(map[dom.NodeID]bool)
+	claimedMask := make(map[dom.NodeID]bool)
 	for _, r := range refs {
-		if r.mask {
+		if r.generated != "" {
 			if img, ok := byURL[r.abs]; ok {
-				s.masks[r.id] = img
+				s.generatedImages[r.generated] = img
 			}
 			continue
 		}
-		if r.bg {
-			if _, ok := s.bgVectorSrc[r.abs]; ok {
-				if r.border {
-					continue
-				}
-				if r.pseudo != nil {
-					s.pseudoBgVectorRef[r.pseudo] = r.abs
-				} else {
-					s.bgVectorRef[r.id] = r.abs
-				}
+		if r.mask {
+			if claimedMask[r.id] {
 				continue
 			}
-		}
-		img, ok := byURL[r.abs]
-		if !ok {
+			if img, ok := byURL[r.abs]; ok {
+				s.masks[r.id] = img
+				claimedMask[r.id] = true
+			}
 			continue
 		}
 		if r.border {
-			s.borderImages[r.id] = img
+			if claimedBorder[r.id] {
+				continue
+			}
+			if _, ok := s.bgVectorSrc[r.abs]; ok {
+				continue
+			}
+			if img, ok := byURL[r.abs]; ok {
+				s.borderImages[r.id] = img
+				claimedBorder[r.id] = true
+			}
 			continue
 		}
 		if r.bg {
-			if r.pseudo != nil {
+			claimedHere := claimed[r.id]
+			if r.hasPseudo {
+				claimedHere = claimedPseudo[r.pseudo]
+			}
+			if claimedHere {
+				continue
+			}
+			if _, ok := s.bgVectorSrc[r.abs]; ok {
+				if r.hasPseudo {
+					s.pseudoBgVectorRef[r.pseudo] = r.abs
+					claimedPseudo[r.pseudo] = true
+				} else {
+					s.bgVectorRef[r.id] = r.abs
+					claimed[r.id] = true
+				}
+				continue
+			}
+			img, ok := byURL[r.abs]
+			if !ok {
+				continue
+			}
+			if r.hasPseudo {
 				s.pseudoBgImages[r.pseudo] = img
+				claimedPseudo[r.pseudo] = true
 			} else {
 				s.bgImages[r.id] = img
+				claimed[r.id] = true
 			}
+			continue
+		}
+		img, ok := byURL[r.abs]
+		if !ok {
 			continue
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
@@ -1435,6 +1752,21 @@ func (s *Session) styleViewport() style.Viewport {
 	return style.Viewport{W: s.viewportW, H: s.viewportH, DarkMode: s.darkMode}
 }
 
+func pseudoStyleKey(k layout.BoxKey) (style.PseudoKey, bool) {
+	var pseudo string
+	switch k.Kind() {
+	case layout.BoxKindPseudoBefore:
+		pseudo = "before"
+	case layout.BoxKindPseudoAfter:
+		pseudo = "after"
+	case layout.BoxKindPseudoFirstLetter:
+		pseudo = "first-letter"
+	default:
+		return style.PseudoKey{}, false
+	}
+	return style.PseudoKey{NodeID: dom.NodeID(k.NodeID()), Pseudo: pseudo}, true
+}
+
 func (s *Session) recordViewportWidth(w float32) {
 	if finite(float64(w)) && w > 0 && w <= MaxGeometry {
 		s.viewportW = w
@@ -1479,15 +1811,16 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
-	candidate := layout.Build(s.Doc, s.Styles, s.PseudoStyles)
-	candidate.Metrics = s.metrics
+	candidate := layout.BuildWithGeneratedImages(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages)
+	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
-	if err := validateArena(candidate); err != nil {
+	if err := validateArenaPrePositioning(candidate); err != nil {
 		return err
 	}
 	layout.Inline(candidate, layout.ObjectID(1))
 	s.applyImplicitPopoverAnchors(candidate)
+	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), viewportW, s.viewportH)
 	if err := validateArena(candidate); err != nil {
 		return err
@@ -1498,26 +1831,29 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	if s.images != nil {
 		for i := range candidate.Objects {
-			if n := candidate.Objects[i].Node; n != nil {
+			obj := &candidate.Objects[i]
+			if n := obj.Node; n != nil {
 				if img, ok := s.images[n.ID]; ok {
-					candidate.Objects[i].Image = img
+					obj.Image = img
 				}
 				if img, ok := s.bgImages[n.ID]; ok {
-					candidate.Objects[i].BgImage = img
-				}
-				if img, ok := s.pseudoBgImages[candidate.Objects[i].Style]; ok {
-					candidate.Objects[i].BgImage = img
+					obj.BgImage = img
 				}
 				if img, ok := s.masks[n.ID]; ok {
-					candidate.Objects[i].MaskImage = img
+					obj.MaskImage = img
 				}
 				if img, ok := s.borderImages[n.ID]; ok {
-					candidate.Objects[i].BorderImage = img
+					obj.BorderImage = img
 				}
 				if abs, ok := s.bgVectorRef[n.ID]; ok {
 					s.attachVectorBackground(candidate, i, abs)
 				}
-				if abs, ok := s.pseudoBgVectorRef[candidate.Objects[i].Style]; ok {
+			}
+			if key, ok := pseudoStyleKey(obj.Key); ok {
+				if img, ok := s.pseudoBgImages[key]; ok {
+					obj.BgImage = img
+				}
+				if abs, ok := s.pseudoBgVectorRef[key]; ok {
 					s.attachVectorBackground(candidate, i, abs)
 				}
 			}
@@ -1576,6 +1912,7 @@ func (s *Session) Reflow(viewportW float32) error {
 		s.jsRT.CheckIntersections()
 		s.jsRT.DrainResizeObservers()
 	}
+	candidate.Metrics = s.metrics
 	s.Arena = candidate
 	s.layoutDirty.Store(false)
 	s.selActive = false
@@ -1689,7 +2026,7 @@ func (s *Session) HitTestImage(x, y float32) string {
 			continue
 		}
 		if obj.Node != nil && obj.Node.DataAtom == dom.AtomImg {
-			if src := resolveImgSource(obj.Node, s.viewportW).Src; src != "" {
+			if src := resolveImgSource(obj.Node, s.viewportW, float32(s.dpr)).Src; src != "" {
 				return src
 			}
 		}
@@ -1697,8 +2034,8 @@ func (s *Session) HitTestImage(x, y float32) string {
 	return ""
 }
 
-func resolveImgSource(n *dom.Node, viewportW float32) style.ImageSource {
-	return style.SelectedImageSource(n, viewportW)
+func resolveImgSource(n *dom.Node, viewportW, dpr float32) style.ImageSource {
+	return selectedImageSource(n, viewportW, dpr)
 }
 
 func (s *Session) updateImgSourceSizes() {
@@ -1714,7 +2051,7 @@ func (s *Session) updateImgSourceSizesLocked() {
 	clear(s.sourceNatural)
 	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
 		if n.Element() && (n.Data == "img" || dom.IsImageInput(n)) {
-			candidate := resolveImgSource(n, s.viewportW)
+			candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
 			if candidate.W > 0 && candidate.H > 0 {
 				s.sourceNatural[n.ID] = layout.NaturalSize{W: candidate.W, H: candidate.H, FromSource: true}
 			}
@@ -1853,20 +2190,24 @@ const (
 )
 
 func (s *Session) nextPressCount(target *dom.Node, x, y float32) int {
+	return nextCountIn(&s.press, target, x, y)
+}
+
+func nextCountIn(seq *pressSequence, target *dom.Node, x, y float32) int {
 	now := time.Now()
-	repeated := s.press.node == target && target != nil &&
-		now.Sub(s.press.at) <= multiPressInterval &&
-		abs32(x-s.press.x) <= multiPressSlop && abs32(y-s.press.y) <= multiPressSlop
+	repeated := seq.node == target && target != nil &&
+		now.Sub(seq.at) <= multiPressInterval &&
+		abs32(x-seq.x) <= multiPressSlop && abs32(y-seq.y) <= multiPressSlop
 	if repeated {
-		s.press.count++
+		seq.count++
 	} else {
-		s.press.count = 1
+		seq.count = 1
 	}
-	s.press.node = target
-	s.press.at = now
-	s.press.x = x
-	s.press.y = y
-	return s.press.count
+	seq.node = target
+	seq.at = now
+	seq.x = x
+	seq.y = y
+	return seq.count
 }
 
 func abs32(v float32) float32 {
@@ -1896,6 +2237,10 @@ func (s *Session) dispatchPointerSequence(target *dom.Node, x, y float32, disabl
 		return nil
 	}
 	cx, cy := int32(x), int32(y)
+	s.keyboardFocusModality = false
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(false)
+	}
 	s.Doc.BeginPointerPress()
 	defer s.Doc.EndPointerPress()
 	down := dom.NewTrustedPointerEvent("pointerdown", cx, cy, 0)
@@ -1929,6 +2274,161 @@ func (s *Session) dispatchPointerSequence(target *dom.Node, x, y float32, disabl
 		dom.DispatchEvent(lost, dom.NewTrustedPointerEvent("lostpointercapture", cx, cy, -1))
 	}
 	return activeCapture
+}
+
+type auxPressSequence struct {
+	node     *dom.Node
+	button   int
+	count    int
+	disabled bool
+}
+
+func auxButtonBits(button int) int {
+	if button == 1 {
+		return 4
+	}
+	return 2
+}
+
+func (s *Session) hitElementAt(x, y float32) *dom.Node {
+	n := s.nodeAt(x, y)
+	for n != nil && !n.Element() {
+		n = n.Parent
+	}
+	return n
+}
+
+func commonAncestorNode(a, b *dom.Node) *dom.Node {
+	if a == nil || b == nil {
+		return nil
+	}
+	ancestors := make(map[*dom.Node]bool)
+	for n := a; n != nil; n = n.Parent {
+		ancestors[n] = true
+	}
+	for n := b; n != nil; n = n.Parent {
+		if ancestors[n] {
+			return n
+		}
+	}
+	return nil
+}
+
+func (s *Session) RightPressAt(x, y float32) bool {
+	s.opMu.Lock()
+	s.pressFocusChanged = false
+	s.opMu.Unlock()
+	if s.Doc == nil {
+		return false
+	}
+	target := s.hitElementAt(x, y)
+	if target == nil {
+		s.auxPress = nil
+		return false
+	}
+	count := nextCountIn(&s.pressRight, target, x, y)
+	return s.dispatchAuxPress(target, x, y, 2, count, disabledFormControlAt(target) != nil)
+}
+
+func (s *Session) RightReleaseAt(x, y float32) bool {
+	_, completed := s.dispatchAuxRelease(x, y, 2)
+	return completed
+}
+
+func (s *Session) MiddlePressAt(x, y float32) bool {
+	s.opMu.Lock()
+	s.pressFocusChanged = false
+	s.opMu.Unlock()
+	if s.Doc == nil {
+		return false
+	}
+	target := s.hitElementAt(x, y)
+	if target == nil {
+		s.auxPress = nil
+		return false
+	}
+	count := nextCountIn(&s.pressMiddle, target, x, y)
+	s.dispatchAuxPress(target, x, y, 1, count, disabledFormControlAt(target) != nil)
+	return true
+}
+
+func (s *Session) MiddleReleaseAt(x, y float32) (auxclickPrevented, completed bool) {
+	return s.dispatchAuxRelease(x, y, 1)
+}
+
+func (s *Session) dispatchAuxPress(target *dom.Node, x, y float32, button, count int, disabled bool) bool {
+	if s.auxPress != nil {
+		s.Doc.EndPointerPress()
+		s.auxPress = nil
+	}
+	cx, cy := int32(x), int32(y)
+	s.keyboardFocusModality = false
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(false)
+	}
+	bits := auxButtonBits(button)
+	s.Doc.BeginPointerPress()
+	down := dom.NewTrustedPointerEvent("pointerdown", cx, cy, button)
+	if pointer := down.AsPointer(); pointer != nil {
+		pointer.Buttons = bits
+	}
+	dom.DispatchEvent(target, down)
+	if !disabled {
+		mouseDown := dom.NewTrustedMouseEvent("mousedown", cx, cy, button, bits, count)
+		if dom.DispatchEvent(target, mouseDown) {
+			if s.FocusControl(x, y) {
+				s.opMu.Lock()
+				s.pressFocusChanged = true
+				s.opMu.Unlock()
+			}
+		}
+		if captured := s.Doc.PromotePointerCapture(); captured != nil {
+			dom.DispatchEvent(captured, dom.NewTrustedPointerEvent("gotpointercapture", cx, cy, -1))
+		}
+	}
+	s.auxPress = &auxPressSequence{node: target, button: button, count: count, disabled: disabled}
+	if button != 2 {
+		return false
+	}
+	menu := dom.NewTrustedPointerEvent("contextmenu", cx, cy, button)
+	if pointer := menu.AsPointer(); pointer != nil {
+		pointer.Buttons = bits
+	}
+	return !dom.DispatchEvent(target, menu)
+}
+
+func (s *Session) dispatchAuxRelease(x, y float32, button int) (auxclickPrevented, completed bool) {
+	pending := s.auxPress
+	if pending == nil || pending.button != button || s.Doc == nil {
+		return false, false
+	}
+	s.auxPress = nil
+	cx, cy := int32(x), int32(y)
+	upTarget := pending.node
+	auxTarget := pending.node
+	if captured := s.Doc.CapturedPointerNode(); captured != nil {
+		upTarget = captured
+		auxTarget = captured
+	} else if releaseTarget := s.hitElementAt(x, y); releaseTarget != nil {
+		upTarget = releaseTarget
+		if ancestor := commonAncestorNode(pending.node, releaseTarget); ancestor != nil {
+			auxTarget = ancestor
+		}
+	}
+	dom.DispatchEvent(upTarget, dom.NewTrustedPointerEvent("pointerup", cx, cy, button))
+	if !pending.disabled {
+		dom.DispatchEvent(upTarget, dom.NewTrustedMouseEvent("mouseup", cx, cy, button, 0, pending.count))
+	}
+	lost := s.Doc.TakeLostPointerCapture()
+	s.Doc.EndPointerPress()
+	if lost != nil {
+		dom.DispatchEvent(lost, dom.NewTrustedPointerEvent("lostpointercapture", cx, cy, -1))
+	}
+	aux := dom.NewTrustedPointerEvent("auxclick", cx, cy, button)
+	if pointer := aux.AsPointer(); pointer != nil {
+		pointer.Detail = pending.count
+	}
+	return !dom.DispatchEvent(auxTarget, aux), true
 }
 
 func (s *Session) toggleDetailsWithoutRuntime(n *dom.Node) {
@@ -2313,14 +2813,54 @@ type findMark struct {
 }
 
 func (s *Session) Find(query string) []Match {
+	matches, _ := s.find(query, false)
+	return matches
+}
+
+func (s *Session) FindWithCase(query string, caseSensitive bool) []Match {
+	matches, _ := s.find(query, caseSensitive)
+	return matches
+}
+
+func (s *Session) WindowFind(query string, caseSensitive, preventScroll bool) bool {
+	if query == "" {
+		return false
+	}
+	matches, ready := s.find(query, caseSensitive)
+	if !ready {
+		if s.jsRT != nil {
+			return s.jsRT.FindText(query, caseSensitive, preventScroll)
+		}
+		return false
+	}
+	if len(matches) == 0 {
+		s.SetFindActive(-1)
+		return false
+	}
+	s.SetFindActive(0)
+	if !preventScroll && s.jsRT != nil {
+		_, vh := s.Viewport()
+		y := float64(matches[0].Y0) - float64(vh)/4
+		if y < 0 {
+			y = 0
+		}
+		s.jsRT.SetWindowScrollY(y)
+	}
+	return true
+}
+
+func (s *Session) find(query string, caseSensitive bool) ([]Match, bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.findMarks = nil
 	s.findActive = 0
 	if s.Arena == nil || strings.TrimSpace(query) == "" {
-		return nil
+		return nil, s.Arena != nil
 	}
-	q := strings.ToLower(query)
+	q := query
+	if !caseSensitive {
+		q = strings.ToLower(query)
+	}
 
 	objs := s.Arena.Objects
 	var matches []Match
@@ -2346,7 +2886,10 @@ func (s *Session) Find(query string) []Match {
 		off := make([]int, len(words))
 		pos := 0
 		for i, o := range words {
-			texts[i] = strings.ToLower(o.Node.DataContent)
+			texts[i] = o.Node.DataContent
+			if !caseSensitive {
+				texts[i] = strings.ToLower(o.Node.DataContent)
+			}
 			off[i] = pos
 			pos += len(texts[i]) + 1
 		}
@@ -2385,7 +2928,7 @@ func (s *Session) Find(query string) []Match {
 	walk(1)
 	flushRun()
 	s.findMarks = marks
-	return matches
+	return matches, true
 }
 
 func (s *Session) SetFindActive(index int) {
@@ -2750,9 +3293,17 @@ func (s *Session) Close() {
 	if s.media != nil {
 		s.media.closeAll()
 	}
+	s.moduleMu.Lock()
+	for _, linker := range s.moduleLinkers {
+		linker.closeRegistry()
+	}
+	s.moduleMu.Unlock()
 	if s.jsRT != nil {
 		_ = s.jsRT.Close()
 	}
+	s.imgMu.Lock()
+	s.queuedScriptImgs = nil
+	s.imgMu.Unlock()
 	s.closeScriptNavigations()
 }
 
@@ -2796,19 +3347,34 @@ func (s *Session) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (s *Session) PumpJS(viewportW float32) bool {
+	s.startQueuedScriptImages()
+	now := time.Now()
+	animChanged := s.tickCSSAnimations(now)
 	if s.jsRT == nil {
-		return false
+		s.flushTransitionEndEvents()
+		if !animChanged {
+			return false
+		}
+		if s.refreshPaintOnlyAnimationStyles(now) {
+			return true
+		}
+		if err := s.Reflow(viewportW); err != nil {
+			return false
+		}
+		return true
 	}
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
 	s.jsMu.Lock()
 	defer s.jsMu.Unlock()
+	s.flushTransitionEndEvents()
 	canvasBefore := s.jsRT.CanvasVisualStamp()
 	s.jsRT.FlushScrollEvents()
 	s.jsRT.Tick()
 	if s.jsRT.HasPendingRAF() {
 		s.jsRT.TickRAF(time.Now())
 	}
+	s.jsRT.TickIFrameRAF(time.Now())
 	s.noteScriptTimeout()
 	s.jsRT.FlushIFrameLoads()
 	s.fixupDisabledFocus()
@@ -2819,17 +3385,48 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		mutated = mutated || !s.inv.Empty()
 		s.inv.Reset()
 	}
-	if !mutated && !layoutPending {
+	if !mutated && !layoutPending && !animChanged {
+		if s.jsRT.ApplyInitialScrollSnaps() {
+			return true
+		}
 		return canvasChanged
+	}
+	if animChanged && !mutated && !layoutPending {
+		if !s.refreshPaintOnlyAnimationStyles(now) {
+			if err := s.Reflow(viewportW); err != nil {
+				return false
+			}
+		}
+		s.jsRT.ApplyInitialScrollSnaps()
+		return true
 	}
 	if atomic.LoadInt32(&s.deferredActive) > 0 {
 		s.focusStylePending = true
 		return false
 	}
+	if s.lastRestyleDuration > 50*time.Millisecond && time.Since(s.lastRestyleStart) < 250*time.Millisecond {
+		if s.restyleDeferredAt.IsZero() {
+			s.restyleDeferredAt = time.Now()
+		}
+		if time.Since(s.restyleDeferredAt) < 100*time.Millisecond {
+			s.focusStylePending = true
+			return canvasChanged
+		}
+	}
+	s.restyleDeferredAt = time.Time{}
 	s.focusStylePending = false
+	restyleStart := time.Now()
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {
 		return false
+	}
+	s.lastRestyleStart = restyleStart
+	s.lastRestyleDuration = time.Since(restyleStart)
+	if animChanged && s.workCounts.layoutBuilds.Load() == layouts {
+		if err := s.Reflow(viewportW); err != nil {
+			return false
+		}
+		layouts = s.workCounts.layoutBuilds.Load()
 	}
 	if layoutPending && s.workCounts.layoutBuilds.Load() == layouts {
 		if err := s.Reflow(viewportW); err != nil {
@@ -2839,6 +3436,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	if layoutPending {
 		s.clearScriptImgsLayoutPending()
 	}
+	s.jsRT.ApplyInitialScrollSnaps()
 	return true
 }
 
@@ -2846,6 +3444,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	if s == nil {
 		return nil
 	}
+	_ = s.flushCSSOMStyles(false)
 	s.clearDetachedFocus()
 	s.opMu.Lock()
 	s.workCounts.styleResolves.Add(1)
@@ -2854,8 +3453,9 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	}
 	if incremental, ok := s.styleResolver.ResolveInteractiveStates(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
 		s.workCounts.styleNodeVisits.Add(uint64(incremental.Visited))
+		s.syncTransitions(incremental.PreviousStyles, s.Styles, time.Now())
 		layoutChanged := interactiveLayoutChanged(incremental, s.Styles, s.PseudoStyles)
-		if !layoutChanged && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
+		if !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
 			s.opMu.Unlock()
 			return nil
 		}
@@ -2865,7 +3465,8 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	pseudoStyles := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
-	if sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
+	s.syncTransitions(s.Styles, styles, time.Now())
+	if !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Styles = styles
 		s.PseudoStyles = pseudoStyles
 		s.opMu.Unlock()
@@ -2906,6 +3507,7 @@ func (s *Session) HasValidityClassRules() bool {
 
 func (s *Session) JSMutationSink() func() {
 	return func() {
+		atomic.AddUint64(&s.styleDOMSeq, 1)
 		if s.inv != nil {
 			s.inv.Add(DOMMutation, frame.RectF{}, 0)
 		}
@@ -2969,6 +3571,19 @@ func (s *Session) ActiveElement() *dom.Node {
 	return s.Doc.HTML
 }
 
+func (s *Session) tickCSSAnimations(now time.Time) bool {
+	changed := false
+	if s.Animations != nil {
+		revision := s.Animations.Revision()
+		s.TickAnimations(now)
+		changed = s.Animations.Revision() != revision
+	}
+	if s.tickCSSTransitions(now) {
+		changed = true
+	}
+	return changed
+}
+
 func (s *Session) TickAnimations(now time.Time) bool {
 	if s.Animations == nil {
 		return false
@@ -2981,10 +3596,10 @@ func (s *Session) TickAnimations(now time.Time) bool {
 }
 
 func (s *Session) AnimationsActive() bool {
-	if s.Animations == nil {
-		return false
+	if s.Animations != nil && s.Animations.HasActive() {
+		return true
 	}
-	return s.Animations.HasActive()
+	return s.Transitions != nil && s.Transitions.HasActive()
 }
 
 func (s *Session) startAnimations() {
@@ -3002,11 +3617,18 @@ func (s *Session) startAnimations() {
 	}
 	hasAnimations := false
 	for _, cs := range s.Styles {
-		if cs.AnimationName != "" {
-			if _, ok := kfMap[cs.AnimationName]; ok {
+		for i := 0; i < cs.Animations.Count(); i++ {
+			name := cs.Animations.At(i).Name
+			if name == "" || strings.EqualFold(name, "none") {
+				continue
+			}
+			if _, ok := kfMap[name]; ok {
 				hasAnimations = true
 				break
 			}
+		}
+		if hasAnimations {
+			break
 		}
 	}
 	if !hasAnimations {
@@ -3017,25 +3639,31 @@ func (s *Session) startAnimations() {
 	}
 	now := time.Now()
 	for id, cs := range s.Styles {
-		if cs.AnimationName == "" {
-			continue
+		for i := 0; i < cs.Animations.Count(); i++ {
+			a := cs.Animations.At(i)
+			if a.Name == "" || strings.EqualFold(a.Name, "none") {
+				continue
+			}
+			stops, ok := kfMap[a.Name]
+			if !ok {
+				continue
+			}
+			s.Animations.Add(
+				id,
+				a.Name,
+				stops,
+				a.Duration,
+				a.Delay,
+				a.Timing,
+				a.IterCount,
+				a.Direction,
+				a.FillMode,
+				now,
+			)
+			if strings.EqualFold(a.PlayState, "paused") {
+				s.Animations.SetPlayState(id, a.Name, "paused")
+			}
 		}
-		stops, ok := kfMap[cs.AnimationName]
-		if !ok {
-			continue
-		}
-		s.Animations.Add(
-			id,
-			cs.AnimationName,
-			stops,
-			cs.AnimationDuration,
-			cs.AnimationDelay,
-			cs.AnimationTiming,
-			cs.AnimationIterCount,
-			css.AnimationDirection(cs.AnimationDirection),
-			css.AnimationFillMode(cs.AnimationFillMode),
-			now,
-		)
 	}
 }
 
@@ -3113,9 +3741,15 @@ func (s *Session) SetHighContrast(enabled bool) {
 }
 
 func (s *Session) SetViewportScrollCallback(fn func(x, y float64)) {
-	s.opMu.Lock()
+	s.scrollCbMu.Lock()
 	s.onViewportScroll = fn
-	s.opMu.Unlock()
+	s.scrollCbMu.Unlock()
+}
+
+func (s *Session) SetPrintCallback(fn func()) {
+	s.printCbMu.Lock()
+	s.onPrint = fn
+	s.printCbMu.Unlock()
 }
 
 func (s *Session) SyncViewportScroll(x, y float64) {

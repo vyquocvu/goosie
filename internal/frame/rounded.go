@@ -32,6 +32,23 @@ func (c Corners) Shrunk(top, right, bottom, left int32) Corners {
 	}
 }
 
+func (c Corners) Expanded(d float32) Corners {
+	grow := func(r Radius) Radius {
+		if r.X <= 0 && r.Y <= 0 {
+			return r
+		}
+		out := Radius{X: r.X + d, Y: r.Y + d}
+		if out.X < 0 {
+			out.X = 0
+		}
+		if out.Y < 0 {
+			out.Y = 0
+		}
+		return out
+	}
+	return Corners{TL: grow(c.TL), TR: grow(c.TR), BR: grow(c.BR), BL: grow(c.BL)}
+}
+
 func (c Corners) Contains(x0, y0, x1, y1, px, py float32) bool {
 	if px < x0 || px >= x1 || py < y0 || py >= y1 {
 		return false

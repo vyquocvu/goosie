@@ -16,8 +16,11 @@ type Builder struct {
 	listbox        *ListBox
 	inspect        *InspectHighlight
 	scrollOffset   func(obj *layout.Object, prop string) float64
+	rootScrollX    float32
+	rootScrollY    float32
 	groupHeadStack []int32
 	zBase          string
+	firstLineBands map[layout.ObjectID]firstLineBand
 }
 
 type focusState struct {
@@ -60,8 +63,13 @@ func (b *Builder) SetScrollOffsetProvider(fn func(obj *layout.Object, prop strin
 	b.scrollOffset = fn
 }
 
+func (b *Builder) SetRootScroll(x, y float64) {
+	b.rootScrollX = float32(x)
+	b.rootScrollY = float32(y)
+}
+
 func (b *Builder) Build(root layout.ObjectID) {
-	b.paintBox(root, nil, 0, 1)
+	b.paintBox(root, nil, 0, 1, false)
 	b.paintValidationBubble()
 	b.paintSelectListBox()
 	b.paintInspectHighlight()

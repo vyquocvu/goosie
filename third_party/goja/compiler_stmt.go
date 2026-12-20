@@ -489,7 +489,118 @@ func (c *compiler) compileForOfStatement(v *ast.ForOfStatement, needResult bool)
 }
 
 func (c *compiler) compileLabeledForOfStatement(v *ast.ForOfStatement, needResult bool, label unistring.String) {
+	if v.Await {
+		c.compileLabeledForAwaitStatement(v, needResult, label)
+		return
+	}
 	c.compileLabeledForInOfStatement(v.Into, v.Source, v.Body, true, needResult, label)
+}
+
+func (c *compiler) compileLabeledForAwaitStatement(v *ast.ForOfStatement, needResult bool, label unistring.String) {
+	into := v.Into
+	c.block = &block{
+		typ:        blockLoopEnum,
+		outer:      c.block,
+		label:      label,
+		needResult: needResult,
+		asyncIter:  true,
+	}
+	enterPos := -1
+	if forDecl, ok := into.(*ast.ForDeclaration); ok {
+		c.block = &block{
+			typ:        blockScope,
+			outer:      c.block,
+			needResult: false,
+		}
+		c.newBlockScope()
+		enterPos = len(c.p.code)
+		c.emit(jump(1))
+		c.createLexicalBinding(forDecl.Target, forDecl.IsConst)
+	}
+	c.compileExpression(v.Source).emitGetter(true)
+	if enterPos != -1 {
+		s := c.scope
+		used := len(c.block.breaks) > 0 || s.isDynamic()
+		if !used {
+			for _, b := range s.bindings {
+				if b.useCount() > 0 {
+					used = true
+					break
+				}
+			}
+		}
+		if used {
+			for _, b := range s.bindings {
+				b.moveToStash()
+			}
+			enter := &enterBlock{}
+			c.p.code[enterPos] = enter
+			c.leaveScopeBlock(enter)
+		} else {
+			c.block = c.block.outer
+		}
+		c.popScope()
+	}
+	c.emit(iteratePAsync)
+	if needResult {
+		c.emit(clearResult)
+	}
+	start := len(c.p.code)
+	c.block.cont = start
+	c.block = &block{
+		typ:   blockTry,
+		outer: c.block,
+	}
+	tryPos := len(c.p.code)
+	c.emit(nil)
+	c.emit(iterAsyncCallNext)
+	c.emit(await)
+	resultPos := len(c.p.code)
+	c.emit(iterAsyncNextResult(0))
+	c.emit(iterAsyncSetPhaseBody)
+	enterIterBlock := c.compileForInto(into, needResult)
+	if needResult {
+		c.emit(clearResult)
+	}
+	c.compileStatement(v.Body, needResult)
+	if enterIterBlock != nil {
+		c.leaveScopeBlock(enterIterBlock)
+		c.popScope()
+	}
+	c.emit(leaveTry{})
+	c.block = c.block.outer
+	c.emit(jump(start - len(c.p.code)))
+	donePos := len(c.p.code)
+	c.p.code[resultPos] = iterAsyncNextResult(int32(donePos - resultPos))
+	c.emit(enumPopAsync)
+	doneJumpPos := len(c.p.code)
+	c.emit(nil)
+	c.leaveBlock()
+	c.compileAsyncIterClose()
+	breakJumpPos := len(c.p.code)
+	c.emit(nil)
+	catchPos := len(c.p.code)
+	c.p.code[tryPos] = try{catchOffset: int32(catchPos - tryPos)}
+	catchBeginPos := len(c.p.code)
+	c.emit(iterAsyncCatchBegin(0))
+	nestedTryPos := len(c.p.code)
+	c.emit(nil)
+	c.emit(await)
+	c.emit(pop)
+	c.emit(loadResult)
+	c.emit(throw)
+	handler2Pos := len(c.p.code)
+	c.p.code[nestedTryPos] = try{catchOffset: int32(handler2Pos - nestedTryPos)}
+	c.emit(iterAsyncHandler2Cleanup)
+	c.emit(loadResult)
+	c.emit(iterAsyncPopItem)
+	c.emit(throw)
+	plainRethrowPos := len(c.p.code)
+	c.p.code[catchBeginPos] = iterAsyncCatchBegin(int32(plainRethrowPos - catchBeginPos))
+	c.emit(throw)
+	afterPos := len(c.p.code)
+	c.p.code[doneJumpPos] = jump(afterPos - doneJumpPos)
+	c.p.code[breakJumpPos] = jump(afterPos - breakJumpPos)
 }
 
 func (c *compiler) compileWhileStatement(v *ast.WhileStatement, needResult bool) {
@@ -640,10 +751,20 @@ L:
 		case blockWith:
 			c.emit(leaveWith)
 		case blockLoopEnum:
-			c.emit(enumPopClose)
+			if b.asyncIter {
+				c.compileAsyncIterClose()
+			} else {
+				c.emit(enumPopClose)
+			}
 		}
 	}
 	return block
+}
+
+func (c *compiler) compileAsyncIterClose() {
+	pos := len(c.p.code)
+	c.emit(iterAsyncCloseCall(0), await, iterAsyncCloseCheck)
+	c.p.code[pos] = iterAsyncCloseCall(int32(len(c.p.code) - pos))
 }
 
 func (c *compiler) compileBreak(label *ast.Identifier, idx file.Idx) {
@@ -741,7 +862,11 @@ func (c *compiler) compileReturnStatement(v *ast.ReturnStatement) {
 		case blockTry:
 			c.emit(saveResult, leaveTry{}, loadResult)
 		case blockLoopEnum:
-			c.emit(enumPopClose)
+			if b.asyncIter {
+				c.compileAsyncIterClose()
+			} else {
+				c.emit(enumPopClose)
+			}
 		}
 	}
 	if s := c.scope.nearestFunction(); s != nil && s.funcType == funcDerivedCtor {
@@ -753,8 +878,12 @@ func (c *compiler) compileReturnStatement(v *ast.ReturnStatement) {
 }
 
 func (c *compiler) checkVarConflict(name unistring.String, offset int) {
+	inVarScope := false
 	for sc := c.scope; sc != nil; sc = sc.outer {
-		if b, exists := sc.boundNames[name]; exists && !b.isVar && !(b.isArg && sc != c.scope) {
+		if sc.variable {
+			inVarScope = true
+		}
+		if b, exists := sc.boundNames[name]; exists && !b.isVar && !(b.isArg && sc != c.scope) && !(inVarScope && sc != c.scope && sc.isFunction()) {
 			c.throwSyntaxErrorf(offset, "Identifier '%s' has already been declared", name)
 		}
 		if sc.isFunction() {

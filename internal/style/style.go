@@ -2,11 +2,13 @@ package style
 
 import (
 	"math"
-	"sort"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -94,7 +96,7 @@ const (
 	WhiteSpacePreline
 )
 
-type FontWeight uint16
+type FontWeight float32
 
 const (
 	WeightNormal FontWeight = 400
@@ -234,6 +236,7 @@ type ComputedStyle struct {
 	isDark      bool
 
 	ContentVisibility      string
+	Contain                string
 	ContainIntrinsicWidth  float32
 	ContainIntrinsicHeight float32
 	AnchorName             string
@@ -284,7 +287,8 @@ type ComputedStyle struct {
 
 	WidthFitContent bool
 
-	MinWidthAuto bool
+	MinWidthAuto  bool
+	MinHeightAuto bool
 
 	WidthCalc     DeferredLength
 	HeightCalc    DeferredLength
@@ -329,16 +333,21 @@ type ComputedStyle struct {
 
 	BorderImage css.BorderImage
 
-	BorderRadius [4][2]float32
+	BorderRadius    [4][2]float32
+	BorderRadiusPct [4][2]bool
 
-	Top                                  float32
-	Right                                float32
-	Bottom                               float32
-	Left                                 float32
-	HasTop, HasRight, HasBottom, HasLeft bool
+	Top                                      float32
+	Right                                    float32
+	Bottom                                   float32
+	Left                                     float32
+	TopPct, RightPct, BottomPct, LeftPct     bool
+	TopCalc, RightCalc, BottomCalc, LeftCalc string
+	HasTop, HasRight, HasBottom, HasLeft     bool
 
 	Color                                  css.Color
+	ColorRaw                               string
 	BackgroundColor                        css.Color
+	BackgroundColorRaw                     string
 	BackgroundGradient                     Gradient
 	BackgroundRadialGradient               RadialGradient
 	BackgroundImage                        string
@@ -351,6 +360,9 @@ type ComputedStyle struct {
 	BackgroundSize                         BgSize
 	BackgroundOrigin                       BgBox
 	BackgroundClip                         BgBox
+	BackgroundOriginRaw                    string
+	BackgroundClipRaw                      string
+	WillChange                             string
 	BgSizeW, BgSizeH                       float32
 	BgSizeWPct, BgSizeHPct                 bool
 	BackgroundPosXMode, BackgroundPosYMode BgPosMode
@@ -358,12 +370,14 @@ type ComputedStyle struct {
 	BgPosXPct, BgPosYPct                   bool
 
 	FontFamily          frame.FontFamily
+	FontFamilyRaw       string
 	CustomFamily        string
 	CustomFontIdx       uint16
 	FontSize            float32
 	rootFontSize        float32
 	FontWeight          FontWeight
 	FontStyle           FontStyle
+	FontStyleRaw        string
 	LineHeight          float32
 	LineHeightRatio     float32
 	LineHeightEm        float32
@@ -385,25 +399,66 @@ type ComputedStyle struct {
 
 	VerticalAlign string
 
-	ListStyleType ListStyleType
+	ListStyleType     ListStyleType
+	ListStyleTypeRaw  string
+	ListStylePosition string
+	ListStyleImage    string
 
-	FlexDirection  FlexDirection
-	FlexWrap       FlexWrap
-	JustifyContent string
-	JustifySelf    string
-	AlignItems     string
-	AlignSelf      string
-	FlexGrow       float32
-	FlexShrink     float32
-	FlexBasis      float32
-	RowGap         float32
-	ColumnGap      float32
-	ObjectFit      string
-	Order          int
+	BackgroundAttachment   string
+	BackgroundImageRaw     string
+	BackgroundSizeRaw      string
+	BackgroundPositionRaw  string
+	BackgroundPositionXRaw string
+	BackgroundPositionYRaw string
+	BackgroundRepeatRaw    string
+
+	FontVariant            string
+	FontVariantCaps        string
+	FontVariantLigatures   string
+	FontVariantEastAsian   string
+	FontVariantAlternates  string
+	FontVariantPosition    string
+	FontVariantEmoji       string
+	FontFeatureSettings    string
+	FontVariationSettings  string
+	FontKerning            string
+	FontOpticalSizing      string
+	FontSizeAdjust         string
+	FontSynthesis          string
+	FontSynthesisWeight    string
+	FontSynthesisStyle     string
+	FontSynthesisSmallCaps string
+	FontSynthesisPosition  string
+	FontStretch            string
+	FontWidth              string
+	FontStretchSpecified   bool
+	FontLanguageOverride   string
+	MathStyle              string
+
+	FlexDirection    FlexDirection
+	FlexWrap         FlexWrap
+	JustifyContent   string
+	JustifySelf      string
+	AlignItems       string
+	AlignSelf        string
+	FlexGrow         float32
+	FlexShrink       float32
+	FlexBasis        float32
+	FlexBasisRaw     string
+	RowGap           float32
+	ColumnGap        float32
+	ColumnGapNormal  bool
+	ColumnCount      int
+	BreakInsideAvoid bool
+	ObjectFit        string
+	Order            int
 
 	GridTemplateColumns string
 	GridTemplateRows    string
 	GridTemplateAreas   string
+	GridAutoFlow        string
+	GridAutoColumns     string
+	GridAutoRows        string
 	GridArea            string
 	GridColumnSpan      int
 	GridRowSpan         int
@@ -413,17 +468,23 @@ type ComputedStyle struct {
 	AlignContent        string
 
 	TableLayout    string
+	CaptionSide    string
+	EmptyCells     string
+	Overlay        string
 	BorderCollapse bool
 	BorderSpacingH float32
 	BorderSpacingV float32
 
-	Content          string
-	ContentRaw       string
-	ContentIsString  bool
-	ContentParts     []ContentPart
-	CounterReset     map[string]int
-	CounterSet       map[string]int
-	CounterIncrement map[string]int
+	Content             string
+	ContentRaw          string
+	ContentIsString     bool
+	ContentParts        []ContentPart
+	CounterReset        map[string]int
+	CounterSet          map[string]int
+	CounterIncrement    map[string]int
+	CounterResetRaw     string
+	CounterSetRaw       string
+	CounterIncrementRaw string
 
 	BoxShadow  []css.BoxShadow
 	TextShadow []css.TextShadow
@@ -440,6 +501,7 @@ type ComputedStyle struct {
 
 	AspectRatio float32
 
+	Animations         css.AnimationList
 	AnimationName      string
 	AnimationDuration  time.Duration
 	AnimationTiming    css.TimingFunc
@@ -447,12 +509,14 @@ type ComputedStyle struct {
 	AnimationIterCount int
 	AnimationDirection css.AnimationDirection
 	AnimationFillMode  css.AnimationFillMode
+	AnimationPlayState string
 
 	AccentColor css.Color
 
 	ContainerType string
 	ContainerName string
 
+	ScrollBehavior       string
 	ScrollSnapType       string
 	ScrollSnapStrictness string
 	ScrollSnapAlign      string
@@ -476,10 +540,12 @@ type ComputedStyle struct {
 
 	OverscrollBehaviorX string
 	OverscrollBehaviorY string
+	TouchAction         string
 
-	WordBreak string
-	Hyphens   string
-	TabSize   float32
+	WordBreak    string
+	OverflowWrap string
+	Hyphens      string
+	TabSize      float32
 
 	WritingMode        string
 	TextOrientation    string
@@ -512,12 +578,23 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	s.BackgroundRadialGradient = RadialGradient{}
 	s.BoxShadow = nil
 	s.BorderRadius = [4][2]float32{}
+	s.BorderRadiusPct = [4][2]bool{}
 	s.MaskImage = ""
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
 	s.BorderImage = css.BorderImage{}
+	resetAnonymousItemStyle(&s)
 	return &s
+}
+
+func resetAnonymousItemStyle(s *ComputedStyle) {
+	s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 1, -1
+	s.FlexBasisRaw = ""
+	s.Order = 0
+	s.AlignSelf = ""
+	s.GridColumnSpan, s.GridRowSpan = 0, 0
+	s.GridColumn, s.GridRow = "", ""
 }
 
 func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
@@ -538,6 +615,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.PaddingTop, s.PaddingRight, s.PaddingBottom, s.PaddingLeft = 0, 0, 0, 0
 	s.BorderTopWidth, s.BorderRightWidth, s.BorderBottomWidth, s.BorderLeftWidth = 0, 0, 0, 0
 	s.BorderRadius = [4][2]float32{}
+	s.BorderRadiusPct = [4][2]bool{}
 	s.OutlineWidth, s.OutlineOffset = 0, 0
 	s.OutlineStyle = ""
 	s.OutlineColor = css.Color{}
@@ -551,6 +629,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.BackgroundRadialGradient = RadialGradient{}
 	s.BoxShadow = nil
 	s.BorderImage = css.BorderImage{}
+	resetAnonymousItemStyle(&s)
 	return &s
 }
 
@@ -567,6 +646,7 @@ func DefaultStyle() ComputedStyle {
 		MaxWidth:               -1,
 		MaxHeight:              -1,
 		MinWidthAuto:           true,
+		MinHeightAuto:          true,
 		Color:                  css.Color{R: 0, G: 0, B: 0, A: 255},
 		FontSize:               16,
 		rootFontSize:           16,
@@ -581,6 +661,10 @@ func DefaultStyle() ComputedStyle {
 		ContentRaw:             "normal",
 		BackgroundOrigin:       BgBoxPadding,
 		BackgroundClip:         BgBoxBorder,
+		WillChange:             "auto",
+		CaptionSide:            "top",
+		EmptyCells:             "show",
+		Overlay:                "none",
 		ContainerType:          "normal",
 		ContainerName:          "",
 		ContentVisibility:      "visible",
@@ -595,6 +679,9 @@ func DefaultStyle() ComputedStyle {
 		ViewTimelineAxis:       "block",
 		ViewTimelineInset:      "auto",
 		AnimationTimeline:      "auto",
+		AnimationIterCount:     1,
+		AnimationPlayState:     "running",
+		TransformOrigin:        css.DefaultTransformOrigin(),
 		FontPalette:            "normal",
 		OffsetPath:             "none",
 		OffsetDistance:         0,
@@ -604,6 +691,7 @@ func DefaultStyle() ComputedStyle {
 		Quotes:                 []string{"“", "”", "‘", "’"},
 		AccentColor:            css.Color{},
 		AspectRatio:            0,
+		ScrollBehavior:         "auto",
 		ScrollSnapType:         "none",
 		ScrollSnapStrictness:   "proximity",
 		ScrollSnapAlign:        "none",
@@ -613,13 +701,29 @@ func DefaultStyle() ComputedStyle {
 		CaretColor:             css.Color{},
 		OverscrollBehaviorX:    "auto",
 		OverscrollBehaviorY:    "auto",
+		TouchAction:            "auto",
 		WordBreak:              "normal",
+		OverflowWrap:           "normal",
 		Hyphens:                "manual",
 		TabSize:                8,
 		WritingMode:            "horizontal-tb",
+		ColumnGapNormal:        true,
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
+		MathStyle:              "normal",
 	}
+}
+
+func (cs *ComputedStyle) syncAnimationScalars() {
+	a := cs.Animations.At(0)
+	cs.AnimationName = a.Name
+	cs.AnimationDuration = a.Duration
+	cs.AnimationTiming = a.Timing
+	cs.AnimationDelay = a.Delay
+	cs.AnimationIterCount = a.IterCount
+	cs.AnimationDirection = a.Direction
+	cs.AnimationFillMode = a.FillMode
+	cs.AnimationPlayState = a.PlayState
 }
 
 func (s *ComputedStyle) UsedBorderWidths() [4]float32 {
@@ -656,12 +760,17 @@ table {
 	box-sizing: border-box;
 }
 html { display: block; }
+:focus-visible { outline-style: auto; }
 head { display: none; }
 style, script, title, meta, link, template, noscript { display: none; }
 [hidden] { display: none; }
 body { display: block; margin: 8px; }
 div { display: block; }
+hgroup { display: block; }
 center { display: block; text-align: center; }
+mark { background-color: #ffff00; color: #000000; }
+nobr { white-space: nowrap; }
+xmp, plaintext { display: block; font-family: monospace; white-space: pre; margin: 1em 0; }
 span { display: inline; }
 p { display: block; margin-top: 1em; margin-bottom: 1em; }
 h1 { display: block; font-size: 2em; font-weight: 700; margin-top: 0.67em; margin-bottom: 0.67em; }
@@ -675,7 +784,7 @@ ul, ol { display: block; margin-top: 1em; margin-bottom: 1em; padding-left: 40px
 ul { list-style-type: disc; }
 ol { list-style-type: decimal; }
 li { display: list-item; }
-a { color: #0000ee; text-decoration: underline; }
+a { color: light-dark(#0000ee, #9ecbff); text-decoration: underline; }
 table { display: table; border-collapse: separate; border-spacing: 2px; }
 thead { display: table-header-group; }
 tbody { display: table-row-group; }
@@ -818,6 +927,7 @@ menu dir, menu dl, menu menu, menu ol, menu ul,
 ol dir, ol dl, ol menu, ol ol, ol ul,
 ul dir, ul dl, ul menu, ul ol, ul ul { margin-top: 0; margin-bottom: 0; }
 video, canvas { display: inline-block; }
+iframe { display: inline-block; }
 audio { display: inline-block; }
 audio:not([controls]) { display: none; }
 /* SVG elements: <svg> is a replaced inline box; container and definition elements
@@ -890,6 +1000,10 @@ func (cs *ComputedStyle) scheme() string {
 	return "light"
 }
 
+func (cs *ComputedStyle) UsedColorScheme() string {
+	return cs.scheme()
+}
+
 func inViewport(d css.Declaration, vp Viewport) css.Declaration {
 	if vp.W <= 0 || vp.H <= 0 {
 		return d
@@ -945,7 +1059,7 @@ func inContainerUnits(d css.Declaration, cqW, cqH float32) css.Declaration {
 }
 
 func findNearestContainerDimensions(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, float32) {
-	contNode, contStyle := findQueryContainer(n, "", false, result)
+	contNode, contStyle := findQueryContainer(n, "", containerAxisInline, result)
 	if contNode == nil || contStyle == nil {
 		vw, vh := vp.W, vp.H
 		if vw <= 0 {
@@ -959,7 +1073,37 @@ func findNearestContainerDimensions(n *dom.Node, result map[dom.NodeID]*Computed
 	return getContainerDimensions(contNode, contStyle, result, vp)
 }
 
-func findQueryContainer(n *dom.Node, name string, needsBlock bool, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
+type containerAxes uint8
+
+const (
+	containerAxisInline containerAxes = 1 << iota
+	containerAxisBlock
+)
+
+func findQueryContainer(n *dom.Node, name string, axes containerAxes, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
+	if n == nil {
+		return nil, nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		cs := result[p.ID]
+		if cs == nil || cs.Display == DisplayContents {
+			continue
+		}
+		if name != "" && !containerNameMatches(cs.ContainerName, name) {
+			continue
+		}
+		if axes&containerAxisBlock != 0 && cs.ContainerType != "size" {
+			continue
+		}
+		if axes&containerAxisInline != 0 && cs.ContainerType != "inline-size" && cs.ContainerType != "size" {
+			continue
+		}
+		return p, cs
+	}
+	return nil, nil
+}
+
+func findStyleContainer(n *dom.Node, name string, result map[dom.NodeID]*ComputedStyle) (*dom.Node, *ComputedStyle) {
 	if n == nil {
 		return nil, nil
 	}
@@ -968,33 +1112,32 @@ func findQueryContainer(n *dom.Node, name string, needsBlock bool, result map[do
 		if cs == nil {
 			continue
 		}
-		if name != "" {
-			matchedName := false
-			if strings.EqualFold(cs.ContainerName, name) {
-				matchedName = true
-			} else {
-				for _, f := range strings.Fields(cs.ContainerName) {
-					if strings.EqualFold(f, name) {
-						matchedName = true
-						break
-					}
-				}
-			}
-			if !matchedName {
-				continue
-			}
+		if name != "" && !containerNameMatches(cs.ContainerName, name) {
+			continue
 		}
-		if needsBlock {
-			if cs.ContainerType == "size" {
-				return p, cs
-			}
-		} else {
-			if cs.ContainerType == "inline-size" || cs.ContainerType == "size" {
-				return p, cs
-			}
-		}
+		return p, cs
 	}
 	return nil, nil
+}
+
+func containerNameMatches(containerName, queryName string) bool {
+	for _, f := range strings.Fields(containerName) {
+		if f == queryName {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeContainerName(value string) string {
+	var names []string
+	for _, f := range strings.Fields(value) {
+		if strings.EqualFold(f, "none") {
+			continue
+		}
+		names = append(names, f)
+	}
+	return strings.Join(names, " ")
 }
 
 func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
@@ -1009,14 +1152,36 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 		if cs == nil {
 			continue
 		}
+		padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
 		if cs.Width >= 0 {
-			return cs.Width
+			w := cs.Width
+			if cs.BoxSizing == BoxSizingBorderBox {
+				w -= padBorder
+			}
+			if w < 0 {
+				w = 0
+			}
+			return w
 		}
-		if cs.Width < -2 {
-			pct := -2 - cs.Width
+		if cs.Width <= -9000 {
+			pct := -10000 - cs.Width
 			base := getContainingBlockWidth(p, result, vp)
-			return pct * base / 100
+			w := pct * base / 100
+			if cs.BoxSizing == BoxSizingBorderBox {
+				w -= padBorder
+			}
+			if w < 0 {
+				w = 0
+			}
+			return w
 		}
+		base := getContainingBlockWidth(p, result, vp)
+		w := base - containerMargin(cs.MarginLeft, cs.MarginLeftAuto) - containerMargin(cs.MarginRight, cs.MarginRightAuto) - padBorder
+		w = clampContainerExtent(w, cs.MinWidth, cs.MaxWidth, base, padBorder, cs.BoxSizing == BoxSizingBorderBox)
+		if w < 0 {
+			w = 0
+		}
+		return w
 	}
 	if vp.W > 0 {
 		return vp.W
@@ -1024,171 +1189,520 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 	return 1280
 }
 
-func getContainingBlockHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
-	if n == nil {
-		if vp.H > 0 {
-			return vp.H
-		}
-		return 900
+func containerMargin(m float32, auto bool) float32 {
+	if auto {
+		return 0
 	}
+	return m
+}
+
+func clampContainerExtent(v, min, max, base, padBorder float32, borderBox bool) float32 {
+	if max >= 0 || max <= -9000 {
+		m := max
+		if m <= -9000 {
+			m = (-10000 - m) * base / 100
+		}
+		if borderBox {
+			m -= padBorder
+		}
+		if v > m {
+			v = m
+		}
+	}
+	if min >= 0 || min <= -9000 {
+		m := min
+		if m <= -9000 {
+			m = (-10000 - m) * base / 100
+		}
+		if borderBox {
+			m -= padBorder
+		}
+		if v < m {
+			v = m
+		}
+	}
+	return v
+}
+
+func definiteContainingHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, bool) {
 	for p := n.Parent; p != nil; p = p.Parent {
 		cs := result[p.ID]
 		if cs == nil {
 			continue
 		}
+		padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
 		if cs.Height >= 0 {
-			return cs.Height
+			h := cs.Height
+			if cs.BoxSizing == BoxSizingBorderBox {
+				h -= padBorder
+			}
+			if h < 0 {
+				h = 0
+			}
+			return h, true
 		}
-		if cs.Height < -2 {
-			pct := -2 - cs.Height
-			base := getContainingBlockHeight(p, result, vp)
-			return pct * base / 100
+		if cs.Height <= -9000 {
+			var base float32
+			var ok bool
+			if p.Parent == nil || p.Parent.Parent == nil {
+				base, ok = vp.H, true
+				if base <= 0 {
+					base = 900
+				}
+			} else {
+				base, ok = definiteContainingHeight(p, result, vp)
+			}
+			if !ok {
+				return 0, false
+			}
+			h := (-10000 - cs.Height) * base / 100
+			if cs.BoxSizing == BoxSizingBorderBox {
+				h -= padBorder
+			}
+			if h < 0 {
+				h = 0
+			}
+			return h, true
 		}
+		return 0, false
 	}
-	if vp.H > 0 {
-		return vp.H
-	}
-	return 900
+	return 0, false
 }
 
 func getContainerDimensions(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) (float32, float32) {
-	var w, h float32
-	if cs.Width >= 0 {
-		w = cs.Width
-	} else if cs.Width < -2 {
-		pct := -2 - cs.Width
-		baseW := getContainingBlockWidth(n, result, vp)
-		w = pct * baseW / 100
-	} else {
-		w = getContainingBlockWidth(n, result, vp)
-		if cs.BoxSizing == BoxSizingContentBox {
-			w -= (cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth)
-			if w < 0 {
-				w = 0
-			}
-		}
-	}
+	return containerContentWidth(n, cs, result, vp), containerContentHeight(n, cs, result, vp)
+}
 
-	if cs.Height >= 0 {
+func containerContentWidth(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
+	padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
+	borderBox := cs.BoxSizing == BoxSizingBorderBox
+	avail := getContainingBlockWidth(n, result, vp)
+	var w float32
+	switch {
+	case cs.Width >= 0:
+		w = cs.Width
+		if borderBox {
+			w -= padBorder
+		}
+	case cs.Width <= -9000:
+		w = (-10000 - cs.Width) * avail / 100
+		if borderBox {
+			w -= padBorder
+		}
+	default:
+		w = avail - containerMargin(cs.MarginLeft, cs.MarginLeftAuto) - containerMargin(cs.MarginRight, cs.MarginRightAuto) - padBorder
+	}
+	w = clampContainerExtent(w, cs.MinWidth, cs.MaxWidth, avail, padBorder, borderBox)
+	if w < 0 {
+		w = 0
+	}
+	return w
+}
+
+func containerContentHeight(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
+	padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
+	borderBox := cs.BoxSizing == BoxSizingBorderBox
+	var h float32
+	switch {
+	case cs.Height >= 0:
 		h = cs.Height
-	} else if cs.Height < -2 {
-		pct := -2 - cs.Height
-		baseH := getContainingBlockHeight(n, result, vp)
-		h = pct * baseH / 100
-	} else {
+		if borderBox {
+			h -= padBorder
+		}
+	case cs.Height <= -9000:
+		base, ok := definiteContainingHeight(n, result, vp)
+		if !ok {
+			return 0
+		}
+		h = (-10000 - cs.Height) * base / 100
+		if borderBox {
+			h -= padBorder
+		}
+	default:
+		return 0
+	}
+	h = clampContainerExtent(h, cs.MinHeight, cs.MaxHeight, vp.H, padBorder, borderBox)
+	if h < 0 {
 		h = 0
 	}
-	return w, h
+	return h
+}
+
+type containerEval struct {
+	node    *dom.Node
+	name    string
+	hasSize bool
+	width   float32
+	height  float32
+	style   *ComputedStyle
+	result  map[dom.NodeID]*ComputedStyle
+	vp      Viewport
 }
 
 func matchesContainerQuery(n *dom.Node, query string, result map[dom.NodeID]*ComputedStyle, vp Viewport) bool {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return true
-	}
-	clauses := css.SplitOutsideParens(query, " and ")
-	for _, clause := range clauses {
-		clause = strings.TrimSpace(clause)
-		if clause == "" {
-			continue
-		}
-		name := ""
-		cond := clause
-		if idx := strings.IndexByte(clause, '('); idx > 0 {
-			name = strings.TrimSpace(clause[:idx])
-			cond = strings.TrimSpace(clause[idx:])
-		}
-		condLower := strings.ToLower(cond)
-		needsBlock := strings.Contains(condLower, "height") || strings.Contains(condLower, "block-size")
-		contNode, contStyle := findQueryContainer(n, name, needsBlock, result)
-		if contNode == nil || contStyle == nil {
-			return false
-		}
-		w, h := getContainerDimensions(contNode, contStyle, result, vp)
-		if !evalContainerCondition(cond, w, h) {
-			return false
+	name, cond := splitContainerName(query)
+	e := containerEval{node: n, name: name, result: result, vp: vp}
+	if axes := containerConditionAxes(cond); axes != 0 {
+		if contNode, contStyle := findQueryContainer(n, name, axes, result); contNode != nil && contStyle != nil {
+			e.hasSize = true
+			e.style = contStyle
+			e.width, e.height = getContainerDimensions(contNode, contStyle, result, vp)
 		}
 	}
-	return true
+	return e.condition(cond)
 }
 
-func evalContainerCondition(cond string, w, h float32) bool {
+func splitContainerName(query string) (string, string) {
+	query = strings.TrimSpace(query)
+	i := 0
+	for i < len(query) && isContainerIdentByte(query[i]) {
+		i++
+	}
+	if i == 0 || i >= len(query) || !isContainerSpace(query[i]) {
+		return "", query
+	}
+	token := query[:i]
+	switch strings.ToLower(token) {
+	case "not", "and", "or":
+		return "", query
+	}
+	return token, strings.TrimSpace(query[i:])
+}
+
+func isContainerIdentByte(c byte) bool {
+	return c == '-' || c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+}
+
+func isContainerSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+func containerConditionAxes(cond string) containerAxes {
+	text := strings.ToLower(stripContainerFunctionCalls(cond, "style"))
+	var axes containerAxes
+	if strings.Contains(text, "width") || strings.Contains(text, "inline-size") || strings.Contains(text, "aspect-ratio") || strings.Contains(text, "orientation") {
+		axes |= containerAxisInline
+	}
+	if strings.Contains(text, "height") || strings.Contains(text, "block-size") || strings.Contains(text, "aspect-ratio") || strings.Contains(text, "orientation") {
+		axes |= containerAxisBlock
+	}
+	return axes
+}
+
+func stripContainerFunctionCalls(s, name string) string {
+	var b strings.Builder
+	lower := strings.ToLower(s)
+	for i := 0; i < len(s); {
+		idx := strings.Index(lower[i:], name+"(")
+		if idx < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		idx += i
+		b.WriteString(s[i:idx])
+		end := containerMatchingParen(s, idx+len(name))
+		if end < 0 {
+			break
+		}
+		i = end + 1
+	}
+	return b.String()
+}
+
+func containerMatchingParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (e containerEval) condition(cond string) bool {
 	cond = strings.TrimSpace(cond)
 	if cond == "" {
 		return true
 	}
-	for _, group := range css.SplitTopLevel(cond, ',') {
-		group = strings.TrimSpace(group)
-		if group == "" {
-			continue
+	if rest, ok := trimConditionKeyword(cond, "not"); ok {
+		if rest == "" || hasConditionKeyword(rest, "and") || hasConditionKeyword(rest, "or") {
+			return false
 		}
-		if evalContainerGroup(group, w, h) {
-			return true
-		}
+		return !e.operand(rest)
 	}
-	return false
-}
-
-func evalContainerGroup(group string, w, h float32) bool {
-	if alts := css.SplitOutsideParens(group, " or "); len(alts) > 1 {
-		for _, alt := range alts {
-			if evalContainerGroup(strings.TrimSpace(alt), w, h) {
+	if parts := splitConditionKeyword(cond, "or"); len(parts) > 1 {
+		if len(splitConditionKeyword(cond, "and")) > 1 {
+			return false
+		}
+		for _, part := range parts {
+			if e.operand(part) {
 				return true
 			}
 		}
 		return false
 	}
-	if parts := css.SplitOutsideParens(group, " and "); len(parts) > 1 {
+	if parts := splitConditionKeyword(cond, "and"); len(parts) > 1 {
 		for _, part := range parts {
-			if !evalContainerGroup(strings.TrimSpace(part), w, h) {
+			if !e.operand(part) {
 				return false
 			}
 		}
 		return true
 	}
-	if strings.HasPrefix(strings.ToLower(group), "not ") {
-		return !evalContainerGroup(strings.TrimSpace(group[4:]), w, h)
+	return e.operand(cond)
+}
+
+func trimConditionKeyword(s, keyword string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < len(keyword) || !strings.EqualFold(s[:len(keyword)], keyword) {
+		return "", false
 	}
-	test := strings.TrimSpace(group)
-	if strings.HasPrefix(test, "(") && strings.HasSuffix(test, ")") {
-		test = strings.TrimSpace(test[1 : len(test)-1])
+	rest := s[len(keyword):]
+	if rest == "" {
+		return "", true
 	}
-	if strings.ContainsAny(test, "<>=") {
-		return evalContainerRange(test, w, h)
+	if !isContainerSpace(rest[0]) {
+		return "", false
 	}
-	colon := strings.IndexByte(test, ':')
+	return strings.TrimSpace(rest), true
+}
+
+func hasConditionKeyword(s, keyword string) bool {
+	return len(splitConditionKeyword(s, keyword)) > 1
+}
+
+func splitConditionKeyword(s, keyword string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	i := 0
+	for i < len(s) {
+		switch s[i] {
+		case '(':
+			depth++
+			i++
+			continue
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+			continue
+		}
+		if depth == 0 && isContainerSpace(s[i]) {
+			j := i
+			for j < len(s) && isContainerSpace(s[j]) {
+				j++
+			}
+			k := j
+			for k < len(s) && !isContainerSpace(s[k]) && s[k] != '(' && s[k] != ')' {
+				k++
+			}
+			if strings.EqualFold(s[j:k], keyword) {
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				i = k
+				start = k
+				continue
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return append(parts, strings.TrimSpace(s[start:]))
+}
+
+func (e containerEval) operand(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if s[0] == '(' {
+		inner, ok := stripOuterParens(s)
+		if !ok {
+			return false
+		}
+		return e.condition(inner)
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "style(") && s[len(s)-1] == ')' {
+		return e.styleQuery(s[len("style(") : len(s)-1])
+	}
+	return e.feature(s)
+}
+
+func stripOuterParens(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '(' {
+		return "", false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[1:i]), i == len(s)-1
+			}
+		}
+	}
+	return "", false
+}
+
+func (e containerEval) feature(s string) bool {
+	if !e.hasSize || e.style == nil {
+		return false
+	}
+	if strings.ContainsAny(s, "<>=") {
+		return evalContainerRange(s, e.width, e.height, e.style, e.vp)
+	}
+	colon := strings.IndexByte(s, ':')
 	if colon < 0 {
 		return false
 	}
-	feature := strings.ToLower(strings.TrimSpace(test[:colon]))
-	val := strings.TrimSpace(test[colon+1:])
-	return evalSingleContainerFeature(feature, val, w, h)
+	feature := strings.ToLower(strings.TrimSpace(s[:colon]))
+	val := strings.TrimSpace(s[colon+1:])
+	return evalSingleContainerFeature(feature, val, e.width, e.height, e.style, e.vp)
 }
 
-func evalSingleContainerFeature(feature, val string, w, h float32) bool {
+func (e containerEval) styleQuery(expr string) bool {
+	_, cs := findStyleContainer(e.node, e.name, e.result)
+	if cs == nil {
+		return false
+	}
+	return evalStyleCondition(expr, cs)
+}
+
+func evalStyleCondition(expr string, cs *ComputedStyle) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return true
+	}
+	if rest, ok := trimConditionKeyword(expr, "not"); ok {
+		if rest == "" || hasConditionKeyword(rest, "and") || hasConditionKeyword(rest, "or") {
+			return false
+		}
+		return !evalStyleOperand(rest, cs)
+	}
+	if parts := splitConditionKeyword(expr, "or"); len(parts) > 1 {
+		if len(splitConditionKeyword(expr, "and")) > 1 {
+			return false
+		}
+		for _, part := range parts {
+			if evalStyleOperand(part, cs) {
+				return true
+			}
+		}
+		return false
+	}
+	if parts := splitConditionKeyword(expr, "and"); len(parts) > 1 {
+		for _, part := range parts {
+			if !evalStyleOperand(part, cs) {
+				return false
+			}
+		}
+		return true
+	}
+	return evalStyleOperand(expr, cs)
+}
+
+func evalStyleOperand(expr string, cs *ComputedStyle) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return false
+	}
+	if expr[0] == '(' {
+		inner, ok := stripOuterParens(expr)
+		if !ok {
+			return false
+		}
+		return evalStyleCondition(inner, cs)
+	}
+	colon := strings.IndexByte(expr, ':')
+	if colon < 0 {
+		prop := strings.TrimSpace(expr)
+		if !strings.HasPrefix(prop, "--") {
+			return false
+		}
+		_, ok := cs.Custom[prop]
+		return ok
+	}
+	prop := strings.TrimSpace(expr[:colon])
+	val := strings.TrimSpace(expr[colon+1:])
+	if !strings.HasPrefix(prop, "--") {
+		return false
+	}
+	actual, ok := cs.Custom[prop]
+	if !ok {
+		return false
+	}
+	actual = resolveStyleCustom(cs, actual, 0)
+	return normalizeStyleValue(actual) == normalizeStyleValue(val)
+}
+
+func resolveStyleCustom(cs *ComputedStyle, value string, depth int) string {
+	if depth > 8 {
+		return value
+	}
+	for {
+		i := strings.Index(value, "var(")
+		if i < 0 {
+			return value
+		}
+		end := containerMatchingParen(value, i+len("var(")-1)
+		if end < 0 {
+			return value
+		}
+		inner := value[i+len("var(") : end]
+		name, fallback := inner, ""
+		if c := strings.IndexByte(inner, ','); c >= 0 {
+			name, fallback = inner[:c], inner[c+1:]
+		}
+		name = strings.TrimSpace(name)
+		repl, ok := cs.Custom[name]
+		if !ok {
+			repl = fallback
+		}
+		repl = resolveStyleCustom(cs, repl, depth+1)
+		value = value[:i] + repl + value[end+1:]
+	}
+}
+
+func normalizeStyleValue(v string) string {
+	return strings.Join(strings.Fields(v), " ")
+}
+
+func evalSingleContainerFeature(feature, val string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
 	switch feature {
 	case "min-width", "min-inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return w >= px
 		}
 	case "max-width", "max-inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return w <= px
 		}
 	case "width", "inline-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return float32(math.Abs(float64(w-px))) < 0.5
 		}
 	case "min-height", "min-block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return h >= px
 		}
 	case "max-height", "max-block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return h <= px
 		}
 	case "height", "block-size":
-		if px, ok := parseCSSPx(val); ok {
+		if px, ok := containerLength(val, cs, vp); ok {
 			return float32(math.Abs(float64(h-px))) < 0.5
 		}
 	case "orientation":
@@ -1198,30 +1712,86 @@ func evalSingleContainerFeature(feature, val string, w, h float32) bool {
 		} else if v == "landscape" {
 			return w >= h
 		}
+	case "min-aspect-ratio":
+		if ratio, ok := parseContainerRatio(val); ok {
+			return containerAspect(w, h) >= ratio
+		}
+	case "max-aspect-ratio":
+		if ratio, ok := parseContainerRatio(val); ok {
+			return containerAspect(w, h) <= ratio
+		}
 	case "aspect-ratio":
-		parts := strings.Split(val, "/")
-		if len(parts) == 2 {
-			rW, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 32)
-			rH, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 32)
-			if err1 == nil && err2 == nil && rH > 0 && h > 0 {
-				ratio := float32(rW / rH)
-				actual := w / h
-				return float32(math.Abs(float64(actual-ratio))) < 0.05
-			}
+		if ratio, ok := parseContainerRatio(val); ok {
+			return float32(math.Abs(float64(containerAspect(w, h)-ratio))) < 0.01
 		}
 	}
 	return false
 }
 
-func evalContainerRange(expr string, w, h float32) bool {
+func parseContainerRatio(val string) (float32, bool) {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 0, false
+	}
+	if i := strings.IndexByte(val, '/'); i >= 0 {
+		num, errNum := strconv.ParseFloat(strings.TrimSpace(val[:i]), 32)
+		den, errDen := strconv.ParseFloat(strings.TrimSpace(val[i+1:]), 32)
+		if errNum != nil || errDen != nil || den <= 0 {
+			return 0, false
+		}
+		return float32(num / den), true
+	}
+	f, err := strconv.ParseFloat(val, 32)
+	if err != nil {
+		return 0, false
+	}
+	return float32(f), true
+}
+
+func containerAspect(w, h float32) float32 {
+	if h <= 0 {
+		if w > 0 {
+			return math.MaxFloat32
+		}
+		return 0
+	}
+	return w / h
+}
+
+func evalContainerRange(expr string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
+	tokens, ops := splitContainerRange(expr)
+	if len(tokens) == 2 && len(ops) == 1 {
+		featIdx, valIdx := 0, 1
+		if !isContainerFeatureName(tokens[0]) {
+			if !isContainerFeatureName(tokens[1]) {
+				return false
+			}
+			featIdx, valIdx = 1, 0
+		}
+		op := ops[0]
+		if featIdx == 1 {
+			op = flipContainerOp(op)
+		}
+		return compareContainerFeature(tokens[featIdx], op, tokens[valIdx], w, h, cs, vp)
+	}
+	if len(tokens) == 3 && len(ops) == 2 {
+		if !isContainerFeatureName(tokens[1]) {
+			return false
+		}
+		return compareContainerFeature(tokens[1], flipContainerOp(ops[0]), tokens[0], w, h, cs, vp) &&
+			compareContainerFeature(tokens[1], ops[1], tokens[2], w, h, cs, vp)
+	}
+	return false
+}
+
+func splitContainerRange(expr string) ([]string, []string) {
 	var tokens []string
 	var ops []string
 	start := 0
 	i := 0
 	for i < len(expr) {
 		if expr[i] == '<' || expr[i] == '>' || expr[i] == '=' {
-			token := strings.TrimSpace(expr[start:i])
-			if token != "" {
+			if token := strings.TrimSpace(expr[start:i]); token != "" {
 				tokens = append(tokens, token)
 			}
 			opStart := i
@@ -1234,63 +1804,47 @@ func evalContainerRange(expr string, w, h float32) bool {
 		}
 		i++
 	}
-	if start < len(expr) {
-		token := strings.TrimSpace(expr[start:])
-		if token != "" {
-			tokens = append(tokens, token)
-		}
+	if token := strings.TrimSpace(expr[start:]); token != "" {
+		tokens = append(tokens, token)
 	}
-	if len(tokens) == 2 && len(ops) == 1 {
-		featIdx, valIdx := -1, -1
-		if isContainerFeatureName(tokens[0]) {
-			featIdx, valIdx = 0, 1
-		} else if isContainerFeatureName(tokens[1]) {
-			featIdx, valIdx = 1, 0
-		} else {
-			return false
-		}
-		valPx, ok := parseCSSPx(tokens[valIdx])
-		if !ok {
-			return false
-		}
-		valDim := getFeatureDim(tokens[featIdx], w, h)
-		op := ops[0]
-		if featIdx == 1 {
-			op = flipContainerOp(op)
-		}
-		return compareDim(valDim, op, valPx)
-	} else if len(tokens) == 3 && len(ops) == 2 {
-		if !isContainerFeatureName(tokens[1]) {
-			return false
-		}
-		loPx, okLo := parseCSSPx(tokens[0])
-		hiPx, okHi := parseCSSPx(tokens[2])
-		if !okLo || !okHi {
-			return false
-		}
-		valDim := getFeatureDim(tokens[1], w, h)
-		op1 := flipContainerOp(ops[0])
-		op2 := ops[1]
-		return compareDim(valDim, op1, loPx) && compareDim(valDim, op2, hiPx)
+	return tokens, ops
+}
+
+func compareContainerFeature(name, op, val string, w, h float32, cs *ComputedStyle, vp Viewport) bool {
+	dim, ok := containerFeatureValue(name, w, h)
+	if !ok {
+		return false
 	}
-	return false
+	var target float32
+	if strings.EqualFold(strings.TrimSpace(name), "aspect-ratio") {
+		target, ok = parseContainerRatio(val)
+	} else {
+		target, ok = containerLength(val, cs, vp)
+	}
+	if !ok {
+		return false
+	}
+	return compareDim(dim, op, target)
 }
 
 func isContainerFeatureName(name string) bool {
-	switch strings.ToLower(name) {
-	case "width", "inline-size", "height", "block-size":
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "width", "inline-size", "height", "block-size", "aspect-ratio":
 		return true
 	}
 	return false
 }
 
-func getFeatureDim(name string, w, h float32) float32 {
-	switch strings.ToLower(name) {
+func containerFeatureValue(name string, w, h float32) (float32, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "width", "inline-size":
+		return w, true
 	case "height", "block-size":
-		return h
-	default:
-		return w
+		return h, true
+	case "aspect-ratio":
+		return containerAspect(w, h), true
 	}
+	return 0, false
 }
 
 func flipContainerOp(op string) string {
@@ -1323,14 +1877,24 @@ func compareDim(dim float32, op string, target float32) bool {
 	return false
 }
 
-func parseCSSPx(val string) (float32, bool) {
+func containerLength(val string, cs *ComputedStyle, vp Viewport) (float32, bool) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return 0, false
 	}
 	v := css.ParseValue(val)
-	if v.Type == css.ValueLength || v.Type == css.ValueNumber {
-		return v.ToLength(), true
+	switch v.Type {
+	case css.ValueLength, css.ValueNumber, css.ValueFunc:
+		em, root := float32(16), float32(16)
+		if cs != nil {
+			if cs.FontSize > 0 {
+				em = cs.FontSize
+			}
+			if cs.rootFontSize > 0 {
+				root = cs.rootFontSize
+			}
+		}
+		return v.ToLengthWithFullContext(em, root, vp.W, vp.H), true
 	}
 	return 0, false
 }
@@ -1369,7 +1933,7 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	result := make(map[dom.NodeID]*ComputedStyle)
 	six := css.NewSiblingIndex()
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
-		resolveNode(c, r.index, result, vp, fonts, six)
+		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
 	if r.incrementalInteractiveSafe {
 		r.snapshotInteractiveState(doc, vp)
@@ -1390,13 +1954,13 @@ func ResolveViewport(doc *dom.Document, sheets []*css.Stylesheet, vp Viewport, f
 	return NewResolver(sheets).ResolveViewport(doc, vp, fonts)
 }
 
-func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
+func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
 	if n == nil {
 		return
 	}
 	if n.Element() {
 		parentStyle := findParentStyle(n, result)
-		cs := computeStyle(n, index, parentStyle, vp, fonts, six, result)
+		cs := computeStyle(n, index, slotted, parentStyle, vp, fonts, six, result)
 		result[n.ID] = cs
 	} else if n.Text() {
 		parentStyle := findParentStyle(n, result)
@@ -1423,10 +1987,12 @@ func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedS
 			}
 		}
 		shadowIndex := index
+		var slottedRules []*indexedSelector
 		if len(shadowSheets) > 0 {
 			allShadowSheets := []*css.Stylesheet{UserAgentStylesheet()}
 			allShadowSheets = append(allShadowSheets, shadowSheets...)
 			shadowIndex = buildRuleIndex(allShadowSheets)
+			slottedRules = shadowIndex.slotted
 			if n.Doc != nil {
 				shadowIndex.loadDocumentProperties(n.Doc)
 			}
@@ -1438,12 +2004,33 @@ func resolveNode(n *dom.Node, index *ruleIndex, result map[dom.NodeID]*ComputedS
 			applyHostStyles(n, shadowSheets, result[n.ID], pSize, vp, fonts, six)
 		}
 		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
-			resolveNode(sc, shadowIndex, result, vp, fonts, six)
+			resolveNode(sc, shadowIndex, nil, result, vp, fonts, six)
 		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			resolveNode(c, index, slottedRules, result, vp, fonts, six)
+		}
+		return
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		resolveNode(c, index, result, vp, fonts, six)
+		resolveNode(c, index, nil, result, vp, fonts, six)
 	}
+}
+
+func slottedRulesFor(n *dom.Node) []*indexedSelector {
+	if n == nil || n.Parent == nil || n.Parent.ShadowRoot == nil || n.AssignedSlot() == nil {
+		return nil
+	}
+	var sheets []*css.Stylesheet
+	collectShadowStyleSheets(n.Parent.ShadowRoot.FirstChild, &sheets)
+	for _, text := range n.Parent.ShadowRoot.AdoptedStyleSheetTexts {
+		if strings.TrimSpace(text) != "" {
+			sheets = append(sheets, css.Parse(text))
+		}
+	}
+	if len(sheets) == 0 {
+		return nil
+	}
+	return buildRuleIndex(sheets).slotted
 }
 
 func collectShadowStyleSheets(root *dom.Node, sheets *[]*css.Stylesheet) {
@@ -1497,11 +2084,14 @@ func applyHostStyles(n *dom.Node, shadowSheets []*css.Stylesheet, cs *ComputedSt
 	sortCascade(normal)
 	sortCascade(important)
 	vars := expanderFor(cs.Custom, normal, important, nil)
+	if winner, ok := winningDeclValue("writing-mode", normal, important); ok {
+		preResolveWritingMode(cs, nil, winner, vars)
+	}
 	for _, e := range normal {
-		applyCascadeEntry(cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, nil, e, parentFontSize, vars, fonts)
 	}
 	for _, e := range important {
-		applyCascadeEntry(cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, nil, e, parentFontSize, vars, fonts)
 	}
 }
 
@@ -1587,10 +2177,18 @@ func sortCascade(entries []cascadeEntry) {
 	if len(entries) < 2 {
 		return
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].before(entries[j]) })
+	slices.SortStableFunc(entries, func(a, b cascadeEntry) int {
+		if a.before(b) {
+			return -1
+		}
+		if b.before(a) {
+			return 1
+		}
+		return 0
+	})
 }
 
-func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
+func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
 	cs := DefaultStyle()
 	if parent != nil {
 		inheritFromParent(&cs, parent)
@@ -1708,6 +2306,25 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 		}
 	}
 
+	for i, cand := range slotted {
+		if !cand.sel.MatchesSlotted(n, six) {
+			continue
+		}
+		if cand.rule.ContainerQuery != "" && !matchesContainerQuery(n, cand.rule.ContainerQuery, result, vp) {
+			continue
+		}
+		dist := computeScopeDist(n, cand.rule.ScopeRoot)
+		for _, d := range cand.rule.Declarations {
+			d = inContainerUnits(inViewport(d, vp), cqW, cqH)
+			e := cascadeEntry{decl: d, origin: cand.origin, layerOrder: cand.layerOrder, scopeDist: dist, a: cand.a, b: cand.b, c: cand.c, order: index.declCount + i}
+			if d.Important {
+				important = append(important, e)
+			} else {
+				normal = append(normal, e)
+			}
+		}
+	}
+
 	for _, d := range inlineDecls {
 		d = inContainerUnits(inViewport(d, vp), cqW, cqH)
 		e := cascadeEntry{decl: d, origin: 2, a: 1, b: 1, c: 1, order: order}
@@ -1729,25 +2346,33 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 	cs.ColorScheme = resolveColorScheme(parent, normal, important)
 	cs.isDark = usedColorScheme(cs.ColorScheme, vp.DarkMode) == "dark"
 	vars := expanderFor(cs.Custom, normal, important, index.properties)
+	if winner, ok := winningDeclValue("writing-mode", normal, important); ok {
+		preResolveWritingMode(&cs, parent, winner, vars)
+	}
 	for _, e := range normal {
-		applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 	}
 	for _, e := range important {
-		applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 	}
 	if len(startingMatched) > 0 {
 		cs.Starting = resolveStartingStyle(startingMatched, vp, fonts, parentFontSize, vars)
 	}
 
+	resetSizeSlots(&cs)
 	for _, e := range normal {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
 	for _, e := range important {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
+	}
+
+	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" && !declaresTextAlign(normal, important) {
+		cs.TextAlign = TextAlignStart
 	}
 
 	if parent != nil && cs.Position != PositionAbsolute && cs.Position != PositionFixed {
@@ -1793,6 +2418,20 @@ func computeStyle(n *dom.Node, index *ruleIndex, parent *ComputedStyle, vp Viewp
 	}
 
 	return &cs
+}
+
+func declaresTextAlign(normal, important []cascadeEntry) bool {
+	for _, e := range normal {
+		if e.decl.Property == "text-align" {
+			return true
+		}
+	}
+	for _, e := range important {
+		if e.decl.Property == "text-align" {
+			return true
+		}
+	}
+	return false
 }
 
 func isShadowDescendant(host, n *dom.Node) bool {
@@ -1850,7 +2489,7 @@ func resolveStartingStyle(matched []*indexedSelector, vp Viewport, fonts *Custom
 	for _, es := range [][]cascadeEntry{normal, important} {
 		for _, e := range es {
 			val := e.decl.Value
-			if vars != nil && strings.Contains(val, "var(") {
+			if vars != nil && hasSubstitution(val) {
 				val = vars.expand(val)
 			}
 			st.Values[e.decl.Property] = val
@@ -1900,6 +2539,15 @@ func winningDeclValue(prop string, normal, important []cascadeEntry) (string, bo
 	return "", false
 }
 
+func lastCascadeValue(entries []cascadeEntry, prop string) (string, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].decl.Property == prop {
+			return entries[i].decl.Value, true
+		}
+	}
+	return "", false
+}
+
 func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, important []cascadeEntry, vars *varExpander) {
 	if !borderColourDeclared(normal, important) {
 		cs.BorderTopColor, cs.BorderRightColor, cs.BorderBottomColor, cs.BorderLeftColor = cs.Color, cs.Color, cs.Color, cs.Color
@@ -1923,7 +2571,7 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 				continue
 			}
 			value := e.decl.Value
-			if vars != nil && strings.Contains(value, "var(") {
+			if vars != nil && hasSubstitution(value) {
 				value = vars.expand(value)
 			}
 			var itemBuf [4]string
@@ -2230,6 +2878,218 @@ func borderColourSidesInto(prop string, cs *ComputedStyle, sides *[4]int) (int, 
 	return 0, false
 }
 
+func writingModeVertical(wm string) bool {
+	switch wm {
+	case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		return true
+	}
+	return false
+}
+
+func sizeSlotIsHeight(prop, wm string) bool {
+	p := strings.TrimPrefix(prop, "min-")
+	p = strings.TrimPrefix(p, "max-")
+	switch p {
+	case "height":
+		return true
+	case "block-size":
+		return !writingModeVertical(wm)
+	case "inline-size":
+		return writingModeVertical(wm)
+	}
+	return false
+}
+
+func isSizeProperty(prop string) bool {
+	switch prop {
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
+		return true
+	}
+	return false
+}
+
+func resetSizeSlots(cs *ComputedStyle) {
+	cs.Width, cs.WidthCalc, cs.WidthFitContent, cs.WidthAnchor = -1, DeferredLength{}, false, ""
+	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
+	cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = 0, DeferredLength{}, true
+	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
+	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
+	cs.MaxHeight, cs.MaxHeightCalc = -1, DeferredLength{}
+}
+
+func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varExpander) {
+	value := winner
+	if vars != nil && hasSubstitution(value) {
+		vars.failed = false
+		value = vars.expand(value)
+		if vars.failed || strings.TrimSpace(value) == "" {
+			return
+		}
+	}
+	if kw, ok := cssWideKeywordValue(css.ParseValue(value)); ok {
+		switch kw {
+		case "inherit", "unset":
+			if parent != nil && parent.WritingMode != "" {
+				cs.WritingMode = parent.WritingMode
+			}
+		case "initial", "revert", "revert-layer":
+			cs.WritingMode = "horizontal-tb"
+		}
+		return
+	}
+	switch v := strings.ToLower(strings.TrimSpace(value)); v {
+	case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+		cs.WritingMode = v
+	}
+}
+
+func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isAnchorSizeFunc(value) {
+		cs.WidthAnchor = extractAnchorArgs(value)
+		cs.WidthFitContent = false
+	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.WidthCalc, cs.Width = d, -1
+		cs.WidthFitContent = false
+	} else {
+		cs.WidthCalc = DeferredLength{}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "fit-content", "-moz-fit-content", "max-content":
+			cs.Width = -1
+			cs.WidthFitContent = true
+		default:
+			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+			cs.WidthFitContent = false
+		}
+	}
+}
+
+func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isAnchorSizeFunc(value) {
+		cs.HeightAnchor = extractAnchorArgs(value)
+	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.HeightCalc, cs.Height = d, -1
+	} else {
+		cs.HeightCalc = DeferredLength{}
+		if strings.EqualFold(strings.TrimSpace(value), "max-content") {
+			cs.Height = -1
+			return
+		}
+		cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMinWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MinWidthCalc, cs.MinWidth, cs.MinWidthAuto = DeferredLength{}, 0, true
+		return
+	}
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MinWidthCalc, cs.MinWidth = d, 0
+		cs.MinWidthAuto = false
+	} else {
+		cs.MinWidthCalc = DeferredLength{}
+		cs.MinWidthAuto = valueIsAuto(parsed)
+		cs.MinWidth = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMinHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MinHeightCalc, cs.MinHeight, cs.MinHeightAuto = DeferredLength{}, 0, true
+		return
+	}
+	cs.MinHeightAuto = valueIsAuto(parsed) || (parsed.Type == css.ValueKeyword && strings.EqualFold(strings.TrimSpace(value), "auto"))
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MinHeightCalc, cs.MinHeight = d, 0
+	} else {
+		cs.MinHeightCalc = DeferredLength{}
+		cs.MinHeight = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMaxWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MaxWidthCalc, cs.MaxWidth = DeferredLength{}, -1
+		return
+	}
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MaxWidthCalc, cs.MaxWidth = d, -1
+	} else {
+		cs.MaxWidthCalc = DeferredLength{}
+		cs.MaxWidth = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func applyMaxHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if isFitContentKeyword(value) {
+		cs.MaxHeightCalc, cs.MaxHeight = DeferredLength{}, -1
+		return
+	}
+	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
+		cs.MaxHeightCalc, cs.MaxHeight = d, -1
+	} else {
+		cs.MaxHeightCalc = DeferredLength{}
+		cs.MaxHeight = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+	}
+}
+
+func isFitContentKeyword(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "fit-content", "-moz-fit-content":
+		return true
+	}
+	return false
+}
+
+func copySizeProperty(cs, src *ComputedStyle, prop string) {
+	destHeight := sizeSlotIsHeight(prop, cs.WritingMode)
+	srcHeight := sizeSlotIsHeight(prop, src.WritingMode)
+	if strings.HasPrefix(prop, "min-") {
+		if destHeight {
+			if srcHeight {
+				cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+			} else {
+				cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+			}
+		} else if srcHeight {
+			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+		} else {
+			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+		}
+		return
+	}
+	if strings.HasPrefix(prop, "max-") {
+		if destHeight {
+			if srcHeight {
+				cs.MaxHeight, cs.MaxHeightCalc = src.MaxHeight, src.MaxHeightCalc
+			} else {
+				cs.MaxHeight, cs.MaxHeightCalc = src.MaxWidth, src.MaxWidthCalc
+			}
+		} else if srcHeight {
+			cs.MaxWidth, cs.MaxWidthCalc = src.MaxHeight, src.MaxHeightCalc
+		} else {
+			cs.MaxWidth, cs.MaxWidthCalc = src.MaxWidth, src.MaxWidthCalc
+		}
+		return
+	}
+	if destHeight {
+		if srcHeight {
+			cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
+			cs.HeightAnchor = src.HeightAnchor
+		} else {
+			cs.Height, cs.HeightCalc = src.Width, src.WidthCalc
+			cs.HeightAnchor = src.WidthAnchor
+		}
+	} else if srcHeight {
+		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Height, src.HeightCalc, false
+		cs.WidthAnchor = src.HeightAnchor
+	} else {
+		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
+		cs.WidthAnchor = src.WidthAnchor
+	}
+}
+
 func borderBlockStartSide(cs *ComputedStyle) int {
 	switch cs.WritingMode {
 	case "vertical-rl", "sideways-rl":
@@ -2430,12 +3290,12 @@ func resolveColorScheme(parent *ComputedStyle, normal, important []cascadeEntry)
 	return scheme
 }
 
-func applyCascadeEntry(cs *ComputedStyle, e cascadeEntry, parentFontSize float32, vars *varExpander, fonts *CustomFonts) {
+func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry, parentFontSize float32, vars *varExpander, fonts *CustomFonts) {
 	if strings.HasPrefix(e.decl.Property, "--") {
 		return
 	}
 	value, parsed := e.decl.Value, e.decl.Parsed
-	if vars != nil && strings.Contains(value, "var(") {
+	if vars != nil && hasSubstitution(value) {
 		vars.failed = false
 		value = vars.expand(value)
 		if vars.failed || strings.TrimSpace(value) == "" {
@@ -2443,7 +3303,79 @@ func applyCascadeEntry(cs *ComputedStyle, e cascadeEntry, parentFontSize float32
 		}
 		parsed = css.ParseValue(value)
 	}
+	if keyword, ok := cssWideKeywordValue(parsed); ok && !specialWideHandling(e.decl.Property) {
+		applyWideKeyword(cs, parent, e.decl.Property, keyword)
+		return
+	}
 	applyPropertySpecified(cs, e.decl.Property, value, parsed, parentFontSize, fonts, e.origin > 0)
+}
+
+func specialWideHandling(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" || prop == "background" {
+		return true
+	}
+	switch prop {
+	case "border-width", "border-style", "border-color", "border-radius",
+		"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+		"border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
+		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+		"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+		"border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
+		return false
+	}
+	switch prop {
+	case "border", "border-top", "border-right", "border-bottom", "border-left":
+		return true
+	}
+	return false
+}
+
+func applyWideKeyword(cs, parent *ComputedStyle, prop, keyword string) {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	if prop == "background-color" {
+	}
+	if keyword == "initial" {
+		switch prop {
+		case "border-top-width":
+			cs.BorderTopWidth = 3
+			return
+		case "border-right-width":
+			cs.BorderRightWidth = 3
+			return
+		case "border-bottom-width":
+			cs.BorderBottomWidth = 3
+			return
+		case "border-left-width":
+			cs.BorderLeftWidth = 3
+			return
+		case "border-width":
+			cs.BorderTopWidth, cs.BorderRightWidth = 3, 3
+			cs.BorderBottomWidth, cs.BorderLeftWidth = 3, 3
+			return
+		}
+	}
+	switch keyword {
+	case "inherit":
+		if parent != nil {
+			copyProperty(cs, parent, prop)
+		}
+	case "initial":
+		initial := DefaultStyle()
+		copyProperty(cs, &initial, prop)
+	case "unset":
+		if propertyInherits(prop) {
+			if parent != nil {
+				copyProperty(cs, parent, prop)
+			}
+		} else {
+			initial := DefaultStyle()
+			copyProperty(cs, &initial, prop)
+		}
+	case "revert", "revert-layer":
+		initial := DefaultStyle()
+		copyProperty(cs, &initial, prop)
+	}
 }
 
 const maxVarSubstitutions = 4096
@@ -2460,12 +3392,24 @@ type varExpander struct {
 func expanderFor(custom map[string]string, normal, important []cascadeEntry, registered map[string]dom.PropertyDefinition) *varExpander {
 	for _, es := range [][]cascadeEntry{normal, important} {
 		for _, e := range es {
-			if strings.Contains(e.decl.Value, "var(") {
+			if hasSubstitution(e.decl.Value) {
 				return newVarExpander(custom, registered)
 			}
 		}
 	}
 	return nil
+}
+
+func hasSubstitution(value string) bool {
+	return strings.Contains(value, "var(") || strings.Contains(value, "env(")
+}
+
+func envValue(name string) (string, bool) {
+	switch strings.ToLower(name) {
+	case "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left":
+		return "0px", true
+	}
+	return "", false
 }
 
 func newVarExpander(custom map[string]string, registered map[string]dom.PropertyDefinition) *varExpander {
@@ -2474,7 +3418,13 @@ func newVarExpander(custom map[string]string, registered map[string]dom.Property
 
 func (e *varExpander) expand(value string) string {
 	for e.budget > 0 {
-		i := strings.Index(value, "var(")
+		vi := strings.Index(value, "var(")
+		ei := strings.Index(value, "env(")
+		i := vi
+		isEnv := false
+		if i < 0 || (ei >= 0 && ei < i) {
+			i, isEnv = ei, ei >= 0
+		}
 		if i < 0 {
 			return value
 		}
@@ -2505,12 +3455,18 @@ func (e *varExpander) expand(value string) string {
 		} else {
 			name = strings.TrimSpace(name)
 		}
-		if v, ok := e.resolve(name); ok {
-			repl = v
-		} else if hasFallback {
-			repl = e.expand(fallback)
+		var ok bool
+		if isEnv {
+			repl, ok = envValue(name)
 		} else {
-			e.failed = true
+			repl, ok = e.resolve(name)
+		}
+		if !ok {
+			if hasFallback {
+				repl = e.expand(fallback)
+			} else {
+				e.failed = true
+			}
 		}
 		value = value[:i] + repl + value[j+1:]
 	}
@@ -2563,8 +3519,8 @@ func (e *varExpander) resolve(name string) (string, bool) {
 }
 
 func clampFontSize(f float32) float32 {
-	if !(f > 0) {
-		return 16
+	if f < 0 {
+		return 0
 	}
 	return f
 }
@@ -2584,12 +3540,18 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.inheritedPadding = readPaddingGroup(parent)
 	cs.inheritedInset = readInsetGroup(parent)
 	cs.Color = parent.Color
+	cs.ColorRaw = parent.ColorRaw
 	cs.FontSize = parent.FontSize
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
+	cs.FontFamilyRaw = parent.FontFamilyRaw
+	cs.CounterResetRaw = parent.CounterResetRaw
+	cs.CounterSetRaw = parent.CounterSetRaw
+	cs.CounterIncrementRaw = parent.CounterIncrementRaw
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
+	cs.FontStyleRaw = parent.FontStyleRaw
 	cs.LineHeight = parent.LineHeight
 	cs.LineHeightRatio = parent.LineHeightRatio
 	cs.TextAlign = parent.TextAlign
@@ -2608,7 +3570,35 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.TextDecorationStyle = parent.TextDecorationStyle
 	cs.TextShadow = parent.TextShadow
 	cs.VerticalAlign = parent.VerticalAlign
+	cs.CaptionSide = parent.CaptionSide
+	cs.BorderCollapse = parent.BorderCollapse
+	cs.BorderSpacingH = parent.BorderSpacingH
+	cs.BorderSpacingV = parent.BorderSpacingV
 	cs.ListStyleType = parent.ListStyleType
+	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
+	cs.ListStylePosition = parent.ListStylePosition
+	cs.ListStyleImage = parent.ListStyleImage
+	cs.FontVariant = parent.FontVariant
+	cs.FontVariantCaps = parent.FontVariantCaps
+	cs.FontVariantLigatures = parent.FontVariantLigatures
+	cs.FontVariantEastAsian = parent.FontVariantEastAsian
+	cs.FontVariantAlternates = parent.FontVariantAlternates
+	cs.FontVariantPosition = parent.FontVariantPosition
+	cs.FontVariantEmoji = parent.FontVariantEmoji
+	cs.FontFeatureSettings = parent.FontFeatureSettings
+	cs.FontVariationSettings = parent.FontVariationSettings
+	cs.FontKerning = parent.FontKerning
+	cs.FontOpticalSizing = parent.FontOpticalSizing
+	cs.FontSizeAdjust = parent.FontSizeAdjust
+	cs.FontSynthesis = parent.FontSynthesis
+	cs.FontSynthesisWeight = parent.FontSynthesisWeight
+	cs.FontSynthesisStyle = parent.FontSynthesisStyle
+	cs.FontSynthesisSmallCaps = parent.FontSynthesisSmallCaps
+	cs.FontSynthesisPosition = parent.FontSynthesisPosition
+	cs.FontStretch = parent.FontStretch
+	cs.FontWidth = parent.FontWidth
+	cs.FontLanguageOverride = parent.FontLanguageOverride
+	cs.MathStyle = parent.MathStyle
 	cs.ColorScheme = parent.ColorScheme
 	if len(parent.Quotes) > 0 {
 		cs.Quotes = parent.Quotes
@@ -2628,6 +3618,9 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	}
 	if parent.WordBreak != "" {
 		cs.WordBreak = parent.WordBreak
+	}
+	if parent.OverflowWrap != "" {
+		cs.OverflowWrap = parent.OverflowWrap
 	}
 	if parent.Hyphens != "" {
 		cs.Hyphens = parent.Hyphens
@@ -2660,8 +3653,11 @@ func parseInlineDeclaration(s string) css.Declaration {
 			val = strings.TrimSpace(val[:idx])
 		}
 	}
+	if !strings.HasPrefix(prop, "--") {
+		prop = strings.ToLower(prop)
+	}
 	return css.Declaration{
-		Property:  strings.ToLower(prop),
+		Property:  prop,
 		Value:     val,
 		Parsed:    css.ParseValue(val),
 		Important: important,
@@ -2685,12 +3681,127 @@ type specificity struct {
 	inline  bool
 }
 
+func resolveSignLengthExpression(token string, fontSize float32) (float32, bool) {
+	lower := strings.ToLower(token)
+	si := strings.Index(lower, "+ (sign(")
+	if si < 0 {
+		return 0, false
+	}
+	left := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(token[:si]), "calc("))
+	condStart := si + len("+ (sign(")
+	condEnd := strings.Index(lower[condStart:], ")")
+	if condEnd < 0 {
+		return 0, false
+	}
+	cond := strings.ReplaceAll(token[condStart:condStart+condEnd], "cqw", "px")
+	rest := token[condStart+condEnd+1:]
+	star := strings.Index(rest, "*")
+	if star < 0 {
+		return 0, false
+	}
+	mult := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest[star+1:]), ")"))
+	parse := func(v string) (float32, bool) {
+		v = strings.TrimSpace(strings.ToLower(v))
+		v = strings.TrimSuffix(v, "px")
+		f, err := strconv.ParseFloat(v, 32)
+		return float32(f), err == nil
+	}
+	a, okA := parse(left)
+	b, okB := parse(mult)
+	cv, okC := css.EvalCalc("calc("+cond+")", fontSize, 0, 0)
+	if !okA || !okB || !okC {
+		return 0, false
+	}
+	if cv < 0 {
+		return a - b, true
+	}
+	return a + b, true
+}
+func computedHasLengthUnitOutsideSign(token string) bool {
+	lower := strings.ToLower(token)
+	var b strings.Builder
+	for i := 0; i < len(lower); {
+		idx := strings.Index(lower[i:], "sign(")
+		if idx < 0 {
+			b.WriteString(lower[i:])
+			break
+		}
+		idx += i
+		b.WriteString(lower[i:idx])
+		depth := 0
+		j := idx + len("sign(")
+		for j < len(lower) {
+			if lower[j] == '(' {
+				depth++
+			} else if lower[j] == ')' {
+				if depth == 0 {
+					j++
+					break
+				}
+				depth--
+			}
+			j++
+		}
+		i = j
+	}
+	return computedHasLengthUnit(b.String())
+}
+
+func computedHasLengthUnit(token string) bool {
+	lower := strings.ToLower(token)
+	for _, unit := range []string{"px", "em", "rem", "ch", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveComputedCalcTokens(value string, fontSize float32, asLength bool) string {
+	value = strings.TrimSpace(strings.TrimRight(value, ";"))
+	tokens := splitTopLevelSpace(value)
+	for i, token := range tokens {
+		token = strings.TrimSpace(strings.TrimRight(token, ";"))
+		tokens[i] = token
+		if !strings.HasPrefix(strings.ToLower(token), "calc(") {
+			continue
+		}
+		evalToken := token
+		if asLength && strings.Contains(token, "%") && computedHasLengthUnitOutsideSign(token) {
+			continue
+		}
+		percentMode := strings.Contains(token, "%")
+		if percentMode {
+			evalToken = strings.ReplaceAll(token, "%", "")
+		}
+		resolved, ok := resolveSignLengthExpression(token, fontSize)
+		if !ok {
+			resolved, ok = css.EvalCalc(evalToken, fontSize, 0, 0)
+		}
+		if !ok {
+			continue
+		}
+		if resolved < 0 {
+			resolved = 0
+		}
+		text := strconv.FormatFloat(float64(resolved), 'f', -1, 32)
+		switch {
+		case percentMode:
+			tokens[i] = text + "%"
+		case asLength && computedHasLengthUnitOutsideSign(token):
+			tokens[i] = text + "px"
+		default:
+			tokens[i] = text
+		}
+	}
+	return strings.Join(tokens, " ")
+}
 func mergeBorderImage(dst *css.BorderImage, src css.BorderImage) {
 	if src.HasSlice {
 		dst.Slice, dst.SlicePct, dst.HasSlice, dst.Fill = src.Slice, src.SlicePct, src.HasSlice, src.Fill
 	}
 	if src.HasWidth {
-		dst.Width, dst.WidthU, dst.HasWidth = src.Width, src.WidthU, src.HasWidth
+		dst.Width, dst.WidthU, dst.WidthPct, dst.HasWidth = src.Width, src.WidthU, src.WidthPct, src.HasWidth
 	}
 	if src.HasOutset {
 		dst.Outset, dst.OutsetN, dst.HasOutset = src.Outset, src.OutsetN, src.HasOutset
@@ -2707,6 +3818,7 @@ func applyBorderImageShorthand(cs *ComputedStyle, value string) {
 	}
 	var bi css.BorderImage
 	bi.Source = css.ParseBorderImageSource(source)
+	bi.SourceRaw = strings.TrimSpace(source)
 	if slice != "" {
 		s, ok := css.ParseBorderImageSlice(slice)
 		if !ok {
@@ -2798,6 +3910,28 @@ func acceptedFirstLineSpacing(v css.Value) bool {
 		return v.Str == "normal"
 	}
 	return false
+}
+
+func DeclarationChanges(prop, value string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	value = strings.TrimSpace(value)
+	if prop == "" || value == "" {
+		return false
+	}
+	base := DefaultStyle()
+	test := DefaultStyle()
+	applyProperty(&test, prop, value, css.ParseValue(value), base.FontSize, &CustomFonts{})
+	return !computedStyleEqual(&base, &test)
+}
+
+func computedStyleEqual(a, b *ComputedStyle) bool {
+	left := *a
+	right := *b
+	left.Custom = nil
+	right.Custom = nil
+	left.Starting = nil
+	right.Starting = nil
+	return reflect.DeepEqual(left, right)
 }
 
 func applyProperty(cs *ComputedStyle, prop, value string, parsed css.Value, parentFontSize float32, fonts *CustomFonts) {
@@ -2962,6 +4096,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "animation-timeline":
 		cs.AnimationTimeline = strings.TrimSpace(value)
+	case "scroll-behavior":
+		switch strings.TrimSpace(strings.ToLower(value)) {
+		case "auto", "smooth":
+			cs.ScrollBehavior = strings.TrimSpace(strings.ToLower(value))
+		}
 	case "scroll-snap-type":
 		fields := strings.Fields(strings.ToLower(value))
 		if len(fields) == 1 {
@@ -3064,12 +4203,26 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "shape-margin":
 		cs.ShapeMargin = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 	case "clip":
-		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") && len(parsed.Parts) == 4 {
+		parts := parsed.Parts
+		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") {
+			inner := value
+			if i := strings.Index(inner, "("); i >= 0 && strings.HasSuffix(inner, ")") {
+				inner = inner[i+1 : len(inner)-1]
+			}
+			var split []css.Value
+			for _, f := range strings.Fields(strings.ReplaceAll(inner, ",", " ")) {
+				split = append(split, css.ParseValue(f))
+			}
+			if len(split) == 4 {
+				parts = split
+			}
+		}
+		if parsed.Type == css.ValueFunc && strings.EqualFold(parsed.Func, "rect") && len(parts) == 4 {
 			cs.HasClip = true
-			cs.ClipTop = resolveLengthEm(parsed.Parts[0], 0, cs.FontSize)
-			cs.ClipRight = resolveLengthEm(parsed.Parts[1], 0, cs.FontSize)
-			cs.ClipBottom = resolveLengthEm(parsed.Parts[2], 0, cs.FontSize)
-			cs.ClipLeft = resolveLengthEm(parsed.Parts[3], 0, cs.FontSize)
+			cs.ClipTop = resolveLengthEm(parts[0], 0, cs.FontSize)
+			cs.ClipRight = resolveLengthEm(parts[1], 0, cs.FontSize)
+			cs.ClipBottom = resolveLengthEm(parts[2], 0, cs.FontSize)
+			cs.ClipLeft = resolveLengthEm(parts[3], 0, cs.FontSize)
 		} else if value == "auto" {
 			cs.HasClip = false
 		}
@@ -3088,20 +4241,30 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "counter-reset":
 		cs.CounterReset = ParseCounterDecls(value, 0)
+		cs.CounterResetRaw = strings.TrimSpace(value)
 	case "counter-set":
 		cs.CounterSet = ParseCounterDecls(value, 0)
+		cs.CounterSetRaw = strings.TrimSpace(value)
 	case "counter-increment":
 		cs.CounterIncrement = ParseCounterDecls(value, 1)
+		cs.CounterIncrementRaw = strings.TrimSpace(value)
+	case "contain":
+		cs.Contain = strings.ToLower(strings.TrimSpace(value))
 	case "opacity":
-		switch parsed.Type {
-		case css.ValueNumber:
-			cs.Opacity = clampOpacity(parsed.Num)
-		case css.ValuePercentage:
-			cs.Opacity = clampOpacity(parsed.Num / 100)
+		if v, percent, ok := css.EvalOpacity(value); ok {
+			if percent {
+				v /= 100
+			}
+			cs.Opacity = clampOpacity(v)
 		}
 	case "z-index":
 		if value == "auto" {
 			cs.HasZIndex = false
+		} else if parsed.Type == css.ValueFunc {
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, cs.FontSize, 16, 1440, 900); ok {
+				cs.HasZIndex = true
+				cs.ZIndex = int32(v)
+			}
 		} else {
 			cs.HasZIndex = true
 			cs.ZIndex = int32(parsed.Num)
@@ -3116,7 +4279,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.ContainerType = "normal"
 		}
 	case "container-name":
-		cs.ContainerName = strings.TrimSpace(value)
+		cs.ContainerName = normalizeContainerName(value)
 	case "container":
 		parts := strings.Split(value, "/")
 		if len(parts) == 2 {
@@ -3149,61 +4312,40 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 
 	case "width", "inline-size":
-		if isAnchorSizeFunc(value) {
-			cs.WidthAnchor = extractAnchorArgs(value)
-			cs.WidthFitContent = false
-		} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.WidthCalc, cs.Width = d, -1
-			cs.WidthFitContent = false
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyHeightSize(cs, value, parsed)
 		} else {
-			cs.WidthCalc = DeferredLength{}
-			switch strings.ToLower(strings.TrimSpace(value)) {
-			case "fit-content", "-moz-fit-content", "max-content":
-				cs.Width = -1
-				cs.WidthFitContent = true
-			default:
-				cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
-				cs.WidthFitContent = false
-			}
+			applyWidthSize(cs, value, parsed)
 		}
 	case "height", "block-size":
-		if isAnchorSizeFunc(value) {
-			cs.HeightAnchor = extractAnchorArgs(value)
-		} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.HeightCalc, cs.Height = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyHeightSize(cs, value, parsed)
 		} else {
-			cs.HeightCalc = DeferredLength{}
-			cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
+			applyWidthSize(cs, value, parsed)
 		}
 	case "min-width", "min-inline-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MinWidthCalc, cs.MinWidth = d, 0
-			cs.MinWidthAuto = false
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMinHeightSize(cs, value, parsed)
 		} else {
-			cs.MinWidthCalc = DeferredLength{}
-			cs.MinWidthAuto = valueIsAuto(parsed)
-			cs.MinWidth = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+			applyMinWidthSize(cs, value, parsed)
 		}
 	case "min-height", "min-block-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MinHeightCalc, cs.MinHeight = d, 0
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMinHeightSize(cs, value, parsed)
 		} else {
-			cs.MinHeightCalc = DeferredLength{}
-			cs.MinHeight = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+			applyMinWidthSize(cs, value, parsed)
 		}
 	case "max-width", "max-inline-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MaxWidthCalc, cs.MaxWidth = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMaxHeightSize(cs, value, parsed)
 		} else {
-			cs.MaxWidthCalc = DeferredLength{}
-			cs.MaxWidth = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+			applyMaxWidthSize(cs, value, parsed)
 		}
 	case "max-height", "max-block-size":
-		if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
-			cs.MaxHeightCalc, cs.MaxHeight = d, -1
+		if sizeSlotIsHeight(prop, cs.WritingMode) {
+			applyMaxHeightSize(cs, value, parsed)
 		} else {
-			cs.MaxHeightCalc = DeferredLength{}
-			cs.MaxHeight = resolveMaxLength(parsed, cs.FontSize, cs.rootFontSize)
+			applyMaxWidthSize(cs, value, parsed)
 		}
 
 	case "margin":
@@ -3229,16 +4371,16 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.MarginLeftAuto = lAuto
 	case "margin-top":
 		cs.MarginTopAuto = valueIsAuto(parsed)
-		cs.MarginTop = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginTop = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-right":
 		cs.MarginRightAuto = valueIsAuto(parsed)
-		cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-bottom":
 		cs.MarginBottomAuto = valueIsAuto(parsed)
-		cs.MarginBottom = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginBottom = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-left":
 		cs.MarginLeftAuto = valueIsAuto(parsed)
-		cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 
 	case "padding":
 		if kw, ok := cssWideKeywordValue(parsed); ok {
@@ -3267,7 +4409,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.PaddingLeft = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 
 	case "margin-block":
-		a, b := logicalPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
+		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginTop, cs.MarginBottom = a, b
 		parts := splitTopLevelSpace(value)
 		if len(parts) == 1 {
@@ -3276,7 +4418,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.MarginTopAuto, cs.MarginBottomAuto = strIsAuto(parts[0]), strIsAuto(parts[1])
 		}
 	case "margin-inline":
-		a, b := logicalPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
+		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginLeft, cs.MarginRight = a, b
 		parts := splitTopLevelSpace(value)
 		if len(parts) == 1 {
@@ -3286,25 +4428,25 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "margin-block-start":
 		cs.MarginTopAuto = valueIsAuto(parsed)
-		cs.MarginTop = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginTop = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-block-end":
 		cs.MarginBottomAuto = valueIsAuto(parsed)
-		cs.MarginBottom = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.MarginBottom = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 	case "margin-inline-start":
 		if cs.Direction == "rtl" {
 			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		} else {
 			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		}
 	case "margin-inline-end":
 		if cs.Direction == "rtl" {
 			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		} else {
 			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
 		}
 	case "padding-block":
 		a, b := logicalPair(value, 0, cs.FontSize, cs.rootFontSize)
@@ -3456,19 +4598,19 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "outline-offset":
 		cs.OutlineOffset = resolveLength(parsed, 0)
 	case "border-width":
-		t, r, b, l := parseBoxShorthand(value)
+		t, r, b, l := parseBorderWidthShorthand(value, cs.FontSize)
 		cs.BorderTopWidth = t
 		cs.BorderRightWidth = r
 		cs.BorderBottomWidth = b
 		cs.BorderLeftWidth = l
 	case "border-top-width":
-		cs.BorderTopWidth = resolveLength(parsed, 0)
+		cs.BorderTopWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-right-width":
-		cs.BorderRightWidth = resolveLength(parsed, 0)
+		cs.BorderRightWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-bottom-width":
-		cs.BorderBottomWidth = resolveLength(parsed, 0)
+		cs.BorderBottomWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-left-width":
-		cs.BorderLeftWidth = resolveLength(parsed, 0)
+		cs.BorderLeftWidth = borderWidthLength(parsed, cs.FontSize)
 	case "border-style":
 		t, r, b, l := parseBorderStyles(value)
 		cs.BorderTopStyle = t
@@ -3520,50 +4662,60 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "border-radius":
 		parseBorderRadius(cs, value)
 	case "border-top-left-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[0], value)
+		parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 	case "border-top-right-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[1], value)
+		parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 	case "border-bottom-right-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[2], value)
+		parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 	case "border-bottom-left-radius":
-		parseCornerRadius(cs, &cs.BorderRadius[3], value)
+		parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 	case "border-start-start-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[1], value)
+			parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[0], value)
+			parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 		}
 	case "border-start-end-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[0], value)
+			parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[1], value)
+			parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
 		}
 	case "border-end-start-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[2], value)
+			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[3], value)
+			parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 		}
 	case "border-end-end-radius":
 		if cs.Direction == "rtl" {
-			parseCornerRadius(cs, &cs.BorderRadius[3], value)
+			parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 		} else {
-			parseCornerRadius(cs, &cs.BorderRadius[2], value)
+			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		}
 	case "border-image-source":
 		cs.BorderImage.Source = css.ParseBorderImageSource(value)
+		cs.BorderImage.SourceRaw = strings.TrimSpace(value)
 	case "border-image-slice":
 		if bi, ok := css.ParseBorderImageSlice(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
+		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.SliceComputed = resolveComputedCalcTokens(value, cs.FontSize, false)
 		}
 	case "border-image-width":
 		if bi, ok := css.ParseBorderImageWidth(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
 		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.WidthComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
+		}
 	case "border-image-outset":
 		if bi, ok := css.ParseBorderImageOutset(value); ok {
 			mergeBorderImage(&cs.BorderImage, bi)
+		}
+		if strings.Contains(value, "calc(") {
+			cs.BorderImage.OutsetComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
 		}
 	case "border-image-repeat":
 		if bi, ok := css.ParseBorderImageRepeat(value); ok {
@@ -3578,6 +4730,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasTop = lengthSpecified(parsed)
+			cs.TopPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.TopCalc = strings.TrimSpace(value)
+			} else {
+				cs.TopCalc = ""
+			}
 		}
 	case "right":
 		if isAnchorFunc(value) {
@@ -3586,6 +4744,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Right = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.RightCalc = strings.TrimSpace(value)
+			} else {
+				cs.RightCalc = ""
+			}
 		}
 	case "bottom":
 		if isAnchorFunc(value) {
@@ -3594,6 +4758,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasBottom = lengthSpecified(parsed)
+			cs.BottomPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.BottomCalc = strings.TrimSpace(value)
+			} else {
+				cs.BottomCalc = ""
+			}
 		}
 	case "left":
 		if isAnchorFunc(value) {
@@ -3602,6 +4772,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			cs.Left = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+				cs.LeftCalc = strings.TrimSpace(value)
+			} else {
+				cs.LeftCalc = ""
+			}
 		}
 	case "inset":
 		if kw, ok := cssWideKeywordValue(parsed); ok {
@@ -3676,33 +4852,52 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "inset-block-start":
 		cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasTop = lengthSpecified(parsed)
+		cs.TopPct = parsed.Type == css.ValuePercentage
+		cs.TopCalc = insetCalcString(parsed, value)
 	case "inset-block-end":
 		cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasBottom = lengthSpecified(parsed)
+		cs.BottomPct = parsed.Type == css.ValuePercentage
+		cs.BottomCalc = insetCalcString(parsed, value)
 	case "inset-inline-start":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		if cs.Direction == "rtl" {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			cs.RightCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			cs.LeftCalc = insetCalcString(parsed, value)
 		}
 	case "inset-inline-end":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		if cs.Direction == "rtl" {
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
+			cs.LeftPct = parsed.Type == css.ValuePercentage
+			cs.LeftCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
+			cs.RightPct = parsed.Type == css.ValuePercentage
+			cs.RightCalc = insetCalcString(parsed, value)
 		}
+
+	case "math-style":
+		cs.MathStyle = strings.ToLower(strings.TrimSpace(value))
 
 	case "color-scheme":
 		cs.ColorScheme = strings.ToLower(strings.TrimSpace(value))
 	case "color":
+		if _, canonOK := css.CanonicalComputedColor(value); canonOK {
+			cs.ColorRaw = strings.ToLower(strings.TrimSpace(value))
+		}
 		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
 			cs.Color = c
+			cs.ColorRaw = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "accent-color":
 		v := strings.TrimSpace(strings.ToLower(value))
@@ -3712,15 +4907,46 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.AccentColor = c
 		}
 	case "background-color":
+		lowerValue := strings.ToLower(strings.TrimSpace(value))
+		if strings.HasPrefix(lowerValue, "contrast-color(") || strings.Contains(lowerValue, "from currentcolor") || (strings.HasPrefix(lowerValue, "color-mix(") && strings.Contains(lowerValue, "currentcolor")) {
+			cs.BackgroundColorRaw = lowerValue
+			break
+		}
+		if strings.HasPrefix(lowerValue, "color(") {
+			cs.BackgroundColorRaw = lowerValue
+			cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
+			break
+		}
+		if _, canonOK := css.CanonicalComputedColor(value); canonOK {
+			cs.BackgroundColorRaw = lowerValue
+			cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
+			break
+		}
+		cs.BackgroundColorRaw = ""
 		cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
 	case "background":
+		cs.BackgroundPositionXRaw = ""
+		cs.BackgroundPositionYRaw = ""
+		cs.BackgroundPositionRaw = ""
+		cs.BackgroundSizeRaw = ""
+		cs.BackgroundOriginRaw = ""
+		cs.BackgroundClipRaw = ""
+		cs.BackgroundOrigin = BgBoxPadding
+		cs.BackgroundClip = BgBoxBorder
 		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
-		cs.BackgroundImage = extractBackgroundURL(value)
+		if target := extractBackgroundURL(value); target != "" {
+			cs.BackgroundImage = target
+			cs.BackgroundImageRaw = "url(\"" + target + "\")"
+		} else {
+			cs.BackgroundImage = ""
+			cs.BackgroundImageRaw = ""
+		}
 		parseBackgroundShorthandExtras(cs, value)
 	case "background-image":
 		cs.BackgroundGradient = parseGradient(value)
 		cs.BackgroundRadialGradient = parseRadialGradient(value)
 		cs.BackgroundImage = extractBackgroundURL(value)
+		cs.BackgroundImageRaw = strings.TrimSpace(value)
 	case "mask-image", "-webkit-mask-image":
 		cs.MaskImage = extractBackgroundURL(value)
 	case "mask-repeat", "-webkit-mask-repeat":
@@ -3736,17 +4962,33 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "background-repeat":
 		cs.BackgroundRepeat, cs.BackgroundRepeatY = parseBackgroundRepeat(value)
+		cs.BackgroundRepeatRaw = strings.ToLower(strings.TrimSpace(value))
+	case "background-attachment":
+		cs.BackgroundAttachment = strings.ToLower(strings.TrimSpace(value))
 	case "background-origin":
 		cs.BackgroundOrigin = parseBackgroundBox(value, false)
+		cs.BackgroundOriginRaw = strings.TrimSpace(value)
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
+		cs.BackgroundClipRaw = strings.TrimSpace(value)
+	case "will-change":
+		cs.WillChange = strings.TrimSpace(value)
 	case "background-size":
 		parseBackgroundSize(cs, value)
+		cs.BackgroundSizeRaw = strings.TrimSpace(value)
 	case "background-position":
 		parseBackgroundPosition(cs, value)
+		cs.BackgroundPositionRaw = strings.TrimSpace(value)
+		cs.BackgroundPositionXRaw = ""
+		cs.BackgroundPositionYRaw = ""
+	case "background-position-x":
+		cs.BackgroundPositionXRaw = strings.TrimSpace(value)
+	case "background-position-y":
+		cs.BackgroundPositionYRaw = strings.TrimSpace(value)
 
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
+		cs.FontFamilyRaw = strings.TrimSpace(value)
 		if author && strings.TrimSpace(value) != "" && !hasMixedCSSWideKeyword(parsed) {
 			cs.firstLineSpecified |= firstLineFontFamily
 		}
@@ -3756,9 +4998,31 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.firstLineSpecified |= firstLineFontSize
 		}
 	case "font-weight":
-		if parsed.Type == css.ValueNumber {
+		switch parsed.Type {
+		case css.ValueNumber:
 			cs.FontWeight = FontWeight(parsed.Num)
-		} else {
+		case css.ValueFunc:
+			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, cs.FontSize, 16, 1440, 900); ok {
+				if v < 1 {
+					v = 1
+				}
+				if v > 1000 {
+					v = 1000
+				}
+				cs.FontWeight = FontWeight(v)
+			} else {
+				cs.FontWeight = parseFontWeight(value)
+			}
+		case css.ValueKeyword:
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "bolder":
+				cs.FontWeight = relativeFontWeight(cs.FontWeight, true)
+			case "lighter":
+				cs.FontWeight = relativeFontWeight(cs.FontWeight, false)
+			default:
+				cs.FontWeight = parseFontWeight(value)
+			}
+		default:
 			cs.FontWeight = parseFontWeight(value)
 		}
 		if author && acceptedFirstLineFontWeight(parsed) {
@@ -3766,6 +5030,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "font-style":
 		cs.FontStyle = parseFontStyle(value)
+		cs.FontStyleRaw = strings.ToLower(strings.Join(strings.Fields(value), " "))
 		if author && acceptedFirstLineFontStyle(parsed) {
 			cs.firstLineSpecified |= firstLineFontStyle
 		}
@@ -3878,6 +5143,20 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.CaretColor = c
 		}
 
+	case "touch-action":
+		tokens := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+		valid := len(tokens) > 0
+		for _, token := range tokens {
+			switch token {
+			case "auto", "none", "manipulation", "pan-x", "pan-y", "pan-left", "pan-right", "pan-up", "pan-down", "pinch-zoom":
+			default:
+				valid = false
+			}
+		}
+		if valid {
+			cs.TouchAction = strings.Join(tokens, " ")
+		}
+
 	case "overscroll-behavior":
 		parts := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
 		if len(parts) == 1 {
@@ -3907,6 +5186,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		switch v {
 		case "auto", "contain", "none":
 			cs.OverscrollBehaviorY = v
+		}
+
+	case "overflow-wrap", "word-wrap":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "normal", "break-word", "anywhere":
+			cs.OverflowWrap = v
+		case "initial", "unset":
+			cs.OverflowWrap = "normal"
 		}
 
 	case "word-break":
@@ -3963,13 +5251,83 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.FontVariantNumeric = v
 		}
 
+	case "font-variant-caps", "font-variant-ligatures", "font-variant-east-asian",
+		"font-variant-alternates", "font-variant-position", "font-variant-emoji",
+		"font-feature-settings", "font-variation-settings", "font-kerning",
+		"font-optical-sizing", "font-size-adjust", "font-synthesis",
+		"font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
+		"font-synthesis-position", "font-stretch", "font-width", "font-language-override":
+		v := strings.TrimSpace(value)
+		if strings.EqualFold(v, "initial") || strings.EqualFold(v, "unset") {
+			v = fontLonghandInitial(prop)
+		}
+		if v == "" || strings.EqualFold(v, "inherit") {
+			break
+		}
+		switch prop {
+		case "font-variant-caps":
+			cs.FontVariantCaps = strings.ToLower(v)
+		case "font-variant-ligatures":
+			cs.FontVariantLigatures = strings.ToLower(v)
+		case "font-variant-east-asian":
+			cs.FontVariantEastAsian = strings.ToLower(v)
+		case "font-variant-alternates":
+			cs.FontVariantAlternates = strings.ToLower(v)
+		case "font-variant-position":
+			cs.FontVariantPosition = strings.ToLower(v)
+		case "font-variant-emoji":
+			cs.FontVariantEmoji = strings.ToLower(v)
+		case "font-feature-settings":
+			cs.FontFeatureSettings = v
+		case "font-variation-settings":
+			cs.FontVariationSettings = v
+		case "font-kerning":
+			cs.FontKerning = strings.ToLower(v)
+		case "font-optical-sizing":
+			cs.FontOpticalSizing = strings.ToLower(v)
+		case "font-size-adjust":
+			cs.FontSizeAdjust = v
+		case "font-synthesis":
+			cs.FontSynthesis = strings.ToLower(v)
+		case "font-synthesis-weight":
+			cs.FontSynthesisWeight = strings.ToLower(v)
+		case "font-synthesis-style":
+			cs.FontSynthesisStyle = strings.ToLower(v)
+		case "font-synthesis-small-caps":
+			cs.FontSynthesisSmallCaps = strings.ToLower(v)
+		case "font-synthesis-position":
+			cs.FontSynthesisPosition = strings.ToLower(v)
+		case "font-stretch":
+			cs.FontStretch = strings.ToLower(v)
+			cs.FontWidth = strings.ToLower(v)
+			cs.FontStretchSpecified = true
+		case "font-width":
+			cs.FontWidth = strings.ToLower(v)
+			cs.FontStretch = strings.ToLower(v)
+		case "font-language-override":
+			cs.FontLanguageOverride = v
+		}
+	case "font-variant":
+		parseFontVariantShorthand(cs, value)
+
 	case "vertical-align":
 		cs.VerticalAlign = value
 
 	case "list-style-type":
-		cs.ListStyleType = parseListStyleType(value)
+		raw := strings.TrimSpace(value)
+		cs.ListStyleType = parseListStyleType(strings.ToLower(raw))
+		cs.ListStyleTypeRaw = CanonicalListStyleType(raw)
+	case "list-style-position":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "inside" || v == "outside" {
+			cs.ListStylePosition = v
+		} else if v == "initial" || v == "unset" {
+			cs.ListStylePosition = "outside"
+		}
+	case "list-style-image":
+		cs.ListStyleImage = strings.TrimSpace(value)
 	case "list-style":
-		cs.ListStyleType = parseListStyleType(value)
+		parseListStyleShorthand(cs, value)
 
 	case "flex-direction":
 		cs.FlexDirection = parseFlexDirection(value)
@@ -3978,13 +5336,21 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "flex-flow":
 		parseFlexFlow(cs, value)
 	case "justify-content":
-		cs.JustifyContent = value
+		if validAlignKeyword(value) {
+			cs.JustifyContent = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "justify-self":
-		cs.JustifySelf = value
+		if validAlignKeyword(value) {
+			cs.JustifySelf = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-items":
-		cs.AlignItems = value
+		if validAlignKeyword(value) {
+			cs.AlignItems = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-self":
-		cs.AlignSelf = value
+		if validAlignKeyword(value) {
+			cs.AlignSelf = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "place-self":
 		parts := splitTopLevelSpace(value)
 		if len(parts) > 0 {
@@ -3994,14 +5360,37 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if len(parts) > 1 {
 			cs.JustifySelf = parts[1]
 		}
+	case "place-content":
+		parts := splitTopLevelSpace(value)
+		if len(parts) > 0 && validAlignKeyword(parts[0]) {
+			cs.AlignContent = strings.ToLower(strings.TrimSpace(parts[0]))
+			cs.JustifyContent = cs.AlignContent
+		}
+		if len(parts) > 1 && validAlignKeyword(parts[1]) {
+			cs.JustifyContent = strings.ToLower(strings.TrimSpace(parts[1]))
+		}
+	case "place-items":
+		parts := splitTopLevelSpace(value)
+		if len(parts) > 0 && validAlignKeyword(parts[0]) {
+			cs.AlignItems = strings.ToLower(strings.TrimSpace(parts[0]))
+			cs.JustifyItems = cs.AlignItems
+		}
+		if len(parts) > 1 && validAlignKeyword(parts[1]) {
+			cs.JustifyItems = strings.ToLower(strings.TrimSpace(parts[1]))
+		}
 	case "flex-grow":
-		cs.FlexGrow = float32(parsed.Num)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			cs.FlexGrow = float32(parsed.Num)
+		}
 	case "flex-shrink":
-		cs.FlexShrink = float32(parsed.Num)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			cs.FlexShrink = float32(parsed.Num)
+		}
 	case "flex-basis":
 		cs.FlexBasis = resolveLength(parsed, -1)
+		cs.FlexBasisRaw = strings.TrimSpace(value)
 	case "order":
-		if parsed.Type == css.ValueNumber {
+		if parsed.Type == css.ValueNumber && parsed.Num == math.Trunc(parsed.Num) {
 			cs.Order = int(parsed.Num)
 		}
 	case "object-fit":
@@ -4011,20 +5400,45 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if len(parts) == 1 {
 			g := resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize, cs.rootFontSize)
 			cs.RowGap, cs.ColumnGap = g, g
+			cs.ColumnGapNormal = parts[0] == "normal"
 		} else if len(parts) >= 2 {
 			cs.RowGap = resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize, cs.rootFontSize)
 			cs.ColumnGap = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize, cs.rootFontSize)
+			cs.ColumnGapNormal = parts[1] == "normal"
 		}
 	case "row-gap", "grid-row-gap":
 		cs.RowGap = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 	case "column-gap", "grid-column-gap":
 		cs.ColumnGap = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
+		cs.ColumnGapNormal = value == "normal"
+	case "column-count":
+		if value == "auto" {
+			cs.ColumnCount = 0
+		} else if parsed.Type == css.ValueNumber && parsed.Num >= 1 && parsed.Num <= 2147483647 && math.Trunc(parsed.Num) == parsed.Num {
+			cs.ColumnCount = int(parsed.Num)
+		}
+	case "break-inside":
+		switch value {
+		case "avoid", "avoid-column":
+			cs.BreakInsideAvoid = true
+		case "auto", "avoid-page", "avoid-region":
+			cs.BreakInsideAvoid = false
+		}
 	case "grid-template-columns":
 		cs.GridTemplateColumns = value
 	case "grid-template-rows":
 		cs.GridTemplateRows = value
 	case "grid-template-areas":
 		cs.GridTemplateAreas = value
+	case "grid-auto-flow":
+		switch v := strings.ToLower(strings.TrimSpace(value)); v {
+		case "row", "column", "row dense", "column dense", "dense":
+			cs.GridAutoFlow = v
+		}
+	case "grid-auto-columns":
+		cs.GridAutoColumns = strings.TrimSpace(value)
+	case "grid-auto-rows":
+		cs.GridAutoRows = strings.TrimSpace(value)
 	case "grid-template":
 		parseGridTemplateShorthand(cs, value)
 	case "grid-area":
@@ -4048,23 +5462,43 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.GridRow = buildGridPlacement(extractGridStart(cs.GridRow), strings.TrimSpace(value))
 		cs.GridRowSpan = parseGridSpan(cs.GridRow)
 	case "justify-items":
-		cs.JustifyItems = value
+		if validAlignKeyword(value) {
+			cs.JustifyItems = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "align-content":
-		cs.AlignContent = value
+		if validAlignKeyword(value) {
+			cs.AlignContent = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "flex":
 		parseFlexShorthand(cs, value)
 
 	case "table-layout":
 		cs.TableLayout = value
+	case "caption-side":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "top", "bottom", "block-start", "block-end", "inline-start", "inline-end":
+			cs.CaptionSide = v
+		}
+	case "empty-cells":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "show" || v == "hide" {
+			cs.EmptyCells = v
+		}
+	case "overlay":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "auto" || v == "none" {
+			cs.Overlay = v
+		}
 	case "border-collapse":
 		cs.BorderCollapse = value == "collapse"
 	case "border-spacing":
 		parts := splitTopLevelSpace(value)
 		if len(parts) > 0 {
-			h := resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize)
+			h := resolveBorderSpacingLength(parts[0], cs.FontSize)
 			v := h
 			if len(parts) > 1 {
-				v = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize)
+				v = resolveBorderSpacingLength(parts[1], cs.FontSize)
 			}
 			if h < 0 {
 				h = 0
@@ -4077,9 +5511,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 
 	case "box-shadow":
-		cs.BoxShadow = css.ParseBoxShadow(value)
+		cs.BoxShadow = css.ParseBoxShadowWithEm(value, cs.FontSize)
 	case "text-shadow":
-		cs.TextShadow = css.ParseTextShadow(value)
+		cs.TextShadow = css.ParseTextShadowWithEm(value, cs.FontSize)
 
 	case "transition":
 		cs.Transitions = css.ParseTransitionShorthand(value)
@@ -4100,35 +5534,32 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.Filter = css.ParseFilter(value)
 
 	case "animation":
-		name, dur, timing, delay, iterCount, dir, fill := css.ParseAnimationShorthand(value)
-		cs.AnimationName = name
-		cs.AnimationDuration = dur
-		cs.AnimationTiming = timing
-		cs.AnimationDelay = delay
-		cs.AnimationIterCount = iterCount
-		cs.AnimationDirection = dir
-		cs.AnimationFillMode = fill
+		cs.Animations = css.ParseAnimationShorthandList(value)
+		cs.syncAnimationScalars()
 	case "animation-name":
-		cs.AnimationName = value
+		cs.Animations.Names = css.ParseAnimationNameList(value)
+		cs.syncAnimationScalars()
 	case "animation-duration":
-		cs.AnimationDuration = css.ParseDuration(value)
+		cs.Animations.Durations = css.ParseAnimationDurationList(value)
+		cs.syncAnimationScalars()
 	case "animation-timing-function":
-		cs.AnimationTiming = css.ParseTimingFunc(value)
+		cs.Animations.Timings = css.ParseAnimationTimingList(value)
+		cs.syncAnimationScalars()
 	case "animation-delay":
-		cs.AnimationDelay = css.ParseDuration(value)
+		cs.Animations.Delays = css.ParseAnimationDelayList(value)
+		cs.syncAnimationScalars()
 	case "animation-iteration-count":
-		if strings.ToLower(strings.TrimSpace(value)) == "infinite" {
-			cs.AnimationIterCount = 0
-		} else {
-			p := css.ParseValue(value)
-			if p.Type == css.ValueNumber {
-				cs.AnimationIterCount = int(p.Num)
-			}
-		}
+		cs.Animations.IterCounts = css.ParseAnimationIterationList(value)
+		cs.syncAnimationScalars()
 	case "animation-direction":
-		cs.AnimationDirection = css.ParseAnimationDirection(value)
+		cs.Animations.Directions = css.ParseAnimationDirectionList(value)
+		cs.syncAnimationScalars()
 	case "animation-fill-mode":
-		cs.AnimationFillMode = css.ParseAnimationFillMode(value)
+		cs.Animations.FillModes = css.ParseAnimationFillModeList(value)
+		cs.syncAnimationScalars()
+	case "animation-play-state":
+		cs.Animations.PlayStates = css.ParseAnimationPlayStateList(value)
+		cs.syncAnimationScalars()
 	case "backdrop-filter", "-webkit-backdrop-filter":
 		cs.BackdropFilter = css.ParseFilter(value)
 	case "quotes":
@@ -4375,6 +5806,32 @@ func resolveLength(v css.Value, auto float32) float32 {
 	return v.ToLength()
 }
 
+func insetCalcString(parsed css.Value, value string) string {
+	if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
+		return strings.TrimSpace(value)
+	}
+	return ""
+}
+
+func resolveMarginLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float32) float32 {
+	if v.Type == css.ValuePercentage {
+		return -10000 - float32(v.Num)
+	}
+	return resolveLengthEm(v, auto, fontSize, rootFontSize...)
+}
+
+func logicalMarginPair(v string, auto, fontSize float32, rootFontSize ...float32) (float32, float32) {
+	parts := splitTopLevelSpace(v)
+	if len(parts) == 0 {
+		return auto, auto
+	}
+	a := resolveMarginLengthEm(css.ParseValue(parts[0]), auto, fontSize, rootFontSize...)
+	if len(parts) < 2 {
+		return a, a
+	}
+	return a, resolveMarginLengthEm(css.ParseValue(parts[1]), auto, fontSize, rootFontSize...)
+}
+
 func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float32) float32 {
 	if v.Type == css.ValueKeyword && (v.Str == "auto" || v.Str == "") {
 		return auto
@@ -4388,7 +5845,7 @@ func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float3
 
 func lengthSpecified(v css.Value) bool {
 	switch v.Type {
-	case css.ValueLength, css.ValuePercentage:
+	case css.ValueLength, css.ValuePercentage, css.ValueFunc:
 		return true
 	case css.ValueNumber:
 		return v.Num == 0
@@ -4414,8 +5871,10 @@ func resolveFontSize(v css.Value, parent, root float32) float32 {
 			return 24
 		case "xx-large":
 			return 32
+		case "xxx-large":
+			return 48
 		case "smaller":
-			return parent * 0.83
+			return parent / 1.2
 		case "larger":
 			return parent * 1.2
 		}
@@ -4434,12 +5893,12 @@ func resolveFontSize(v css.Value, parent, root float32) float32 {
 		return v.ToLength()
 	case css.ValueFunc:
 		if v.FuncHasPercent() {
-			if f, ok := css.EvalFuncWithBase(v.Func, v.Str, parent, 0, 0, parent); ok && f > 0 {
+			if f, ok := css.EvalFuncWithBase(v.Func, v.Str, parent, 0, 0, parent); ok {
 				return f
 			}
 			return parent
 		}
-		if f := v.ToLengthWithEm(parent); f > 0 {
+		if f := v.ToLengthWithEm(parent); f >= -1e6 {
 			return f
 		}
 		return parent
@@ -4624,6 +6083,32 @@ func parseWhiteSpace(v string) WhiteSpace {
 	return WhiteSpaceNormal
 }
 
+func relativeFontWeight(current FontWeight, bolder bool) FontWeight {
+	w := float32(current)
+	if bolder {
+		switch {
+		case w < 350:
+			return 400
+		case w < 550:
+			return 700
+		case w < 900:
+			return 900
+		default:
+			return current
+		}
+	}
+	switch {
+	case w <= 100:
+		return current
+	case w < 550:
+		return 100
+	case w < 750:
+		return 400
+	default:
+		return 700
+	}
+}
+
 func parseFontWeight(v string) FontWeight {
 	switch v {
 	case "bold":
@@ -4652,32 +6137,40 @@ func parseFontStyle(v string) FontStyle {
 }
 
 var fontFamilies = map[string]frame.FontFamily{
-	"serif":              frame.FontTimes,
-	"times":              frame.FontTimes,
-	"times new roman":    frame.FontTimes,
-	"liberation serif":   frame.FontTimes,
-	"sans-serif":         frame.FontArial,
-	"arial":              frame.FontArial,
-	"helvetica":          frame.FontHelvetica,
-	"helvetica neue":     frame.FontHelvetica,
-	"liberation sans":    frame.FontArial,
-	"dejavu sans":        frame.FontArial,
-	"system-ui":          frame.FontArial,
-	"-apple-system":      frame.FontArial,
-	"blinkmacsystemfont": frame.FontArial,
-	"segoe ui":           frame.FontArial,
-	"monospace":          frame.FontCourier,
-	"courier":            frame.FontCourier,
-	"courier new":        frame.FontCourier,
-	"menlo":              frame.FontCourier,
-	"consolas":           frame.FontCourier,
-	"georgia":            frame.FontGeorgia,
-	"cursive":            frame.FontGeorgia,
-	"fantasy":            frame.FontGeorgia,
-	"verdana":            frame.FontVerdana,
-	"tahoma":             frame.FontVerdana,
-	"go":                 frame.FontGo,
-	"go regular":         frame.FontGo,
+	"serif":                  frame.FontTimes,
+	"times":                  frame.FontTimes,
+	"times new roman":        frame.FontTimes,
+	"liberation serif":       frame.FontTimes,
+	"sans-serif":             frame.FontArial,
+	"arial":                  frame.FontArial,
+	"helvetica":              frame.FontHelvetica,
+	"helvetica neue":         frame.FontHelvetica,
+	"liberation sans":        frame.FontArial,
+	"dejavu sans":            frame.FontArial,
+	"system-ui":              frame.FontArial,
+	"-apple-system":          frame.FontArial,
+	"blinkmacsystemfont":     frame.FontArial,
+	"ui-serif":               frame.FontGeorgia,
+	"ui-sans-serif":          frame.FontArial,
+	"ui-monospace":           frame.FontCourier,
+	"ui-rounded":             frame.FontGeorgia,
+	"applesystemuiserif":     frame.FontGeorgia,
+	"applesystemuisansserif": frame.FontArial,
+	"applesystemuimonospace": frame.FontCourier,
+	"applesystemuirounded":   frame.FontGeorgia,
+	"segoe ui":               frame.FontArial,
+	"monospace":              frame.FontCourier,
+	"courier":                frame.FontCourier,
+	"courier new":            frame.FontCourier,
+	"menlo":                  frame.FontCourier,
+	"consolas":               frame.FontCourier,
+	"georgia":                frame.FontGeorgia,
+	"cursive":                frame.FontGeorgia,
+	"fantasy":                frame.FontGeorgia,
+	"verdana":                frame.FontVerdana,
+	"tahoma":                 frame.FontVerdana,
+	"go":                     frame.FontGo,
+	"go regular":             frame.FontGo,
 }
 
 type CustomFonts struct {
@@ -4736,6 +6229,7 @@ type CustomFontKey struct {
 }
 
 func parseFontFamily(v string, fonts *CustomFonts) (frame.FontFamily, string) {
+	fallback := ""
 	for _, part := range strings.Split(v, ",") {
 		name := normalizeFontName(part)
 		if fam, ok := fontFamilies[name]; ok {
@@ -4744,8 +6238,11 @@ func parseFontFamily(v string, fonts *CustomFonts) (frame.FontFamily, string) {
 		if fonts.has(name) {
 			return frame.FontGo, name
 		}
+		if fallback == "" && name != "" {
+			fallback = name
+		}
 	}
-	return frame.FontTimes, ""
+	return frame.FontTimes, fallback
 }
 
 func normalizeFontName(v string) string {
@@ -4901,6 +6398,203 @@ func textDecorationLineBit(v string) (TextDecoration, bool) {
 	default:
 		return TextDecorationNone, false
 	}
+}
+
+func splitListTokens(value string) []string {
+	var out []string
+	var quote rune
+	depth, start := 0, -1
+	runes := []rune(value)
+	for i, r := range runes {
+		if quote != 0 {
+			if r == quote && (i == 0 || runes[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			if start < 0 {
+				start = i
+			}
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t', '\n':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, string(runes[start:i]))
+					start = -1
+				}
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, string(runes[start:]))
+	}
+	return out
+}
+
+func ValidListStyleShorthand(value string) bool {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return false
+	}
+	typeSet, positionSet, imageSet := false, false, false
+	position := "outside"
+	tokens := splitListTokens(raw)
+	hasType, hasImage := false, false
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		if lower == "inside" || lower == "outside" || lower == "none" {
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+			strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+			strings.HasPrefix(lower, "conic-gradient(") {
+			hasImage = true
+			continue
+		}
+		hasType = true
+	}
+	noneIsImage := hasType && !hasImage
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "inside", "outside":
+			if positionSet {
+				if lower == position && !typeSet {
+					typeSet = true
+					continue
+				}
+				return false
+			}
+			position, positionSet = lower, true
+		case "none":
+			if noneIsImage && !imageSet {
+				imageSet = true
+			} else if !typeSet {
+				typeSet = true
+			} else if !imageSet {
+				imageSet = true
+			} else {
+				return false
+			}
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+				strings.HasPrefix(lower, "conic-gradient(") {
+				if imageSet {
+					return false
+				}
+				imageSet = true
+				continue
+			}
+			if typeSet || !ValidListStyleType(token) {
+				return false
+			}
+			typeSet = true
+		}
+	}
+	return true
+}
+
+func ValidListStyleType(value string) bool {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return false
+	}
+	if strings.EqualFold(raw, "none") {
+		return true
+	}
+	fields := splitListTokens(raw)
+	if len(fields) != 1 {
+		return false
+	}
+	field := fields[0]
+	if isQuotedCSSString(field) || isCSSIdentToken(field) {
+		return true
+	}
+	lower := strings.ToLower(field)
+	if !strings.HasPrefix(lower, "symbols(") || !strings.HasSuffix(field, ")") {
+		return false
+	}
+	inner := strings.TrimSpace(field[len("symbols(") : len(field)-1])
+	parts := splitListTokens(inner)
+	if len(parts) == 0 {
+		return false
+	}
+	system := "symbolic"
+	start := 0
+	switch strings.ToLower(parts[0]) {
+	case "cyclic", "numeric", "alphabetic", "symbolic", "fixed":
+		system = strings.ToLower(parts[0])
+		start = 1
+	}
+	count := 0
+	for _, part := range parts[start:] {
+		if isQuotedCSSString(part) {
+			count++
+			continue
+		}
+		return false
+	}
+	if system == "alphabetic" || system == "numeric" {
+		return count >= 2
+	}
+	return count >= 1
+}
+
+func isQuotedCSSString(value string) bool {
+	if len(value) < 2 {
+		return false
+	}
+	return value[0] == '"' && value[len(value)-1] == '"' || value[0] == '\'' && value[len(value)-1] == '\''
+}
+
+func isCSSIdentToken(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i, r := range value {
+		if r == '(' || r == ')' || r == '"' || r == '\'' || unicode.IsSpace(r) {
+			return false
+		}
+		if i == 0 && (r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func CanonicalListStyleType(value string) string {
+	raw := strings.TrimSpace(value)
+	lower := strings.ToLower(raw)
+	switch lower {
+	case "none", "disc", "circle", "square", "decimal", "decimal-leading-zero",
+		"upper-roman", "lower-roman", "upper-alpha", "lower-alpha", "upper-latin", "lower-latin",
+		"georgian", "armenian", "upper-armenian", "lower-armenian", "inherit", "initial", "unset", "revert", "revert-layer":
+		return lower
+	}
+	if strings.HasPrefix(lower, "symbols(") && strings.HasSuffix(raw, ")") {
+		inner := strings.TrimSpace(raw[len("symbols(") : len(raw)-1])
+		if strings.HasPrefix(strings.ToLower(inner), "symbolic ") {
+			inner = strings.TrimSpace(inner[len("symbolic "):])
+		}
+		return "symbols(" + inner + ")"
+	}
+	return raw
 }
 
 func parseListStyleType(v string) ListStyleType {
@@ -5135,6 +6829,7 @@ func isRepeatTok(t string) bool {
 func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 	toks := firstBackgroundLayer(tokenizeBackground(v))
 	var pos []string
+	var boxes []string
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if t == "/" {
@@ -5147,7 +6842,9 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 				i = j
 			}
 			if len(size) > 0 {
-				parseBackgroundSize(cs, strings.Join(size, " "))
+				joined := strings.Join(size, " ")
+				parseBackgroundSize(cs, joined)
+				cs.BackgroundSizeRaw = joined
 			}
 			continue
 		}
@@ -5161,6 +6858,10 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 			continue
 		}
 		switch strings.ToLower(t) {
+		case "scroll", "fixed", "local":
+			cs.BackgroundAttachment = strings.ToLower(t)
+		case "border-box", "padding-box", "content-box", "text", "border-area":
+			boxes = append(boxes, strings.ToLower(t))
 		default:
 			if isPositionTok(cs, t) {
 				pos = append(pos, t)
@@ -5168,7 +6869,25 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 		}
 	}
 	if len(pos) > 0 {
-		parseBackgroundPosition(cs, strings.Join(pos, " "))
+		joined := strings.Join(pos, " ")
+		parseBackgroundPosition(cs, joined)
+		cs.BackgroundPositionRaw = joined
+	}
+	switch len(boxes) {
+	case 1:
+		cs.BackgroundOriginRaw = boxes[0]
+		cs.BackgroundClipRaw = boxes[0]
+	case 2:
+		if boxes[0] == "text" || boxes[0] == "border-area" || boxes[1] == "text" || boxes[1] == "border-area" {
+			sorted := append([]string(nil), boxes...)
+			if sorted[0] > sorted[1] {
+				sorted[0], sorted[1] = sorted[1], sorted[0]
+			}
+			cs.BackgroundClipRaw = strings.Join(sorted, " ")
+		} else {
+			cs.BackgroundOriginRaw = boxes[0]
+			cs.BackgroundClipRaw = boxes[1]
+		}
 	}
 }
 
@@ -5475,6 +7194,9 @@ func parseBgLen(cs *ComputedStyle, tok string) (float32, bool, bool) {
 	if v := css.ParseValue(tok); v.Type == css.ValueFunc && v.Str != "" && !strings.Contains(v.Str, "%") {
 		return resolveLengthEm(v, 0, cs.FontSize), false, true
 	}
+	if v := css.ParseValue(tok); v.Type == css.ValueLength {
+		return resolveLengthEm(v, 0, cs.FontSize), false, true
+	}
 	return 0, false, false
 }
 
@@ -5483,25 +7205,25 @@ func parseMarginShorthand(v string, fontSize float32, rootFontSize ...float32) (
 	switch len(parts) {
 	case 1:
 		auto := strIsAuto(parts[0])
-		val := resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		val := resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
 		return val, val, val, val, auto, auto, auto, auto
 	case 2:
-		tb := resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		rl := resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		tb := resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		rl := resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
 		tbAuto := strIsAuto(parts[0])
 		rlAuto := strIsAuto(parts[1])
 		return tb, rl, tb, rl, tbAuto, rlAuto, tbAuto, rlAuto
 	case 3:
-		top = resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		rl := resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
-		bottom = resolveLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
+		top = resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		rl := resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		bottom = resolveMarginLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
 		rlAuto := strIsAuto(parts[1])
 		return top, rl, bottom, rl, strIsAuto(parts[0]), rlAuto, strIsAuto(parts[2]), rlAuto
 	case 4:
-		top = resolveLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
-		right = resolveLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
-		bottom = resolveLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
-		left = resolveLengthEm(css.ParseValue(parts[3]), MarginAuto, fontSize, rootFontSize...)
+		top = resolveMarginLengthEm(css.ParseValue(parts[0]), MarginAuto, fontSize, rootFontSize...)
+		right = resolveMarginLengthEm(css.ParseValue(parts[1]), MarginAuto, fontSize, rootFontSize...)
+		bottom = resolveMarginLengthEm(css.ParseValue(parts[2]), MarginAuto, fontSize, rootFontSize...)
+		left = resolveMarginLengthEm(css.ParseValue(parts[3]), MarginAuto, fontSize, rootFontSize...)
 		return top, right, bottom, left, strIsAuto(parts[0]), strIsAuto(parts[1]), strIsAuto(parts[2]), strIsAuto(parts[3])
 	}
 	return
@@ -5527,6 +7249,45 @@ func parsePaddingShorthand(v string, fontSize float32, rootFontSize ...float32) 
 		right = resolveLengthEm(css.ParseValue(parts[1]), 0, fontSize, rootFontSize...)
 		bottom = resolveLengthEm(css.ParseValue(parts[2]), 0, fontSize, rootFontSize...)
 		left = resolveLengthEm(css.ParseValue(parts[3]), 0, fontSize, rootFontSize...)
+		return
+	}
+	return
+}
+
+func borderWidthLength(v css.Value, fontSize float32) float32 {
+	if v.Type == css.ValueKeyword {
+		switch v.Str {
+		case "thin":
+			return 1
+		case "medium":
+			return 3
+		case "thick":
+			return 5
+		}
+	}
+	return resolveLengthEm(v, 0, fontSize)
+}
+
+func parseBorderWidthShorthand(value string, fontSize float32) (top, right, bottom, left float32) {
+	parts := splitTopLevelSpace(value)
+	switch len(parts) {
+	case 1:
+		val := borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		return val, val, val, val
+	case 2:
+		tb := borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		rl := borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		return tb, rl, tb, rl
+	case 3:
+		top = borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		rl := borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		bottom = borderWidthLength(css.ParseValue(parts[2]), fontSize)
+		return top, rl, bottom, rl
+	case 4:
+		top = borderWidthLength(css.ParseValue(parts[0]), fontSize)
+		right = borderWidthLength(css.ParseValue(parts[1]), fontSize)
+		bottom = borderWidthLength(css.ParseValue(parts[2]), fontSize)
+		left = borderWidthLength(css.ParseValue(parts[3]), fontSize)
 		return
 	}
 	return
@@ -5566,6 +7327,20 @@ func parseBorderShorthand(v string) (width float32, style string, color css.Colo
 		} else if c, ok := css.ParseColor(lower); ok {
 			color = c
 		} else {
+			switch lower {
+			case "thin":
+				width = 1
+				widthSpecified = true
+				continue
+			case "medium":
+				width = 3
+				widthSpecified = true
+				continue
+			case "thick":
+				width = 5
+				widthSpecified = true
+				continue
+			}
 			parsed := css.ParseValue(p)
 			if parsed.Type == css.ValueNumber || parsed.Type == css.ValueLength || parsed.Type == css.ValueFunc {
 				width = resolveLength(parsed, 0)
@@ -5639,6 +7414,26 @@ func splitColorTokens(v string) []string {
 	return tokens
 }
 
+func CanonicalBorderColorList(value string) (string, bool) {
+	tokens := splitColorTokens(value)
+	if len(tokens) == 0 || len(tokens) > 4 {
+		return "", false
+	}
+	for i, token := range tokens {
+		switch strings.ToLower(token) {
+		case "currentcolor":
+			tokens[i] = "currentcolor"
+			continue
+		case "transparent":
+			continue
+		}
+		if _, ok := css.ParseColor(token); !ok {
+			return "", false
+		}
+	}
+	return strings.Join(tokens, " "), true
+}
+
 func parseBorderColors(v string) [4]css.Color {
 	return parseBorderColorsWithScheme(v, "")
 }
@@ -5704,6 +7499,13 @@ func cssWideKeywordValue(v css.Value) (string, bool) {
 		return "initial", true
 	case css.ValueUnset:
 		return "unset", true
+	case css.ValueKeyword:
+		switch strings.ToLower(strings.TrimSpace(v.Str)) {
+		case "revert":
+			return "revert", true
+		case "revert-layer":
+			return "revert-layer", true
+		}
 	}
 	return "", false
 }
@@ -5825,25 +7627,31 @@ func parseBorderRadius(cs *ComputedStyle, v string) {
 	if i := strings.Index(v, "/"); i >= 0 {
 		horizontal, vertical = v[:i], v[i+1:]
 	}
-	hs := radiusGroup(cs, horizontal)
-	vs := hs
+	hs, hp := radiusGroup(cs, horizontal)
+	vs, vp := hs, hp
 	if strings.TrimSpace(vertical) != "" {
-		vs = radiusGroup(cs, vertical)
+		vs, vp = radiusGroup(cs, vertical)
 	}
 	for c := 0; c < 4; c++ {
 		cs.BorderRadius[c][0] = hs[c]
 		cs.BorderRadius[c][1] = vs[c]
+		cs.BorderRadiusPct[c][0] = hp[c]
+		cs.BorderRadiusPct[c][1] = vp[c]
 	}
 }
 
-func radiusGroup(cs *ComputedStyle, v string) [4]float32 {
+func radiusGroup(cs *ComputedStyle, v string) ([4]float32, [4]bool) {
 	vals := make([]float32, 0, 4)
+	pcts := make([]bool, 0, 4)
 	for _, p := range splitTopLevelSpace(v) {
-		vals = append(vals, resolveLengthEm(css.ParseValue(p), 0, cs.FontSize))
+		parsed := css.ParseValue(p)
+		vals = append(vals, resolveLengthEm(parsed, 0, cs.FontSize))
+		pcts = append(pcts, parsed.Type == css.ValuePercentage)
 	}
 	var out [4]float32
+	var outp [4]bool
 	if len(vals) == 0 {
-		return out
+		return out, outp
 	}
 	at := func(i int) float32 {
 		if i >= len(vals) {
@@ -5851,28 +7659,43 @@ func radiusGroup(cs *ComputedStyle, v string) [4]float32 {
 		}
 		return vals[i]
 	}
+	atp := func(i int) bool {
+		if i >= len(pcts) {
+			i = len(pcts) - 1
+		}
+		return pcts[i]
+	}
 	switch len(vals) {
 	case 1:
 		out = [4]float32{vals[0], vals[0], vals[0], vals[0]}
+		outp = [4]bool{pcts[0], pcts[0], pcts[0], pcts[0]}
 	case 2:
 		out = [4]float32{vals[0], vals[1], vals[0], vals[1]}
+		outp = [4]bool{pcts[0], pcts[1], pcts[0], pcts[1]}
 	case 3:
 		out = [4]float32{vals[0], vals[1], vals[2], vals[1]}
+		outp = [4]bool{pcts[0], pcts[1], pcts[2], pcts[1]}
 	default:
 		out = [4]float32{at(0), at(1), at(2), at(3)}
+		outp = [4]bool{atp(0), atp(1), atp(2), atp(3)}
 	}
-	return out
+	return out, outp
 }
 
-func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, v string) {
+func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, pct *[2]bool, v string) {
 	parts := splitTopLevelSpace(v)
 	if len(parts) == 0 {
 		return
 	}
-	corner[0] = resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize)
+	first := css.ParseValue(parts[0])
+	corner[0] = resolveLengthEm(first, 0, cs.FontSize)
 	corner[1] = corner[0]
+	pct[0] = first.Type == css.ValuePercentage
+	pct[1] = pct[0]
 	if len(parts) > 1 {
-		corner[1] = resolveLengthEm(css.ParseValue(parts[1]), 0, cs.FontSize)
+		second := css.ParseValue(parts[1])
+		corner[1] = resolveLengthEm(second, 0, cs.FontSize)
+		pct[1] = second.Type == css.ValuePercentage
 	}
 }
 
@@ -5884,27 +7707,33 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexGrow = 0
 			cs.FlexShrink = 0
 			cs.FlexBasis = -1
+			cs.FlexBasisRaw = "auto"
 		} else if parts[0] == "auto" {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
 			cs.FlexBasis = -1
+			cs.FlexBasisRaw = "auto"
 		} else if v := css.ParseValue(parts[0]); v.Type == css.ValueNumber {
 			cs.FlexGrow = float32(v.Num)
 			cs.FlexShrink = 1
 			cs.FlexBasis = 0
+			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
 			cs.FlexBasis = resolveLength(v, -1)
+			cs.FlexBasisRaw = strings.TrimSpace(parts[0])
 		}
 	case 2:
 		cs.FlexGrow = float32(css.ParseValue(parts[0]).Num)
 		if second := css.ParseValue(parts[1]); second.Type == css.ValueNumber {
 			cs.FlexShrink = float32(second.Num)
 			cs.FlexBasis = 0
+			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexShrink = 1
 			cs.FlexBasis = resolveLength(second, -1)
+			cs.FlexBasisRaw = strings.TrimSpace(parts[1])
 		}
 	case 3:
 		basis := css.ParseValue(parts[2])
@@ -5916,6 +7745,7 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if basis.Type != css.ValueList {
 			cs.FlexBasis = resolveLength(basis, -1)
 		}
+		cs.FlexBasisRaw = strings.TrimSpace(parts[2])
 	}
 }
 
@@ -6129,4 +7959,495 @@ func extractAnchorArgs(s string) string {
 		return strings.TrimSpace(s[idx+1 : len(s)-1])
 	}
 	return s
+}
+
+func fontLonghandInitial(prop string) string {
+	switch prop {
+	case "font-variant-caps", "font-variant-ligatures", "font-variant-east-asian",
+		"font-variant-alternates", "font-variant-position", "font-variant-emoji",
+		"font-feature-settings", "font-variation-settings", "font-language-override":
+		return "normal"
+	case "font-kerning":
+		return "auto"
+	case "font-optical-sizing":
+		return "auto"
+	case "font-size-adjust":
+		return "none"
+	case "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+		"font-synthesis-small-caps", "font-synthesis-position":
+		return "auto"
+	case "font-stretch", "font-width":
+		return "100%"
+	}
+	return "normal"
+}
+
+func parseFontVariantShorthand(cs *ComputedStyle, value string) {
+	cs.FontVariant = strings.ToLower(strings.TrimSpace(value))
+	caps := map[string]bool{"small-caps": true, "all-small-caps": true, "petite-caps": true, "all-petite-caps": true, "unicase": true, "titling-caps": true}
+	ligatures := map[string]bool{"none": true, "common-ligatures": true, "no-common-ligatures": true, "discretionary-ligatures": true, "no-discretionary-ligatures": true, "historical-ligatures": true, "no-historical-ligatures": true, "contextual": true, "no-contextual": true}
+	eastAsian := map[string]bool{"jis78": true, "jis83": true, "jis90": true, "jis04": true, "simplified": true, "traditional": true, "full-width": true, "proportional-width": true, "ruby": true}
+	position := map[string]bool{"sub": true, "super": true}
+	emoji := map[string]bool{"text": true, "emoji": true, "unicode": true}
+	for _, token := range splitTopLevelSpace(strings.ToLower(strings.TrimSpace(value))) {
+		switch {
+		case caps[token]:
+			cs.FontVariantCaps = token
+		case ligatures[token]:
+			cs.FontVariantLigatures = token
+		case eastAsian[token]:
+			cs.FontVariantEastAsian = token
+		case position[token]:
+			cs.FontVariantPosition = token
+		case emoji[token]:
+			cs.FontVariantEmoji = token
+		case strings.HasPrefix(token, "historical-forms"), strings.HasPrefix(token, "styleset("),
+			strings.HasPrefix(token, "stylistic("), strings.HasPrefix(token, "character-variant("),
+			strings.HasPrefix(token, "swash("), strings.HasPrefix(token, "ornaments("),
+			strings.HasPrefix(token, "annotation("):
+			cs.FontVariantAlternates = token
+		default:
+			if strings.HasPrefix(token, "lining-nums") || strings.HasPrefix(token, "oldstyle-nums") ||
+				strings.HasPrefix(token, "proportional-nums") || strings.HasPrefix(token, "tabular-nums") ||
+				strings.HasPrefix(token, "diagonal-fractions") || strings.HasPrefix(token, "stacked-fractions") ||
+				token == "ordinal" || token == "slashed-zero" {
+				cs.FontVariantNumeric = token
+			}
+		}
+	}
+}
+
+func parseListStyleShorthand(cs *ComputedStyle, value string) {
+	value = strings.TrimSpace(value)
+	parts := splitTopLevelSpace(value)
+	typeSet, imageSet, positionSet := false, false, false
+	typeLower, typeRaw, imageRaw, position := "disc", "disc", "none", "outside"
+	noneCount := 0
+	for _, part := range parts {
+		lower := strings.ToLower(part)
+		switch lower {
+		case "inside", "outside":
+			position, positionSet = lower, true
+		case "none":
+			noneCount++
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") {
+				imageRaw, imageSet = part, true
+				continue
+			}
+			typeLower, typeRaw, typeSet = lower, CanonicalListStyleType(part), true
+		}
+	}
+	if noneCount > 0 {
+		if !typeSet {
+			typeLower, typeRaw = "none", "none"
+		}
+		if !imageSet {
+			imageRaw = "none"
+		}
+	}
+	if !positionSet {
+		position = "outside"
+	}
+	cs.ListStyleTypeRaw = typeRaw
+	cs.ListStyleType = parseListStyleType(typeLower)
+	cs.ListStyleImage = imageRaw
+	cs.ListStylePosition = position
+}
+
+func validAlignKeyword(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "normal", "auto", "stretch", "center", "start", "end", "self-start", "self-end",
+		"flex-start", "flex-end", "left", "right", "baseline", "first baseline", "last baseline",
+		"space-between", "space-around", "space-evenly", "safe center", "unsafe center",
+		"safe flex-start", "unsafe flex-start", "safe flex-end", "unsafe flex-end":
+		return true
+	}
+	return false
+}
+
+func copyCounterMap(dst *ComputedStyle, src map[string]int, target *map[string]int) {
+	if len(src) == 0 {
+		*target = nil
+		return
+	}
+	copied := make(map[string]int, len(src))
+	for k, v := range src {
+		copied[k] = v
+	}
+	*target = copied
+}
+
+func copyProperty(cs, src *ComputedStyle, prop string) {
+	if cs == nil || src == nil {
+		return
+	}
+	switch prop {
+	case "display":
+		cs.Display, cs.FlowRoot = src.Display, src.FlowRoot
+	case "animation":
+		cs.Animations = src.Animations
+		cs.syncAnimationScalars()
+	case "animation-name":
+		cs.Animations.Names = src.Animations.Names
+		cs.syncAnimationScalars()
+	case "animation-duration":
+		cs.Animations.Durations = src.Animations.Durations
+		cs.syncAnimationScalars()
+	case "animation-timing-function":
+		cs.Animations.Timings = src.Animations.Timings
+		cs.syncAnimationScalars()
+	case "animation-delay":
+		cs.Animations.Delays = src.Animations.Delays
+		cs.syncAnimationScalars()
+	case "animation-iteration-count":
+		cs.Animations.IterCounts = src.Animations.IterCounts
+		cs.syncAnimationScalars()
+	case "animation-direction":
+		cs.Animations.Directions = src.Animations.Directions
+		cs.syncAnimationScalars()
+	case "animation-fill-mode":
+		cs.Animations.FillModes = src.Animations.FillModes
+		cs.syncAnimationScalars()
+	case "animation-play-state":
+		cs.Animations.PlayStates = src.Animations.PlayStates
+		cs.syncAnimationScalars()
+	case "color":
+		cs.Color = src.Color
+		cs.ColorRaw = src.ColorRaw
+	case "visibility":
+		cs.Visibility = src.Visibility
+	case "text-shadow":
+		cs.TextShadow = src.TextShadow
+	case "opacity":
+		cs.Opacity = src.Opacity
+	case "white-space":
+		cs.WhiteSpace = src.WhiteSpace
+	case "direction":
+		cs.Direction = src.Direction
+	case "unicode-bidi":
+		cs.UnicodeBidi = src.UnicodeBidi
+	case "text-align":
+		cs.TextAlign = src.TextAlign
+	case "text-transform":
+		cs.TextTransform = src.TextTransform
+	case "text-indent":
+		cs.TextIndent = src.TextIndent
+	case "letter-spacing":
+		cs.LetterSpacing = src.LetterSpacing
+	case "word-spacing":
+		cs.WordSpacing = src.WordSpacing
+	case "vertical-align":
+		cs.VerticalAlign = src.VerticalAlign
+	case "overflow":
+		cs.Overflow, cs.OverflowX, cs.OverflowY = src.Overflow, src.OverflowX, src.OverflowY
+	case "overflow-x":
+		cs.OverflowX = src.OverflowX
+	case "overflow-y":
+		cs.OverflowY = src.OverflowY
+	case "scroll-behavior":
+		cs.ScrollBehavior = src.ScrollBehavior
+	case "text-decoration":
+		cs.TextDecoration, cs.TextDecorationStyle = src.TextDecoration, src.TextDecorationStyle
+		cs.TextDecorationColor, cs.TextDecorationThickness = src.TextDecorationColor, src.TextDecorationThickness
+	case "text-decoration-color":
+		cs.TextDecorationColor = src.TextDecorationColor
+	case "text-decoration-style":
+		cs.TextDecorationStyle = src.TextDecorationStyle
+	case "text-decoration-thickness":
+		cs.TextDecorationThickness = src.TextDecorationThickness
+	case "background", "background-color":
+		cs.BackgroundColor = src.BackgroundColor
+		cs.BackgroundColorRaw = src.BackgroundColorRaw
+		if prop == "background" {
+			cs.BackgroundGradient = src.BackgroundGradient
+			cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+			cs.BackgroundImage = src.BackgroundImage
+			cs.BackgroundImageRaw = src.BackgroundImageRaw
+			cs.BackgroundRepeat = src.BackgroundRepeat
+			cs.BackgroundRepeatY = src.BackgroundRepeatY
+			cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+			cs.BackgroundAttachment = src.BackgroundAttachment
+			cs.BackgroundSizeRaw = src.BackgroundSizeRaw
+			cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+			cs.BackgroundOrigin = src.BackgroundOrigin
+			cs.BackgroundClip = src.BackgroundClip
+		}
+	case "background-image":
+		cs.BackgroundGradient = src.BackgroundGradient
+		cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+		cs.BackgroundImage = src.BackgroundImage
+		cs.BackgroundImageRaw = src.BackgroundImageRaw
+	case "background-repeat":
+		cs.BackgroundRepeat = src.BackgroundRepeat
+		cs.BackgroundRepeatY = src.BackgroundRepeatY
+		cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+	case "background-attachment":
+		cs.BackgroundAttachment = src.BackgroundAttachment
+	case "background-size":
+		cs.BackgroundSizeRaw = src.BackgroundSizeRaw
+		cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
+		cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
+	case "background-position", "background-position-x", "background-position-y":
+		cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+		cs.BackgroundPositionXRaw = src.BackgroundPositionXRaw
+		cs.BackgroundPositionYRaw = src.BackgroundPositionYRaw
+		cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
+		cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
+		cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
+	case "background-origin":
+		cs.BackgroundOrigin = src.BackgroundOrigin
+		cs.BackgroundOriginRaw = src.BackgroundOriginRaw
+	case "background-clip":
+		cs.BackgroundClip = src.BackgroundClip
+		cs.BackgroundClipRaw = src.BackgroundClipRaw
+	case "align-content":
+		cs.AlignContent = src.AlignContent
+	case "align-items":
+		cs.AlignItems = src.AlignItems
+	case "align-self":
+		cs.AlignSelf = src.AlignSelf
+	case "justify-content":
+		cs.JustifyContent = src.JustifyContent
+	case "justify-items":
+		cs.JustifyItems = src.JustifyItems
+	case "justify-self":
+		cs.JustifySelf = src.JustifySelf
+	case "place-content":
+		cs.AlignContent, cs.JustifyContent = src.AlignContent, src.JustifyContent
+	case "place-items":
+		cs.AlignItems, cs.JustifyItems = src.AlignItems, src.JustifyItems
+	case "place-self":
+		cs.AlignSelf, cs.JustifySelf = src.AlignSelf, src.JustifySelf
+	case "overflow-wrap", "word-wrap":
+		cs.OverflowWrap = src.OverflowWrap
+	case "flex-direction":
+		cs.FlexDirection = src.FlexDirection
+	case "flex-wrap":
+		cs.FlexWrap = src.FlexWrap
+	case "flex-flow":
+		cs.FlexDirection, cs.FlexWrap = src.FlexDirection, src.FlexWrap
+	case "flex-grow":
+		cs.FlexGrow = src.FlexGrow
+	case "flex-shrink":
+		cs.FlexShrink = src.FlexShrink
+	case "flex-basis":
+		cs.FlexBasis, cs.FlexBasisRaw = src.FlexBasis, src.FlexBasisRaw
+	case "flex":
+		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisRaw
+	case "order":
+		cs.Order = src.Order
+	case "row-gap", "gap":
+		cs.RowGap = src.RowGap
+		if prop == "gap" {
+			cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
+		}
+	case "column-gap", "grid-column-gap":
+		cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
+	case "column-count":
+		cs.ColumnCount = src.ColumnCount
+	case "break-inside":
+		cs.BreakInsideAvoid = src.BreakInsideAvoid
+	case "position":
+		cs.Position = src.Position
+	case "top":
+		cs.HasTop, cs.Top = src.HasTop, src.Top
+	case "right":
+		cs.HasRight, cs.Right = src.HasRight, src.Right
+	case "bottom":
+		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
+	case "left":
+		cs.HasLeft, cs.Left = src.HasLeft, src.Left
+	case "inset":
+		cs.HasTop, cs.Top = src.HasTop, src.Top
+		cs.HasRight, cs.Right = src.HasRight, src.Right
+		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
+		cs.HasLeft, cs.Left = src.HasLeft, src.Left
+		cs.TopPct, cs.RightPct, cs.BottomPct, cs.LeftPct = src.TopPct, src.RightPct, src.BottomPct, src.LeftPct
+		cs.TopCalc, cs.RightCalc, cs.BottomCalc, cs.LeftCalc = src.TopCalc, src.RightCalc, src.BottomCalc, src.LeftCalc
+	case "z-index":
+		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
+	case "border-width":
+		cs.BorderTopWidth = src.BorderTopWidth
+		cs.BorderRightWidth = src.BorderRightWidth
+		cs.BorderBottomWidth = src.BorderBottomWidth
+		cs.BorderLeftWidth = src.BorderLeftWidth
+	case "border-top-width":
+		cs.BorderTopWidth = src.BorderTopWidth
+	case "border-right-width":
+		cs.BorderRightWidth = src.BorderRightWidth
+	case "border-bottom-width":
+		cs.BorderBottomWidth = src.BorderBottomWidth
+	case "border-left-width":
+		cs.BorderLeftWidth = src.BorderLeftWidth
+	case "border-style":
+		cs.BorderTopStyle, cs.BorderRightStyle = src.BorderTopStyle, src.BorderRightStyle
+		cs.BorderBottomStyle, cs.BorderLeftStyle = src.BorderBottomStyle, src.BorderLeftStyle
+	case "border-top-style":
+		cs.BorderTopStyle = src.BorderTopStyle
+	case "border-right-style":
+		cs.BorderRightStyle = src.BorderRightStyle
+	case "border-bottom-style":
+		cs.BorderBottomStyle = src.BorderBottomStyle
+	case "border-left-style":
+		cs.BorderLeftStyle = src.BorderLeftStyle
+	case "border-color":
+		cs.BorderTopColor, cs.BorderRightColor = src.BorderTopColor, src.BorderRightColor
+		cs.BorderBottomColor, cs.BorderLeftColor = src.BorderBottomColor, src.BorderLeftColor
+	case "border-top-color":
+		cs.BorderTopColor = src.BorderTopColor
+	case "border-right-color":
+		cs.BorderRightColor = src.BorderRightColor
+	case "border-bottom-color":
+		cs.BorderBottomColor = src.BorderBottomColor
+	case "border-left-color":
+		cs.BorderLeftColor = src.BorderLeftColor
+	case "border-radius":
+		cs.BorderRadius = src.BorderRadius
+		cs.BorderRadiusPct = src.BorderRadiusPct
+	case "border-top-left-radius":
+		cs.BorderRadius[0] = src.BorderRadius[0]
+		cs.BorderRadiusPct[0] = src.BorderRadiusPct[0]
+	case "border-top-right-radius":
+		cs.BorderRadius[1] = src.BorderRadius[1]
+		cs.BorderRadiusPct[1] = src.BorderRadiusPct[1]
+	case "border-bottom-right-radius":
+		cs.BorderRadius[2] = src.BorderRadius[2]
+		cs.BorderRadiusPct[2] = src.BorderRadiusPct[2]
+	case "border-bottom-left-radius":
+		cs.BorderRadius[3] = src.BorderRadius[3]
+		cs.BorderRadiusPct[3] = src.BorderRadiusPct[3]
+	case "box-shadow":
+		cs.BoxShadow = src.BoxShadow
+	case "border-image", "border-image-source", "border-image-slice", "border-image-width",
+		"border-image-outset", "border-image-repeat":
+		cs.BorderImage = src.BorderImage
+	case "border-collapse":
+		cs.BorderCollapse = src.BorderCollapse
+	case "border-spacing":
+		cs.BorderSpacingH, cs.BorderSpacingV = src.BorderSpacingH, src.BorderSpacingV
+	case "caption-side":
+		cs.CaptionSide = src.CaptionSide
+	case "empty-cells":
+		cs.EmptyCells = src.EmptyCells
+	case "table-layout":
+		cs.TableLayout = src.TableLayout
+	case "counter-reset":
+		copyCounterMap(cs, src.CounterReset, &cs.CounterReset)
+		cs.CounterResetRaw = src.CounterResetRaw
+	case "counter-set":
+		copyCounterMap(cs, src.CounterSet, &cs.CounterSet)
+		cs.CounterSetRaw = src.CounterSetRaw
+	case "counter-increment":
+		copyCounterMap(cs, src.CounterIncrement, &cs.CounterIncrement)
+		cs.CounterIncrementRaw = src.CounterIncrementRaw
+	case "list-style-type":
+		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
+	case "list-style-position":
+		cs.ListStylePosition = src.ListStylePosition
+	case "list-style-image":
+		cs.ListStyleImage = src.ListStyleImage
+	case "list-style":
+		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
+		cs.ListStylePosition, cs.ListStyleImage = src.ListStylePosition, src.ListStyleImage
+	case "font-family":
+		cs.FontFamily, cs.CustomFamily = src.FontFamily, src.CustomFamily
+		cs.FontFamilyRaw = src.FontFamilyRaw
+	case "font-size":
+		cs.FontSize = src.FontSize
+	case "font-weight":
+		cs.FontWeight = src.FontWeight
+	case "font-style":
+		cs.FontStyle = src.FontStyle
+		cs.FontStyleRaw = src.FontStyleRaw
+	case "line-height":
+		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = src.LineHeight, src.LineHeightRatio, src.LineHeightEm
+	case "font-variant":
+		cs.FontVariant = src.FontVariant
+		cs.FontVariantCaps, cs.FontVariantLigatures = src.FontVariantCaps, src.FontVariantLigatures
+		cs.FontVariantEastAsian, cs.FontVariantAlternates = src.FontVariantEastAsian, src.FontVariantAlternates
+		cs.FontVariantPosition, cs.FontVariantEmoji = src.FontVariantPosition, src.FontVariantEmoji
+		cs.FontVariantNumeric = src.FontVariantNumeric
+	case "font-variant-caps":
+		cs.FontVariantCaps = src.FontVariantCaps
+	case "font-variant-ligatures":
+		cs.FontVariantLigatures = src.FontVariantLigatures
+	case "font-variant-east-asian":
+		cs.FontVariantEastAsian = src.FontVariantEastAsian
+	case "font-variant-alternates":
+		cs.FontVariantAlternates = src.FontVariantAlternates
+	case "font-variant-position":
+		cs.FontVariantPosition = src.FontVariantPosition
+	case "font-variant-emoji":
+		cs.FontVariantEmoji = src.FontVariantEmoji
+	case "font-variant-numeric":
+		cs.FontVariantNumeric = src.FontVariantNumeric
+	case "font-feature-settings":
+		cs.FontFeatureSettings = src.FontFeatureSettings
+	case "font-variation-settings":
+		cs.FontVariationSettings = src.FontVariationSettings
+	case "font-kerning":
+		cs.FontKerning = src.FontKerning
+	case "font-optical-sizing":
+		cs.FontOpticalSizing = src.FontOpticalSizing
+	case "font-size-adjust":
+		cs.FontSizeAdjust = src.FontSizeAdjust
+	case "font-synthesis":
+		cs.FontSynthesis = src.FontSynthesis
+	case "font-synthesis-weight":
+		cs.FontSynthesisWeight = src.FontSynthesisWeight
+	case "font-synthesis-style":
+		cs.FontSynthesisStyle = src.FontSynthesisStyle
+	case "font-synthesis-small-caps":
+		cs.FontSynthesisSmallCaps = src.FontSynthesisSmallCaps
+	case "font-synthesis-position":
+		cs.FontSynthesisPosition = src.FontSynthesisPosition
+	case "font-stretch", "font-width":
+		cs.FontStretch, cs.FontWidth = src.FontStretch, src.FontWidth
+		cs.FontStretchSpecified = src.FontStretchSpecified
+	case "font-language-override":
+		cs.FontLanguageOverride = src.FontLanguageOverride
+	case "math-style":
+		cs.MathStyle = src.MathStyle
+	case "width", "height", "inline-size", "block-size",
+		"min-width", "min-height", "min-inline-size", "min-block-size",
+		"max-width", "max-height", "max-inline-size", "max-block-size":
+		copySizeProperty(cs, src, prop)
+	}
+}
+
+func propertyInherits(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	switch prop {
+	case "color", "direction", "visibility", "white-space", "font", "font-family", "font-size",
+		"font-weight", "font-style", "line-height", "font-variant", "font-variant-caps",
+		"font-variant-ligatures", "font-variant-east-asian", "font-variant-alternates",
+		"font-variant-position", "font-variant-emoji", "font-variant-numeric",
+		"font-feature-settings", "font-variation-settings", "font-kerning", "font-optical-sizing",
+		"font-size-adjust", "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+		"font-synthesis-small-caps", "font-synthesis-position", "font-stretch", "font-width",
+		"font-language-override", "list-style", "list-style-type", "list-style-position",
+		"list-style-image", "border-collapse", "border-spacing", "caption-side", "empty-cells",
+		"word-spacing", "letter-spacing", "text-align", "text-indent", "text-transform",
+		"cursor", "quotes", "tab-size", "hyphens", "word-break", "overflow-wrap", "word-wrap", "writing-mode",
+		"text-orientation", "pointer-events", "user-select", "accent-color":
+		return true
+	}
+	return false
+}
+
+func resolveBorderSpacingLength(token string, fontSize float32) float32 {
+	parsed := css.ParseValue(token)
+	if parsed.Type == css.ValueFunc {
+		if v, ok := css.EvalCalc(token, fontSize, 0, 0); ok && v > 0 {
+			return v
+		}
+		return 0
+	}
+	v := resolveLengthEm(parsed, 0, fontSize)
+	if v < 0 {
+		return 0
+	}
+	return v
 }

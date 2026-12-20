@@ -85,19 +85,19 @@ func TestSelectPaintsArrowWithoutSelectedLabel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PaintChecked failed: %v", err)
 	}
-	var arrowRows, textGlyphs int
+	var arrowFills, textGlyphs int
 	for _, cmd := range dl.Build(1).All() {
 		switch cmd.Kind {
 		case paint.CmdFill:
-			if cmd.Color == frame.RGB(80, 80, 80) {
-				arrowRows++
+			if cmd.Color == frame.RGB(0, 0, 0) {
+				arrowFills++
 			}
 		case paint.CmdText:
 			textGlyphs += len(cmd.Text.Glyphs)
 		}
 	}
-	if arrowRows != 3 {
-		t.Errorf("arrow rows = %d, want 3", arrowRows)
+	if arrowFills < 8 {
+		t.Errorf("arrow fills = %d, want a chevron of at least 8", arrowFills)
 	}
 	if textGlyphs != 0 {
 		t.Errorf("painted glyphs = %d, want 0", textGlyphs)

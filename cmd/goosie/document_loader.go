@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -71,6 +74,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	var seed historySeed
 	var window windowSeed
 	var contexts *browsingContextRegistry
+	var rt *js.Runtime
 	for _, ex := range extra {
 		switch v := ex.(type) {
 		case *download.Manager:
@@ -114,6 +118,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			return permsMgr.IsAllowed(perms.NormalizeOrigin(u.String()), perms.PermissionCookies)
 		})
 	}
+	navigationStart := time.Now()
 	fetchCtx := subresourceCtx(ctx, fetchURL)
 	var resp *net.Response
 	var stream *net.StreamResponse
@@ -363,11 +368,31 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	csp := documentCSP(resp)
 	cssCtx, cssCancel := context.WithTimeout(ctx, engine.CSSFetchBudget)
 	defer cssCancel()
-	imgCtx := ctx
+	var imgLoadMu sync.Mutex
+	var imgLoadCtx context.Context
+	var imgLoadCancel context.CancelFunc
 	if !deferImages {
-		var imgCancel context.CancelFunc
-		imgCtx, imgCancel = context.WithTimeout(ctx, engine.ImageFetchBudget)
-		_ = imgCancel
+		defer func() {
+			imgLoadMu.Lock()
+			cancel := imgLoadCancel
+			imgLoadMu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+		}()
+	}
+	var initialImages atomic.Bool
+	initialImages.Store(!deferImages)
+	imageFetchCtx := func() context.Context {
+		if !initialImages.Load() {
+			return ctx
+		}
+		imgLoadMu.Lock()
+		defer imgLoadMu.Unlock()
+		if imgLoadCtx == nil {
+			imgLoadCtx, imgLoadCancel = context.WithTimeout(ctx, engine.ImageFetchBudget)
+		}
+		return imgLoadCtx
 	}
 	fontCtx := ctx
 	if !deferFonts {
@@ -375,26 +400,47 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		fontCtx, fontCancel = context.WithTimeout(ctx, engine.FontFetchBudget)
 		defer fontCancel()
 	}
-	scriptCtx, scriptCancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
-	defer scriptCancel()
 	origin := perms.NormalizeOrigin(resp.URL)
 	jsAllowed := permsMgr == nil || permsMgr.IsAllowed(origin, perms.PermissionJavaScript)
 	imgAllowed := permsMgr == nil || permsMgr.IsAllowed(origin, perms.PermissionImages)
 	cookiesAllowed := permsMgr == nil || permsMgr.IsAllowed(origin, perms.PermissionCookies)
 
-	scriptFetcher := func(base, url string) ([]byte, error) {
+	resourceStart := func() float64 {
+		if rt == nil {
+			return 0
+		}
+		return rt.PerformanceNow()
+	}
+	resourceDone := func(initiator, resolvedURL string, startedAt float64, body []byte, err error) {
+		if rt == nil || err != nil {
+			return
+		}
+		rt.RecordResourceTiming(initiator, resolvedURL, startedAt, len(body), true)
+	}
+	fetchScript := func(fetchCtx engine.ScriptFetchContext, base, url string) ([]byte, error) {
 		if !jsAllowed {
 			return nil, fmt.Errorf("goosie: scripts blocked by site permissions")
 		}
 		resolvedURL := resolveHref(base, url)
-		if !csp.AllowsScript(resolvedURL, resp.URL) {
+		admitted := csp.AllowsScript(resolvedURL, resp.URL)
+		if fetchCtx.Dynamic {
+			admitted = csp.AllowsDynamicScript(resolvedURL, resp.URL)
+		}
+		if !admitted {
 			return nil, fmt.Errorf("goosie: script blocked by Content-Security-Policy")
 		}
-		resp, err := client.Get(subresourceCtx(scriptCtx, base), resolvedURL)
+		requestCtx, cancel := context.WithTimeout(ctx, engine.ScriptFetchBudget)
+		defer cancel()
+		startedAt := resourceStart()
+		scriptResp, err := client.Get(subresourceCtx(requestCtx, base), resolvedURL)
 		if err != nil {
 			return nil, err
 		}
-		return resp.Body, nil
+		resourceDone("script", resolvedURL, startedAt, scriptResp.Body, nil)
+		return scriptResp.Body, nil
+	}
+	scriptFetcher := func(base, url string) ([]byte, error) {
+		return fetchScript(engine.ScriptFetchContext{}, base, url)
 	}
 	jsFetch := jsTransport{client: client, ctx: subresourceCtx(ctx, resp.URL), csp: csp, documentURL: resp.URL}
 	linker := func(base, href string) (string, error) {
@@ -402,10 +448,12 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		if !csp.AllowsStyle(resolvedURL, resp.URL) {
 			return "", fmt.Errorf("goosie: stylesheet blocked by Content-Security-Policy")
 		}
+		startedAt := resourceStart()
 		resp, err := client.Get(subresourceCtx(cssCtx, base), resolvedURL)
 		if err != nil {
 			return "", err
 		}
+		resourceDone("css", resolvedURL, startedAt, resp.Body, nil)
 		if refused := resp.Headers["Content-Type"]; net.StyleSheetRefused(refused) {
 			return "", fmt.Errorf("goosie: %s is served as %q, not as a style sheet", net.RedactURL(href), refused)
 		}
@@ -419,10 +467,12 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		if !csp.AllowsImage(resolvedURL, resp.URL) {
 			return nil, fmt.Errorf("goosie: image loading blocked by Content-Security-Policy")
 		}
-		resp, err := client.Get(subresourceCtx(imgCtx, base), resolvedURL)
+		startedAt := resourceStart()
+		resp, err := client.Get(subresourceCtx(imageFetchCtx(), base), resolvedURL)
 		if err != nil {
 			return nil, err
 		}
+		resourceDone("img", resolvedURL, startedAt, resp.Body, nil)
 		return resp.Body, nil
 	}
 	iframeFetcher := func(base, source string) (*dom.Document, error) {
@@ -538,10 +588,12 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		if !csp.AllowsFont(resolvedURL, resp.URL) {
 			return engine.FontResult{}, fmt.Errorf("goosie: font blocked by Content-Security-Policy")
 		}
+		startedAt := resourceStart()
 		resp, err := client.Get(subresourceCtx(fontCtx, base), resolvedURL)
 		if err != nil {
 			return engine.FontResult{}, err
 		}
+		resourceDone("css", resolvedURL, startedAt, resp.Body, nil)
 		return engine.FontResult{Data: resp.Body, Headers: resp.Headers}, nil
 	}
 	if ctx.Err() != nil {
@@ -574,16 +626,53 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			}
 		}
 	}
-	var rt *js.Runtime
+	documentURL := resp.URL
+	workerScriptFetcher := func(scriptURL string) ([]byte, error) {
+		if !jsAllowed {
+			return nil, fmt.Errorf("goosie: workers blocked by site permissions")
+		}
+		if client == nil {
+			return nil, fmt.Errorf("goosie: worker script transport unavailable")
+		}
+		if !csp.AllowsWorker(scriptURL, documentURL) {
+			return nil, fmt.Errorf("goosie: worker blocked by Content-Security-Policy")
+		}
+		docParsed, docErr := url.Parse(documentURL)
+		docIsWeb := docErr == nil && (strings.EqualFold(docParsed.Scheme, "http") || strings.EqualFold(docParsed.Scheme, "https"))
+		if docIsWeb && !webOriginEqual(scriptURL, documentURL) {
+			return nil, fmt.Errorf("goosie: cross-origin classic worker blocked")
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engine.ScriptFetchBudget)
+		defer cancel()
+		workerResp, err := client.Get(subresourceCtx(fetchCtx, documentURL), scriptURL)
+		if err != nil {
+			return nil, err
+		}
+		if workerResp.StatusCode < 200 || workerResp.StatusCode >= 300 {
+			return nil, fmt.Errorf("goosie: worker script HTTP %d", workerResp.StatusCode)
+		}
+		if len(workerResp.Body) > js.MaxScriptBytes {
+			return nil, js.ErrTooLarge
+		}
+		if docIsWeb && workerResp.URL != "" && !webOriginEqual(workerResp.URL, documentURL) {
+			return nil, fmt.Errorf("goosie: worker script redirect to a cross-origin URL blocked")
+		}
+		return workerResp.Body, nil
+	}
+	wsDialer := newWebSocketDialer(ctx, documentURL, client, csp, cookiesAllowed)
+	var jsFontSession *engine.Session
 	if jsAllowed && !policy.disabled {
 		var rtErr error
 		rt, rtErr = js.New(js.Options{
 			URL:                      resp.URL,
+			Referrer:                 navigationSourceFromContext(ctx),
 			HistoryURLs:              seed.URLs,
 			HistoryStates:            seed.States,
 			HistoryIndex:             seed.Index,
 			BroadcastHub:             broadcastHub,
 			HTTPClient:               jsFetch,
+			WorkerScriptFetcher:      workerScriptFetcher,
+			WebSocketDialer:          wsDialer,
 			Cookies:                  cookieStore,
 			Storage:                  storageReg,
 			ClipboardProvider:        clipboardProvider,
@@ -599,6 +688,27 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			HighContrast:             appMode.highContrast,
 			Timeout:                  policy.timeout,
 			CSP:                      csp,
+			NavigationStart:          navigationStart,
+			StreamFetcher: func(streamCtx context.Context, url string) (*js.StreamResponse, error) {
+				streamer, ok := client.(net.StreamingHTTP)
+				if !ok {
+					return nil, fmt.Errorf("goosie: streaming transport unavailable")
+				}
+				if csp != nil && !csp.AllowsConnect(url, resp.URL) {
+					return nil, fmt.Errorf("goosie: stream blocked by Content-Security-Policy")
+				}
+				res, err := streamer.GetStream(subresourceCtx(streamCtx, resp.URL), url)
+				if err != nil {
+					return nil, err
+				}
+				return &js.StreamResponse{Body: res.Body, Status: res.StatusCode, Headers: res.Headers, URL: res.URL}, nil
+			},
+			FontFaceLoader: func(family, source string, data []byte, descriptors map[string]string) error {
+				if jsFontSession == nil {
+					return fmt.Errorf("goosie: font loading is not ready")
+				}
+				return jsFontSession.LoadJSFontFace(family, source, data, descriptors)
+			},
 		})
 		if contexts != nil {
 			rt.SetWindowMessageSink(contexts.deliver)
@@ -622,6 +732,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		engine.WithDevicePixelRatio(scale),
 		engine.WithLinkedCSS(resp.URL, linker),
 		engine.WithScripts(resp.URL, scriptFetcher),
+		engine.WithScriptFetchContext(fetchScript),
 		engine.WithIFrameDocumentLoader(iframeFetcher),
 		engine.WithIFrameFormSubmitter(iframeFormSubmitter),
 		engine.WithJS(rt),
@@ -629,6 +740,9 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		engine.WithHighContrast(appMode.highContrast),
 		engine.WithInvalidation(&engine.Invalidation{}),
 		imageOption(deferImages, resp.URL, imageFetcher),
+		engine.WithGeneratedContentImagePolicy(func(source string) bool {
+			return imgAllowed && csp.AllowsImage(source, resp.URL)
+		}),
 		fontOption(deferFonts, resp.URL, fontFetcher, fonts),
 	}
 	if userscriptMgr != nil && jsAllowed && !policy.disabled {
@@ -652,10 +766,15 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	}
 	documentText, documentEncoding, _ := resp.TextWithEncoding()
 	sessOpts = append(sessOpts, engine.WithDocumentEncoding(documentEncoding))
+	if textualDocument(contentType) {
+		documentText = textDocumentHTML(documentText)
+	}
 	sess, err := engine.NewSession(documentText, nil, float32(viewportW), sessOpts...)
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: build session: %w", err)
 	}
+	initialImages.Store(false)
+	jsFontSession = sess
 	list, err := sess.PaintChecked(scale)
 	if err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: paint document: %w", err)
@@ -705,6 +824,28 @@ func responseHeaderValues(resp *net.Response, name string) []string {
 		}
 	}
 	return nil
+}
+
+func textualDocument(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	switch mediaType {
+	case "", "text/html", "application/xhtml+xml":
+		return false
+	case "application/json", "application/xml", "application/javascript",
+		"application/x-javascript", "application/ecmascript":
+		return true
+	}
+	if strings.HasPrefix(mediaType, "text/") {
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "+xml")
+}
+
+func textDocumentHTML(text string) string {
+	return "<!doctype html><html><head></head><body><pre>" + html.EscapeString(text) + "</pre></body></html>"
 }
 
 func makeTextDocument(text string) *dom.Document {

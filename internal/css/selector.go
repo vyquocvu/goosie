@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -27,6 +28,9 @@ func formatSel(sel Selector) string {
 			case CondClass:
 				b.WriteByte('.')
 				b.WriteString(cond.Value)
+				if cond.ClassPrefix {
+					b.WriteByte('*')
+				}
 			case CondPseudoClass:
 				b.WriteByte(':')
 				b.WriteString(cond.Pseudo)
@@ -62,10 +66,13 @@ type SelectorPart struct {
 type Condition struct {
 	Type            ConditionType
 	Value           string
+	Namespace       string
 	Attr            string
 	Op              string
 	Pseudo          string
+	HasArg          bool
 	CaseInsensitive bool
+	ClassPrefix     bool
 	compiled        *pseudoCompiled
 	scope           *dom.Node
 }
@@ -83,15 +90,17 @@ type hasArg struct {
 	sel        Selector
 }
 
-func (c *Condition) precompile() {
-	if c.Type != CondPseudoClass || c.Pseudo == "" {
+func (c *Condition) precompile(b *selBudget) {
+	if c.Type != CondPseudoClass || c.Pseudo == "" || !b.spend(len(c.Pseudo)) {
 		return
 	}
+	b.depth++
+	defer func() { b.depth-- }()
 	switch c.Value {
 	case "is", "where":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
-			if sel, ok := parseSelector(selStr); ok && !hasPseudoElement(sel) {
+			if sel, ok := parseSelector(selStr, b); ok && !hasPseudoElement(sel) {
 				sels = append(sels, sel)
 			}
 		}
@@ -99,24 +108,28 @@ func (c *Condition) precompile() {
 	case "not", "host":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
-			sels = append(sels, ParseSelector(selStr))
+			if sel, ok := parseSelector(selStr, b); ok {
+				sels = append(sels, sel)
+			}
 		}
 		c.compiled = &pseudoCompiled{sels: sels}
 	case "has":
-		c.compiled = &pseudoCompiled{has: compileHasArgs(c.Pseudo)}
+		c.compiled = &pseudoCompiled{has: compileHasArgs(c.Pseudo, b)}
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
 		if _, of := splitNthOf(c.Pseudo); len(of) > 0 {
 			pc := &pseudoCompiled{hasNth: true}
 			pc.nthExpr, _ = splitNthOf(c.Pseudo)
 			for _, selStr := range of {
-				pc.of = append(pc.of, ParseSelector(selStr))
+				if sel, ok := parseSelector(selStr, b); ok {
+					pc.of = append(pc.of, sel)
+				}
 			}
 			c.compiled = pc
 		}
 	}
 }
 
-func compileHasArgs(arg string) []hasArg {
+func compileHasArgs(arg string, b *selBudget) []hasArg {
 	var out []hasArg
 	for _, selStr := range splitSelectorList(arg) {
 		selStr = strings.TrimSpace(selStr)
@@ -139,7 +152,9 @@ func compileHasArgs(arg string) []hasArg {
 		if rest == "" {
 			continue
 		}
-		out = append(out, hasArg{combinator: combinator, sel: ParseSelector(rest)})
+		if sel, ok := parseSelector(rest, b); ok {
+			out = append(out, hasArg{combinator: combinator, sel: sel})
+		}
 	}
 	return out
 }
@@ -197,7 +212,7 @@ func (s Selector) Specificity() (a, b, c int) {
 					if cond.compiled != nil && len(cond.compiled.has) > 0 {
 						args = cond.compiled.has
 					} else if cond.Pseudo != "" {
-						args = compileHasArgs(cond.Pseudo)
+						args = compileHasArgs(cond.Pseudo, &selBudget{})
 					}
 					maxA, maxB, maxC := 0, 0, 0
 					for _, arg := range args {
@@ -228,8 +243,16 @@ func (s Selector) Specificity() (a, b, c int) {
 						c += maxC
 					}
 				}
-			case CondType, CondPseudoElement:
+			case CondType:
 				c++
+			case CondPseudoElement:
+				c++
+				if cond.Value == "slotted" {
+					sa, sb, sc := ParseSelector(strings.TrimSpace(cond.Pseudo)).Specificity()
+					a += sa
+					b += sb
+					c += sc
+				}
 			}
 		}
 	}
@@ -258,8 +281,27 @@ func CompareSpecificity(a1, b1, c1, a2, b2, c2 int) int {
 	return 0
 }
 
+type selBudget struct {
+	depth int
+	work  int
+	inHas bool
+}
+
+const (
+	maxSelectorDepth = 32
+	maxSelectorWork  = 1 << 14
+)
+
+func (b *selBudget) spend(n int) bool {
+	if b == nil {
+		return true
+	}
+	b.work += n
+	return b.work <= maxSelectorWork && b.depth <= maxSelectorDepth
+}
+
 func ParseSelector(s string) Selector {
-	sel, _ := parseSelector(s)
+	sel, _ := parseSelector(s, &selBudget{})
 	return sel
 }
 
@@ -273,7 +315,7 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	}
 	out := make([]Selector, 0, len(alts))
 	for _, alt := range alts {
-		sel, ok := parseSelector(alt)
+		sel, ok := parseSelector(alt, &selBudget{})
 		if !ok {
 			return nil, fmt.Errorf("css: %q is not a valid selector", s)
 		}
@@ -282,7 +324,10 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	return out, nil
 }
 
-func parseSelector(s string) (Selector, bool) {
+func parseSelector(s string, b *selBudget) (Selector, bool) {
+	if !b.spend(len(s)) {
+		return Selector{}, false
+	}
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return Selector{}, false
@@ -290,6 +335,7 @@ func parseSelector(s string) (Selector, bool) {
 
 	var parts []SelectorPart
 	var current SelectorPart
+	lastPseudoElement := ""
 	i := 0
 	ok := true
 
@@ -312,7 +358,7 @@ func parseSelector(s string) (Selector, bool) {
 		if i < len(s) {
 			switch s[i] {
 			case '>', '+', '~':
-				if len(current.Conditions) == 0 {
+				if len(current.Conditions) == 0 || lastPseudoElement != "" {
 					ok = false
 				}
 				combinator = s[i]
@@ -331,17 +377,29 @@ func parseSelector(s string) (Selector, bool) {
 		if combinator != 0 && len(current.Conditions) > 0 {
 			parts = append(parts, current)
 			current = SelectorPart{Combinator: combinator}
+			lastPseudoElement = ""
 		}
 
 		condStart := i
-		cond, newI := parseCondition(s, i)
+		cond, newI := parseCondition(s, i, b)
 		if newI == i {
 			ok = false
 			break
 		}
 		i = newI
-		if !validCondition(cond, s[condStart:newI]) {
+		if !validCondition(cond, s[condStart:newI], b) {
 			ok = false
+		}
+		if lastPseudoElement != "" && cond.Type == CondPseudoClass {
+			if lastPseudoElement == "slotted" || cond.Value == "state" && lastPseudoElement != "part" {
+				ok = false
+			}
+		}
+		if lastPseudoElement != "" && strings.HasPrefix(lastPseudoElement, "-webkit-") && cond.Type == CondPseudoElement {
+			ok = false
+		}
+		if cond.Type == CondPseudoElement {
+			lastPseudoElement = strings.ToLower(cond.Value)
 		}
 		current.Conditions = append(current.Conditions, cond)
 	}
@@ -353,23 +411,32 @@ func parseSelector(s string) (Selector, bool) {
 	return Selector{Parts: parts}, ok
 }
 
-func validCondition(c Condition, raw string) bool {
+func validCondition(c Condition, raw string, b *selBudget) bool {
 	switch c.Type {
 	case CondUniversal:
-		return true
+		return c.Namespace == "" || c.Namespace == "*" || c.Namespace == "|"
 	case CondType:
-		return validIdent(raw)
+		if c.Namespace != "" && c.Namespace != "*" && c.Namespace != "|" {
+			return false
+		}
+		return validIdent(c.Value)
 	case CondID, CondClass:
 		if len(raw) < 2 {
+			return false
+		}
+		if c.Type == CondClass && strings.HasSuffix(raw, "-*") {
+			return validIdent(raw[1 : len(raw)-1])
+		}
+		if c.Type == CondClass && strings.HasSuffix(raw, "*") {
 			return false
 		}
 		return validIdent(raw[1:])
 	case CondAttr:
 		return validAttrCondition(c, raw)
 	case CondPseudoClass:
-		return validPseudoClass(c)
+		return validPseudoClass(c, b)
 	case CondPseudoElement:
-		return validPseudoElement(c)
+		return validPseudoElement(c, b)
 	}
 	return true
 }
@@ -443,7 +510,25 @@ func isCSSWhitespace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
+func trimAttrValueWhitespace(val string) string {
+	val = strings.TrimLeft(val, " \t\r\n")
+	for len(val) > 0 && (val[len(val)-1] == ' ' || val[len(val)-1] == '\t' || val[len(val)-1] == '\r' || val[len(val)-1] == '\n') {
+		backslashes := 0
+		for j := len(val) - 2; j >= 0 && val[j] == '\\'; j-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
+			break
+		}
+		val = val[:len(val)-1]
+	}
+	return val
+}
+
 func validAttrCondition(c Condition, raw string) bool {
+	if c.Namespace != "" && c.Namespace != "*" {
+		return false
+	}
 	if !validIdent(c.Attr) {
 		return false
 	}
@@ -457,12 +542,9 @@ func validAttrCondition(c Condition, raw string) bool {
 	if eq < 0 || eq+1 >= len(inner) {
 		return false
 	}
-	val := strings.TrimSpace(inner[eq+1:])
+	val := trimAttrValueWhitespace(inner[eq+1:])
 	if n := len(val); n >= 2 && (val[n-2] == ' ' || val[n-2] == '\t') &&
 		(val[n-1] == 'i' || val[n-1] == 'I' || val[n-1] == 's' || val[n-1] == 'S') {
-		if val[n-1] == 's' || val[n-1] == 'S' {
-			return false
-		}
 		val = strings.TrimSpace(val[:n-1])
 	}
 	if val == "" {
@@ -471,10 +553,47 @@ func validAttrCondition(c Condition, raw string) bool {
 	if val[0] == '"' || val[0] == '\'' {
 		return strings.TrimSpace(val[quotedRunEnd(val, 0):]) == ""
 	}
-	return validIdent(val)
+	return validUnquotedAttrValue(val)
 }
 
-func validPseudoClass(c Condition) bool {
+func validUnquotedAttrValue(val string) bool {
+	if val == "" {
+		return false
+	}
+	runes := []rune(val)
+	escaped := false
+	for i, r := range runes {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if unicode.IsSpace(r) || r == '"' || r == '\'' || r == '(' || r == ')' || r == ']' || r == ',' {
+			return false
+		}
+		if i == 0 {
+			if r == '-' {
+				if len(runes) < 2 || runes[1] >= '0' && runes[1] <= '9' {
+					return false
+				}
+				continue
+			}
+			if !(unicode.IsLetter(r) || r == '_' || r > 127 || r == '\\') {
+				return false
+			}
+			continue
+		}
+		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r > 127) {
+			return false
+		}
+	}
+	return !escaped
+}
+
+func validPseudoClass(c Condition, b *selBudget) bool {
 	switch strings.ToLower(c.Value) {
 	case "first-child", "last-child", "only-child", "first-of-type",
 		"last-of-type", "only-of-type", "root", "empty",
@@ -485,18 +604,66 @@ func validPseudoClass(c Condition) bool {
 		"optional", "read-only", "read-write", "default", "indeterminate",
 		"in-range", "out-of-range", "open", "picture-in-picture",
 		"fullscreen", "autofill", "user-invalid", "user-valid", "current",
-		"past", "future", "active-view-transition", "host":
+		"past", "future", "active-view-transition":
 		return true
-	case "lang", "dir", "host-context", "active-view-transition-type":
+	case "host":
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return true
+		}
+		alts, ok := splitSelectorListExact(c.Pseudo)
+		if !ok || len(alts) == 0 {
+			return false
+		}
+		for _, alt := range alts {
+			sel, ok := parseSelector(strings.TrimSpace(alt), b)
+			if !ok || len(sel.Parts) != 1 {
+				return false
+			}
+			for _, cond := range sel.Parts[0].Conditions {
+				if cond.Type == CondPseudoClass && strings.EqualFold(cond.Value, "not") {
+					for _, nested := range splitSelectorList(cond.Pseudo) {
+						if inner, ok := parseSelector(strings.TrimSpace(nested), b); !ok || len(inner.Parts) != 1 {
+							return false
+						}
+					}
+				}
+			}
+		}
+		return true
+	case "lang", "host-context", "active-view-transition-type":
 		return strings.TrimSpace(c.Pseudo) != ""
+	case "dir":
+		return validIdent(strings.TrimSpace(c.Pseudo))
 	case "state":
 		return validIdent(strings.TrimSpace(c.Pseudo))
+	case "has-slotted":
+		if !c.HasArg {
+			return true
+		}
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return false
+		}
+		arg := strings.TrimSpace(c.Pseudo)
+		if hasTopLevelChildCombinator(arg) {
+			return false
+		}
+		_, ok := parseSelector(arg, b)
+		return ok
 	case "not":
-		return validSelectorList(c.Pseudo, false)
+		return validSelectorList(c.Pseudo, false, b)
 	case "is", "where":
 		return validForgivingSelectorList(c.Pseudo)
 	case "has":
-		return validSelectorList(c.Pseudo, true)
+		if b == nil {
+			return validSelectorList(c.Pseudo, true, nil)
+		}
+		wasInHas := b.inHas
+		b.inHas = true
+		ok := validSelectorList(c.Pseudo, true, b)
+		b.inHas = wasInHas
+		return ok
+	case "heading":
+		return validHeadingLevels(c.Pseudo, c.HasArg)
 	case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
 		expr, of := splitNthOf(c.Pseudo)
 		if _, _, ok := parseNth(strings.TrimSpace(expr)); !ok {
@@ -505,20 +672,101 @@ func validPseudoClass(c Condition) bool {
 		if len(of) == 0 {
 			return !nthHasOfClause(c.Pseudo)
 		}
-		return validSelectorList(strings.Join(of, ","), false)
+		return validSelectorList(strings.Join(of, ","), false, b)
 	}
 	return false
 }
 
-func validPseudoElement(c Condition) bool {
+func validHeadingLevels(value string, hasArg bool) bool {
+	if strings.TrimSpace(value) == "" {
+		return !hasArg
+	}
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return false
+		}
+		if part[0] == '+' || part[0] == '-' {
+			part = part[1:]
+		}
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hasTopLevelChildCombinator(value string) bool {
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '>':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validPseudoElement(c Condition, b *selBudget) bool {
 	switch strings.ToLower(c.Value) {
 	case "before", "after", "first-line", "first-letter", "marker",
 		"placeholder", "backdrop", "file-selector-button", "cue",
 		"grammar-error", "spelling-error", "target-text", "view-transition",
 		"selection":
 		return c.Pseudo == ""
-	case "part", "slotted", "highlight":
+	case "slotted":
+		if strings.TrimSpace(c.Pseudo) == "" {
+			return false
+		}
+		sel, ok := parseSelector(strings.TrimSpace(c.Pseudo), b)
+		if !ok || len(sel.Parts) != 1 {
+			return false
+		}
+		for _, cond := range sel.Parts[0].Conditions {
+			if cond.Type == CondPseudoElement {
+				return false
+			}
+		}
+		return true
+	case "part", "highlight":
 		return strings.TrimSpace(c.Pseudo) != ""
+	}
+	if strings.HasPrefix(strings.ToLower(c.Value), "-webkit-") && len(c.Value) > len("-webkit-") && c.Pseudo == "" {
+		return true
 	}
 	return false
 }
@@ -535,13 +783,13 @@ func PseudoElementName(token string) (string, bool) {
 	if !validIdent(name) {
 		return "", false
 	}
-	if !validPseudoElement(Condition{Value: name, Pseudo: argument}) {
+	if !validPseudoElement(Condition{Value: name, Pseudo: argument}, &selBudget{}) {
 		return "", false
 	}
 	return name, true
 }
 
-func validSelectorList(s string, relative bool) bool {
+func validSelectorList(s string, relative bool, b *selBudget) bool {
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
 		return false
@@ -551,12 +799,18 @@ func validSelectorList(s string, relative bool) bool {
 			return false
 		}
 		if relative {
-			alt = strings.TrimSpace(strings.TrimLeft(alt, ">+~"))
+			alt = strings.TrimSpace(alt)
+			if alt == "" {
+				return false
+			}
+			if alt[0] == '>' || alt[0] == '+' || alt[0] == '~' {
+				alt = strings.TrimSpace(alt[1:])
+			}
 			if alt == "" {
 				return false
 			}
 		}
-		if sel, ok := parseSelector(alt); !ok || hasPseudoElement(sel) {
+		if sel, ok := parseSelector(alt, b); !ok || hasPseudoElement(sel) {
 			return false
 		}
 	}
@@ -610,6 +864,9 @@ func quotedRunEnd(s string, i int) int {
 	for i < len(s) && s[i] != quote {
 		if s[i] == '\\' {
 			i++
+			if i >= len(s) {
+				break
+			}
 		}
 		i++
 	}
@@ -635,7 +892,7 @@ func attrConditionEnd(s string, i int) int {
 	return len(s)
 }
 
-func parseCondition(s string, i int) (Condition, int) {
+func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 	if i >= len(s) {
 		return Condition{}, i
 	}
@@ -649,26 +906,47 @@ func parseCondition(s string, i int) (Condition, int) {
 	case '.':
 		i++
 		value, end, _ := consumeCSSIdent(s, i)
+		if end < len(s) && s[end] == '*' {
+			start := end
+			for end < len(s) && s[end] == '*' {
+				end++
+			}
+			if strings.HasSuffix(value, "-") && end-start == 1 {
+				return Condition{Type: CondClass, Value: value, ClassPrefix: true}, end
+			}
+			return Condition{Type: CondClass, Value: value + s[start:end]}, end
+		}
 		return Condition{Type: CondClass, Value: value}, end
 
 	case '[':
 		i++
 		start := i
 		i = attrConditionEnd(s, i)
-		attr := s[start:i]
+		attr := trimAttrValueWhitespace(s[start:i])
 		if i < len(s) {
 			i++
 		}
-		if eqIdx := strings.IndexAny(attr, "=~|^$*"); eqIdx >= 0 {
-			name := strings.TrimSpace(attr[:eqIdx])
-			rest := attr[eqIdx:]
+		ns := ""
+		body := attr
+		if strings.HasPrefix(body, "*|") {
+			ns = "*"
+			body = body[2:]
+		} else if strings.HasPrefix(body, "|") {
+			body = body[1:]
+		} else if idx := strings.IndexByte(body, '|'); idx >= 0 && idx+1 < len(body) && body[idx+1] != '=' {
+			ns = body[:idx]
+			body = body[idx+1:]
+		}
+		if eqIdx := strings.IndexAny(body, "=~|^$*"); eqIdx >= 0 {
+			name := strings.TrimSpace(body[:eqIdx])
+			rest := body[eqIdx:]
 			op := "="
 			val := rest[1:]
 			if len(rest) > 1 && rest[1] == '=' {
 				op = rest[:2]
 				val = rest[2:]
 			}
-			valStr := strings.TrimSpace(val)
+			valStr := trimAttrValueWhitespace(val)
 			caseInsensitive := false
 			if strings.HasSuffix(valStr, " i") || strings.HasSuffix(valStr, " I") {
 				caseInsensitive = true
@@ -677,16 +955,24 @@ func parseCondition(s string, i int) (Condition, int) {
 				valStr = strings.TrimSpace(valStr[:len(valStr)-2])
 			}
 			valStr = unquoteCSSValue(valStr)
-			return Condition{Type: CondAttr, Attr: name, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
+			return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
 		}
-		return Condition{Type: CondAttr, Attr: strings.TrimSpace(attr)}, i
+		return Condition{Type: CondAttr, Attr: body, Namespace: ns}, i
 
 	case ':':
+		colon := i
 		i++
 		if i < len(s) && s[i] == ':' {
 			i++
 			start := i
-			for i < len(s) && isIdentChar(s[i]) {
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if !isIdentChar(s[i]) {
+					break
+				}
 				i++
 			}
 			name := s[start:i]
@@ -716,7 +1002,7 @@ func parseCondition(s string, i int) (Condition, int) {
 		for i < len(s) && isIdentChar(s[i]) {
 			i++
 		}
-		name := s[start:i]
+		name := strings.ToLower(s[start:i])
 		if i < len(s) && s[i] == '(' {
 			i++
 			depth := 1
@@ -735,24 +1021,55 @@ func parseCondition(s string, i int) (Condition, int) {
 			if i < len(s) {
 				i++
 			}
-			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg}
-			cond.precompile()
+			cond := Condition{Type: CondPseudoClass, Value: name, Pseudo: arg, HasArg: true}
+			if name == "has" && b != nil {
+				if b.inHas {
+					return Condition{}, colon
+				}
+				b.inHas = true
+				cond.precompile(b)
+				b.inHas = false
+				return cond, i
+			}
+			cond.precompile(b)
 			return cond, i
 		}
-		switch strings.ToLower(name) {
+		switch name {
 		case "before", "after", "first-line", "first-letter":
-			return Condition{Type: CondPseudoElement, Value: strings.ToLower(name)}, i
+			return Condition{Type: CondPseudoElement, Value: name}, i
 		}
 		return Condition{Type: CondPseudoClass, Value: name}, i
 
 	case '*':
 		i++
+		if i < len(s) && s[i] == '|' {
+			i++
+			if i < len(s) && s[i] == '*' {
+				i++
+				return Condition{Type: CondUniversal, Namespace: "*"}, i
+			}
+			value, end, _ := consumeCSSIdent(s, i)
+			return Condition{Type: CondType, Value: value, Namespace: "*"}, end
+		}
 		return Condition{Type: CondUniversal}, i
+
+	case '|':
+		i++
+		if i < len(s) && s[i] == '*' {
+			i++
+			return Condition{Type: CondUniversal, Namespace: "|"}, i
+		}
+		value, end, _ := consumeCSSIdent(s, i)
+		return Condition{Type: CondType, Value: value, Namespace: "|"}, end
 
 	default:
 		if isIdentStart(s[i]) || s[i] == '-' || s[i] == '\\' {
 			value, end, _ := consumeCSSIdent(s, i)
-			return Condition{Type: CondType, Value: strings.ToLower(value)}, end
+			if end < len(s) && s[end] == '|' && (end+1 >= len(s) || (s[end+1] != '=' && s[end+1] != '|')) {
+				local, next, _ := consumeCSSIdent(s, end+1)
+				return Condition{Type: CondType, Value: local, Namespace: value}, next
+			}
+			return Condition{Type: CondType, Value: value}, end
 		}
 	}
 
@@ -800,6 +1117,39 @@ func (s Selector) MatchesPart(host, target *dom.Node) bool {
 		return false
 	}
 	return matchConditions(s.Parts[partPart].Conditions[partCond+1:], target, nil)
+}
+
+func (s Selector) MatchesSlotted(n *dom.Node, ix *SiblingIndex) bool {
+	if n == nil || len(s.Parts) == 0 {
+		return false
+	}
+	slot := n.AssignedSlot()
+	if slot == nil {
+		return false
+	}
+	slottedPart, slottedCond, argument := -1, -1, ""
+	for i, part := range s.Parts {
+		for j, cond := range part.Conditions {
+			if cond.Type == CondPseudoElement && cond.Value == "slotted" {
+				slottedPart, slottedCond, argument = i, j, cond.Pseudo
+				break
+			}
+		}
+	}
+	if slottedPart < 0 {
+		return false
+	}
+	arg := ParseSelector(strings.TrimSpace(argument))
+	if len(arg.Parts) != 1 || !arg.MatchesIndexed(n, ix) {
+		return false
+	}
+	before := Selector{Parts: make([]SelectorPart, slottedPart+1)}
+	copy(before.Parts, s.Parts[:slottedPart+1])
+	before.Parts[slottedPart].Conditions = append([]Condition(nil), s.Parts[slottedPart].Conditions[:slottedCond]...)
+	if len(before.Parts[slottedPart].Conditions) == 0 {
+		before.Parts[slottedPart].Conditions = []Condition{{Type: CondUniversal}}
+	}
+	return before.MatchesIndexed(slot, ix)
 }
 
 func (s Selector) WithScope(root *dom.Node) Selector {
@@ -1016,16 +1366,41 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case CondUniversal:
 		return true
 	case CondType:
-		return n.Data == c.Value
+		if !matchTypeNamespace(n, c.Namespace) {
+			return false
+		}
+		local := n.Data
+		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+			local = local[idx+1:]
+		}
+		if n.Doc != nil && n.Doc.IsXML {
+			return local == c.Value
+		}
+		return strings.EqualFold(local, c.Value)
 	case CondClass:
+		quirks := n.Doc != nil && n.Doc.QuirksMode
 		for _, cls := range n.ClassList() {
-			if cls == c.Value {
+			if c.ClassPrefix {
+				value := cls
+				if quirks {
+					value = strings.ToLower(value)
+				}
+				if len(value) > len(c.Value) && strings.HasPrefix(value, c.Value) && value[len(c.Value)] != '-' {
+					return true
+				}
+				continue
+			}
+			if cls == c.Value || quirks && strings.EqualFold(cls, c.Value) {
 				return true
 			}
 		}
 		return false
 	case CondID:
-		return n.GetAttribute("id") == c.Value
+		id := n.GetAttribute("id")
+		if id == c.Value {
+			return true
+		}
+		return n.Doc != nil && n.Doc.QuirksMode && strings.EqualFold(id, c.Value)
 	case CondAttr:
 		return matchAttr(c, n)
 	case CondPseudoClass:
@@ -1036,13 +1411,63 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 	return false
 }
 
-func matchAttr(c Condition, n *dom.Node) bool {
-	if c.Op == "" {
-		return n.HasAttribute(c.Attr)
+func matchTypeNamespace(n *dom.Node, namespace string) bool {
+	switch namespace {
+	case "", "*":
+		return true
+	case "|":
+		return n.NamespaceURI == ""
 	}
-	val := n.GetAttribute(c.Attr)
+	return false
+}
+
+func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
+	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
+	for _, a := range n.Attr {
+		local := a.Name
+		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+			local = local[idx+1:]
+		}
+		switch namespace {
+		case "*":
+			match := local == name
+			if html {
+				match = strings.EqualFold(local, name)
+			}
+			if match {
+				return a.Value, true
+			}
+		case "":
+			match := a.Name == name
+			if html {
+				match = strings.EqualFold(a.Name, name)
+			}
+			if match && a.NamespaceURI == "" {
+				return a.Value, true
+			}
+		default:
+			match := local == name
+			if html {
+				match = strings.EqualFold(local, name)
+			}
+			if match {
+				return a.Value, true
+			}
+		}
+	}
+	return "", false
+}
+
+func matchAttr(c Condition, n *dom.Node) bool {
+	val, found := lookupCSSAttribute(n, c.Namespace, c.Attr)
+	if !found {
+		return false
+	}
+	if c.Op == "" {
+		return true
+	}
 	targetVal := c.Value
-	if c.CaseInsensitive {
+	if c.CaseInsensitive || (c.Namespace == "" && strings.EqualFold(c.Attr, "lang")) {
 		val = strings.ToLower(val)
 		targetVal = strings.ToLower(targetVal)
 	}
@@ -1131,6 +1556,8 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return matchesDirectionality(n, c.Pseudo)
 	case "state":
 		return n.CustomStates != nil && n.CustomStates[c.Pseudo]
+	case "heading":
+		return matchHeading(n, c.Pseudo)
 	case "visited":
 		return false
 	case "active":
@@ -1171,10 +1598,29 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 			return n == c.scope
 		}
 		return n.IsScopeRoot
+	case "target":
+		if n.Doc == nil || n.Doc.TargetID == "" {
+			return false
+		}
+		if n.GetAttribute("id") == n.Doc.TargetID {
+			return true
+		}
+		return strings.EqualFold(n.Data, "a") && n.GetAttribute("name") == n.Doc.TargetID
 	case "popover-open":
 		return n.IsPopoverOpen
+	case "open":
+		switch strings.ToLower(n.Data) {
+		case "dialog", "details":
+			return n.HasAttribute("open")
+		case "select":
+			return n.PickerOpen
+		}
+		return false
 	case "modal":
-		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open")
+		if n.Doc != nil && n.Doc.FullscreenElement == n {
+			return true
+		}
+		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open") && n.IsConnected()
 	case "checked":
 		return matchesChecked(n)
 	case "required":
@@ -1193,12 +1639,12 @@ func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return isConstraintControl(n) && !constraintControlInvalid(n)
 	case "user-invalid":
 		if n.Data == "form" || n.Data == "fieldset" {
-			return n.UserInteracted && formHasInvalidControl(n)
+			return false
 		}
 		return isConstraintControl(n) && n.UserInteracted && constraintControlInvalid(n)
 	case "user-valid":
 		if n.Data == "form" || n.Data == "fieldset" {
-			return n.UserInteracted && !formHasInvalidControl(n)
+			return false
 		}
 		return isConstraintControl(n) && n.UserInteracted && !constraintControlInvalid(n)
 	case "in-range":
@@ -1341,10 +1787,36 @@ func constraintControlInRange(n *dom.Node, outOfRange bool) bool {
 		return false
 	}
 	typ := strings.ToLower(n.GetAttribute("type"))
-	if !isConstraintControl(n) || isDisabled(n) || n.HasAttribute("readonly") || n.Data != "input" || !isRangeLimitedInputType(typ) || !n.RangeLimited {
+	if !isConstraintControl(n) || isDisabled(n) || n.HasAttribute("readonly") || n.Data != "input" || !isRangeLimitedInputType(typ) {
 		return false
 	}
-	out := n.RangeUnderflow || n.RangeOverflow
+	limited, out := false, false
+	if typ == "number" {
+		minAttr, hasMin := n.GetAttribute("min"), n.HasAttribute("min")
+		maxAttr, hasMax := n.GetAttribute("max"), n.HasAttribute("max")
+		value, valueErr := strconv.ParseFloat(strings.TrimSpace(n.InputControlValue()), 64)
+		if hasMin {
+			if minimum, minErr := strconv.ParseFloat(strings.TrimSpace(minAttr), 64); minErr == nil {
+				limited = true
+				if valueErr == nil && value < minimum {
+					out = true
+				}
+			}
+		}
+		if hasMax {
+			if maximum, maxErr := strconv.ParseFloat(strings.TrimSpace(maxAttr), 64); maxErr == nil {
+				limited = true
+				if valueErr == nil && value > maximum {
+					out = true
+				}
+			}
+		}
+	} else {
+		limited, out = n.RangeLimited, n.RangeUnderflow || n.RangeOverflow
+	}
+	if !limited {
+		return false
+	}
 	if outOfRange {
 		return out
 	}
@@ -1459,15 +1931,28 @@ func isDisabled(n *dom.Node) bool {
 		return true
 	}
 	for parent := n.Parent; parent != nil; parent = parent.Parent {
-		if n.Data == "option" && (parent.Data == "optgroup" || parent.Data == "select") && parent.HasAttribute("disabled") {
-			return true
+		switch n.Data {
+		case "option":
+			switch parent.Data {
+			case "optgroup", "select", "fieldset":
+				if parent.HasAttribute("disabled") || dom.IsDisabledByFieldset(parent) {
+					return true
+				}
+			}
+		case "optgroup":
+			switch parent.Data {
+			case "select", "fieldset":
+				if parent.HasAttribute("disabled") || dom.IsDisabledByFieldset(parent) {
+					return true
+				}
+			}
 		}
 	}
 	return false
 }
 
 func placeholderIsShown(n *dom.Node) bool {
-	if n == nil || !n.Element() || n.GetAttribute("placeholder") == "" {
+	if n == nil || !n.Element() || !n.HasAttribute("placeholder") {
 		return false
 	}
 	switch n.Data {
@@ -1489,8 +1974,7 @@ func placeholderIsShown(n *dom.Node) bool {
 func IsPlaceholderShown(n *dom.Node) bool { return placeholderIsShown(n) }
 
 func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
-	selectors := splitSelectorList(arg)
-	for _, selStr := range selectors {
+	for _, selStr := range splitSelectorList(arg) {
 		selStr = strings.TrimSpace(selStr)
 		if selStr == "" {
 			continue
@@ -1513,33 +1997,8 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 		if rest == "" {
 			continue
 		}
-		sel := ParseSelector(rest)
-		switch combinator {
-		case '>':
-			for c := n.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == dom.NodeElement && sel.MatchesIndexed(c, ix) {
-					return true
-				}
-			}
-		case '+':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement {
-					if sel.MatchesIndexed(sib, ix) {
-						return true
-					}
-					break
-				}
-			}
-		case '~':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement && sel.MatchesIndexed(sib, ix) {
-					return true
-				}
-			}
-		default:
-			if hasDescendantMatching(n, sel, ix) {
-				return true
-			}
+		if sel, ok := parseSelector(rest, &selBudget{inHas: true}); ok && matchHasSelector(sel, combinator, n, ix) {
+			return true
 		}
 	}
 	return false
@@ -1547,35 +2006,118 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 
 func matchHasCompiled(args []hasArg, n *dom.Node, ix *SiblingIndex) bool {
 	for _, a := range args {
-		switch a.combinator {
-		case '>':
-			for c := n.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == dom.NodeElement && a.sel.MatchesIndexed(c, ix) {
-					return true
-				}
+		if matchHasSelector(a.sel, a.combinator, n, ix) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingIndex) bool {
+	if n == nil || !n.Element() || len(sel.Parts) == 0 {
+		return false
+	}
+	visit := func(candidate *dom.Node) bool {
+		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
+	}
+	switch combinator {
+	case '+', '~':
+		for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
+			if !sib.Element() {
+				continue
 			}
-		case '+':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement {
-					if a.sel.MatchesIndexed(sib, ix) {
-						return true
-					}
-					break
-				}
+			if walkHasCandidate(sib, visit) {
+				return true
 			}
-		case '~':
-			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
-				if sib.Type == dom.NodeElement && a.sel.MatchesIndexed(sib, ix) {
-					return true
-				}
+		}
+		return false
+	default:
+		return walkHasCandidate(n, visit)
+	}
+}
+
+func walkHasCandidate(root *dom.Node, visit func(*dom.Node) bool) bool {
+	if root == nil {
+		return false
+	}
+	if visit(root) {
+		return true
+	}
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if walkHasCandidate(child, visit) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchRelativeParts(parts []SelectorPart, idx int, n, anchor *dom.Node, anchorCombinator byte, ix *SiblingIndex) bool {
+	if idx < 0 || n == nil || !n.Element() {
+		return false
+	}
+	if !matchConditions(parts[idx].Conditions, n, ix) {
+		return false
+	}
+	if idx == 0 {
+		return relativeAnchorMatches(anchor, n, anchorCombinator)
+	}
+	switch parts[idx].Combinator {
+	case ' ':
+		for p := n.Parent; p != nil; p = p.Parent {
+			if matchRelativeParts(parts, idx-1, p, anchor, anchorCombinator, ix) {
+				return true
 			}
-		default:
-			if hasDescendantMatching(n, a.sel, ix) {
+		}
+	case '>':
+		return matchRelativeParts(parts, idx-1, n.Parent, anchor, anchorCombinator, ix)
+	case '+':
+		return matchRelativeParts(parts, idx-1, prevElement(n), anchor, anchorCombinator, ix)
+	case '~':
+		for sib := prevElement(n); sib != nil; sib = prevElement(sib) {
+			if matchRelativeParts(parts, idx-1, sib, anchor, anchorCombinator, ix) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func relativeAnchorMatches(anchor, candidate *dom.Node, combinator byte) bool {
+	if anchor == nil || candidate == nil {
+		return false
+	}
+	switch combinator {
+	case '>':
+		return candidate.Parent == anchor
+	case '+':
+		return nextElement(anchor) == candidate
+	case '~':
+		for sib := nextElement(anchor); sib != nil; sib = nextElement(sib) {
+			if sib == candidate {
+				return true
+			}
+		}
+		return false
+	default:
+		for p := candidate.Parent; p != nil; p = p.Parent {
+			if p == anchor {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func nextElement(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	for s := n.NextSibling; s != nil; s = s.NextSibling {
+		if s.Element() {
+			return s
+		}
+	}
+	return nil
 }
 
 func hasDescendantMatching(n *dom.Node, sel Selector, ix *SiblingIndex) bool {
@@ -1657,6 +2199,69 @@ func matchNthParsed(expr string, of []Selector, n *dom.Node, ofType, fromEnd boo
 	return d%a == 0 && d/a >= 0
 }
 
+func matchHeading(n *dom.Node, levels string) bool {
+	if n == nil || !n.Element() {
+		return false
+	}
+	local := n.Data
+	if i := strings.LastIndexByte(local, ':'); i >= 0 {
+		local = local[i+1:]
+	}
+	if len(local) != 2 || local[0] != 'h' || local[1] < '1' || local[1] > '6' {
+		return false
+	}
+	level := int(local[1] - '0')
+	offset := 0
+	var chain []*dom.Node
+	for anc := n; anc != nil; anc = anc.Parent {
+		if anc.Element() {
+			chain = append(chain, anc)
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		anc := chain[i]
+		if anc.HasAttribute("headingreset") {
+			offset = 0
+		}
+		if v := strings.TrimSpace(anc.GetAttribute("headingoffset")); v != "" {
+			if iv, err := strconv.Atoi(v); err == nil {
+				offset += iv
+			}
+		}
+	}
+	level += offset
+	if level < 1 {
+		level = 1
+	}
+	if level > 6 {
+		level = 6
+	}
+	if strings.TrimSpace(levels) == "" {
+		return true
+	}
+	for _, part := range strings.Split(levels, ",") {
+		value := 0
+		negative := false
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "-") {
+			negative = true
+			part = part[1:]
+		} else if strings.HasPrefix(part, "+") {
+			part = part[1:]
+		}
+		for i := 0; i < len(part); i++ {
+			value = value*10 + int(part[i]-'0')
+		}
+		if negative {
+			value = -value
+		}
+		if value == level {
+			return true
+		}
+	}
+	return false
+}
+
 func matchLang(arg string, n *dom.Node) bool {
 	matched := false
 	for _, part := range splitSelectorList(arg) {
@@ -1731,7 +2336,40 @@ func firstLanguageTag(value string) string {
 
 func langMatches(have, want string) bool {
 	have = strings.ToLower(strings.TrimSpace(have))
-	return have == want || strings.HasPrefix(have, want+"-")
+	want = strings.ToLower(strings.TrimSpace(want))
+	if have == want || want == "*" {
+		return true
+	}
+	h := strings.Split(have, "-")
+	w := strings.Split(want, "-")
+	if len(h) == 0 || len(w) == 0 || h[0] != w[0] {
+		return false
+	}
+	for _, sub := range h[1:] {
+		if len(sub) > 8 {
+			return false
+		}
+	}
+	i, j := 1, 1
+	for i < len(w) {
+		matched := false
+		for j < len(h) {
+			if h[j] == w[i] {
+				i++
+				j++
+				matched = true
+				break
+			}
+			if len(h[j]) == 1 {
+				return false
+			}
+			j++
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func splitNthOf(arg string) (expr string, of []string) {
@@ -1757,6 +2395,7 @@ func splitNthOf(arg string) (expr string, of []string) {
 
 type SiblingIndex struct {
 	lists   map[*dom.Node]*siblingList
+	shadow  map[*dom.ShadowRoot]*dom.Node
 	filt    map[filterKey]*filteredSibs
 	hasDesc map[descCacheKey]bool
 }
@@ -1786,6 +2425,7 @@ type filteredSibs struct {
 func NewSiblingIndex() *SiblingIndex {
 	return &SiblingIndex{
 		lists:   make(map[*dom.Node]*siblingList),
+		shadow:  make(map[*dom.ShadowRoot]*dom.Node),
 		filt:    make(map[filterKey]*filteredSibs),
 		hasDesc: make(map[descCacheKey]bool),
 	}
@@ -1860,19 +2500,69 @@ func nthIndexFilteredSel(n *dom.Node, ofType bool, filters []Selector, ix *Sibli
 	if ix == nil {
 		return nthIndexLive(n, ofType, filters)
 	}
-	l := ix.listOf(n.Parent)
+	scope := ix.siblingScope(n)
+	if scope == nil {
+		return 0, 0
+	}
+	l := ix.listOf(scope)
 	if len(filters) == 0 {
 		if ofType {
 			return l.tagRank[n], l.tagTotal[n.Data]
 		}
 		return l.pos[n], len(l.elems)
 	}
-	f := ix.filteredOf(n.Parent, fkey, filters)
+	f := ix.filteredOf(scope, fkey, filters)
 	p := l.pos[n]
 	if p < 1 || p > len(f.rank) {
 		return 0, f.total
 	}
 	return f.rank[p-1], f.total
+}
+
+func shadowSubtreeContains(root, target *dom.Node) bool {
+	for node := root; node != nil; node = node.NextSibling {
+		if node == target || shadowSubtreeContains(node.FirstChild, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func shadowRootContaining(n *dom.Node) *dom.ShadowRoot {
+	for parent := n.Parent; parent != nil; parent = parent.Parent {
+		if parent.ShadowRoot != nil && shadowSubtreeContains(parent.ShadowRoot.FirstChild, n) {
+			return parent.ShadowRoot
+		}
+	}
+	return nil
+}
+
+func siblingScope(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	if sr := shadowRootContaining(n); sr != nil {
+		return &dom.Node{Type: dom.NodeDocumentFragment, Doc: n.Doc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
+	}
+	return n.Parent
+}
+
+func (ix *SiblingIndex) siblingScope(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	if sr := shadowRootContaining(n); sr != nil {
+		if scope := ix.shadow[sr]; scope != nil {
+			return scope
+		}
+		scope := &dom.Node{Type: dom.NodeDocumentFragment, Doc: n.Doc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
+		if ix.shadow == nil {
+			ix.shadow = make(map[*dom.ShadowRoot]*dom.Node)
+		}
+		ix.shadow[sr] = scope
+		return scope
+	}
+	return n.Parent
 }
 
 func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total int) {
@@ -1890,7 +2580,11 @@ func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total in
 		}
 		return false
 	}
-	for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
+	scope := siblingScope(n)
+	if scope == nil {
+		return 0, 0
+	}
+	for c := scope.FirstChild; c != nil; c = c.NextSibling {
 		if !counts(c) {
 			continue
 		}
@@ -1903,7 +2597,7 @@ func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total in
 }
 
 func parseNth(arg string) (a, b int, ok bool) {
-	s := strings.ToLower(strings.Join(strings.Fields(arg), ""))
+	s := strings.ToLower(strings.TrimSpace(arg))
 	switch s {
 	case "":
 		return 0, 0, false
@@ -1912,45 +2606,126 @@ func parseNth(arg string) (a, b int, ok bool) {
 	case "even":
 		return 2, 0, true
 	}
-	i := strings.IndexByte(s, 'n')
-	if i < 0 {
-		v, err := strconv.Atoi(s)
-		if err != nil {
+	i := 0
+	sign := 1
+	if s[0] == '+' || s[0] == '-' {
+		if s[0] == '-' {
+			sign = -1
+		}
+		i++
+		if i >= len(s) {
 			return 0, 0, false
 		}
-		return 0, v, true
 	}
-	switch coef := s[:i]; coef {
-	case "", "+":
-		a = 1
-	case "-":
-		a = -1
-	default:
-		v, err := strconv.Atoi(coef)
-		if err != nil {
+	hasN := false
+	if i < len(s) && s[i] == 'n' {
+		a = sign
+		i++
+		hasN = true
+	} else {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == start {
 			return 0, 0, false
 		}
-		a = v
+		v, ok := parseNthInt(s[start:i])
+		if !ok {
+			return 0, 0, false
+		}
+		a = sign * v
+		if i < len(s) && s[i] == 'n' {
+			hasN = true
+			i++
+		} else {
+			if strings.TrimSpace(s[i:]) != "" {
+				return 0, 0, false
+			}
+			return 0, a, true
+		}
 	}
-	rest := s[i+1:]
+	if !hasN {
+		return 0, 0, false
+	}
+	rest := strings.TrimLeft(s[i:], " \t\r\n")
 	if rest == "" {
 		return a, 0, true
 	}
-	sign := 1
-	switch rest[0] {
-	case '+':
-		rest = rest[1:]
-	case '-':
-		sign = -1
-		rest = rest[1:]
+	bsign := 1
+	if rest[0] == '+' || rest[0] == '-' {
+		if rest[0] == '-' {
+			bsign = -1
+		}
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
+	} else {
+		return 0, 0, false
+	}
+	start := 0
+	for start < len(rest) && rest[start] >= '0' && rest[start] <= '9' {
+		start++
+	}
+	if start == 0 {
+		return 0, 0, false
+	}
+	v, ok := parseNthInt(rest[:start])
+	if !ok || strings.TrimSpace(rest[start:]) != "" {
+		return 0, 0, false
+	}
+	return a, bsign * v, true
+}
+
+func parseNthInt(value string) (int, bool) {
+	const maxNth = int64(1<<31 - 1)
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err == nil {
+		if parsed > maxNth {
+			parsed = maxNth
+		} else if parsed < -maxNth {
+			parsed = -maxNth
+		}
+		return int(parsed), true
+	}
+	negative := strings.HasPrefix(value, "-")
+	digits := strings.TrimPrefix(strings.TrimPrefix(value, "-"), "+")
+	if digits == "" {
+		return 0, false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	if negative {
+		return int(-maxNth), true
+	}
+	return int(maxNth), true
+}
+
+func CanonicalNth(arg string) (string, bool) {
+	a, b, ok := parseNth(arg)
+	if !ok {
+		return "", false
+	}
+	var out string
+	switch a {
+	case 0:
+		out = strconv.Itoa(b)
+	case 1:
+		out = "n"
+	case -1:
+		out = "-n"
 	default:
-		return 0, 0, false
+		out = strconv.Itoa(a) + "n"
 	}
-	v, err := strconv.Atoi(rest)
-	if err != nil {
-		return 0, 0, false
+	if a != 0 {
+		if b > 0 {
+			out += "+" + strconv.Itoa(b)
+		} else if b < 0 {
+			out += strconv.Itoa(b)
+		}
 	}
-	return a, sign * v, true
+	return out, true
 }
 
 func isFirstElementChild(n *dom.Node) bool {

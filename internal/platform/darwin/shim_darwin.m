@@ -59,7 +59,8 @@ enum {
 	// a tick nobody has taken yet is a frame the UI thread has already missed, and
 	// keeping it would turn one slow frame into a backlog that skews every later
 	// timing measurement.
-	kGoosieEventQueue = 512
+	kGoosieEventQueue = 512,
+	kGoosieIMEHold = 8
 };
 
 // kGoosieIdlePoll is how long the main loop waits for input before looking at the quit
@@ -93,6 +94,7 @@ static void GoosieAxSnapshotFree(GoosieAxSnapshot *snap) {
 		free((void *)snap->nodes[i].label);
 		free((void *)snap->nodes[i].value);
 		free((void *)snap->nodes[i].href);
+		free((void *)snap->nodes[i].value_text);
 	}
 	free(snap->nodes);
 	free(snap);
@@ -122,8 +124,55 @@ static NSString *axRoleName(int role) {
 		// The string is not measured on this host - no assistive client runs in a
 		// headless session - while the numeric code is pinned by the Go test.
 		case GOOSIE_AX_LIST_BOX: return NSAccessibilityListRole;
+		case GOOSIE_AX_NAVIGATION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_MAIN: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_BANNER: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_CONTENTINFO: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_FORM: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_REGION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_ARTICLE: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_COMPLEMENTARY: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_LIST: return NSAccessibilityListRole;
+		case GOOSIE_AX_LISTITEM: return NSAccessibilityRowRole;
+		case GOOSIE_AX_TABLE: return NSAccessibilityTableRole;
+		case GOOSIE_AX_ROW: return NSAccessibilityRowRole;
+		case GOOSIE_AX_CELL: return @"AXCell";
+		case GOOSIE_AX_COLUMNHEADER: return @"AXColumnHeader";
+		case GOOSIE_AX_ROWHEADER: return @"AXRowHeader";
+		case GOOSIE_AX_ROWGROUP: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_CAPTION: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_TABPANEL: return @"AXTabPanel";
+		case GOOSIE_AX_MENU: return NSAccessibilityMenuRole;
+		case GOOSIE_AX_MENUBAR: return NSAccessibilityMenuRole;
+		case GOOSIE_AX_MENUITEM: return NSAccessibilityMenuItemRole;
+		case GOOSIE_AX_DIALOG: return @"AXDialog";
+		case GOOSIE_AX_ALERTDIALOG: return @"AXDialog";
+		case GOOSIE_AX_ALERT: return @"AXAlert";
+		case GOOSIE_AX_SLIDER: return @"AXSlider";
+		case GOOSIE_AX_SPINBUTTON: return @"AXStepper";
+		case GOOSIE_AX_SEARCHBOX: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_CHECKBOX: return NSAccessibilityCheckBoxRole;
+		case GOOSIE_AX_RADIO: return NSAccessibilityRadioButtonRole;
+		case GOOSIE_AX_RADIOGROUP: return NSAccessibilityRadioGroupRole;
+		case GOOSIE_AX_SWITCH: return NSAccessibilityCheckBoxRole;
+		case GOOSIE_AX_TREE: return @"AXOutline";
+		case GOOSIE_AX_TREEITEM: return NSAccessibilityRowRole;
+		case GOOSIE_AX_SEPARATOR: return @"AXSeparator";
+		case GOOSIE_AX_GRID: return NSAccessibilityTableRole;
+		case GOOSIE_AX_GRIDCELL: return @"AXCell";
+		case GOOSIE_AX_TREEGRID: return NSAccessibilityTableRole;
+		case GOOSIE_AX_FIGURE: return NSAccessibilityGroupRole;
+		case GOOSIE_AX_DATE: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_TIME: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_DATETIME: return NSAccessibilityTextFieldRole;
+		case GOOSIE_AX_COLORWELL: return NSAccessibilityTextFieldRole;
 		default: return NSAccessibilityUnknownRole;
 	}
+}
+
+const char *GoosieAxRoleName(int role) {
+	NSString *name = axRoleName(role);
+	return name ? strdup([name UTF8String]) : NULL;
 }
 
 // GoosieAxElement is one published node as an assistive client sees it. It keeps
@@ -153,6 +202,7 @@ static NSString *axRoleName(int role) {
 	         children:(NSArray *)children;
 - (BOOL)accessibilityPerformPress;
 - (void)setAccessibilityValue:(id)value;
+- (void)updateWithAxProps:(const GoosieAxNode *)node;
 @end
 
 static void goosieAXPress(GoosieContentView *view, NSRect rect);
@@ -165,6 +215,22 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 	NSString *_label;
 	NSString *_value;
 	NSString *_href;
+	int _checkedState;
+	double _minValue;
+	BOOL _hasMinValue;
+	double _maxValue;
+	BOOL _hasMaxValue;
+	double _valueNow;
+	BOOL _hasValueNow;
+	NSString *_valueText;
+	BOOL _expanded;
+	BOOL _hasExpanded;
+	BOOL _modal;
+	BOOL _hasModal;
+	BOOL _required;
+	BOOL _hasRequired;
+	int _orientation;
+	BOOL _propsLive;
 	NSRect _frame;
 	// The view outlives every element - the window's own retain is what keeps it
 	// alive - so the reference is deliberately not retained: a retained view here
@@ -183,6 +249,7 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
                        view:(NSView *)view
                     children:(NSArray *)children {
 	if ((self = [super init])) {
+		_checkedState = -1;
 		_identifier = [identifier copy];
 		[self updateWithRole:role flags:flags label:label value:value href:href
 		              frame:frameInView view:view children:children];
@@ -212,11 +279,40 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 	_children = [children copy];
 }
 
+- (void)updateWithAxProps:(const GoosieAxNode *)node {
+	BOOL wasLive = _propsLive;
+	int oldChecked = _checkedState;
+	BOOL oldHasNow = _hasValueNow;
+	double oldNow = _valueNow;
+	_checkedState = node->checked_state;
+	_minValue = node->min_value;
+	_hasMinValue = node->has_min_value != 0;
+	_maxValue = node->max_value;
+	_hasMaxValue = node->has_max_value != 0;
+	_valueNow = node->value_now;
+	_hasValueNow = node->has_value_now != 0;
+	[_valueText release];
+	_valueText = node->value_text ? [[NSString alloc] initWithUTF8String:node->value_text] : nil;
+	_expanded = node->expanded != 0;
+	_hasExpanded = node->has_expanded != 0;
+	_modal = node->modal != 0;
+	_hasModal = node->has_modal != 0;
+	_required = node->required != 0;
+	_hasRequired = node->has_required != 0;
+	_orientation = node->orientation;
+	_propsLive = YES;
+	if (wasLive && (oldChecked != _checkedState || oldHasNow != _hasValueNow ||
+	    (oldHasNow && _hasValueNow && oldNow != _valueNow))) {
+		NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+	}
+}
+
 - (void)dealloc {
 	[_identifier release];
 	[_label release];
 	[_value release];
 	[_href release];
+	[_valueText release];
 	[_children release];
 	[super dealloc];
 }
@@ -242,11 +338,29 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 - (NSString *)accessibilityLabel { return _label; }
 
 - (id)accessibilityValue {
+	if (_checkedState >= 0) return @(_checkedState);
+	if (_hasValueNow) return @(_valueNow);
 	if (_role == GOOSIE_AX_TAB) return @((_flags & GOOSIE_AX_SELECTED) != 0);
 	// Keep an empty text field's AXValue present. AppKit otherwise treats a blank
 	// omnibox as having no value attribute, so assistive clients cannot set it.
 	if (_role == GOOSIE_AX_TEXT_FIELD) return _value ?: @"";
 	return _value.length > 0 ? _value : [super accessibilityValue];
+}
+
+- (id)accessibilityMinValue { return _hasMinValue ? @(_minValue) : nil; }
+
+- (id)accessibilityMaxValue { return _hasMaxValue ? @(_maxValue) : nil; }
+
+- (NSString *)accessibilityValueDescription { return _valueText; }
+
+- (BOOL)isAccessibilityExpanded { return _hasExpanded ? _expanded : NO; }
+
+- (BOOL)isAccessibilityModal { return _hasModal ? _modal : NO; }
+
+- (BOOL)isAccessibilityRequired { return _hasRequired ? _required : NO; }
+
+- (NSAccessibilityOrientation)accessibilityOrientation {
+	return (NSAccessibilityOrientation)_orientation;
 }
 
 - (NSURL *)accessibilityURL {
@@ -281,6 +395,9 @@ static void goosieAXSetValue(GoosieContentView *view, NSRect rect, id value, BOO
 		case GOOSIE_AX_LINK:
 		case GOOSIE_AX_TEXT_FIELD:
 		case GOOSIE_AX_TAB:
+		case GOOSIE_AX_CHECKBOX:
+		case GOOSIE_AX_RADIO:
+		case GOOSIE_AX_SWITCH:
 			goosieAXPress((GoosieContentView *)_view, _frame);
 			return YES;
 		default:
@@ -346,6 +463,11 @@ struct GoosieWindow {
 	GoosieEvent queue[kGoosieEventQueue];
 	int head;
 	int count;
+	GoosieEvent imeHold[kGoosieIMEHold];
+	int imeHoldCount;
+	int imeHoldActive;
+	int prevModFlags;
+	int modDown[8];
 	// quit is set by a close or a window-closed callback and is what releases a
 	// blocked GoosieNextEvent. Every commit block checks it before touching gw.
 	int quit;
@@ -412,6 +534,13 @@ static void push(GoosieWindow *gw, GoosieEvent ev) {
 		pthread_mutex_unlock(&gw->mu);
 		return;
 	}
+	if (ev.kind == GOOSIE_EV_IME && gw->imeHoldActive) {
+		if (gw->imeHoldCount < kGoosieIMEHold) {
+			gw->imeHold[gw->imeHoldCount++] = ev;
+		}
+		pthread_mutex_unlock(&gw->mu);
+		return;
+	}
 	if (gw->count >= kGoosieEventQueue) {
 		// queue[head] is the oldest event, and a ring this deep has been filling for at
 		// least eight frames of nobody reading. Evicting its oldest tick is the only
@@ -439,6 +568,23 @@ static void pushQuit(GoosieWindow *gw) {
 	gw->quit = 1;
 	pthread_cond_broadcast(&gw->cv);
 	pthread_mutex_unlock(&gw->mu);
+}
+
+static void imeHoldBegin(GoosieWindow *gw) {
+	pthread_mutex_lock(&gw->mu);
+	gw->imeHoldActive = 1;
+	gw->imeHoldCount = 0;
+	pthread_mutex_unlock(&gw->mu);
+}
+
+static int imeHoldTake(GoosieWindow *gw, GoosieEvent *held) {
+	pthread_mutex_lock(&gw->mu);
+	int n = gw->imeHoldCount;
+	for (int i = 0; i < n; i++) held[i] = gw->imeHold[i];
+	gw->imeHoldCount = 0;
+	gw->imeHoldActive = 0;
+	pthread_mutex_unlock(&gw->mu);
+	return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,6 +753,18 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	push(gw, ev);
 }
 
+static void pushModifierKey(GoosieWindow *gw, GoosieContentView *v, int keyCode, int action, int mods) {
+	GoosieEvent ev;
+	memset(&ev, 0, sizeof(ev));
+	ev.kind = GOOSIE_EV_KEY;
+	ev.action = action;
+	ev.scale = viewScale(v);
+	ev.at_ns = nowNs();
+	ev.mods = mods;
+	ev.keycode = keyCode;
+	push(gw, ev);
+}
+
 @implementation GoosieContentView {
 	GoosieWindow *_ownerRef;
 	// _imeEnabled routes printable key events through NSTextInputClient so an
@@ -729,6 +887,8 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	ev.scale = viewScale(self);
 	ev.at_ns = nowNs();
 	ev.mods = (int)e.modifierFlags;
+	ev.keycode = (int)e.keyCode;
+	ev.is_repeat = e.isARepeat ? 1 : 0;
 	// Map special keys by keyCode first; these produce no useful character.
 	switch (e.keyCode) {
 		case 126: ev.key = GOOSIE_KEY_UP; push(gw, ev); return;
@@ -746,7 +906,17 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 	// never go through the input context: the IME saw the press already and
 	// must not receive the same key twice.
 	if (action == GOOSIE_KEY_PRESS && _imeEnabled && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
-		if ([[self inputContext] handleEvent:e]) return;
+		GoosieEvent held[kGoosieIMEHold];
+		imeHoldBegin(gw);
+		if ([[self inputContext] handleEvent:e]) {
+			int n = imeHoldTake(gw, held);
+			ev.ime_handled = 1;
+			push(gw, ev);
+			for (int i = 0; i < n; i++) push(gw, held[i]);
+			return;
+		}
+		int n = imeHoldTake(gw, held);
+		for (int i = 0; i < n; i++) push(gw, held[i]);
 	}
 	// charactersIgnoringModifiers strips Cmd/Ctrl but keeps Option (dead keys,
 	// compose sequences). Control+letter yields a control code (1-26); convert
@@ -775,6 +945,40 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 
 - (void)keyDown:(NSEvent *)e { [self sendKey:e action:GOOSIE_KEY_PRESS]; }
 - (void)keyUp:(NSEvent *)e { [self sendKey:e action:GOOSIE_KEY_RELEASE]; }
+
+// flagsChanged is how AppKit reports a modifier key on its own: no keyDown
+// follows a Shift or Command press. The event's keyCode names the physical
+// key, and the low device-specific bits of modifierFlags say which side is
+// down, so a transition is a press or a release of that one key. When no
+// device bit moved, the stored per-key state toggles instead.
+- (void)flagsChanged:(NSEvent *)e {
+	GoosieWindow *gw = (GoosieWindow *)[self goosieOwner];
+	if (!gw) return;
+	static const int kKeyCodes[8] = {56, 60, 59, 62, 58, 61, 55, 54};
+	static const int kDevMasks[8] = {0x0002, 0x0004, 0x0001, 0x2000, 0x0020, 0x0040, 0x0008, 0x0010};
+	int cur = (int)e.modifierFlags;
+	int kc = (int)e.keyCode;
+	BOOL handled = NO;
+	BOOL anyTransition = NO;
+	for (int i = 0; i < 8; i++) {
+		BOOL was = (gw->prevModFlags & kDevMasks[i]) != 0;
+		BOOL now = (cur & kDevMasks[i]) != 0;
+		if (was == now) continue;
+		anyTransition = YES;
+		gw->modDown[i] = now ? 1 : 0;
+		pushModifierKey(gw, self, kKeyCodes[i], now ? GOOSIE_KEY_PRESS : GOOSIE_KEY_RELEASE, cur);
+		if (kKeyCodes[i] == kc) handled = YES;
+	}
+	gw->prevModFlags = cur;
+	if (handled || anyTransition) return;
+	for (int i = 0; i < 8; i++) {
+		if (kKeyCodes[i] != kc) continue;
+		int now = !gw->modDown[i];
+		gw->modDown[i] = now;
+		pushModifierKey(gw, self, kc, now ? GOOSIE_KEY_PRESS : GOOSIE_KEY_RELEASE, cur);
+		break;
+	}
+}
 
 // NSTextInputClient is the input method's view of this window. It carries no text
 // state of its own: insertions and marked-text updates are pushed to Go as EvIME
@@ -867,6 +1071,7 @@ static void pushIME(GoosieWindow *gw, int action, NSString *text) {
 			[el updateWithRole:n->role flags:n->flags label:label value:value href:href
 			            frame:frame view:self children:kids];
 		}
+		[el updateWithAxProps:n];
 		if (stable) [next setObject:el forKey:identifier];
 		[out addObject:el];
 		if (created) [el release];
@@ -1534,6 +1739,7 @@ void GoosieSetAccessibility(GoosieWindow *gw, const GoosieAxNode *nodes, int n) 
 					snap->nodes[i].label = goosieAxCopy(snap->nodes[i].label);
 					snap->nodes[i].value = goosieAxCopy(snap->nodes[i].value);
 					snap->nodes[i].href = goosieAxCopy(snap->nodes[i].href);
+					snap->nodes[i].value_text = goosieAxCopy(snap->nodes[i].value_text);
 				}
 			}
 		}

@@ -5,6 +5,7 @@ go 1.26.11
 replace github.com/dop251/goja => ./third_party/goja
 
 require (
+	github.com/andybalholm/brotli v1.2.7
 	github.com/dop251/goja v0.0.0-20260926152631-39ec2650adc9
 	golang.org/x/image v0.45.0
 	golang.org/x/net v0.62.0

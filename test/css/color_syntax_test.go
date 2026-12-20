@@ -41,6 +41,17 @@ func TestParseColorColor4Syntax(t *testing.T) {
 	}
 }
 
+func TestCanonicalColorRejectsNamesThatChangeLengthWhenLowercased(t *testing.T) {
+	for _, in := range []string{"\x88()", "\x88rgb(1 2 3)", "\u212argb(1 2 3)"} {
+		if got, ok := css.CanonicalComputedColor(in); ok {
+			t.Errorf("CanonicalComputedColor(%q) = %q, want rejected", in, got)
+		}
+		if got, ok := css.CanonicalSpecifiedColor(in); ok {
+			t.Errorf("CanonicalSpecifiedColor(%q) = %q, want rejected", in, got)
+		}
+	}
+}
+
 func TestParseColorRejectsMalformedFunctions(t *testing.T) {
 	for _, in := range []string{
 		"rgb(255 0)",

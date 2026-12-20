@@ -5,7 +5,6 @@ import (
 
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/layout"
-	"github.com/vyquocvu/goosie/internal/style"
 )
 
 func (s *Session) ShowPopover(n *dom.Node) bool {
@@ -230,26 +229,7 @@ func (s *Session) nodeAt(x, y float32) *dom.Node {
 }
 
 func (s *Session) ancestorScrollOffset(obj *layout.Object) (float32, float32) {
-	if s.jsRT == nil || obj.Node == nil {
-		return 0, 0
-	}
-	var dx, dy float32
-	for parent := obj.Parent; parent != 0; parent = s.Arena.Get(parent).Parent {
-		p := s.Arena.Get(parent)
-		if p.Node == nil || p.Style == nil {
-			continue
-		}
-		ps := p.Style
-		isScrollContainer := ps.Overflow == style.OverflowScroll || ps.Overflow == style.OverflowAuto ||
-			ps.OverflowX == style.OverflowScroll || ps.OverflowX == style.OverflowAuto ||
-			ps.OverflowY == style.OverflowScroll || ps.OverflowY == style.OverflowAuto
-		if !isScrollContainer {
-			continue
-		}
-		dx += float32(s.jsRT.ElementScrollOffset(p.Node, "scrollLeft"))
-		dy += float32(s.jsRT.ElementScrollOffset(p.Node, "scrollTop"))
-	}
-	return dx, dy
+	return s.ancestorScrollOffsetInArena(s.Arena, obj)
 }
 
 func isDescendantOrSelf(n, ancestor *dom.Node) bool {

@@ -319,6 +319,8 @@ func (p *calcExpr) call(name string) (float32, bool) {
 
 func (p *calcExpr) combine(name string, args []string) (float32, bool) {
 	switch strings.ToLower(name) {
+	case "sibling-index", "sibling-count":
+		return 1, true
 	case "calc":
 		if len(args) != 1 {
 			return 0, false

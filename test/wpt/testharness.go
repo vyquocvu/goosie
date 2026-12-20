@@ -69,10 +69,39 @@ type wptHarnessReport struct {
 	Skips         []string `json:"skips"`
 }
 
+func (r *Runner) runTestHarnessWatched(dt DiscoveredTest, query string) TestResult {
+	budget := time.Duration(r.cfg.Timeout)*time.Second*2 + 10*time.Second
+	done := make(chan TestResult, 1)
+	started := time.Now()
+	go func() { done <- r.runTestHarnessVariant(dt, query) }()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(budget):
+		return TestResult{
+			Path:       dt.Path,
+			Type:       dt.Type,
+			Status:     "timeout",
+			Message:    fmt.Sprintf("the engine did not return control within %s (blocked inside script or lock; the test goroutine is abandoned)", budget),
+			DurationMS: time.Since(started).Milliseconds(),
+		}
+	}
+}
+
+func testHarnessVariantQueries(configured, discovered []string) []string {
+	if len(configured) > 0 {
+		return configured
+	}
+	if len(discovered) > 1 {
+		return discovered
+	}
+	return nil
+}
+
 func (r *Runner) runTestHarness(dt DiscoveredTest) TestResult {
-	queries := r.cfg.TestVariants[dt.Path]
+	queries := testHarnessVariantQueries(r.cfg.TestVariants[dt.Path], dt.Variants)
 	if len(queries) == 0 {
-		return r.runTestHarnessVariant(dt, "")
+		return r.runTestHarnessWatched(dt, "")
 	}
 	combined := TestResult{Path: dt.Path, Type: dt.Type}
 	allPassed, allSkipped := true, true
@@ -85,7 +114,7 @@ func (r *Runner) runTestHarness(dt DiscoveredTest) TestResult {
 			combined.Variants = append(combined.Variants, TestVariantResult{Query: query, Status: "error", Message: err.Error()})
 			return combined
 		}
-		result := r.runTestHarnessVariant(dt, query)
+		result := r.runTestHarnessWatched(dt, query)
 		combined.Variants = append(combined.Variants, TestVariantResult{
 			Query: query, Status: result.Status, Message: result.Message, DurationMS: result.DurationMS,
 		})
@@ -323,6 +352,11 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		return tr
 	}
 	runtime.EnableTestUserActivationHook()
+	runtime.SetTestKeyboardModalityHook(func(modality bool) {
+		if session != nil {
+			session.SetKeyboardFocusModality(modality)
+		}
+	})
 	fetchScriptImpl := func(_ string, resourceURL string) ([]byte, error) {
 		parsed, err := url.Parse(resourceURL)
 		if err != nil {
@@ -443,6 +477,43 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		}
 		return string(data), nil
 	}
+	fetchFont := func(_ string, resourceURL string) (engine.FontResult, error) {
+		parsed, err := url.Parse(resourceURL)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		transportURL, ok := wptLocalTransportURL(parsed, baseURL)
+		if !ok {
+			return engine.FontResult{}, fmt.Errorf("WPT font URL is outside the local WPT server aliases")
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, transportURL.String(), nil)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		request.Host = parsed.Host
+		response, err := client.Do(request)
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return engine.FontResult{}, fmt.Errorf("WPT font fetch: HTTP %d", response.StatusCode)
+		}
+		data, err := io.ReadAll(io.LimitReader(response.Body, internalnet.MaxResponseBytes+1))
+		if err != nil {
+			return engine.FontResult{}, err
+		}
+		if len(data) > internalnet.MaxResponseBytes {
+			return engine.FontResult{}, fmt.Errorf("WPT font exceeds the response byte limit")
+		}
+		headers := map[string]string{}
+		for _, name := range []string{"Access-Control-Allow-Origin", "Timing-Allow-Origin"} {
+			if value := response.Header.Get(name); value != "" {
+				headers[name] = value
+			}
+		}
+		return engine.FontResult{Data: data, Headers: headers}, nil
+	}
 	loadIFrame := func(base, source string) (*dom.Document, error) {
 		iframeRequests.Add(1)
 		if strings.HasPrefix(strings.ToLower(source), "data:") {
@@ -508,6 +579,8 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			encoding = strings.ToUpper(encoding)
 		}
 		doc.CharacterSet = encoding
+		doc.ContentType = contentType
+		doc.FinalURL = response.Request.URL.String()
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
@@ -570,6 +643,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			return nil, err
 		}
 		doc.CharacterSet = encoding
+		doc.ContentType = contentType
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
@@ -598,8 +672,12 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		engine.WithScripts(testURL, fetchScript),
 		engine.WithLinkedCSS(testURL, fetchCSS),
 		engine.WithImages(testURL, fetchImage),
+		engine.WithCustomFontLoading(testURL, fetchFont, r.fonts),
 		engine.WithIFrameDocumentLoader(loadIFrame),
 		engine.WithIFrameFormSubmitter(submitIFrame),
+	}
+	if r.fonts != nil {
+		options = append(options, engine.WithMetrics(r.fonts))
 	}
 	if parsedDocument != nil {
 		options = append(options, engine.WithDocumentTree(parsedDocument))
@@ -972,6 +1050,23 @@ const wptResultCollectorScript = `(function () {
 const wptTestDriverInputShim = `(function () {
   if (!window.test_driver) return;
   const heldKeys = new Set();
+  const keyboardCodeForKey = key => {
+    if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
+    if (/^[0-9]$/.test(key)) return "Digit" + key;
+    if (/^[!@#$%^&*()]$/.test(key)) return "Digit" + "1234567890"["!@#$%^&*()".indexOf(key)];
+    const named = {" ": "Space", "Space": "Space", "Spacebar": "Space", "Enter": "Enter", "Tab": "Tab", "Escape": "Escape", "Backspace": "Backspace", "Delete": "Delete", "Insert": "Insert", "Home": "Home", "End": "End", "PageUp": "PageUp", "PageDown": "PageDown", "CapsLock": "CapsLock", "ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight", "ArrowUp": "ArrowUp", "ArrowDown": "ArrowDown", "Shift": "ShiftLeft", "Control": "ControlLeft", "Alt": "AltLeft", "Meta": "MetaLeft", "AltGraph": "AltRight", "\u0060": "Backquote", "~": "Backquote", "-": "Minus", "_": "Minus", "=": "Equal", "+": "Equal", "[": "BracketLeft", "{": "BracketLeft", "]": "BracketRight", "}": "BracketRight", "\\": "Backslash", "|": "Backslash", ";": "Semicolon", ":": "Semicolon", "'": "Quote", "\"": "Quote", ",": "Comma", "<": "Comma", ".": "Period", ">": "Period", "/": "Slash", "?": "Slash"};
+    if (named[key]) return named[key];
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) return key;
+    if (/^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma|Backspace|Clear)|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right))$/.test(key)) return key;
+    return "";
+  };
+  const keyboardLocationForCode = code => {
+    if (!code) return 0;
+    if (code.indexOf("Numpad") === 0) return 3;
+    if (/(Shift|Control|Alt|Meta)Left$/.test(code)) return 1;
+    if (/(Shift|Control|Alt|Meta)Right$/.test(code)) return 2;
+    return 0;
+  };
   const parentWindow = window;
   const activeSpaceKeys = new Map();
   const pointerPositions = new Map();
@@ -1025,11 +1120,7 @@ const wptTestDriverInputShim = `(function () {
     const window = context || parentWindow;
     const document = window.document || parentWindow.document;
     const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE008": "Shift", "\uE009": "Control", "\uE00A": "Alt", "\uE03D": "Meta", "\u2318": "Meta", "\uE00C": "Escape", "\uE00D": "Space", "\uE00E": "PageUp", "\uE00F": "PageDown", "\uE010": "End", "\uE011": "Home", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE016": "Insert", "\uE017": "Delete", "\uE018": ";", "\uE019": "="};
-    const keyCode = key => {
-      if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
-      if (/^[0-9]$/.test(key)) return "Digit" + key;
-      return ({" ": "Space", "Space": "Space", "Enter": "Enter", "Tab": "Tab", "ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight", "ArrowUp": "ArrowUp", "ArrowDown": "ArrowDown", "Shift": "ShiftLeft", "Control": "ControlLeft", "Alt": "AltLeft", "Meta": "MetaLeft"})[key] || "";
-    };
+    const keyCode = key => keyboardCodeForKey(key);
     const focusables = () => Array.from(document.querySelectorAll("a[href],area[href],button,input,select,textarea,iframe,[tabindex]"))
       .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
     const radioArrow = (current, key) => {
@@ -1165,8 +1256,11 @@ const wptTestDriverInputShim = `(function () {
           const alt = heldKeys.has("Alt") || key === "Alt";
           const meta = heldKeys.has("Meta") || key === "Meta";
           const eventKey = shift && /^[a-z]$/.test(key) ? key.toUpperCase() : key;
+          const code = keyCode(key);
+          const location = keyboardLocationForCode(code);
+          const repeat = down && heldKeys.has(key);
           const ev = new KeyboardEvent(down ? "keydown" : "keyup", {
-            key: eventKey, code: keyCode(key), bubbles: true, cancelable: true,
+            key: eventKey, code, location, repeat, bubbles: true, cancelable: true,
             shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: meta
           });
           target.dispatchEvent(ev);
@@ -1174,7 +1268,7 @@ const wptTestDriverInputShim = `(function () {
           const printable = eventKey.length === 1 && eventKey.charCodeAt(0) >= 0x20 && eventKey.charCodeAt(0) < 0xE000;
           if (down && !defaultPrevented && printable && !ctrl && !alt && !meta) {
             const keypress = new KeyboardEvent("keypress", {
-              key: eventKey, code: keyCode(key), bubbles: true, cancelable: true,
+              key: eventKey, code, location, repeat, bubbles: true, cancelable: true,
               shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: meta
             });
             target.dispatchEvent(keypress);
@@ -1211,7 +1305,8 @@ const wptTestDriverInputShim = `(function () {
             const isWordDeletion = alt && (key === "Backspace" || key === "Delete");
             const isEditableCaretKey = (key === "ArrowLeft" || key === "ArrowRight") &&
               (target.isContentEditable || target.localName === "input" || target.localName === "textarea");
-            if ((isWordDeletion || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
+            const isScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(key);
+            if ((isWordDeletion || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || isScrollKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
                 typeof window.__goosieTestDriverKeyDefault === "function") {
               window.__goosieTestDriverKeyDefault(eventKey, shift, ctrl, alt, meta);
             }
@@ -1356,14 +1451,22 @@ const wptTestDriverInputShim = `(function () {
           const selection = element.ownerDocument && element.ownerDocument.getSelection();
           if (selection) selection.collapse(textNode, textNode.length);
         }
-      } else if (typeof element.focus === "function") element.focus();
+      }
       const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
+      const clickableFocus = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary", "label"].includes(element.localName);
+      if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(clickableFocus ? false : true);
       if (typeof targetWindow.__goosieGrantUserActivation === "function") targetWindow.__goosieGrantUserActivation();
       if (typeof targetWindow.__goosieTestDriverClick === "function") targetWindow.__goosieTestDriverClick(element);
       else element.click();
+      const focusable = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary"].includes(element.localName);
+      if (focusable && typeof element.focus === "function" && element.ownerDocument && element.ownerDocument.activeElement !== element) {
+        element.focus();
+      }
     });
   };
   window.test_driver.send_keys = function (element, keys) {
+    const targetWindow = element && element.ownerDocument && element.ownerDocument.defaultView || window;
+    if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(true);
     const activeEditableAncestor = document.activeElement && document.activeElement !== element &&
       document.activeElement.isContentEditable && document.activeElement.contains && document.activeElement.contains(element);
     if (element && document.activeElement !== element && !activeEditableAncestor && typeof element.focus === "function") {
@@ -1384,27 +1487,36 @@ const wptTestDriverInputShim = `(function () {
           return false;
         };
         if (findLastText(element) && selection) selection.collapse(textNode, textNode.length);
-      } else if (!hadSelectionInTarget && (element.localName === "input" || element.localName === "textarea") && typeof element.setSelectionRange === "function") {
+      } else if (!hadSelectionInTarget && element.localName === "input" && typeof element.setSelectionRange === "function") {
         const end = String(element.value || "").length;
         element.setSelectionRange(end, end);
+      } else if (!hadSelectionInTarget && element.localName === "textarea" && typeof element.setSelectionRange === "function" &&
+        String(keys).length === 1 && ["\uE00E", "\uE00F", "\uE010", "\uE011", "\uE012", "\uE013", "\uE014", "\uE015"].includes(String(keys))) {
+        element.setSelectionRange(0, 0);
       }
     }
     for (const key of String(keys)) {
-          const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
+          const keyNames = {"\uE003": "Backspace", "\uE004": "Tab", "\uE006": "Enter", "\uE007": "Enter", "\uE00C": "Escape", "\uE00E": "PageUp", "\uE00F": "PageDown", "\uE010": "End", "\uE011": "Home", "\uE012": "ArrowLeft", "\uE013": "ArrowUp", "\uE014": "ArrowRight", "\uE015": "ArrowDown", "\uE017": "Delete"};
       const keyName = keyNames[key] || key;
-      const code = ["Backspace", "Delete", "Enter", "Escape"].includes(keyName) ? keyName : (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : "");
-      const keydown = new KeyboardEvent("keydown", {key: keyName, code, bubbles: true, cancelable: true});
+      const code = keyboardCodeForKey(keyName);
+      const location = keyboardLocationForCode(code);
+      const modifierFlags = {};
+      if (key === "\uE009") modifierFlags.ctrlKey = true;
+      if (key === "\uE00A") modifierFlags.altKey = true;
+      if (key === "\uE03D") modifierFlags.metaKey = true;
+      if (key === "\uE008") modifierFlags.shiftKey = true;
+      const keydown = new KeyboardEvent("keydown", {key: keyName, code, location, bubbles: true, cancelable: true, ...modifierFlags});
       element.dispatchEvent(keydown);
       let keyCanceled = keydown.defaultPrevented;
       if (!keyCanceled && key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000) {
-        const keypress = new KeyboardEvent("keypress", {key: keyName, code, bubbles: true, cancelable: true});
+        const keypress = new KeyboardEvent("keypress", {key: keyName, code, location, bubbles: true, cancelable: true});
         element.dispatchEvent(keypress);
         keyCanceled = keypress.defaultPrevented;
       }
       const activateSpace = keyName === " " && !keydown.defaultPrevented && isSpaceActivatable(element);
       if (activateSpace) setTestActive(element, true);
       const finishKey = () => {
-        const keyup = new KeyboardEvent("keyup", {key: keyName, code, bubbles: true, cancelable: true});
+        const keyup = new KeyboardEvent("keyup", {key: keyName, code, location, bubbles: true, cancelable: true});
         element.dispatchEvent(keyup);
         if (activateSpace) {
           setTestActive(element, false);
@@ -1541,7 +1653,14 @@ const wptTestDriverInputShim = `(function () {
         const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
         const keyDefault = targetWindow.__goosieTestDriverKeyDefault;
         const isInsertKey = key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000;
-        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey) && typeof keyDefault === "function") {
+        const isCaretOrScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(keyName);
+        const keyDefaultAt = targetWindow.__goosieTestDriverKeyDefaultAt;
+        if (isCaretOrScrollKey && typeof keyDefaultAt === "function") {
+          keyDefaultAt(element, keyName, false, false, false, false);
+          finishKey();
+          continue;
+        }
+        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey || isCaretOrScrollKey) && typeof keyDefault === "function") {
           keyDefault(keyName, false, false, false, false);
           finishKey();
           continue;
@@ -1595,7 +1714,14 @@ const wptTestDriverInputShim = `(function () {
         const targetWindow = element.ownerDocument && element.ownerDocument.defaultView || window;
         const keyDefault = targetWindow.__goosieTestDriverKeyDefault;
         const isInsertKey = key.length === 1 && key.charCodeAt(0) >= 0x20 && key.charCodeAt(0) < 0xE000;
-        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey) && typeof keyDefault === "function") {
+        const isCaretOrScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(keyName);
+        const keyDefaultAt = targetWindow.__goosieTestDriverKeyDefaultAt;
+        if (isCaretOrScrollKey && typeof keyDefaultAt === "function") {
+          keyDefaultAt(element, keyName, false, false, false, false);
+          finishKey();
+          continue;
+        }
+        if ((keyName === "Backspace" || keyName === "Delete" || keyName === "Enter" || isInsertKey || isCaretOrScrollKey) && typeof keyDefault === "function") {
           keyDefault(keyName, false, false, false, false);
           finishKey();
           continue;

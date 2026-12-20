@@ -71,6 +71,18 @@ VIEWPORT_H = 1024
 DPR = 1
 GATE_FRAMES = 120
 CHROMIUM_TIMEOUT_MS = 30_000
+# One Playwright page per Chromium capture, opened and closed around that
+# capture alone. A reused page is poisoned by its first failed navigation:
+# measured on this host, after bbc.com/news failed with ERR_CONNECTION_REFUSED
+# every later goto on the same page failed with "Navigation interrupted by
+# another navigation to chrome-error://chromewebdata/" (82 consecutive
+# CHROMIUM_FETCH_FAILED rows in the 2026-12-09 sweep), while a fresh page
+# loaded the same URL normally. Fresh pages also isolate cookies/storage
+# between sites, which a reused page silently carries over. Measured cost on
+# this host: ~49 ms extra per capture (local data-URL A/B 67.4 ms reused vs
+# 116.6 ms fresh; live sample +0.47 s over 9 captures), i.e. ~6 s over a
+# 100-page sweep plus its noise rerenders against a 20-45 minute budget.
+CHROMIUM_PAGE_STRATEGY = "fresh-page-per-capture"
 GOOSIE_TIMEOUT_S = 120
 SPACING_S = 0.15
 # cmd/goosie/drive.go:170 hard-codes a 25 s deadline for paced modes and still
@@ -122,9 +134,14 @@ FATAL_RE = re.compile(r"goosie: goosie|build session|fatal|error|refus", re.I)
 # never read. See GOOSIE-LIVE-004; the fix is the name, the note and a
 # distribution section, not a new pass mark.
 TERMINAL_LABEL = "UNFLAGGED"
+CHROMIUM_FETCH_FAILED_LABEL = "CHROMIUM_FETCH_FAILED"
+GOOSIE_FETCH_FAILED_LABEL = "GOOSIE_FETCH_FAILED"
+REFUSED_BY_SOURCE_LABEL = "REFUSED_BY_SOURCE"
 LADDER = [
-    "FETCH_FAILED",          # reference browser could not load the page
-    "GOOSIE_TIMEOUT",        # Goosie ran past GOOSIE_TIMEOUT_S
+    CHROMIUM_FETCH_FAILED_LABEL,  # reference browser could not load the page
+    GOOSIE_FETCH_FAILED_LABEL,    # goosie fetch did not complete, no goosie PNG
+    REFUSED_BY_SOURCE_LABEL,      # source answered 4xx/5xx; goosie rendered the refusal body
+    "GOOSIE_TIMEOUT",             # Goosie ran past GOOSIE_TIMEOUT_S
     "ADMISSION_CAPPED",      # a document limit refused the page (rc 0 or 1)
     "GOOSIE_CRASH",          # nonzero exit that is not a refusal
     "GOOSIE_RENDER_MISSING",  # exit 0, no PNG
@@ -154,8 +171,9 @@ SCORED_LABELS = {
 # measurements as null rather than as an absent field.
 MEASURED_KEYS = ("pct_exact", "ink_goosie", "ink_chromium", "worst_iou",
                  "coverage", "n_blank_bands", "n_reference_bands",
-                 "goosie_shape", "chromium_shape")
-STABLE_ROW_KEYS = ("url", "label", "notes", "doc_height") + MEASURED_KEYS
+                 "goosie_shape", "chromium_shape", "http_status")
+STABLE_ROW_KEYS = ("url", "label", "notes", "doc_height",
+                   "terminal_warning") + MEASURED_KEYS
 # The heading of the report section that sorts the terminal-labelled pages by
 # pct_exact. Its wording is load-bearing: a reader must not mistake a decade
 # cut for a pass mark, so the heading itself says what the table is not.
@@ -166,12 +184,57 @@ DECADE_SECTION_TITLE = ("Terminal-labelled pages by pct_exact decade — "
 # must not be read as "the engine failed on N sites".
 REFUSAL_SECTION_TITLE = "Pages that are not engine measurements"
 REFUSAL_DIAG = re.compile(r"goosie: the source (?:refused|returned) .* with HTTP (\d{3})")
+FETCH_DIAG_RE = re.compile(r"goosie: (?:goosie: )?fetch ")
+PARTIAL_SCREENSHOT_DIAG = re.compile(
+    r"^goosie: screenshot did not settle: (deadline|frame-ceiling|raster-stall)$", re.M)
+
+TERMINAL_WARN_PCT_EXACT = 60.0
+TERMINAL_WARN_WORST_IOU = 0.2
+
+
+def refused_http_status(stderr: str) -> int | None:
+    # Status source: stderr line from reportRefusedDocument (document_loader.go),
+    # emitted only for status >= 400; the range guard keeps a stray 200 out.
+    m = REFUSAL_DIAG.search(stderr or "")
+    if not m:
+        return None
+    status = int(m.group(1))
+    return status if 400 <= status < 600 else None
 
 
 def refused_status(row: dict) -> int | None:
-    """The HTTP status behind a refusal row, or None when Goosie saw the page."""
-    m = REFUSAL_DIAG.search(row.get("goosie_diag") or "")
-    return int(m.group(1)) if m else None
+    """First-class http_status when present, else the legacy diag text."""
+    status = row.get("http_status")
+    if isinstance(status, int) and 400 <= status < 600:
+        return status
+    return refused_http_status(row.get("goosie_diag") or "")
+
+
+def goosie_fetch_did_not_complete(caps: dict, m: dict) -> bool:
+    no_goosie_shape = not caps.get("goosie_png") and not m.get("goosie_shape")
+    return no_goosie_shape and bool(FETCH_DIAG_RE.search(caps.get("goosie_stderr", "")))
+
+
+def preferred_fetch_failed_label(chromium_fetch_failed: bool,
+                                 goosie_fetch_failed: bool) -> str | None:
+    # Both fail: chromium wins -- no reference image, no engine attribution.
+    if chromium_fetch_failed:
+        return CHROMIUM_FETCH_FAILED_LABEL
+    if goosie_fetch_failed:
+        return GOOSIE_FETCH_FAILED_LABEL
+    return None
+
+
+def terminal_low_agreement_warning(pct_exact, worst_iou) -> str | None:
+    reasons = []
+    if pct_exact is not None and pct_exact < TERMINAL_WARN_PCT_EXACT:
+        reasons.append(f"pct_exact {pct_exact} < {TERMINAL_WARN_PCT_EXACT:g}")
+    if worst_iou is not None and worst_iou < TERMINAL_WARN_WORST_IOU:
+        reasons.append(f"worst_iou {worst_iou} < {TERMINAL_WARN_WORST_IOU:g}")
+    if not reasons:
+        return None
+    return ("warning, not a gate: " + "; ".join(reasons)
+            + " despite reaching the terminal rung")
 
 
 def load_corpus(path: Path) -> list[dict]:
@@ -238,11 +301,27 @@ def compare(goosie_png: Path, chromium_png: Path) -> dict:
 
 def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     """Assign exactly one label, following LADDER order."""
-    if caps.get("fetch_error"):
-        return "FETCH_FAILED", [caps["fetch_error"]]
+    stderr = caps.get("goosie_stderr", "")
+    chromium_fetch_failed = bool(caps.get("fetch_error"))
+    goosie_fetch_failed = goosie_fetch_did_not_complete(caps, m)
+    preferred_fetch_failed = preferred_fetch_failed_label(
+        chromium_fetch_failed, goosie_fetch_failed)
+    if preferred_fetch_failed == CHROMIUM_FETCH_FAILED_LABEL:
+        notes = [caps["fetch_error"]]
+        if goosie_fetch_failed:  # both failed: keep the goosie side in the notes
+            notes.append("goosie fetch also failed: " + _diag(stderr, FETCH_DIAG_RE))
+        return CHROMIUM_FETCH_FAILED_LABEL, notes
+    if preferred_fetch_failed == GOOSIE_FETCH_FAILED_LABEL:
+        return GOOSIE_FETCH_FAILED_LABEL, [f"rc={caps.get('goosie_rc')}",
+                                            _diag(stderr, FETCH_DIAG_RE)]
+    source_refused_status = refused_http_status(stderr)
+    if source_refused_status is not None:
+        return REFUSED_BY_SOURCE_LABEL, [
+            f"source answered HTTP {source_refused_status} to goosie; "
+            "the rendered refusal body is not the page",
+            _diag(stderr, REFUSAL_DIAG)]
     if caps.get("goosie_timed_out"):
         return "GOOSIE_TIMEOUT", [f"ran > {GOOSIE_TIMEOUT_S}s"]
-    stderr = caps.get("goosie_stderr", "")
     if CAP_RE.search(stderr):
         return "ADMISSION_CAPPED", [f"rc={caps.get('goosie_rc')}", _diag(stderr, CAP_RE)]
     if caps.get("goosie_rc") not in (0, None):
@@ -259,6 +338,9 @@ def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     if m["ink_chromium"] < LIVE_MIN_INK:
         return "REFERENCE_EMPTY", [f"Chromium itself painted {m['ink_chromium']} ink px; "
                                    "this page cannot test the engine"]
+    partial = PARTIAL_SCREENSHOT_DIAG.search(stderr)
+    if partial:
+        return "NOT_SETTLED", ["screenshot ended before settling: " + partial.group(1)]
     if caps["doc_height"] <= 0:
         if m["ink_goosie"] >= LIVE_MIN_INK:
             # Measured on nytimes.com and usatoday.com: the structure run
@@ -280,13 +362,18 @@ def classify(caps: dict, m: dict) -> tuple[str, list[str]]:
     # The terminal rung. It reports what the ladder did NOT test instead of
     # letting the reader assume it passed: pixel agreement and band position.
     # No threshold here, deliberately -- see GOOSIE-LIVE-004.
-    return TERMINAL_LABEL, [
+    notes = [
         "no rung above fired; this is not a claim that the render agrees",
         f"pct_exact {m['pct_exact']}% of pixels match within {parity.THRESHOLD}/channel, "
         f"worst_iou {m['worst_iou']} is the weakest reference-band overlap",
         f"coverage {m['coverage']} is ink mass (goosie/chromium), not position, "
         f"and {m['n_blank_bands']} of {m['n_reference_bands']} reference bands are empty",
     ]
+    low_agreement_warning = terminal_low_agreement_warning(
+        m["pct_exact"], m["worst_iou"])
+    if low_agreement_warning:
+        notes.append(low_agreement_warning)
+    return TERMINAL_LABEL, notes
 
 
 def measure_site(entry: dict, renderers, artifacts: Path, tag: str) -> dict:
@@ -327,6 +414,10 @@ def measure_site(entry: dict, renderers, artifacts: Path, tag: str) -> dict:
         "goosie_diag": diag,
         "structure_diag": gate_error,
         "maybe_partial": label == "NOT_SETTLED",
+        "http_status": refused_http_status(stderr),
+        "terminal_warning": (terminal_low_agreement_warning(
+            m.get("pct_exact"), m.get("worst_iou"))
+            if label == TERMINAL_LABEL else None),
     }
     row.update({k: v for k, v in m.items() if k != "blank_bands"})
     row["blank_bands"] = m.get("blank_bands", [])
@@ -347,11 +438,10 @@ class LiveRenderers:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(args=["--force-device-scale-factor=1"])
-        context_args = {"viewport": {"width": VIEWPORT_W, "height": VIEWPORT_H},
-                        "device_scale_factor": DPR}
+        self._context_args = {"viewport": {"width": VIEWPORT_W, "height": VIEWPORT_H},
+                              "device_scale_factor": DPR}
         if chromium_user_agent:
-            context_args["user_agent"] = chromium_user_agent
-        self._page = self._browser.new_page(**context_args)
+            self._context_args["user_agent"] = chromium_user_agent
         self.binary = binary
         self.last_chromium_secs = 0.0
         # When a site answers with a download (target.com did on sweep 10; a
@@ -367,14 +457,26 @@ class LiveRenderers:
         shutil.rmtree(self._download_dir, ignore_errors=True)
 
     def chromium(self, url: str, path: Path) -> str:
+        # A fresh page (hence a fresh context: no cookie/storage carry-over)
+        # per capture -- see CHROMIUM_PAGE_STRATEGY. Page creation is inside
+        # the try so a browser that died mid-sweep degrades to this row's
+        # fetch_error instead of killing the sweep, and a close failure can
+        # never mask the goto/screenshot error it follows.
         t0 = time.monotonic()
+        page = None
         try:
-            self._page.goto(url, wait_until="load", timeout=CHROMIUM_TIMEOUT_MS)
-            self._page.screenshot(path=str(path), animations="disabled")
+            page = self._browser.new_page(**self._context_args)
+            page.goto(url, wait_until="load", timeout=CHROMIUM_TIMEOUT_MS)
+            page.screenshot(path=str(path), animations="disabled")
             return ""
         except Exception as exc:  # a dead host is a label, not a crash of this tool
             return f"{type(exc).__name__}: {str(exc)[:160]}"
         finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:
+                    pass
             self.last_chromium_secs = time.monotonic() - t0
 
     def _run(self, argv: list[str]) -> tuple[int, float, str, bool]:
@@ -579,6 +681,7 @@ def write_reports(rows: list[dict], counts: dict, scored: int, run_id: str,
             "viewport": [VIEWPORT_W, VIEWPORT_H], "dpr": DPR,
             "chromium": {"wait_until": "load", "timeout_ms": CHROMIUM_TIMEOUT_MS,
                          "animations": "disabled", "full_page": False,
+                         "page_strategy": CHROMIUM_PAGE_STRATEGY,
                          "user_agent": chromium_user_agent},
             "goosie": {"screenshot_floor_frames": 8,
                        "deadline_seconds_hardcoded": SCREENSHOT_DEADLINE_S,
@@ -589,7 +692,9 @@ def write_reports(rows: list[dict], counts: dict, scored: int, run_id: str,
         "thresholds": {"coverage_ok": LIVE_COVERAGE_OK, "min_ink": LIVE_MIN_INK,
                        "max_blank_bands": LIVE_MAX_BLANK_BANDS,
                        "pixel_threshold": parity.THRESHOLD,
-                       "min_scored": MIN_SCORED},
+                       "min_scored": MIN_SCORED,
+                       "terminal_warn_pct_exact_below": TERMINAL_WARN_PCT_EXACT,
+                       "terminal_warn_worst_iou_below": TERMINAL_WARN_WORST_IOU},
         "pages_in_corpus": len(rows),
         "pages_scored": scored,
         "floor_met": scored >= MIN_SCORED,
@@ -668,7 +773,18 @@ def render_markdown(payload: dict) -> str:
         f", {'met' if payload['floor_met'] else 'NOT met — the run is broken'}).",
         "",
     ]
-    ua = (payload.get("contract", {}).get("chromium") or {}).get("user_agent") or ""
+    chromium_contract = payload.get("contract", {}).get("chromium") or {}
+    # Absent in reports written before the field existed; those still render.
+    page_strategy = chromium_contract.get("page_strategy") or ""
+    if page_strategy:
+        lines += [
+            f"Chromium reference page strategy: `{page_strategy}` — a failed "
+            "navigation poisons a reused Page for every later capture, so each "
+            "capture opens and closes its own page (fresh context; no "
+            "cookie/storage carry-over between sites).",
+            "",
+        ]
+    ua = chromium_contract.get("user_agent") or ""
     if ua:
         lines += [
             f"Chromium reference UA: `{ua}` — set explicitly so UA-negotiated sites "
@@ -702,28 +818,35 @@ def render_markdown(payload: dict) -> str:
         if payload["counts"].get(label):
             lines.append(f"| `{label}` | {payload['counts'][label]} |")
     refused = [r for r in rows if refused_status(r)]
-    goosie_fetch_failed = [
+    goosie_fetch_rows = [
         r for r in rows
-        if (r.get("goosie_diag") or "").startswith("goosie: fetch ")
-        and not refused_status(r)
+        if r["label"] == GOOSIE_FETCH_FAILED_LABEL
+        or (FETCH_DIAG_RE.search(r.get("goosie_diag") or "")
+            and not refused_status(r))
     ]
-    if refused or goosie_fetch_failed:
+    chromium_fetch_rows = [
+        r for r in rows if r["label"] == CHROMIUM_FETCH_FAILED_LABEL
+    ]
+    if refused or goosie_fetch_rows or chromium_fetch_rows:
         lines += ["", f"## {REFUSAL_SECTION_TITLE}", "",
-                  "These rows are in the corpus, but their Goosie pixels are not a rendering "
-                  "of the site: the server answered with a 4xx (Goosie draws the refusal body) "
-                  "or the fetch did not complete. Chromium reached the real page, so the label "
-                  "says nothing about the engine's layout of that site — including the rows "
-                  "that happen to land on the terminal rung. They stay in the corpus and in "
-                  "the label table; dropping them would understate how much of the live "
-                  "corpus is currently unmeasurable.", "",
+                  "These rows are in the corpus, but they are not engine measurements: "
+                  "the source refused Goosie with a 4xx/5xx (Goosie draws the refusal "
+                  "body), a fetch did not complete on one side, or Chromium could not "
+                  "load the page. The label says nothing about the engine's layout of "
+                  "that site. They stay in the corpus and in the label table; dropping "
+                  "them would understate how much of the live corpus is unmeasurable.", "",
                   "| url | label | why |", "| --- | --- | --- |"]
         for r in refused:
             lines.append(f"| {r['url']} | `{r['label']}` | source answered HTTP "
                          f"{refused_status(r)}; Goosie rendered the refusal |")
-        for r in goosie_fetch_failed:
-            why = (r.get("goosie_diag") or "").splitlines()[0]
+        for r in goosie_fetch_rows:
+            why = (r.get("goosie_diag") or "goosie fetch did not complete")
             lines.append(f"| {r['url']} | `{r['label']}` | Goosie fetch did not complete: "
-                         f"`{why}` |")
+                         f"`{why.splitlines()[0]}` |")
+        for r in chromium_fetch_rows:
+            why = " ".join((r.get("fetch_error") or "Chromium fetch failed").split())
+            lines.append(f"| {r['url']} | `{r['label']}` | Chromium could not load the "
+                         f"page: `{why[:160]}` |")
     lines += ["", "## By category", "",
               f"| category | {TERMINAL_LABEL} | other labels |",
               "| --- | --- | --- |"]
@@ -754,11 +877,18 @@ def render_markdown(payload: dict) -> str:
         lines.append(f"| {d['decade']} | {d['pages']} | {d['lowest_url']} | "
                      f"{d['lowest_coverage']} | {d['lowest_worst_iou']} |")
     below_50 = sum(d["pages"] for d in decades[:5])
+    warned_terminal = sum(
+        1 for r in rows if r["label"] == TERMINAL_LABEL
+        and terminal_low_agreement_warning(r.get("pct_exact"), r.get("worst_iou")))
     lines += ["", f"{total_terminal} page(s) carry `{TERMINAL_LABEL}`; {below_50} of them "
                   "agree on fewer than 50% of their pixels. Neither number is a verdict — "
                   "cross-browser font rasterisation makes a low `pct_exact` normal, and the "
                   "spread between two renders of the same page (noise floor above) is what "
-                  "says how much of it is signal.", ""]
+                  "says how much of it is signal.",
+                  f"{warned_terminal} terminal page(s) carry a low-agreement warning "
+                  f"(`pct_exact` < {TERMINAL_WARN_PCT_EXACT:g} or `worst_iou` < "
+                  f"{TERMINAL_WARN_WORST_IOU:g}) in their row's `terminal_warning` field: "
+                  "a report warning, not a gate — it changes no label and no exit code.", ""]
     lines += ["## Per page", "",
               f"| url | label | coverage | blank bands | pct_exact | worst_iou | "
               "ink G/C | doc_height | s |",
@@ -770,7 +900,9 @@ def render_markdown(payload: dict) -> str:
         v = r.get(key)
         return "—" if v is None else str(v)
 
-    for r in sorted(rows, key=lambda x: (LADDER.index(x["label"]), x["url"])):
+    for r in sorted(rows, key=lambda x: (
+            LADDER.index(x["label"]) if x["label"] in LADDER else len(LADDER),
+            x["url"])):
         lines.append(
             f"| {r['url']} | `{r['label']}` | {cell(r, 'coverage')} | "
             f"{cell(r, 'n_blank_bands')} | {cell(r, 'pct_exact')} | {cell(r, 'worst_iou')} | "
@@ -936,14 +1068,39 @@ def selftest() -> int:
             #     name that does not claim one, with the ignored numbers beside
             #     it. 0.0% agreement, coverage 24.0, worst_iou 0.004.
             "solid_overlay": {"chromium": sparse, "goosie": overlay, "doc_height": 1024},
+            # 14. Source refused Goosie with HTTP 403: the blank refusal body
+            #     (doc_height 0) must not be read as the engine laying out nothing.
+            "refused": {"chromium": reference, "goosie": _synth([]),
+                        "doc_height": 0,
+                        "stderr": "goosie: the source refused https://refused.test/ "
+                                  "with HTTP 403; rendered 5581 bytes of that refusal, "
+                                  "not the page\n"},
+            # 15. Chromium cannot load the page, Goosie renders it fine.
+            "chromiumfail": {"fetch_error": "Error: net::ERR_CONNECTION_REFUSED",
+                             "goosie": reference.copy(), "doc_height": 8654},
+            # 16. Both sides fail to fetch: chromium label wins, goosie diag kept.
+            "bothfetchfail": {"fetch_error": "Error: net::ERR_NAME_NOT_RESOLVED",
+                              "rc": 1,
+                              "stderr": "goosie: fetch https://bothfetchfail.test/: "
+                                        "dial tcp: no such host\n"},
+            # 17. Only Goosie's fetch fails; Chromium produced the reference.
+            "goosiefetchfail": {"chromium": reference, "rc": 1,
+                                "stderr": "goosie: fetch https://goosiefetchfail.test/: "
+                                          "dial tcp: no such host\n",
+                                "doc_height": 1024},
         }
         want = {
             "blank": "BLANK_OUTPUT", "cropped": "DIMENSION_MISMATCH",
             "layout_empty": "LAYOUT_EMPTY", "missing": "GOOSIE_RENDER_MISSING",
             "crash": "GOOSIE_CRASH", "regions": "MISSING_REGIONS",
-            "clean": TERMINAL_LABEL, "dead": "FETCH_FAILED", "ref_empty": "REFERENCE_EMPTY",
+            "clean": TERMINAL_LABEL, "dead": CHROMIUM_FETCH_FAILED_LABEL,
+            "ref_empty": "REFERENCE_EMPTY",
             "slow": "NOT_SETTLED", "capped": "ADMISSION_CAPPED",
             "disagrees": "STRUCTURE_DISAGREES", "solid_overlay": TERMINAL_LABEL,
+            "refused": REFUSED_BY_SOURCE_LABEL,
+            "chromiumfail": CHROMIUM_FETCH_FAILED_LABEL,
+            "bothfetchfail": CHROMIUM_FETCH_FAILED_LABEL,
+            "goosiefetchfail": GOOSIE_FETCH_FAILED_LABEL,
         }
         names = list(want)
         sites = [{"url": f"https://{n}.test/", "category": "selftest", "expect": "static"}
@@ -985,6 +1142,41 @@ def selftest() -> int:
               by["disagrees"]["label"] == "STRUCTURE_DISAGREES"
               and "doc_height<=0" not in by["disagrees"]["notes"][0])
 
+        print("source refused and per-side fetch failures are not engine measurements")
+        check("HTTP 403 to goosie is REFUSED_BY_SOURCE, not blank or layout-empty, "
+              "with the status as a first-class row field and outside the scored set",
+              by["refused"]["label"] == REFUSED_BY_SOURCE_LABEL
+              and by["refused"]["http_status"] == 403
+              and by["refused"]["label"] not in SCORED_LABELS
+              and "HTTP 403" in " ".join(by["refused"]["notes"]),
+              json.dumps({k: by["refused"].get(k)
+                          for k in ("label", "http_status", "doc_height")}))
+        check("the status parser takes 5xx and rejects a stray 200 line",
+              refused_http_status("goosie: the source refused https://x.test/ with "
+                                  "HTTP 500; rendered 1 bytes of that refusal, not "
+                                  "the page") == 500
+              and refused_http_status("goosie: the source refused https://x.test/ "
+                                      "with HTTP 200; rendered 1 bytes") is None
+              and refused_http_status("goosie: run backend=headless\n") is None)
+        check("chromium-only fetch failure is CHROMIUM_FETCH_FAILED (no generic "
+              "FETCH_FAILED rung remains) and goosie's own numbers survive on the row",
+              by["chromiumfail"]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and "FETCH_FAILED" not in LADDER
+              and by["chromiumfail"]["doc_height"] == 8654
+              and "ERR_CONNECTION_REFUSED" in by["chromiumfail"]["notes"][0],
+              json.dumps(by["chromiumfail"].get("notes")))
+        check("both sides fail: chromium label wins (no reference, no engine "
+              "attribution) and the goosie fetch diag is kept in the notes",
+              by["bothfetchfail"]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and any("goosie fetch also failed" in n
+                      and "dial tcp" in n for n in by["bothfetchfail"]["notes"]),
+              json.dumps(by["bothfetchfail"].get("notes")))
+        check("goosie-only fetch failure is GOOSIE_FETCH_FAILED and names its diag",
+              by["goosiefetchfail"]["label"] == GOOSIE_FETCH_FAILED_LABEL
+              and "goosie: fetch" in by["goosiefetchfail"]["goosie_diag"]
+              and GOOSIE_FETCH_FAILED_LABEL not in SCORED_LABELS,
+              by["goosiefetchfail"]["goosie_diag"])
+
         print("terminal rung: a name, not a verdict (GOOSIE-LIVE-004)")
         goodness = {"OK", "PASS", "PASSED", "GOOD", "FINE", "CLEAN", "GREEN",
                     "SUCCESS", "TRUE", "WORKS"}
@@ -1006,6 +1198,20 @@ def selftest() -> int:
               f"pct_exact {disagreeing['pct_exact']}" in note
               and f"worst_iou {disagreeing['worst_iou']}" in note
               and "not a claim that the render agrees" in note, note)
+        check("a terminal page below the warning thresholds carries terminal_warning "
+              "naming both numbers, in the row field and in its notes",
+              disagreeing["terminal_warning"] is not None
+              and "pct_exact 0.0 < 60" in disagreeing["terminal_warning"]
+              and "worst_iou 0.004 < 0.2" in disagreeing["terminal_warning"]
+              and disagreeing["terminal_warning"] in note,
+              json.dumps(disagreeing.get("terminal_warning")))
+        check("a terminal page at full agreement carries no warning, and the warning "
+              "thresholds are report-only: the 0.0% page still exits 0 at the floor",
+              by["clean"]["terminal_warning"] is None
+              and terminal_low_agreement_warning(59.99, 1.0) is not None
+              and terminal_low_agreement_warning(60.0, 0.2) is None
+              and terminal_low_agreement_warning(None, None) is None,
+              json.dumps(by["clean"].get("terminal_warning")))
         decades = pct_exact_decades(rows)
         terminal_rows = [r for r in rows if r["label"] == TERMINAL_LABEL]
         check("the decades bucket every terminal page into ten equal-width spans and "
@@ -1148,38 +1354,56 @@ def selftest() -> int:
         # A 403 does not become a layout result by being labelled: sweep 13 had
         # seven LAYOUT_EMPTY rows that were all HTTP 401/403, and two UNFLAGGED
         # rows that were refusals too. The report must name them.
-        def _row(url: str, label: str, diag: str) -> dict:
+        def _row(url: str, label: str, diag: str, http_status=None,
+                 fetch_error: str = "") -> dict:
             return {"url": url, "label": label, "category": "selftest",
                     "goosie_diag": diag, "pct_exact": 99.0, "coverage": 1.0,
-                    "worst_iou": 0.9}
+                    "worst_iou": 0.9, "http_status": http_status,
+                    "fetch_error": fetch_error}
 
         refusal_md = render_markdown({
             "run_id": "2026-10-26T0900Z-00000000", "corpus": "selftest.json",
-            "build": dict(build), "pages_in_corpus": 3, "pages_scored": 3,
-            "floor_met": True, "counts": {"UNFLAGGED": 2, "FETCH_FAILED": 1},
+            "build": dict(build), "pages_in_corpus": 5, "pages_scored": 5,
+            "floor_met": True,
+            "counts": {REFUSED_BY_SOURCE_LABEL: 1, GOOSIE_FETCH_FAILED_LABEL: 1,
+                       CHROMIUM_FETCH_FAILED_LABEL: 1, "FETCH_FAILED": 1,
+                       TERMINAL_LABEL: 1},
             "thresholds": {"min_scored": 75},
             "noise_floor": {"sites": 0, "comparable": 0, "max_abs_delta_pct": 0,
                             "max_abs_delta_coverage": 0, "labels_that_flipped": 0},
             "rows": [
-                _row("https://refused.test/", "UNFLAGGED",
+                _row("https://refused.test/", REFUSED_BY_SOURCE_LABEL,
                      "goosie: the source refused https://refused.test/ with HTTP 403; "
-                     "rendered 12 bytes of that refusal, not the page"),
-                _row("https://nofetch.test/", "FETCH_FAILED",
+                     "rendered 12 bytes of that refusal, not the page", 403),
+                _row("https://nofetch.test/", GOOSIE_FETCH_FAILED_LABEL,
                      "goosie: fetch https://nofetch.test/: dial tcp: no such host"),
-                _row("https://clean.test/", "UNFLAGGED", ""),
+                _row("https://chromiumdown.test/", CHROMIUM_FETCH_FAILED_LABEL, "",
+                     None, "Error: net::ERR_CONNECTION_REFUSED"),
+                _row("https://legacy.test/", "FETCH_FAILED",
+                     "goosie: goosie: fetch https://legacy.test/: dial tcp: no such host"),
+                _row("https://clean.test/", TERMINAL_LABEL, ""),
             ],
         })
         start = refusal_md.find(f"## {REFUSAL_SECTION_TITLE}")
         section = refusal_md[start:refusal_md.find("## By category")] if start >= 0 else ""
-        check("a refusal is named as not-a-measurement even when its label is the "
-              "terminal rung, a failed fetch is named too, and clean rows stay out of "
-              "that section (they still belong to the per-page table)",
+        check("refused, goosie-fetch-failed, chromium-fetch-failed and legacy "
+              "FETCH_FAILED rows are named as not-a-measurement in that section, "
+              "and clean rows stay out of it (still in the per-page table)",
               bool(section)
               and "https://refused.test/" in section
               and "HTTP 403" in section
               and "https://nofetch.test/" in section
+              and "https://chromiumdown.test/" in section
+              and "ERR_CONNECTION_REFUSED" in section
+              and "https://legacy.test/" in section
               and "https://clean.test/" not in section,
               section or refusal_md[:400])
+        check("the warning thresholds travel in the JSON thresholds block so a "
+              "reader can see they are report warnings, not a moved gate",
+              a["thresholds"].get("terminal_warn_pct_exact_below") == 60.0
+              and a["thresholds"].get("terminal_warn_worst_iou_below") == 0.2
+              and a["thresholds"].get("min_scored") == MIN_SCORED,
+              json.dumps(a.get("thresholds")))
         # The checks above all read the literal fixture, so none of them could see
         # the two functions that fill it in. A real sweep did: `rev-parse --short=8`
         # without a revision prints nothing, and the report came out named
@@ -1230,6 +1454,117 @@ def selftest() -> int:
               "uncommitted changes" in dirty_md
               and "not attributable" in dirty_md
               and "GOOSIE-LIVE-010" in dirty_md, dirty_md[:500])
+
+        print("chromium page lifecycle: a failed goto must not poison the next capture")
+        # Sweep-level stub sequence, extending the plan above: a fetch failure
+        # followed by a clean page in the same sweep. The lifecycle itself is
+        # pinned below against a fake browser, because this stub alone is
+        # stateless and could not see a reused-page poison at all.
+        seq_plan = {
+            "https://seq-fail.test/": {
+                "fetch_error": "TimeoutError: Page.goto: Timeout 30000ms exceeded"},
+            "https://seq-clean.test/": {"chromium": reference,
+                                        "goosie": reference.copy(),
+                                        "doc_height": 1024},
+        }
+        seq_sites = [{"url": u, "category": "selftest", "expect": "static"}
+                     for u in seq_plan]
+        seq_rows, _ = run_sweep(seq_sites, StubRenderers(seq_plan, tmp), tmp,
+                                verbose=False)
+        check("stub sequence: the page after a Chromium goto failure is captured "
+              "normally, not cascade-failed",
+              seq_rows[0]["label"] == CHROMIUM_FETCH_FAILED_LABEL
+              and seq_rows[1]["label"] == TERMINAL_LABEL,
+              f"labels={[r['label'] for r in seq_rows]}")
+
+        class _PoisonablePage:
+            """Fake Playwright Page with the chrome-error poison semantics a
+            reused page showed in the 2026-12-09 sweep: once a goto fails,
+            every later goto on the SAME page fails, however benign the URL."""
+
+            def __init__(self, browser):
+                self._browser = browser
+                self.closed = False
+                self.poisoned = False
+                self.context_kwargs = {}
+
+            def goto(self, url, wait_until=None, timeout=None):
+                if self.poisoned:
+                    raise RuntimeError(
+                        'Navigation interrupted by another navigation to '
+                        '"chrome-error://chromewebdata/"')
+                if url in self._browser.fail_urls:
+                    self.poisoned = True
+                    raise TimeoutError("Page.goto: Timeout 30000ms exceeded")
+
+            def screenshot(self, path=None, animations=None):
+                if self.poisoned:
+                    raise RuntimeError("cannot screenshot a poisoned page")
+                _save(reference, Path(path))
+
+            def close(self):
+                self.closed = True
+                if self._browser.close_raises:
+                    raise RuntimeError("close boom")
+
+        class _FakeBrowser:
+            def __init__(self, fail_urls):
+                self.fail_urls = set(fail_urls)
+                self.pages = []
+                self.close_raises = False
+
+            def new_page(self, **kwargs):
+                page = _PoisonablePage(self)
+                page.context_kwargs = kwargs
+                self.pages.append(page)
+                return page
+
+        # __new__ skips __init__ (no real Playwright launch in the selftest);
+        # chromium() only touches _browser/_context_args/last_chromium_secs.
+        fake_browser = _FakeBrowser({"https://poison.test/"})
+        renderer = object.__new__(LiveRenderers)
+        renderer._browser = fake_browser
+        renderer._context_args = {"viewport": {"width": VIEWPORT_W,
+                                               "height": VIEWPORT_H},
+                                  "device_scale_factor": DPR}
+        renderer.last_chromium_secs = 0.0
+        err1 = renderer.chromium("https://poison.test/", tmp / "poison.png")
+        check("a goto timeout is returned as this row's fetch_error and its "
+              "page is closed behind it",
+              "Timeout 30000ms exceeded" in err1
+              and fake_browser.pages[0].closed, err1)
+        err2 = renderer.chromium("https://after-poison.test/",
+                                 tmp / "after-poison.png")
+        check("the capture after a failed goto runs on a fresh page and "
+              "succeeds, although the previous page stays poisoned",
+              err2 == "" and (tmp / "after-poison.png").exists()
+              and len(fake_browser.pages) == 2
+              and fake_browser.pages[0] is not fake_browser.pages[1]
+              and fake_browser.pages[0].poisoned,
+              f"err2={err2} pages={len(fake_browser.pages)}")
+        check("every capture is its own context (no cookie/storage carry-over "
+              "through a reused page), built from the same context args",
+              all(p.context_kwargs == renderer._context_args
+                  for p in fake_browser.pages),
+              json.dumps([p.context_kwargs for p in fake_browser.pages],
+                         default=str))
+        fake_browser.close_raises = True
+        err3 = renderer.chromium("https://poison.test/", tmp / "poison3.png")
+        check("a page whose close() also fails does not mask the goto error "
+              "behind it",
+              "Timeout 30000ms exceeded" in err3 and "close boom" not in err3,
+              err3)
+        check("the report records the Chromium page strategy additively: "
+              "contract.chromium.page_strategy is present and every old "
+              "contract field keeps its meaning",
+              a["contract"]["chromium"]["page_strategy"]
+              == CHROMIUM_PAGE_STRATEGY == "fresh-page-per-capture"
+              and a["contract"]["chromium"]["wait_until"] == "load"
+              and a["contract"]["chromium"]["timeout_ms"] == CHROMIUM_TIMEOUT_MS
+              and a["contract"]["chromium"]["animations"] == "disabled"
+              and a["contract"]["chromium"]["full_page"] is False
+              and "fresh-page-per-capture" in m1.read_text(),
+              json.dumps(a["contract"]["chromium"]))
 
         print(f"\n{len(failures)} selftest failure(s)" if failures else "\nselftest green")
         return 1 if failures else 0

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<BodY 0 0 0><BodY 1 2")

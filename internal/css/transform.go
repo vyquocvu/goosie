@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -225,6 +226,73 @@ func parseTransformNumber(args []string, idx int) float32 {
 		return 1
 	}
 	return float32(parseFloat(s))
+}
+
+func InterpolateTransform(from, to []TransformFunc, t float64) ([]TransformFunc, bool) {
+	if len(from) == 0 || len(from) != len(to) {
+		return nil, false
+	}
+	out := make([]TransformFunc, len(from))
+	for i := range from {
+		a, b := from[i], to[i]
+		if a.Name != b.Name || a.PctX != b.PctX || a.PctY != b.PctY || len(a.Args) != len(b.Args) {
+			return nil, false
+		}
+		args := make([]float32, len(a.Args))
+		for j := range args {
+			args[j] = a.Args[j] + (b.Args[j]-a.Args[j])*float32(t)
+		}
+		out[i] = TransformFunc{Name: a.Name, Args: args, PctX: a.PctX, PctY: a.PctY}
+	}
+	return out, true
+}
+
+func FormatTransform(funcs []TransformFunc) string {
+	var b strings.Builder
+	for i, fn := range funcs {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(fn.Name)
+		b.WriteByte('(')
+		switch fn.Name {
+		case "translate":
+			b.WriteString(formatTransformLength(fn.Args, 0, fn.PctX))
+			b.WriteString(", ")
+			b.WriteString(formatTransformLength(fn.Args, 1, fn.PctY))
+		case "rotate", "skew":
+			for j := range fn.Args {
+				if j > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(formatTransformNumber(fn.Args[j]))
+				b.WriteString("rad")
+			}
+		default:
+			for j := range fn.Args {
+				if j > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(formatTransformNumber(fn.Args[j]))
+			}
+		}
+		b.WriteByte(')')
+	}
+	return b.String()
+}
+
+func formatTransformLength(args []float32, idx int, pct bool) string {
+	if idx >= len(args) {
+		return "0px"
+	}
+	if pct {
+		return formatTransformNumber(args[idx]*100) + "%"
+	}
+	return formatTransformNumber(args[idx]) + "px"
+}
+
+func formatTransformNumber(v float32) string {
+	return strconv.FormatFloat(float64(v), 'f', -1, 32)
 }
 
 func ParseTransformOrigin(value string) TransformOrigin {

@@ -45,3 +45,20 @@ func TestTranslateScrollDirection(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslateKeyCarriesMacKeyCode(t *testing.T) {
+	ce := zeroEvent(translate)
+	ce.kind = 3
+	ce.key = '\r'
+	ce.keycode = 36
+	ce.is_repeat = 1
+	ce.ime_handled = 1
+
+	ev, ok := translate(ce)
+	if !ok || ev.Kind != surface.EvKey {
+		t.Fatalf("translate = %+v, %t; want a key event", ev, ok)
+	}
+	if ev.KeyCode != 36 || !ev.Repeat || !ev.IMEHandled {
+		t.Errorf("translated key = %+v, want KeyCode 36 Repeat true IMEHandled true", ev)
+	}
+}

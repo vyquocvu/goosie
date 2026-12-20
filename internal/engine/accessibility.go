@@ -117,9 +117,17 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 					item := ax.Node{
 						Role: role, RoleName: standardName, DOMNodeID: uint64(node.ID),
 						ID: node.GetAttribute("id"), Label: name,
+						Value:    axExplicitValue(node, role, ""),
+						Disabled: ariaSaysTrue(node, "aria-disabled"),
+						Props:    axWidgetProps(node, role, standardName),
 					}
-					if role == ax.RoleHeading {
+					switch role {
+					case ax.RoleHeading:
 						item.Level = headingLevel(node)
+					case ax.RoleListItem:
+						item.Level = listItemLevel(node)
+					case ax.RoleTreeItem:
+						item.Level = treeItemLevel(node)
 					}
 					parentAX := root
 					for parent := node.Parent; parent != nil; parent = parent.Parent {
@@ -201,9 +209,10 @@ func (s *Session) AccessibilityInfoForNode(node *dom.Node) (role, label string, 
 }
 
 type axBuilder struct {
-	session *Session
-	objs    []layout.Object
-	focused *dom.Node
+	session  *Session
+	objs     []layout.Object
+	focused  *dom.Node
+	nameBusy map[*dom.Node]bool
 }
 
 type axBubble struct {
@@ -241,10 +250,8 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 	x0, y0, x1, y1 := b.bounds(obj, kids)
 	visible := x0 < x1 && y0 < y1
 	emit := func(role ax.Role, lab, val, href string) *ax.Node {
-		if b.session.jsRT != nil {
-			if authorName, set := b.session.jsRT.ElementInternalsAccessibleName(obj.Node); set {
-				lab = authorName
-			}
+		if aria, ok := b.ariaName(obj.Node, nil); ok {
+			lab = aria
 		}
 		return &ax.Node{Role: role, RoleName: role.String(), DOMNodeID: uint64(obj.Node.ID),
 			ID: obj.Node.GetAttribute("id"), Label: lab, Value: val, Href: href,
@@ -259,17 +266,24 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 			roleName = n.GetAttribute("role")
 		}
 		if role, standardName, ok := elementInternalsAXRole(roleName); ok {
-			name, authorName := b.session.jsRT.ElementInternalsAccessibleName(n)
-			if !authorName {
-				name = label
-			}
+			name, authorName := b.nameFor(n, role, standardName)
 			if n.GetAttribute("aria-hidden") == "true" || obj.Style != nil && obj.Style.Visibility != "visible" || !visible && !authorName {
 				return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 			}
-			accessible := emit(role, name, "", "")
+			accessible := emit(role, name, axExplicitValue(n, role, label), "")
 			accessible.RoleName = standardName
-			if role == ax.RoleHeading {
+			accessible.Props = axWidgetProps(n, role, standardName)
+			accessible.Disabled = ariaSaysTrue(n, "aria-disabled")
+			if axRoleSelected(n, role) {
+				accessible.Selected = true
+			}
+			switch role {
+			case ax.RoleHeading:
 				accessible.Level = headingLevel(n)
+			case ax.RoleListItem:
+				accessible.Level = listItemLevel(n)
+			case ax.RoleTreeItem:
+				accessible.Level = treeItemLevel(n)
 			}
 			return accessible, axBubble{}
 		}
@@ -278,14 +292,150 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 		}
-		return emit(ax.RoleSearch, label, "", ""), axBubble{}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleSearch, authored, "", ""), axBubble{}
+	}
+	if n.Data == "menu" && n.DataAtom == dom.AtomUnknown {
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleList, authored, "", ""), axBubble{}
+	}
+	if n.Data == "tfoot" {
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleRowGroup, "", "", ""), axBubble{}
 	}
 	switch n.DataAtom {
 	case dom.AtomSearch:
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 		}
-		return emit(ax.RoleSearch, label, "", ""), axBubble{}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleSearch, authored, "", ""), axBubble{}
+	case dom.AtomNav:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleNavigation, authored, "", ""), axBubble{}
+	case dom.AtomMain:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleMain, authored, "", ""), axBubble{}
+	case dom.AtomHeader:
+		if !nestedInSectioningAncestor(n) {
+			if !visible {
+				return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+			}
+			authored, _ := b.authoredName(n)
+			return emit(ax.RoleBanner, authored, "", ""), axBubble{}
+		}
+	case dom.AtomFooter:
+		if !nestedInSectioningAncestor(n) {
+			if !visible {
+				return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+			}
+			authored, _ := b.authoredName(n)
+			return emit(ax.RoleContentInfo, authored, "", ""), axBubble{}
+		}
+	case dom.AtomAside:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleComplementary, authored, "", ""), axBubble{}
+	case dom.AtomArticle:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleArticle, authored, "", ""), axBubble{}
+	case dom.AtomSection:
+		if authored, named := b.authoredName(n); named {
+			if !visible {
+				return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+			}
+			return emit(ax.RoleRegion, authored, "", ""), axBubble{}
+		}
+	case dom.AtomForm:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleForm, authored, "", ""), axBubble{}
+	case dom.AtomFigure:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleFigure, authored, "", ""), axBubble{}
+	case dom.AtomFieldset:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleGroup, b.fieldsetName(n), "", ""), axBubble{}
+	case dom.AtomUl, dom.AtomOl, dom.AtomDl:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleList, authored, "", ""), axBubble{}
+	case dom.AtomLi:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		node := emit(ax.RoleListItem, "", "", "")
+		node.Level = listItemLevel(n)
+		return node, axBubble{}
+	case dom.AtomTable:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleTable, b.tableName(n), "", ""), axBubble{}
+	case dom.AtomThead, dom.AtomTbody:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleRowGroup, "", "", ""), axBubble{}
+	case dom.AtomTr:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleRow, authored, "", ""), axBubble{}
+	case dom.AtomTd:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleCell, b.contentName(n, nil, nil), "", ""), axBubble{}
+	case dom.AtomTh:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(headerCellRole(n), b.contentName(n, nil, nil), "", ""), axBubble{}
+	case dom.AtomCaption:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		return emit(ax.RoleCaption, "", "", ""), axBubble{}
+	case dom.AtomHr:
+		node := emit(ax.RoleSeparator, "", "", "")
+		node.Props = []ax.Prop{ax.StringProp("orientation", "horizontal")}
+		node.Children = nil
+		return node, axBubble{}
+	case dom.AtomDialog:
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		node := emit(ax.RoleDialog, authored, "", "")
+		node.Props = []ax.Prop{ax.BoolProp("modal", false)}
+		return node, axBubble{}
 	case dom.AtomProgress:
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
@@ -295,57 +445,142 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 		if max == "" {
 			max = "1"
 		}
-		return emit(ax.RoleProgressBar, label, val+"/"+max, ""), axBubble{}
+		node := emit(ax.RoleProgressBar, b.controlName(n), val+"/"+max, "")
+		node.Props = axRangeProps("0", max, val, ariaValueText(n, val))
+		return node, axBubble{}
 	case dom.AtomMeter:
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 		}
 		val := n.GetAttribute("value")
-		return emit(ax.RoleMeter, label, val, ""), axBubble{}
+		node := emit(ax.RoleMeter, b.controlName(n), val, "")
+		min := n.GetAttribute("min")
+		if min == "" {
+			min = "0"
+		}
+		max := n.GetAttribute("max")
+		if max == "" {
+			max = "1"
+		}
+		node.Props = axRangeProps(min, max, val, ariaValueText(n, val))
+		return node, axBubble{}
 	case dom.AtomH1, dom.AtomH2, dom.AtomH3, dom.AtomH4, dom.AtomH5, dom.AtomH6:
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 		}
-		if text := optionTextValue(n.TextContent()); text != "" {
-			label = text
-		}
-		node := emit(ax.RoleHeading, label, "", "")
+		node := emit(ax.RoleHeading, b.contentName(n, nil, nil), "", "")
 		node.Level = headingLevel(n)
 		return node, axBubble{}
 	case dom.AtomA:
 		if href := n.GetAttribute("href"); href != "" && visible {
-			return emit(ax.RoleLink, label, "", href), axBubble{}
+			return emit(ax.RoleLink, b.contentName(n, nil, nil), "", href), axBubble{}
 		}
 		return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 	case dom.AtomImg:
 		if !visible {
 			return nil, axBubble{}
 		}
-		return emit(ax.RoleImage, n.GetAttribute("alt"), "", ""), axBubble{}
+		return emit(ax.RoleImage, b.imageName(n), "", ""), axBubble{}
 	case dom.AtomButton:
 		if !visible {
 			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 		}
-		return emit(ax.RoleButton, label, "", ""), axBubble{}
+		return emit(ax.RoleButton, b.contentName(n, nil, nil), "", ""), axBubble{}
 	case dom.AtomInput:
 		typ := strings.ToLower(n.GetAttribute("type"))
 		if !visible || typ == "hidden" {
 			return nil, axBubble{}
 		}
+		controlDisabled := dom.IsFormControlDisabled(n)
 		switch typ {
 		case "button", "submit", "reset":
-			return emit(ax.RoleButton, n.InputControlValue(), "", ""), axBubble{}
-		case "checkbox", "radio", "range", "file", "color",
-			"date", "time", "datetime-local", "month", "week":
-			return nil, axBubble{}
+			return emit(ax.RoleButton, b.buttonInputName(n), "", ""), axBubble{}
+		case "image":
+			return emit(ax.RoleButton, b.imageInputName(n), "", ""), axBubble{}
+		case "checkbox":
+			node := emit(ax.RoleCheckBox, b.controlName(n), "", "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			node.Selected = axCheckedValue(n) == "true"
+			node.Props = axCheckedProps(n, controlDisabled)
+			return node, axBubble{}
+		case "radio":
+			node := emit(ax.RoleRadio, b.controlName(n), "", "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			node.Selected = axCheckedValue(n) == "true"
+			node.Props = axCheckedProps(n, controlDisabled)
+			return node, axBubble{}
+		case "range":
+			min, max, now := axNativeRangeValues(n)
+			node := emit(ax.RoleSlider, b.controlName(n), now, "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			node.Props = axRangeProps(min, max, now, ariaValueText(n, now))
+			if controlDisabled {
+				node.Props = append(node.Props, ax.BoolProp("disabled", true))
+			}
+			return node, axBubble{}
+		case "number":
+			val := n.InputControlValue()
+			node := emit(ax.RoleSpinButton, b.controlName(n), val, "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			min := strings.TrimSpace(n.GetAttribute("min"))
+			if min == "" {
+				min = "0"
+			}
+			max := strings.TrimSpace(n.GetAttribute("max"))
+			if max == "" {
+				max = "0"
+			}
+			node.Props = axRangeProps(min, max, val, ariaValueText(n, val))
+			if controlDisabled {
+				node.Props = append(node.Props, ax.BoolProp("disabled", true))
+			}
+			return node, axBubble{}
+		case "search":
+			node := emit(ax.RoleSearchBox, b.controlName(n), n.InputControlValue(), "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
+		case "file":
+			name := b.controlName(n)
+			if name == "" {
+				name = "Choose File"
+			}
+			node := emit(ax.RoleButton, name, "No file chosen", "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
+		case "date":
+			node := emit(ax.RoleDate, b.controlName(n), n.InputControlValue(), "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
+		case "time":
+			node := emit(ax.RoleTime, b.controlName(n), n.InputControlValue(), "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
+		case "datetime-local", "month", "week":
+			node := emit(ax.RoleDateTime, b.controlName(n), n.InputControlValue(), "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
+		case "color":
+			node := emit(ax.RoleColorWell, b.controlName(n), axColorValue(n), "")
+			node.Children = nil
+			node.Disabled = controlDisabled
+			return node, axBubble{}
 		default:
-			return emit(ax.RoleTextField, b.textControlLabel(n), n.InputControlValue(), ""), axBubble{}
+			return emit(ax.RoleTextField, b.controlName(n), n.InputControlValue(), ""), axBubble{}
 		}
 	case dom.AtomTextarea:
 		if !visible {
 			return nil, axBubble{}
 		}
-		node := emit(ax.RoleTextField, b.textControlLabel(n), b.session.controlValue(n), "")
+		node := emit(ax.RoleTextField, b.controlName(n), b.session.controlValue(n), "")
 		node.Children = nil
 		return node, axBubble{}
 	case dom.AtomSelect:
@@ -381,13 +616,7 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 			}
 			options[idx].Children = append(options[idx].Children, node)
 		}
-		selectLabel := strings.TrimSpace(n.GetAttribute("aria-label"))
-		if selectLabel == "" {
-			selectLabel = b.associatedLabel(n)
-		}
-		if selectLabel == "" {
-			selectLabel = strings.TrimSpace(label)
-		}
+		selectLabel := b.controlName(n)
 		listbox := dom.SelectAnnouncesListbox(n)
 		display := ""
 		if !listbox {
@@ -516,13 +745,309 @@ func ariaSaysTrue(n *dom.Node, name string) bool {
 	return strings.EqualFold(strings.TrimSpace(n.GetAttribute(name)), "true")
 }
 
+func (b *axBuilder) authoredName(n *dom.Node) (string, bool) {
+	if b == nil || b.session == nil || n == nil {
+		return "", false
+	}
+	name, _ := b.nameFor(n, 0, "")
+	return name, name != ""
+}
+
+func axExplicitValue(n *dom.Node, role ax.Role, label string) string {
+	if n == nil {
+		return ""
+	}
+	switch role {
+	case ax.RoleSlider:
+		if n.DataAtom == dom.AtomInput && strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "range") {
+			_, _, now := axNativeRangeValues(n)
+			return now
+		}
+		return strings.TrimSpace(n.GetAttribute("aria-valuenow"))
+	case ax.RoleSpinButton:
+		if n.DataAtom == dom.AtomInput {
+			return n.InputControlValue()
+		}
+		return strings.TrimSpace(n.GetAttribute("aria-valuenow"))
+	case ax.RoleProgressBar:
+		if n.DataAtom == dom.AtomProgress {
+			val := n.GetAttribute("value")
+			max := n.GetAttribute("max")
+			if max == "" {
+				max = "1"
+			}
+			return val + "/" + max
+		}
+		return strings.TrimSpace(n.GetAttribute("aria-valuenow"))
+	case ax.RoleMeter:
+		if n.DataAtom == dom.AtomMeter {
+			return n.GetAttribute("value")
+		}
+		return strings.TrimSpace(n.GetAttribute("aria-valuenow"))
+	case ax.RoleSearchBox, ax.RoleTextField:
+		switch n.DataAtom {
+		case dom.AtomInput, dom.AtomTextarea:
+			return n.InputControlValue()
+		case dom.AtomSelect:
+			return ""
+		}
+		return label
+	}
+	return ""
+}
+
+func axWidgetProps(n *dom.Node, role ax.Role, standardName string) []ax.Prop {
+	if n == nil {
+		return nil
+	}
+	var props []ax.Prop
+	switch role {
+	case ax.RoleCheckBox, ax.RoleRadio, ax.RoleSwitch:
+		props = append(props, ax.StringProp("checked", axCheckedValue(n)))
+	case ax.RoleMenuItem:
+		if standardName == "menuitemcheckbox" || standardName == "menuitemradio" {
+			props = append(props, ax.StringProp("checked", axCheckedValue(n)))
+		}
+	case ax.RoleSlider, ax.RoleSpinButton, ax.RoleProgressBar, ax.RoleMeter:
+		min, max, now := axWidgetRangeValues(n, role)
+		props = append(props, axRangeProps(min, max, now, ariaValueText(n, now))...)
+	case ax.RoleTab, ax.RoleTreeItem:
+		props = append(props, ax.BoolProp("selected", ariaSaysTrue(n, "aria-selected")))
+		if role == ax.RoleTreeItem && n.HasAttribute("aria-expanded") {
+			props = append(props, ax.BoolProp("expanded", ariaSaysTrue(n, "aria-expanded")))
+		}
+	case ax.RoleGridCell, ax.RoleRow:
+		if n.HasAttribute("aria-selected") {
+			props = append(props, ax.BoolProp("selected", ariaSaysTrue(n, "aria-selected")))
+		}
+	case ax.RoleDialog, ax.RoleAlertDialog:
+		props = append(props, ax.BoolProp("modal", false))
+	case ax.RoleSeparator:
+		props = append(props, ax.StringProp("orientation", ariaOrientationToken(n, "horizontal")))
+	}
+	if len(props) > 0 && ariaSaysTrue(n, "aria-disabled") {
+		switch role {
+		case ax.RoleCheckBox, ax.RoleRadio, ax.RoleSwitch, ax.RoleMenuItem, ax.RoleSlider,
+			ax.RoleSpinButton, ax.RoleProgressBar, ax.RoleMeter, ax.RoleTab, ax.RoleTreeItem:
+			props = append(props, ax.BoolProp("disabled", true))
+		}
+	}
+	return props
+}
+
+func axWidgetRangeValues(n *dom.Node, role ax.Role) (string, string, string) {
+	if n.DataAtom == dom.AtomInput && strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "range") {
+		return axNativeRangeValues(n)
+	}
+	if n.DataAtom == dom.AtomInput && strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "number") {
+		min := strings.TrimSpace(n.GetAttribute("min"))
+		if min == "" {
+			min = "0"
+		}
+		max := strings.TrimSpace(n.GetAttribute("max"))
+		if max == "" {
+			max = "0"
+		}
+		return min, max, n.InputControlValue()
+	}
+	if n.DataAtom == dom.AtomProgress {
+		max := n.GetAttribute("max")
+		if max == "" {
+			max = "1"
+		}
+		return "0", max, n.GetAttribute("value")
+	}
+	if n.DataAtom == dom.AtomMeter {
+		min := n.GetAttribute("min")
+		if min == "" {
+			min = "0"
+		}
+		max := n.GetAttribute("max")
+		if max == "" {
+			max = "1"
+		}
+		return min, max, n.GetAttribute("value")
+	}
+	min := strings.TrimSpace(n.GetAttribute("aria-valuemin"))
+	if min == "" {
+		min = "0"
+	}
+	max := strings.TrimSpace(n.GetAttribute("aria-valuemax"))
+	if max == "" {
+		max = "100"
+	}
+	return min, max, strings.TrimSpace(n.GetAttribute("aria-valuenow"))
+}
+
+func axRangeProps(min, max, now, text string) []ax.Prop {
+	return []ax.Prop{
+		ax.StringProp("valuemin", min),
+		ax.StringProp("valuemax", max),
+		ax.StringProp("valuenow", now),
+		ax.StringProp("valuetext", text),
+	}
+}
+
+func ariaValueText(n *dom.Node, fallback string) string {
+	if v := strings.TrimSpace(n.GetAttribute("aria-valuetext")); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func axCheckedValue(n *dom.Node) string {
+	if n == nil {
+		return "false"
+	}
+	if n.DataAtom == dom.AtomInput {
+		typ := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+		if typ == "checkbox" || typ == "radio" {
+			if n.InputIndeterminate {
+				return "mixed"
+			}
+			if n.InputChecked() {
+				return "true"
+			}
+			return "false"
+		}
+	}
+	switch v := strings.ToLower(strings.TrimSpace(n.GetAttribute("aria-checked"))); v {
+	case "true", "false", "mixed":
+		return v
+	}
+	return "false"
+}
+
+func axCheckedProps(n *dom.Node, disabled bool) []ax.Prop {
+	props := []ax.Prop{ax.StringProp("checked", axCheckedValue(n))}
+	if disabled {
+		props = append(props, ax.BoolProp("disabled", true))
+	}
+	return props
+}
+
+func axRoleSelected(n *dom.Node, role ax.Role) bool {
+	if n == nil {
+		return false
+	}
+	switch role {
+	case ax.RoleTab, ax.RoleTreeItem, ax.RoleGridCell, ax.RoleRow:
+		return ariaSaysTrue(n, "aria-selected")
+	case ax.RoleCheckBox, ax.RoleRadio, ax.RoleSwitch, ax.RoleMenuItem:
+		return axCheckedValue(n) == "true"
+	}
+	return false
+}
+
+func axNativeRangeValues(n *dom.Node) (string, string, string) {
+	minimum := 0.0
+	if v, ok := parseRangeNumber(n.GetAttribute("min")); ok {
+		minimum = v
+	}
+	maximum := 100.0
+	if v, ok := parseRangeNumber(n.GetAttribute("max")); ok {
+		maximum = v
+	}
+	if maximum < minimum {
+		maximum = minimum
+	}
+	value, valid := parseRangeNumber(n.InputControlValue())
+	if !valid {
+		value = minimum + (maximum-minimum)/2
+	}
+	if value < minimum {
+		value = minimum
+	}
+	if value > maximum {
+		value = maximum
+	}
+	format := func(v float64) string {
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return format(minimum), format(maximum), format(value)
+}
+
+func axColorValue(n *dom.Node) string {
+	v := n.InputControlValue()
+	if len(v) == 7 && v[0] == '#' {
+		valid := true
+		for _, c := range v[1:] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return strings.ToLower(v)
+		}
+	}
+	return "#000000"
+}
+
+func axRoleHasToken(n *dom.Node, token string) bool {
+	for _, t := range strings.Fields(strings.ToLower(n.GetAttribute("role"))) {
+		if t == token {
+			return true
+		}
+	}
+	return false
+}
+
+func listItemLevel(n *dom.Node) int {
+	level := 0
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.DataAtom == dom.AtomUl || p.DataAtom == dom.AtomOl || p.DataAtom == dom.AtomDl || p.Data == "menu" || axRoleHasToken(p, "list") {
+			level++
+		}
+	}
+	if level == 0 {
+		return 1
+	}
+	return level
+}
+
+func treeItemLevel(n *dom.Node) int {
+	level := 1
+	for p := n.Parent; p != nil; p = p.Parent {
+		if axRoleHasToken(p, "treeitem") {
+			level++
+		}
+	}
+	return level
+}
+
+func nestedInSectioningAncestor(n *dom.Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		switch p.DataAtom {
+		case dom.AtomArticle, dom.AtomAside, dom.AtomMain, dom.AtomNav, dom.AtomSection:
+			return true
+		}
+	}
+	return false
+}
+
+func headerCellRole(n *dom.Node) ax.Role {
+	switch strings.ToLower(strings.TrimSpace(n.GetAttribute("scope"))) {
+	case "col", "column", "colgroup":
+		return ax.RoleColumnHeader
+	case "row", "rowgroup":
+		return ax.RoleRowHeader
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.DataAtom == dom.AtomThead {
+			return ax.RoleColumnHeader
+		}
+	}
+	return ax.RoleRowHeader
+}
+
 func elementInternalsAXRole(role string) (ax.Role, string, bool) {
 	for _, token := range strings.Fields(strings.ToLower(role)) {
 		switch token {
 		case "group":
 			return ax.RoleGroup, token, true
 		case "region":
-			return ax.RoleGroup, token, true
+			return ax.RoleRegion, token, true
 		case "link":
 			return ax.RoleLink, token, true
 		case "button":
@@ -547,9 +1072,87 @@ func elementInternalsAXRole(role string) (ax.Role, string, bool) {
 			return ax.RoleListBox, token, true
 		case "heading":
 			return ax.RoleHeading, token, true
-		case "directory":
-			return ax.RoleGroup, "list", true
-		case "alert", "alertdialog", "application", "article", "banner", "blockquote", "caption", "cell", "checkbox", "code", "columnheader", "complementary", "contentinfo", "definition", "deletion", "dialog", "document", "emphasis", "feed", "figure", "form", "generic", "grid", "gridcell", "insertion", "list", "listitem", "log", "main", "marquee", "math", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "navigation", "none", "note", "presentation", "paragraph", "radio", "radiogroup", "range", "row", "rowgroup", "rowheader", "scrollbar", "searchbox", "separator", "slider", "spinbutton", "status", "strong", "subscript", "superscript", "switch", "tab", "table", "tablist", "tabpanel", "term", "time", "timer", "toolbar", "tooltip", "tree", "treegrid", "treeitem", "window":
+		case "directory", "list":
+			return ax.RoleList, "list", true
+		case "navigation":
+			return ax.RoleNavigation, token, true
+		case "main":
+			return ax.RoleMain, token, true
+		case "banner":
+			return ax.RoleBanner, token, true
+		case "contentinfo":
+			return ax.RoleContentInfo, token, true
+		case "form":
+			return ax.RoleForm, token, true
+		case "article":
+			return ax.RoleArticle, token, true
+		case "complementary":
+			return ax.RoleComplementary, token, true
+		case "listitem":
+			return ax.RoleListItem, token, true
+		case "table":
+			return ax.RoleTable, token, true
+		case "grid":
+			return ax.RoleGrid, token, true
+		case "treegrid":
+			return ax.RoleTreeGrid, token, true
+		case "row":
+			return ax.RoleRow, token, true
+		case "rowgroup":
+			return ax.RoleRowGroup, token, true
+		case "cell":
+			return ax.RoleCell, token, true
+		case "gridcell":
+			return ax.RoleGridCell, token, true
+		case "columnheader":
+			return ax.RoleColumnHeader, token, true
+		case "rowheader":
+			return ax.RoleRowHeader, token, true
+		case "caption":
+			return ax.RoleCaption, token, true
+		case "tablist":
+			return ax.RoleTabGroup, token, true
+		case "tab":
+			return ax.RoleTab, token, true
+		case "tabpanel":
+			return ax.RoleTabPanel, token, true
+		case "menu":
+			return ax.RoleMenu, token, true
+		case "menubar":
+			return ax.RoleMenuBar, token, true
+		case "menuitem":
+			return ax.RoleMenuItem, token, true
+		case "menuitemcheckbox", "menuitemradio":
+			return ax.RoleMenuItem, token, true
+		case "dialog":
+			return ax.RoleDialog, token, true
+		case "alertdialog":
+			return ax.RoleAlertDialog, token, true
+		case "alert":
+			return ax.RoleAlert, token, true
+		case "slider", "scrollbar":
+			return ax.RoleSlider, token, true
+		case "spinbutton":
+			return ax.RoleSpinButton, token, true
+		case "searchbox":
+			return ax.RoleSearchBox, token, true
+		case "checkbox":
+			return ax.RoleCheckBox, token, true
+		case "radio":
+			return ax.RoleRadio, token, true
+		case "radiogroup":
+			return ax.RoleRadioGroup, token, true
+		case "switch":
+			return ax.RoleSwitch, token, true
+		case "tree":
+			return ax.RoleTree, token, true
+		case "treeitem":
+			return ax.RoleTreeItem, token, true
+		case "separator":
+			return ax.RoleSeparator, token, true
+		case "figure":
+			return ax.RoleFigure, token, true
+		case "application", "blockquote", "code", "definition", "deletion", "document", "emphasis", "feed", "generic", "insertion", "log", "marquee", "math", "none", "note", "presentation", "paragraph", "range", "status", "strong", "subscript", "superscript", "term", "time", "timer", "toolbar", "tooltip", "window":
 			return ax.RoleGroup, token, true
 		}
 	}
@@ -580,52 +1183,455 @@ func headingLevel(n *dom.Node) int {
 	return implicit
 }
 
-func (b *axBuilder) textControlLabel(n *dom.Node) string {
+func axNameText(value string) string {
+	return strings.Join(strings.Fields(value), " ")
+}
+
+func appendNameText(out *string, part string) {
+	part = axNameText(part)
+	if part == "" {
+		return
+	}
+	if *out != "" {
+		*out += " "
+	}
+	*out += part
+}
+
+func (b *axBuilder) nameHidden(n *dom.Node) bool {
+	if n == nil {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(n.GetAttribute("aria-hidden")), "true") {
+		return true
+	}
+	if n.HasAttribute("hidden") {
+		return true
+	}
+	if b == nil || b.session == nil {
+		return false
+	}
+	if computed := b.session.Styles[n.ID]; computed != nil {
+		return computed.Display == style.DisplayNone || computed.Visibility == "hidden" || computed.Visibility == "collapse"
+	}
+	return false
+}
+
+func axSubtreeContains(root, target *dom.Node) bool {
+	for node := root; node != nil; node = node.NextSibling {
+		if node == target || axSubtreeContains(node.FirstChild, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func axShadowRootFor(n *dom.Node) *dom.ShadowRoot {
+	if n == nil {
+		return nil
+	}
+	for parent := n.Parent; parent != nil; parent = parent.Parent {
+		if root := parent.ShadowRoot; root != nil && axSubtreeContains(root.FirstChild, n) {
+			return root
+		}
+	}
+	return nil
+}
+
+func axWalkSiblings(n *dom.Node, visit func(*dom.Node) bool) bool {
+	for node := n; node != nil; node = node.NextSibling {
+		if !visit(node) || !axWalkSiblings(node.FirstChild, visit) {
+			return false
+		}
+	}
+	return true
+}
+
+func axWalkTree(n *dom.Node, visit func(*dom.Node) bool) bool {
+	for node := n; node != nil; node = node.NextSibling {
+		if !visit(node) || !axWalkSiblings(node.FirstChild, visit) {
+			return false
+		}
+		if node.ShadowRoot != nil && !axWalkSiblings(node.ShadowRoot.FirstChild, visit) {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *axBuilder) elementByIDInTree(n *dom.Node, id string) *dom.Node {
+	if b == nil || b.session == nil || b.session.Doc == nil || id == "" {
+		return nil
+	}
+	scope := axShadowRootFor(n)
+	var found *dom.Node
+	visit := func(candidate *dom.Node) bool {
+		if candidate.Element() && candidate.GetAttribute("id") == id && axShadowRootFor(candidate) == scope {
+			found = candidate
+			return false
+		}
+		return true
+	}
+	if scope != nil {
+		axWalkSiblings(scope.FirstChild, visit)
+	} else {
+		axWalkTree(&b.session.Doc.Node, visit)
+	}
+	return found
+}
+
+func (b *axBuilder) ariaName(n *dom.Node, visited map[*dom.Node]bool) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	if visited == nil {
+		visited = make(map[*dom.Node]bool)
+	}
+	if ids := strings.Fields(n.GetAttribute("aria-labelledby")); len(ids) > 0 {
+		var parts []string
+		resolved := false
+		for _, id := range ids {
+			ref := b.elementByIDInTree(n, id)
+			if ref == nil {
+				continue
+			}
+			resolved = true
+			if visited[ref] {
+				continue
+			}
+			if name := b.referencedName(ref, visited); name != "" {
+				parts = append(parts, name)
+			}
+		}
+		if resolved {
+			if name := strings.Join(parts, " "); name != "" {
+				return name, true
+			}
+			return "", false
+		}
+	}
+	if n.HasAttribute("aria-label") {
+		if name := axNameText(n.GetAttribute("aria-label")); name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (b *axBuilder) referencedName(n *dom.Node, visited map[*dom.Node]bool) string {
+	if n == nil || visited[n] {
+		return ""
+	}
+	visited[n] = true
+	if n.HasAttribute("aria-label") {
+		if name := axNameText(n.GetAttribute("aria-label")); name != "" {
+			return name
+		}
+	}
+	if n.DataAtom == dom.AtomImg {
+		return b.imageName(n)
+	}
+	if name := b.nativeName(n); name != "" {
+		return name
+	}
+	return b.contentName(n, visited, nil)
+}
+
+func (b *axBuilder) contentName(n *dom.Node, visited map[*dom.Node]bool, exclude *dom.Node) string {
 	if n == nil {
 		return ""
 	}
-	if label := strings.TrimSpace(n.GetAttribute("aria-label")); label != "" {
-		return label
+	var out string
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		b.appendTextAlternative(child, exclude, visited, &out)
+	}
+	return out
+}
+
+func (b *axBuilder) appendTextAlternative(n *dom.Node, exclude *dom.Node, visited map[*dom.Node]bool, out *string) {
+	if n == nil || n == exclude {
+		return
+	}
+	if n.Type == dom.NodeText || n.Type == dom.NodeCDATASection {
+		appendNameText(out, n.DataContent)
+		return
+	}
+	if !n.Element() {
+		return
+	}
+	if b.nameHidden(n) {
+		return
+	}
+	switch n.DataAtom {
+	case dom.AtomScript, dom.AtomStyle, dom.AtomTemplate, dom.AtomHead, dom.AtomNoscript:
+		return
+	}
+	if name, ok := b.ariaName(n, visited); ok {
+		appendNameText(out, name)
+		return
+	}
+	if n.DataAtom == dom.AtomImg {
+		appendNameText(out, b.imageName(n))
+		return
+	}
+	switch n.DataAtom {
+	case dom.AtomInput, dom.AtomTextarea, dom.AtomSelect, dom.AtomMeter, dom.AtomProgress:
+		appendNameText(out, b.controlName(n))
+		return
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		b.appendTextAlternative(child, exclude, visited, out)
+	}
+}
+
+func axNameFromContent(role ax.Role, standardName string) bool {
+	switch role {
+	case ax.RoleLink, ax.RoleButton, ax.RoleHeading, ax.RoleOption, ax.RoleCheckBox, ax.RoleRadio,
+		ax.RoleSwitch, ax.RoleTab, ax.RoleMenuItem, ax.RoleTreeItem, ax.RoleCell, ax.RoleGridCell,
+		ax.RoleColumnHeader, ax.RoleRowHeader:
+		return true
+	case ax.RoleGroup:
+		return standardName == "tooltip"
+	}
+	return false
+}
+
+func (b *axBuilder) nameFor(n *dom.Node, role ax.Role, standardName string) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	if b.nameHidden(n) {
+		return "", false
+	}
+	visited := make(map[*dom.Node]bool)
+	visited[n] = true
+	if name, ok := b.ariaName(n, visited); ok {
+		return name, true
+	}
+	if b.session != nil && b.session.jsRT != nil {
+		if internals, set := b.session.jsRT.ElementInternalsAccessibleName(n); set {
+			labelledby := strings.TrimSpace(n.GetAttribute("aria-labelledby"))
+			if internals != "" {
+				if labelledby == "" {
+					return internals, true
+				}
+			} else if labelledby != "" && b.session.jsRT.HasElementInternals(n) {
+				return "", true
+			}
+		}
+	}
+	if name := b.nativeName(n); name != "" {
+		return name, false
+	}
+	if axNameFromContent(role, standardName) {
+		if name := b.contentName(n, visited, nil); name != "" {
+			return name, false
+		}
+	}
+	if title := axNameText(n.GetAttribute("title")); title != "" {
+		return title, false
+	}
+	return "", false
+}
+
+func (b *axBuilder) nativeName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	switch n.DataAtom {
+	case dom.AtomInput, dom.AtomTextarea, dom.AtomSelect, dom.AtomMeter, dom.AtomProgress:
+		return b.controlName(n)
+	case dom.AtomImg:
+		return b.imageName(n)
+	case dom.AtomFieldset:
+		return b.fieldsetName(n)
+	case dom.AtomTable:
+		return b.tableName(n)
+	}
+	return ""
+}
+
+func axPlaceholderControl(n *dom.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.DataAtom == dom.AtomTextarea {
+		return true
+	}
+	if n.DataAtom != dom.AtomInput {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.GetAttribute("type"))) {
+	case "text", "search", "number", "email", "url", "tel", "password":
+		return true
+	}
+	return false
+}
+
+func (b *axBuilder) controlName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if b.nameBusy[n] {
+		return ""
+	}
+	if b.nameBusy == nil {
+		b.nameBusy = make(map[*dom.Node]bool)
+	}
+	b.nameBusy[n] = true
+	defer delete(b.nameBusy, n)
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
 	}
 	if label := b.associatedLabel(n); label != "" {
 		return label
 	}
-	if label := strings.TrimSpace(n.GetAttribute("title")); label != "" {
-		return label
-	}
-	return strings.TrimSpace(n.GetAttribute("placeholder"))
-}
-
-func (b *axBuilder) associatedLabel(n *dom.Node) string {
-	if n == nil {
-		return ""
-	}
-	if id := n.GetAttribute("id"); id != "" {
-		var find func(*dom.Node) string
-		find = func(current *dom.Node) string {
-			if current == nil {
-				return ""
+	if n.DataAtom == dom.AtomInput {
+		typ := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+		switch typ {
+		case "submit", "reset", "button":
+			if n.HasAttribute("value") {
+				return axNameText(n.InputControlValue())
 			}
-			if current.DataAtom == dom.AtomLabel && current.GetAttribute("for") == id {
-				return strings.TrimSpace(current.TextContent())
-			}
-			for child := current.FirstChild; child != nil; child = child.NextSibling {
-				if label := find(child); label != "" {
-					return label
-				}
+			switch typ {
+			case "submit":
+				return "Submit"
+			case "reset":
+				return "Reset"
 			}
 			return ""
 		}
-		if label := find(&b.session.Doc.Node); label != "" {
-			return label
-		}
 	}
-	for parent := n.Parent; parent != nil; parent = parent.Parent {
-		if parent.DataAtom == dom.AtomLabel {
-			return strings.TrimSpace(parent.TextContent())
+	if title := axNameText(n.GetAttribute("title")); title != "" {
+		return title
+	}
+	if axPlaceholderControl(n) {
+		return axNameText(n.GetAttribute("placeholder"))
+	}
+	return ""
+}
+
+func (b *axBuilder) buttonInputName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
+	}
+	if label := b.associatedLabel(n); label != "" {
+		return label
+	}
+	if n.HasAttribute("value") {
+		return axNameText(n.InputControlValue())
+	}
+	typ := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+	switch typ {
+	case "submit":
+		return "Submit"
+	case "reset":
+		return "Reset"
+	}
+	if title := axNameText(n.GetAttribute("title")); title != "" {
+		return title
+	}
+	return ""
+}
+
+func (b *axBuilder) imageInputName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
+	}
+	if label := b.associatedLabel(n); label != "" {
+		return label
+	}
+	if n.HasAttribute("alt") {
+		return axNameText(n.GetAttribute("alt"))
+	}
+	return "Submit"
+}
+
+func (b *axBuilder) imageName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
+	}
+	if n.HasAttribute("alt") {
+		return axNameText(n.GetAttribute("alt"))
+	}
+	return axNameText(n.GetAttribute("title"))
+}
+
+func (b *axBuilder) fieldsetName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if child.DataAtom == dom.AtomLegend {
+			return b.contentName(child, nil, nil)
 		}
 	}
 	return ""
+}
+
+func (b *axBuilder) tableName(n *dom.Node) string {
+	if n == nil {
+		return ""
+	}
+	if name, ok := b.ariaName(n, nil); ok {
+		return name
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if child.DataAtom == dom.AtomCaption {
+			if name := b.contentName(child, nil, nil); name != "" {
+				return name
+			}
+		}
+	}
+	return axNameText(n.GetAttribute("summary"))
+}
+
+func (b *axBuilder) associatedLabel(n *dom.Node) string {
+	if n == nil || b == nil || b.session == nil || b.session.Doc == nil {
+		return ""
+	}
+	id := n.GetAttribute("id")
+	scope := axShadowRootFor(n)
+	var parts []string
+	visited := make(map[*dom.Node]bool)
+	consider := func(candidate *dom.Node) bool {
+		if candidate.DataAtom != dom.AtomLabel || axShadowRootFor(candidate) != scope {
+			return true
+		}
+		associated := id != "" && candidate.GetAttribute("for") == id
+		if !associated {
+			for parent := n.Parent; parent != nil; parent = parent.Parent {
+				if parent == candidate {
+					associated = true
+					break
+				}
+			}
+		}
+		if associated {
+			if name := b.contentName(candidate, visited, n); name != "" {
+				parts = append(parts, name)
+			}
+		}
+		return true
+	}
+	if scope != nil {
+		axWalkSiblings(scope.FirstChild, consider)
+	} else {
+		axWalkTree(&b.session.Doc.Node, consider)
+	}
+	return strings.Join(parts, " ")
 }
 
 func (b *axBuilder) collect(obj *layout.Object) ([]ax.Node, string) {

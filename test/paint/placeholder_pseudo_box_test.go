@@ -140,6 +140,8 @@ const (
 	placeholderFontSizePx     = 16
 	placeholderFieldBoxWidth  = 153
 	placeholderFieldBoxHeight = 22
+	placeholderBoxTop         = placeholderFieldTop - 1
+	placeholderBoxBottom      = placeholderFieldBottom + 1
 )
 
 // qc:BR-325
@@ -239,15 +241,13 @@ func TestPlaceholderBackgroundFillsBorderBoxUnderTheBorder(t *testing.T) {
 		t.Fatalf("green fills inside the field = %d, want 1", len(hits))
 	}
 	bg := hits[0]
-	want := frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom)
+	want := frame.Rect4(placeholderFieldLeft+2, placeholderBoxTop, placeholderFieldRight-2, placeholderBoxBottom)
 	if bg != want {
-		t.Errorf("background = %v, want the whole border box %v, not shrunk by the declared border and padding", bg, want)
+		t.Errorf("background = %v, want the padding box %v: the field's vertical padding row on each side, inset by the declared border", bg, want)
 	}
 	edges := []frame.Rect{
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldTop+2),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom-2, placeholderFieldRight, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+2, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldRight-2, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldRight-2, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom),
 	}
 	bgSeq := ev.seqOf(bg)
 	for _, r := range edges {
@@ -275,10 +275,10 @@ func TestPlaceholderSubPixelBorderKeepsOneDeviceRow(t *testing.T) {
 		[]string{`input::placeholder { border: 0.5px solid rgb(0, 0, 255); }`})
 	ev.report(t)
 	want := []frame.Rect{
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldTop+1),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom-1, placeholderFieldRight, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+1, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldRight-1, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldRight, placeholderFieldTop),
+		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom, placeholderFieldRight, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+1, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldRight-1, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom),
 	}
 	for _, r := range want {
 		if !ev.hasFill(blue, r) {
@@ -370,8 +370,8 @@ func TestPlaceholderVerticalInsetsKeepTheRunRows(t *testing.T) {
 	if insetBar[0].Y0 != plainBar[0].Y0 {
 		t.Errorf("bar row = y%d, want the uninset row y%d: the reference inks the bar at +16 in every one of those cases", insetBar[0].Y0, plainBar[0].Y0)
 	}
-	if top := fillsIn(inset, frame.RGB(0, 0, 255)); len(top) != 1 {
-		t.Errorf("border-top painted %v, want exactly one top strip: the box edges still follow the declared insets", top)
+	if top := fillsIn(inset, frame.RGB(0, 0, 255)); top != nil {
+		t.Errorf("border-top painted %v, want none: the 8px padding background covers the one row the field's padding leaves of it", top)
 	}
 }
 
@@ -382,10 +382,10 @@ func TestPlaceholderBorderWithoutColourPaintsThePseudoOwnEdge(t *testing.T) {
 		[]string{`input::placeholder { border-width: 2px; border-style: solid; }`})
 	ev.report(t)
 	want := []frame.Rect{
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldTop+2),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom-2, placeholderFieldRight, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+2, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldRight-2, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldRight, placeholderFieldTop),
+		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom, placeholderFieldRight, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldRight-2, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom),
 	}
 	for _, r := range want {
 		if !ev.hasFill(grey, r) {
@@ -411,10 +411,10 @@ func TestPlaceholderBorderColourFollowsThePseudoOwnColour(t *testing.T) {
 		[]string{`input::placeholder { border-width: 2px; border-style: solid; color: rgb(200, 0, 0); }`})
 	ev.report(t)
 	want := []frame.Rect{
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldTop+2),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom-2, placeholderFieldRight, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+2, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldRight-2, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldRight, placeholderFieldTop),
+		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom, placeholderFieldRight, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldRight-2, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom),
 	}
 	for _, r := range want {
 		if !ev.hasFill(red, r) {
@@ -484,10 +484,10 @@ func TestPlaceholderBorderDrawsFourEdgesAndInsetsTheRun(t *testing.T) {
 		[]string{`input::placeholder { border: 2px solid rgb(0, 0, 255); }`})
 	ev.report(t)
 	want := []frame.Rect{
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldRight, placeholderFieldTop+2),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom-2, placeholderFieldRight, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+2, placeholderFieldBottom),
-		frame.Rect4(placeholderFieldRight-2, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldRight, placeholderFieldTop),
+		frame.Rect4(placeholderFieldLeft, placeholderFieldBottom, placeholderFieldRight, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom),
+		frame.Rect4(placeholderFieldRight-2, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom),
 	}
 	for _, r := range want {
 		if !ev.hasFill(blue, r) {
@@ -506,13 +506,39 @@ func TestPlaceholderBorderDrawsFourEdgesAndInsetsTheRun(t *testing.T) {
 }
 
 // qc:BR-325
+func TestPlaceholderBoxExtendsIntoTheFieldPadding(t *testing.T) {
+	blue := frame.RGB(0, 0, 255)
+	border := paintPlaceholderRun(t, `<input placeholder="HELLOWORLD">`,
+		[]string{`input::placeholder { border: 2px solid rgb(0, 0, 255); }`})
+	border.report(t)
+	left := frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom)
+	if !border.hasFill(blue, left) {
+		t.Errorf("missing the border side %v: the reference lays the pseudo box out around the line and clips it at the field padding box, one row outside the content box on each side", left)
+	}
+	top := frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldRight, placeholderFieldTop)
+	if !border.hasFill(blue, top) {
+		t.Errorf("missing the top edge %v in the row above the field content box", top)
+	}
+	boxed := paintPlaceholderRun(t, `<input placeholder="HELLOWORLD">`,
+		[]string{`input::placeholder { background-color: rgb(0, 255, 0); border: 2px solid rgb(0, 0, 255); padding: 2px; }`})
+	green := fillsIn(boxed, frame.RGB(0, 255, 0))
+	if len(green) != 1 {
+		t.Fatalf("green fills = %d, want 1", len(green))
+	}
+	want := frame.Rect4(placeholderFieldLeft+2, placeholderBoxTop, placeholderFieldRight-2, placeholderBoxBottom)
+	if green[0] != want {
+		t.Errorf("background = %v, want the padding box %v clipped to the field's vertical padding", green[0], want)
+	}
+}
+
+// qc:BR-325
 func TestPlaceholderPaddingInsetsTheRunBeyondTheBorder(t *testing.T) {
 	blue := frame.RGB(0, 0, 255)
 	ev := paintPlaceholderRun(t, `<input placeholder="HELLOWORLD">`,
 		[]string{`input::placeholder { border: 2px solid rgb(0, 0, 255); padding: 2px; }`})
 	ev.report(t)
-	left := frame.Rect4(placeholderFieldLeft, placeholderFieldTop, placeholderFieldLeft+2, placeholderFieldBottom)
-	right := frame.Rect4(placeholderFieldRight-2, placeholderFieldTop, placeholderFieldRight, placeholderFieldBottom)
+	left := frame.Rect4(placeholderFieldLeft, placeholderBoxTop, placeholderFieldLeft+2, placeholderBoxBottom)
+	right := frame.Rect4(placeholderFieldRight-2, placeholderBoxTop, placeholderFieldRight, placeholderBoxBottom)
 	if !ev.hasFill(blue, left) || !ev.hasFill(blue, right) {
 		t.Errorf("the two side edges vanished with padding: left=%v right=%v", ev.hasFill(blue, left), ev.hasFill(blue, right))
 	}
@@ -530,8 +556,8 @@ func TestPlaceholderPseudoBoxStaysInsideTheFieldWithHostDecoration(t *testing.T)
 	ev := paintPlaceholderRun(t, `<input placeholder="HELLOWORLD">`,
 		[]string{`input { text-decoration: underline solid rgb(0, 0, 255); }`, `input::placeholder { background-color: rgb(0, 255, 0); border: 2px solid rgb(0, 0, 255); padding: 2px; }`})
 	ev.report(t)
-	if got := len(fillsIn(ev, blue)); got != 5 {
-		t.Errorf("blue fills = %d, want the 4 edges of one box plus the propagated host bar", got)
+	if got := len(fillsIn(ev, blue)); got != 3 {
+		t.Errorf("blue fills = %d, want the two side edges of one box plus the propagated host bar", got)
 	}
 	if over := ev.overflowsField(blue); over != nil {
 		t.Errorf("with a host decoration the pseudo border grew outside the field box %v: %+v", ev.field, over)

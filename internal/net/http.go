@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +30,48 @@ const MaxResponseBytes = 16 << 20
 
 const MaxResponseHeaderBytes = 256 << 10
 
-const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Goosie/2.0"
+const chromeMajorVersion = "153"
+
+type PlatformIdentity struct {
+	UserAgentSegment  string
+	NavigatorPlatform string
+	SecCHUAPlatform   string
+}
+
+func PlatformIdentityForGOOS(goos string) PlatformIdentity {
+	switch goos {
+	case "linux":
+		return PlatformIdentity{UserAgentSegment: "X11; Linux x86_64", NavigatorPlatform: "Linux x86_64", SecCHUAPlatform: "Linux"}
+	case "windows":
+		return PlatformIdentity{UserAgentSegment: "Windows NT 10.0; Win64; x64", NavigatorPlatform: "Win32", SecCHUAPlatform: "Windows"}
+	case "darwin":
+		return PlatformIdentity{UserAgentSegment: "Macintosh; Intel Mac OS X 10_15_7", NavigatorPlatform: "MacIntel", SecCHUAPlatform: "macOS"}
+	default:
+		return PlatformIdentity{UserAgentSegment: "Macintosh; Intel Mac OS X 10_15_7", NavigatorPlatform: "MacIntel"}
+	}
+}
+
+func DefaultUserAgent() string {
+	return "Mozilla/5.0 (" + PlatformIdentityForGOOS(runtime.GOOS).UserAgentSegment + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeMajorVersion + ".0.8010.12 Safari/537.36 Goosie/2.0"
+}
+
+func NavigatorPlatform() string {
+	return PlatformIdentityForGOOS(runtime.GOOS).NavigatorPlatform
+}
+
+const secCHUA = `"Google Chrome";v="` + chromeMajorVersion + `", "Chromium";v="` + chromeMajorVersion + `", "Not_A Brand";v="24"`
+
+const secCHUAFull = `"Google Chrome";v="` + chromeMajorVersion + `.0.8010.12", "Chromium";v="` + chromeMajorVersion + `.0.8010.12", "Not_A Brand";v="24.0.0.0"`
+
+func secCHUAArch() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x86"
+	case "arm64":
+		return "arm"
+	}
+	return ""
+}
 
 var ErrResponseTooLarge = errors.New("net: response exceeds 16 MiB limit")
 
@@ -44,6 +86,10 @@ type HTTP interface {
 
 type StreamingHTTP interface {
 	GetStream(ctx context.Context, url string) (*StreamResponse, error)
+}
+
+type MethodHTTP interface {
+	Do(ctx context.Context, method, url string, headers map[string]string, body io.Reader) (*Response, error)
 }
 
 type RangeStreamingHTTP interface {
@@ -174,6 +220,34 @@ func headerMaps(header http.Header) (map[string]string, map[string][]string) {
 		}
 	}
 	return headers, valuesByKey
+}
+
+func secCHUAPlatform() string {
+	return PlatformIdentityForGOOS(runtime.GOOS).SecCHUAPlatform
+}
+
+func setCommonRequestHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", DefaultUserAgent())
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("Sec-CH-UA", secCHUA)
+	req.Header.Set("Sec-CH-UA-Mobile", "?0")
+	req.Header.Set("Sec-CH-UA-Full-Version-List", secCHUAFull)
+	req.Header.Set("Sec-CH-UA-Bitness", `"64"`)
+	if arch := secCHUAArch(); arch != "" {
+		req.Header.Set("Sec-CH-UA-Arch", strconv.Quote(arch))
+	}
+	if platform := secCHUAPlatform(); platform != "" {
+		req.Header.Set("Sec-CH-UA-Platform", strconv.Quote(platform))
+	}
+}
+
+func setNavigationRequestHeaders(req *http.Request) {
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("Sec-Fetch-User", "?1")
+	req.Header.Set("Upgrade-Insecure-Requests", "1")
 }
 
 func StyleSheetRefused(contentType string) bool {
@@ -622,9 +696,10 @@ func (c *httpClient) getStream(ctx context.Context, raw string, start int64) (*S
 		cancel()
 		return nil, fmt.Errorf("net: request %s: %w", RedactURL(normalized), scrubURLError(err))
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	setCommonRequestHeaders(req)
+	if start == 0 {
+		setNavigationRequestHeaders(req)
+	}
 	if cookiesAllowedForURL(ctx, u) {
 		if cookie := c.jar.HeaderFor(u); cookie != "" {
 			req.Header.Set("Cookie", cookie)
@@ -705,7 +780,15 @@ func (c *httpClient) Post(ctx context.Context, raw, contentType string, body io.
 	return c.request(ctx, http.MethodPost, raw, contentType, body)
 }
 
+func (c *httpClient) Do(ctx context.Context, method, raw string, headers map[string]string, body io.Reader) (*Response, error) {
+	return c.requestHeaders(ctx, method, raw, "", headers, body)
+}
+
 func (c *httpClient) request(ctx context.Context, method, raw, contentType string, body io.Reader) (*Response, error) {
+	return c.requestHeaders(ctx, method, raw, contentType, nil, body)
+}
+
+func (c *httpClient) requestHeaders(ctx context.Context, method, raw, contentType string, headers map[string]string, body io.Reader) (*Response, error) {
 	start := time.Now()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -771,15 +854,18 @@ func (c *httpClient) request(ctx context.Context, method, raw, contentType strin
 	if err != nil {
 		return nil, fmt.Errorf("net: request %s: %w", RedactURL(normalized), scrubURLError(err))
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	setCommonRequestHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	if cookiesAllowedForURL(ctx, u) {
 		if cookie := c.jar.HeaderFor(u); cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
 	}
-	if method == http.MethodPost {
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	} else if method == http.MethodPost {
 		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := c.client.Do(req)

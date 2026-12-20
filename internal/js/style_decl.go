@@ -34,6 +34,779 @@ func (r *Runtime) defineStyleAccessor(obj *goja.Object, node *dom.Node) {
 	_ = obj.DefineAccessorProperty("style", getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+var inlineShorthandLonghands = map[string][]string{
+	"border-width": {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
+	"border-style": {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
+	"border-color": {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
+}
+
+func splitInlineStyleTokens(value string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+			if start < 0 {
+				start = i
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, value[start:i])
+					start = -1
+				}
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, value[start:])
+	}
+	return out
+}
+
+func stripFlexSignCalls(token string) string {
+	for {
+		idx := strings.Index(token, "sign(")
+		if idx < 0 {
+			return token
+		}
+		depth := 0
+		end := idx + len("sign(") - 1
+		for end < len(token) {
+			if token[end] == '(' {
+				depth++
+			} else if token[end] == ')' {
+				depth--
+				if depth == 0 {
+					end++
+					break
+				}
+			}
+			end++
+		}
+		token = token[:idx] + token[end:]
+	}
+}
+
+func flexCalcHasUnit(token string) bool {
+	lower := strings.ToLower(stripFlexSignCalls(token))
+	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
+		if strings.Contains(lower, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func expandFlexInlineShorthand(value string) ([]string, []string, bool) {
+	longhands := []string{"flex-grow", "flex-shrink", "flex-basis"}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return longhands, []string{"", "", ""}, true
+	}
+	switch strings.ToLower(value) {
+	case "none":
+		return longhands, []string{"0", "0", "auto"}, true
+	case "auto":
+		return longhands, []string{"1", "1", "auto"}, true
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return longhands, []string{value, value, value}, true
+	}
+	numbers := []string{}
+	basis := ""
+	for _, token := range splitInlineStyleTokens(value) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "content", "max-content", "min-content", "fit-content":
+			if basis != "" {
+				return nil, nil, false
+			}
+			basis = lower
+			continue
+		}
+		parsed := css.ParseValue(token)
+		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
+			if len(numbers) >= 2 {
+				if parsed.Num == 0 && basis == "" {
+					basis = token
+					continue
+				}
+				return nil, nil, false
+			}
+			numbers = append(numbers, token)
+			continue
+		}
+		if parsed.Type == css.ValueFunc && !flexCalcHasUnit(token) && strings.HasPrefix(strings.ToLower(token), "calc(") {
+			if len(numbers) >= 2 {
+				return nil, nil, false
+			}
+			numbers = append(numbers, token)
+			continue
+		}
+		if basis != "" {
+			return nil, nil, false
+		}
+		basis = token
+	}
+	grow, shrink := "1", "1"
+	switch len(numbers) {
+	case 1:
+		grow = numbers[0]
+	case 2:
+		grow, shrink = numbers[0], numbers[1]
+	case 0:
+		if basis == "" {
+			return nil, nil, false
+		}
+	}
+	if basis == "" {
+		basis = "0%"
+	}
+	return longhands, []string{grow, shrink, basis}, true
+}
+
+func expandListStyleInlineShorthand(value string) ([]string, []string, bool) {
+	longhands := []string{"list-style-type", "list-style-position", "list-style-image"}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return longhands, []string{"", "", ""}, true
+	}
+	typ, position, image := "", "", ""
+	typeSet, positionSet, imageSet := false, false, false
+	tokens := splitInlineStyleTokens(value)
+	hasType, hasImage := false, false
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		if lower == "inside" || lower == "outside" || lower == "none" {
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+			strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+			strings.HasPrefix(lower, "conic-gradient(") {
+			hasImage = true
+			continue
+		}
+		hasType = true
+	}
+	noneIsImage := hasType && !hasImage
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "inside", "outside":
+			if positionSet {
+				return nil, nil, false
+			}
+			position, positionSet = lower, true
+		case "none":
+			if noneIsImage && !imageSet {
+				image, imageSet = "none", true
+			} else if !typeSet {
+				typ, typeSet = "none", true
+			} else if !imageSet {
+				image, imageSet = "none", true
+			} else {
+				return nil, nil, false
+			}
+		default:
+			if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") ||
+				strings.HasPrefix(lower, "linear-gradient(") || strings.HasPrefix(lower, "radial-gradient(") ||
+				strings.HasPrefix(lower, "conic-gradient(") {
+				if imageSet {
+					return nil, nil, false
+				}
+				image, imageSet = token, true
+				continue
+			}
+			if typeSet {
+				return nil, nil, false
+			}
+			typ, typeSet = token, true
+		}
+	}
+	if !typeSet {
+		typ = "disc"
+	}
+	if !positionSet {
+		position = "outside"
+	}
+	if !imageSet {
+		image = "none"
+	}
+	return longhands, []string{typ, position, image}, true
+}
+
+func expandInlineShorthand(name, value string) ([]string, []string, bool) {
+	if name == "border-width" || name == "border-style" || name == "border-color" {
+		return nil, nil, false
+	}
+	if name == "flex" {
+		return expandFlexInlineShorthand(value)
+	}
+	if name == "list-style" {
+		return expandListStyleInlineShorthand(value)
+	}
+	longhands, ok := inlineShorthandLonghands[name]
+	if !ok {
+		return nil, nil, false
+	}
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 0:
+		return longhands, []string{"", "", "", ""}, true
+	case 1:
+		return longhands, []string{tokens[0], tokens[0], tokens[0], tokens[0]}, true
+	case 2:
+		return longhands, []string{tokens[0], tokens[1], tokens[0], tokens[1]}, true
+	case 3:
+		return longhands, []string{tokens[0], tokens[1], tokens[2], tokens[1]}, true
+	case 4:
+		return longhands, []string{tokens[0], tokens[1], tokens[2], tokens[3]}, true
+	}
+	return nil, nil, false
+}
+
+func collapseInlineBox(values []string) string {
+	top, right, bottom, left := values[0], values[1], values[2], values[3]
+	if top == bottom && right == left {
+		if top == right {
+			return top
+		}
+		return top + " " + right
+	}
+	if right == left {
+		return top + " " + right + " " + bottom
+	}
+	return top + " " + right + " " + bottom + " " + left
+}
+
+func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
+	if name == "border-spacing" || name == "borderSpacing" {
+		return canonicalInlineBorderSpacing(inlineProperty(node, "border-spacing").value), true
+	}
+	if name == "list-style" {
+		typ := inlineProperty(node, "list-style-type").value
+		position := inlineProperty(node, "list-style-position").value
+		image := inlineProperty(node, "list-style-image").value
+		if typ == "" && position == "" && image == "" {
+			return "", false
+		}
+		if typ == "" {
+			typ = "disc"
+		}
+		if position == "" {
+			position = "outside"
+		}
+		if image == "" {
+			image = "none"
+		}
+		var parts []string
+		if position != "outside" {
+			parts = append(parts, position)
+		}
+		if image != "none" {
+			parts = append(parts, image)
+		}
+		if typ != "disc" {
+			parts = append(parts, typ)
+		}
+		if len(parts) == 0 {
+			if typ == "outside" && image == "none" && position == "outside" {
+				return "outside outside", true
+			}
+			return "outside", true
+		}
+		if position == "outside" && typ == "outside" && image == "none" {
+			return "outside outside", true
+		}
+		return strings.Join(parts, " "), true
+	}
+	if name == "flex" {
+		if stored := inlineProperty(node, "flex").value; stored != "" {
+			return stored, true
+		}
+		grow := inlineProperty(node, "flex-grow").value
+		shrink := inlineProperty(node, "flex-shrink").value
+		basis := inlineProperty(node, "flex-basis").value
+		if grow == "" || shrink == "" || basis == "" {
+			return "", false
+		}
+		if basis == "0" {
+			basis = "0px"
+		}
+		return grow + " " + shrink + " " + basis, true
+	}
+	if name == "font" {
+		base := inlineProperty(node, "font").value
+		if base == "" {
+			return "", false
+		}
+		variant := strings.ToLower(strings.TrimSpace(inlineProperty(node, "font-variant").value))
+		switch variant {
+		case "", "normal":
+			return base, true
+		case "small-caps":
+			if strings.HasPrefix(strings.ToLower(base), "small-caps ") {
+				return base, true
+			}
+			return "small-caps " + base, true
+		default:
+			return "", true
+		}
+	}
+	if name == "font-variant" {
+		order := []string{"font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"}
+		var parts []string
+		for _, longhand := range order {
+			value := inlineProperty(node, longhand).value
+			if value == "" || strings.EqualFold(value, "normal") {
+				continue
+			}
+			parts = append(parts, value)
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " "), true
+		}
+		return "", false
+	}
+	longhands, ok := inlineShorthandLonghands[name]
+	if !ok {
+		return "", false
+	}
+	if stored := inlineProperty(node, name).value; stored != "" {
+		return stored, true
+	}
+	values := make([]string, 4)
+	for i, longhand := range longhands {
+		values[i] = inlineProperty(node, longhand).value
+		if values[i] == "" {
+			return "", false
+		}
+	}
+	return collapseInlineBox(values), true
+}
+
+func radiusCornerIndex(name string) (int, bool) {
+	switch name {
+	case "border-top-left-radius":
+		return 0, true
+	case "border-top-right-radius":
+		return 1, true
+	case "border-bottom-right-radius":
+		return 2, true
+	case "border-bottom-left-radius":
+		return 3, true
+	}
+	return 0, false
+}
+
+func expandRadiusGroup(value string) []string {
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 0:
+		return []string{"0px", "0px", "0px", "0px"}
+	case 1:
+		return []string{tokens[0], tokens[0], tokens[0], tokens[0]}
+	case 2:
+		return []string{tokens[0], tokens[1], tokens[0], tokens[1]}
+	case 3:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[1]}
+	default:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[3]}
+	}
+}
+
+func derivedRadiusValue(node *dom.Node, name string) (string, bool) {
+	corner, ok := radiusCornerIndex(name)
+	if !ok || node == nil {
+		return "", false
+	}
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	shorthand := inlineProperty(node, "border-radius").value
+	if shorthand == "" {
+		return "", false
+	}
+	horizontal, vertical := shorthand, ""
+	if i := strings.Index(shorthand, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(shorthand[:i]), strings.TrimSpace(shorthand[i+1:])
+	}
+	h := expandRadiusGroup(horizontal)
+	v := append([]string(nil), h...)
+	if vertical != "" {
+		v = expandRadiusGroup(vertical)
+	}
+	if h[corner] == v[corner] {
+		return h[corner], true
+	}
+	return h[corner] + " " + v[corner], true
+}
+
+func updateRadiusCorner(shorthand string, corner int, value string) (string, bool) {
+	horizontal, vertical := shorthand, ""
+	if i := strings.Index(shorthand, "/"); i >= 0 {
+		horizontal, vertical = strings.TrimSpace(shorthand[:i]), strings.TrimSpace(shorthand[i+1:])
+	}
+	h := expandRadiusGroup(horizontal)
+	v := append([]string(nil), h...)
+	if vertical != "" {
+		v = expandRadiusGroup(vertical)
+	}
+	parts := splitInlineStyleTokens(strings.TrimSpace(value))
+	if len(parts) == 0 {
+		return "", false
+	}
+	h[corner] = parts[0]
+	v[corner] = parts[0]
+	if len(parts) > 1 {
+		v[corner] = parts[1]
+	}
+	hc := collapseInlineBox(h)
+	vc := collapseInlineBox(v)
+	if hc == vc {
+		return hc, true
+	}
+	return hc + " / " + vc, true
+}
+
+func borderShorthandTokens(value string) (width, style, color string) {
+	for _, token := range splitInlineStyleTokens(strings.TrimSpace(value)) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+			style = lower
+			continue
+		case "thin", "medium", "thick":
+			width = lower
+			continue
+		}
+		parsed := css.ParseValue(token)
+		if parsed.Type == css.ValueColor {
+			if strings.HasPrefix(token, "#") {
+				color = jsColorString(parsed.Color)
+			} else {
+				color = strings.ToLower(token)
+			}
+			continue
+		}
+		if parsed.Type == css.ValueLength || parsed.Type == css.ValueNumber || parsed.Type == css.ValueFunc {
+			width = token
+		}
+	}
+	return
+}
+
+func jsColorString(c css.Color) string {
+	if c.A == 255 {
+		return "rgb(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ")"
+	}
+	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.FormatFloat(float64(c.A)/255, 'f', -1, 64) + ")"
+}
+
+func rewriteBackgroundClip(background, clip string) (string, bool) {
+	boxes := map[string]bool{"border-box": true, "padding-box": true, "content-box": true, "text": true, "border-area": true}
+	clip = strings.ToLower(strings.TrimSpace(clip))
+	if !boxes[clip] {
+		return "", false
+	}
+	var rest []string
+	var existing []string
+	for _, token := range splitInlineStyleTokens(background) {
+		if boxes[strings.ToLower(token)] {
+			existing = append(existing, strings.ToLower(token))
+			continue
+		}
+		rest = append(rest, token)
+	}
+	origin := "padding-box"
+	if len(existing) > 0 {
+		origin = existing[0]
+	}
+	newOrigin := origin
+	if newOrigin == "text" || newOrigin == "border-area" {
+		newOrigin = "padding-box"
+	}
+	var prefix []string
+	if newOrigin != "padding-box" || clip != "border-box" {
+		if newOrigin == clip && newOrigin != "text" && newOrigin != "border-area" {
+			prefix = append(prefix, newOrigin)
+		} else {
+			prefix = append(prefix, newOrigin, clip)
+		}
+	}
+	out := append(prefix, rest...)
+	return strings.Join(out, " "), true
+}
+
+func splitBorderImageParts(value string) []string {
+	var out []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out
+}
+
+func parseBorderImageShorthandParts(value string) (source, sliceValue, widthValue, outsetValue, repeatValue string) {
+	source, sliceValue, widthValue, outsetValue, repeatValue = "none", "100%", "1", "0", "stretch"
+	parts := splitBorderImageParts(value)
+	var slices []string
+	var repeats []string
+	fill := false
+	for _, token := range splitInlineStyleTokens(strings.TrimSpace(parts[0])) {
+		lower := strings.ToLower(token)
+		switch lower {
+		case "none":
+			source = "none"
+			continue
+		case "stretch", "repeat", "round", "space":
+			repeats = append(repeats, lower)
+			continue
+		case "fill":
+			fill = true
+			continue
+		}
+		if strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "image(") || strings.Contains(lower, "gradient(") {
+			source = token
+			continue
+		}
+		slices = append(slices, token)
+	}
+	if len(slices) > 0 {
+		sliceValue = strings.Join(slices, " ")
+		if fill {
+			sliceValue += " fill"
+		}
+	}
+	if len(repeats) > 0 {
+		repeatValue = strings.Join(repeats, " ")
+	}
+	if len(parts) > 1 && strings.TrimSpace(parts[1]) != "" {
+		widthValue = strings.TrimSpace(parts[1])
+	}
+	if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+		outsetValue = strings.TrimSpace(parts[2])
+	}
+	return
+}
+
+func borderShorthandsForClear(name string) []string {
+	if strings.HasPrefix(name, "border-image-") {
+		return []string{"border-image", "border"}
+	}
+	switch name {
+	case "border-top", "border-right", "border-bottom", "border-left",
+		"border-width", "border-style", "border-color":
+		return []string{"border"}
+	case "flex-direction", "flex-wrap":
+		return []string{"flex-flow"}
+	}
+	for _, side := range []string{"top", "right", "bottom", "left"} {
+		for _, part := range []string{"width", "style", "color"} {
+			if name == "border-"+side+"-"+part {
+				return []string{"border-" + side, "border"}
+			}
+		}
+	}
+	return nil
+}
+
+func flexFlowParts(value string) (direction, wrap string) {
+	direction, wrap = "row", "nowrap"
+	for _, field := range splitInlineStyleTokens(strings.ToLower(strings.TrimSpace(value))) {
+		switch field {
+		case "row", "row-reverse", "column", "column-reverse":
+			direction = field
+		case "nowrap", "wrap", "wrap-reverse":
+			wrap = field
+		}
+	}
+	return
+}
+
+func derivedFlexValue(node *dom.Node, name string) (string, bool) {
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	if name != "flex-direction" && name != "flex-wrap" {
+		return "", false
+	}
+	source := inlineProperty(node, "flex-flow").value
+	if source == "" {
+		return "", false
+	}
+	direction, wrap := flexFlowParts(source)
+	if name == "flex-direction" {
+		return direction, true
+	}
+	return wrap, true
+}
+
+func borderSidePartIndex(name string) (string, string, int, bool) {
+	for side, index := range map[string]int{"top": 0, "right": 1, "bottom": 2, "left": 3} {
+		for _, part := range []string{"width", "style", "color"} {
+			if name == "border-"+side+"-"+part {
+				return side, part, index, true
+			}
+		}
+	}
+	return "", "", 0, false
+}
+
+func borderGroupTokens(value string) ([]string, bool) {
+	tokens := splitInlineStyleTokens(strings.TrimSpace(value))
+	switch len(tokens) {
+	case 1:
+		return []string{tokens[0], tokens[0], tokens[0], tokens[0]}, true
+	case 2:
+		return []string{tokens[0], tokens[1], tokens[0], tokens[1]}, true
+	case 3:
+		return []string{tokens[0], tokens[1], tokens[2], tokens[1]}, true
+	case 4:
+		return tokens, true
+	}
+	return nil, false
+}
+
+func updateBorderGroupValue(value string, index int, token string) (string, bool) {
+	values, ok := borderGroupTokens(value)
+	if !ok || index < 0 || index >= len(values) {
+		return "", false
+	}
+	values[index] = token
+	return collapseInlineBox(values), true
+}
+
+func derivedBorderValue(node *dom.Node, name string) (string, bool) {
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	sides := map[string]string{"top": "border-top", "right": "border-right", "bottom": "border-bottom", "left": "border-left"}
+	for side, shorthand := range sides {
+		for _, longhand := range []string{"border-" + side + "-width", "border-" + side + "-style", "border-" + side + "-color"} {
+			if name != longhand {
+				continue
+			}
+			source := inlineProperty(node, shorthand).value
+			if source == "" {
+				source = inlineProperty(node, "border").value
+			}
+			if source == "" {
+				if _, part, index, ok := borderSidePartIndex(name); ok {
+					if groupValue := inlineProperty(node, "border-"+part).value; groupValue != "" {
+						if values, ok := borderGroupTokens(groupValue); ok {
+							return values[index], true
+						}
+					}
+				}
+				return "", false
+			}
+			width, style, color := borderShorthandTokens(source)
+			if width == "" {
+				width = "medium"
+			}
+			if style == "" {
+				style = "none"
+			}
+			if color == "" {
+				color = "currentcolor"
+			}
+			switch name[len(name)-5:] {
+			case "width":
+				return width, true
+			case "style":
+				return style, true
+			case "color":
+				return color, true
+			}
+		}
+	}
+	switch name {
+	case "border-width", "border-style", "border-color":
+		source := inlineProperty(node, "border").value
+		if source == "" {
+			return "", false
+		}
+		width, style, color := borderShorthandTokens(source)
+		if width == "" {
+			width = "medium"
+		}
+		if style == "" {
+			style = "none"
+		}
+		if color == "" {
+			color = "currentcolor"
+		}
+		switch name {
+		case "border-width":
+			return width, true
+		case "border-style":
+			return style, true
+		default:
+			return color, true
+		}
+	case "border-image":
+		if inlineProperty(node, "border").value != "" {
+			return "none", true
+		}
+	case "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+		imageSource := inlineProperty(node, "border-image").value
+		if imageSource == "" {
+			if inlineProperty(node, "border").value == "" {
+				return "", false
+			}
+			imageSource = "none"
+		}
+		source, sliceValue, widthValue, outsetValue, repeatValue := parseBorderImageShorthandParts(imageSource)
+		switch name {
+		case "border-image-source":
+			return source, true
+		case "border-image-slice":
+			return sliceValue, true
+		case "border-image-width":
+			return widthValue, true
+		case "border-image-outset":
+			return outsetValue, true
+		default:
+			return repeatValue, true
+		}
+	}
+	return "", false
+}
+
 func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	if r.styleObjects == nil {
 		r.styleObjects = make(map[*dom.Node]*goja.Object)
@@ -49,16 +822,82 @@ func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	return obj
 }
 
+func normalizeInlineBackgroundClip(text string) string {
+	decls := parseInlineStyle(text)
+	backgroundIdx, clipIdx := -1, -1
+	for i, decl := range decls {
+		switch decl.name {
+		case "background":
+			backgroundIdx = i
+		case "background-clip":
+			clipIdx = i
+		}
+	}
+	if backgroundIdx >= 0 {
+		switch strings.ToLower(strings.TrimSpace(decls[backgroundIdx].value)) {
+		case "inherit", "initial", "unset", "revert", "revert-layer":
+			for i, decl := range decls {
+				if i == backgroundIdx {
+					continue
+				}
+				if strings.HasPrefix(decl.name, "background-") {
+					updated := make([]inlineDeclaration, 0, len(decls)-1)
+					for j, item := range decls {
+						if j == backgroundIdx {
+							continue
+						}
+						updated = append(updated, item)
+					}
+					parts := make([]string, 0, len(updated))
+					for _, item := range updated {
+						part := item.name + ": " + item.value
+						if item.priority != "" {
+							part += " !important"
+						}
+						parts = append(parts, part+";")
+					}
+					return strings.Join(parts, " ")
+				}
+			}
+		}
+	}
+	if backgroundIdx < 0 || clipIdx < 0 {
+		return text
+	}
+	merged, ok := rewriteBackgroundClip(decls[backgroundIdx].value, decls[clipIdx].value)
+	if !ok {
+		return text
+	}
+	decls[backgroundIdx].value = merged
+	updated := make([]inlineDeclaration, 0, len(decls)-1)
+	for i, decl := range decls {
+		if i == clipIdx {
+			continue
+		}
+		updated = append(updated, decl)
+	}
+	parts := make([]string, 0, len(updated))
+	for _, decl := range updated {
+		part := decl.name + ": " + decl.value
+		if decl.priority != "" {
+			part += " !important"
+		}
+		parts = append(parts, part+";")
+	}
+	return strings.Join(parts, " ")
+}
+
 func (r *Runtime) setInlineStyleText(node *dom.Node, value string) {
 	if node == nil || !node.Element() {
 		return
 	}
+	value = normalizeInlineBackgroundClip(value)
 	value = serializeInlineStyle(value)
 	before, had := node.GetAttribute("style"), node.HasAttribute("style")
 	if value == "" {
 		if had {
-			node.RemoveAttribute("style")
-			r.notifyCustomElementAttributeChanged(node, "style", before, true, "", false, "")
+			node.SetAttribute("style", "")
+			r.notifyCustomElementAttributeChanged(node, "style", before, true, "", true, "")
 			r.notifyMutation()
 		}
 		return
@@ -106,7 +945,20 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			return s.runtime.vm.ToValue(inlineProperty(s.node, call.Arguments[0].String()).value)
+			name := normalizeInlineProperty(call.Arguments[0].String())
+			if value, ok := inlineShorthandValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			if value, ok := derivedBorderValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			if value, ok := derivedFlexValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			if value, ok := derivedRadiusValue(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 		})
 	case "getPropertyPriority":
 		return s.runtime.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -149,6 +1001,18 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	if name == "" {
 		return nil
 	}
+	if value, ok := inlineShorthandValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedBorderValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedFlexValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := derivedRadiusValue(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
 }
 
@@ -167,6 +1031,16 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	name := idlCSSPropertyName(key)
 	if name == "" {
 		return false
+	}
+	if name == "list-style" && text != "" && !s.runtime.acceptsCSSOMDeclaration(name, text) {
+		return true
+	}
+	if longhands, values, ok := expandInlineShorthand(name, text); ok {
+		s.setProperty(name, "", "")
+		for i, longhand := range longhands {
+			s.setProperty(longhand, values[i], "")
+		}
+		return true
 	}
 	s.setProperty(name, text, "")
 	return true
@@ -220,6 +1094,84 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 	if i := strings.LastIndex(value, "!"); i >= 0 && strings.EqualFold(strings.TrimSpace(value[i:]), "!important") {
 		value = strings.TrimSpace(value[:i])
 		priority = "important"
+	}
+	if value != "" {
+		canonical, ok := s.runtime.canonicalCSSOMDeclaration(name, value)
+		if !ok {
+			return
+		}
+		value = canonical
+	}
+	for _, shorthand := range borderShorthandsForClear(name) {
+		s.replaceProperty(shorthand, "", "", true)
+	}
+	if name == "background-clip" {
+		if background := inlineProperty(s.node, "background").value; background != "" {
+			if merged, ok := rewriteBackgroundClip(background, value); ok {
+				s.replaceProperty("background-clip", "", "", true)
+				s.replaceProperty("background", merged, priority, merged == "")
+				return
+			}
+		}
+	}
+	if longhands, values, ok := expandInlineShorthand(name, value); ok {
+		s.replaceProperty(name, "", "", true)
+		for i, longhand := range longhands {
+			s.replaceProperty(longhand, values[i], priority, values[i] == "")
+		}
+		return
+	}
+	if longhands, ok := inlineShorthandLonghands[name]; ok && value != "" {
+		for _, longhand := range longhands {
+			s.replaceProperty(longhand, "", "", true)
+			if side, _, _, ok := borderSidePartIndex(longhand); ok {
+				s.replaceProperty("border-"+side, "", "", true)
+			}
+		}
+		if name == "border-color" {
+			if tokens, ok := borderGroupTokens(value); ok {
+				for i, token := range tokens {
+					if canonical, ok := s.runtime.canonicalCSSOMDeclaration("border-top-color", token); ok {
+						tokens[i] = canonical
+					}
+				}
+				s.replaceProperty(name, collapseInlineBox(tokens), priority, false)
+				return
+			}
+		}
+	}
+	if _, part, index, ok := borderSidePartIndex(name); ok && value == "" {
+		group := "border-" + part
+		groupDecl := inlineProperty(s.node, group)
+		if groupDecl.value != "" {
+			if values, ok := borderGroupTokens(groupDecl.value); ok {
+				s.replaceProperty(group, "", "", true)
+				for i, longhand := range inlineShorthandLonghands[group] {
+					if i != index {
+						s.replaceProperty(longhand, values[i], groupDecl.priority, false)
+					}
+				}
+				return
+			}
+		}
+	}
+	if _, part, index, ok := borderSidePartIndex(name); ok && value != "" {
+		group := "border-" + part
+		if groupValue := inlineProperty(s.node, group).value; groupValue != "" {
+			if updated, ok := updateBorderGroupValue(groupValue, index, value); ok {
+				s.replaceProperty(group, updated, priority, false)
+				return
+			}
+		}
+	}
+	if corner, ok := radiusCornerIndex(name); ok {
+		if shorthand := inlineProperty(s.node, "border-radius").value; shorthand != "" {
+			if updated, ok := updateRadiusCorner(shorthand, corner, value); ok {
+				s.replaceProperty(name, "", "", true)
+				s.replaceProperty("border-radius", updated, priority, false)
+				return
+			}
+		}
 	}
 	s.replaceProperty(name, value, priority, value == "")
 }
@@ -277,6 +1229,17 @@ func parseInlineStyle(text string) []inlineDeclaration {
 	return decls
 }
 
+func isInlineSystemColor(value string) bool {
+	switch value {
+	case "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
+		"field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
+		"mark", "marktext", "visitedtext", "selecteditem", "selecteditemtext",
+		"accentcolor", "accentcolortext":
+		return true
+	}
+	return false
+}
+
 func validInlineStyleValue(name, value string) bool {
 	if value == "" || strings.HasPrefix(value, ":") {
 		return false
@@ -284,7 +1247,18 @@ func validInlineStyleValue(name, value string) bool {
 	if strings.HasPrefix(name, "--") {
 		return true
 	}
-	if name == "color" || strings.HasSuffix(name, "-color") {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
+		return true
+	}
+	if name == "color" || (strings.HasSuffix(name, "-color") && name != "border-color") {
+		lowerValue := strings.ToLower(strings.TrimSpace(value))
+		if isInlineSystemColor(lowerValue) {
+			return true
+		}
+		if strings.HasPrefix(lowerValue, "alpha(") || strings.HasPrefix(lowerValue, "color-layers(") || strings.HasPrefix(lowerValue, "color-mix(") || strings.HasPrefix(lowerValue, "color(") || strings.Contains(lowerValue, "contrast-color(") || (strings.Contains(lowerValue, "from ") && strings.HasSuffix(lowerValue, ")")) {
+			return true
+		}
 		_, ok := css.ParseColor(value)
 		return ok
 	}
@@ -378,7 +1352,22 @@ func normalizeInlineProperty(name string) string {
 	if strings.HasPrefix(name, "--") {
 		return name
 	}
-	return strings.ToLower(name)
+	lower := strings.ToLower(name)
+	if lower == "font-stretch" {
+		return "font-width"
+	}
+	if lower == "-webkit-border-radius" {
+		return "border-radius"
+	}
+	if lower == "-webkit-filter" || lower == "webkit-filter" {
+		return "filter"
+	}
+	for _, corner := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
+		if lower == "-webkit-border-"+corner+"-radius" {
+			return "border-" + corner + "-radius"
+		}
+	}
+	return lower
 }
 
 func sameInlineProperty(a, b string) bool {
@@ -702,4 +1691,29 @@ func (s *ruleStyleDeclaration) Keys() []string {
 		keys[i] = strconv.Itoa(i)
 	}
 	return keys
+}
+
+func canonicalInlineBorderSpacing(value string) string {
+	if value == "" {
+		return ""
+	}
+	fields := strings.Fields(value)
+	for i, field := range fields {
+		lower := strings.ToLower(field)
+		if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(field, ")") {
+			continue
+		}
+		inner := field[len("calc(") : len(field)-1]
+		idx := strings.Index(inner, " + ")
+		if idx < 0 {
+			continue
+		}
+		left := strings.TrimSpace(inner[:idx])
+		right := strings.TrimSpace(inner[idx+3:])
+		if !strings.Contains(strings.ToLower(left), "px") || strings.Contains(strings.ToLower(right), "px") {
+			continue
+		}
+		fields[i] = "calc(" + right + " + " + left + ")"
+	}
+	return strings.Join(fields, " ")
 }

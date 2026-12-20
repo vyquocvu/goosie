@@ -189,8 +189,8 @@ func TestGetComputedStylePseudoArgumentLeavesTheElementPathAlone(t *testing.T) {
 			t.Errorf("element #%s %s: got %q want %q", c.id, c.property, got, c.want)
 		}
 	}
-	if got := gcsRead(t, rt, "gen", "", "content"); got != "" {
-		t.Errorf("element content: got %q want the unmodelled empty answer", got)
+	if got := gcsRead(t, rt, "gen", "", "content"); got != "normal" {
+		t.Errorf("element content: got %q want normal", got)
 	}
 }
 

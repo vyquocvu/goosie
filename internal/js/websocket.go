@@ -303,6 +303,25 @@ func (r *Runtime) setupWebSocket(dialer WebSocketDialer) {
 	_ = proto
 }
 
+func (r *Runtime) closeWebSockets() {
+	state := wsStateOf(r)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	sockets := make([]*wsObj, len(state.sockets))
+	copy(sockets, state.sockets)
+	state.mu.Unlock()
+	for _, ws := range sockets {
+		ws.mu.Lock()
+		conn := ws.conn
+		ws.mu.Unlock()
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}
+}
+
 func (r *Runtime) DrainWSEvents() {
 	state := wsStateOf(r)
 	if state == nil {

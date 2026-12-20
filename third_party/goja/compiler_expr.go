@@ -80,8 +80,34 @@ type compiledArrayAssignmentPattern struct {
 }
 
 type baseCompiledExpr struct {
-	c      *compiler
-	offset int
+	c             *compiler
+	offset        int
+	constantCache int8
+	constantValue Value
+}
+
+func (e *baseCompiledExpr) cachedConstant(eval func() bool) bool {
+	switch {
+	case e.constantCache > 0:
+		return true
+	case e.constantCache < 0:
+		return false
+	}
+	v := eval()
+	if v {
+		e.constantCache = 1
+	} else {
+		e.constantCache = -1
+	}
+	return v
+}
+
+func (e *baseCompiledExpr) cachedConstValue() (Value, bool) {
+	return e.constantValue, e.constantValue != nil
+}
+
+func (e *baseCompiledExpr) cacheConstValue(v Value) {
+	e.constantValue = v
 }
 
 type compiledIdentifierExpr struct {
@@ -1504,6 +1530,17 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 		e.c.compileDeclList(e.declarationList, false)
 		e.c.createFunctionBindings(funcs)
 		e.c.compileLexicalDeclarationsFuncBody(body, calleeBinding)
+		if e.typ != funcArrow && e.typ != funcClsInit {
+			for _, b := range varScope.bindings {
+				if b.isVar && b.name == "arguments" && s.boundNames["arguments"] == nil {
+					varScope.deleteBinding(b)
+					argumentsBinding, _ := s.bindNameLexical("arguments", false, 0)
+					argumentsBinding.isVar = true
+					s.argsNeeded = true
+					break
+				}
+			}
+		}
 		for _, b := range varScope.bindings {
 			if b.isVar {
 				if parentBinding := s.boundNames[b.name]; parentBinding != nil && parentBinding != calleeBinding {
@@ -1714,7 +1751,9 @@ func (e *compiledFunctionLiteral) emitGetter(putOnStack bool) {
 			e.c.emit(&newArrowFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
 		}
 	case funcMethod, funcClsInit:
-		if e.isAsync {
+		if e.isAsync && e.isGenerator {
+			e.c.emit(&newAsyncGeneratorMethod{newMethod: newMethod{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}, homeObjOffset: e.homeObjOffset}})
+		} else if e.isAsync {
 			e.c.emit(&newAsyncMethod{newMethod: newMethod{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}, homeObjOffset: e.homeObjOffset}})
 		} else {
 			if e.isGenerator {
@@ -1724,7 +1763,9 @@ func (e *compiledFunctionLiteral) emitGetter(putOnStack bool) {
 			}
 		}
 	case funcRegular:
-		if e.isAsync {
+		if e.isAsync && e.isGenerator {
+			e.c.emit(&newAsyncGeneratorFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
+		} else if e.isAsync {
 			e.c.emit(&newAsyncFunc{newFunc: newFunc{prg: p, length: length, name: name, source: e.source, strict: strict}})
 		} else {
 			if e.isGenerator {
@@ -2431,6 +2472,14 @@ func (c *compiler) evalConst(expr compiledExpr) (Value, *Exception) {
 	if expr, ok := expr.(*compiledLiteral); ok {
 		return expr.val, nil
 	}
+	if cache, ok := expr.(interface {
+		cachedConstValue() (Value, bool)
+		cacheConstValue(Value)
+	}); ok {
+		if v, cached := cache.cachedConstValue(); cached {
+			return v, nil
+		}
+	}
 	if c.evalVM == nil {
 		c.evalVM = New().vm
 	}
@@ -2457,7 +2506,11 @@ func (c *compiler) evalConst(expr compiledExpr) (Value, *Exception) {
 		c.p.code = c.evalVM.prg.code
 	}
 	if ex == nil {
-		return c.evalVM.pop(), nil
+		v := c.evalVM.pop()
+		if cache, ok := expr.(interface{ cacheConstValue(Value) }); ok {
+			cache.cacheConstValue(v)
+		}
+		return v, nil
 	}
 	return nil, ex
 }
@@ -2565,18 +2618,18 @@ func (c *compiler) compileConditionalExpression(v *ast.ConditionalExpression) co
 }
 
 func (e *compiledLogicalOr) constant() bool {
-	if e.left.constant() {
-		if v, ex := e.c.evalConst(e.left); ex == nil {
-			if v.ToBoolean() {
-				return true
+	return e.cachedConstant(func() bool {
+		if e.left.constant() {
+			if v, ex := e.c.evalConst(e.left); ex == nil {
+				if v.ToBoolean() {
+					return true
+				}
+				return e.right.constant()
 			}
-			return e.right.constant()
-		} else {
 			return true
 		}
-	}
-
-	return false
+		return false
+	})
 }
 
 func (e *compiledLogicalOr) emitGetter(putOnStack bool) {
@@ -2606,18 +2659,18 @@ func (e *compiledLogicalOr) emitGetter(putOnStack bool) {
 }
 
 func (e *compiledCoalesce) constant() bool {
-	if e.left.constant() {
-		if v, ex := e.c.evalConst(e.left); ex == nil {
-			if v != _null && v != _undefined {
-				return true
+	return e.cachedConstant(func() bool {
+		if e.left.constant() {
+			if v, ex := e.c.evalConst(e.left); ex == nil {
+				if v != _null && v != _undefined {
+					return true
+				}
+				return e.right.constant()
 			}
-			return e.right.constant()
-		} else {
 			return true
 		}
-	}
-
-	return false
+		return false
+	})
 }
 
 func (e *compiledCoalesce) emitGetter(putOnStack bool) {
@@ -2647,19 +2700,18 @@ func (e *compiledCoalesce) emitGetter(putOnStack bool) {
 }
 
 func (e *compiledLogicalAnd) constant() bool {
-	if e.left.constant() {
-		if v, ex := e.c.evalConst(e.left); ex == nil {
-			if !v.ToBoolean() {
-				return true
-			} else {
+	return e.cachedConstant(func() bool {
+		if e.left.constant() {
+			if v, ex := e.c.evalConst(e.left); ex == nil {
+				if !v.ToBoolean() {
+					return true
+				}
 				return e.right.constant()
 			}
-		} else {
 			return true
 		}
-	}
-
-	return false
+		return false
+	})
 }
 
 func (e *compiledLogicalAnd) emitGetter(putOnStack bool) {

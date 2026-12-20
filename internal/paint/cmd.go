@@ -62,8 +62,10 @@ func (b BorderSpec) Empty() bool {
 type GlyphRun struct {
 	Rune rune
 	X, Y int32
+	SubX int32
 	Size int32
 	Slot frame.FontSlot
+	Rot  int8
 }
 
 type TextRun struct {
@@ -77,15 +79,23 @@ func (t TextRun) Bounds(scale int32) frame.Rect {
 	}
 	r := frame.Rect{X0: t.Glyphs[0].X, Y0: t.Glyphs[0].Y - t.Glyphs[0].Size,
 		X1: t.Glyphs[0].X + t.Glyphs[0].Size*scale, Y1: t.Glyphs[0].Y}
+	if t.Glyphs[0].Rot != 0 {
+		g := t.Glyphs[0]
+		r = frame.Rect{X0: g.X - g.Size, Y0: g.Y - g.Size, X1: g.X + g.Size, Y1: g.Y + g.Size*scale}
+	}
 	for _, g := range t.Glyphs[1:] {
 		gx0, gy0 := g.X, g.Y-g.Size
+		gx1, gy1 := g.X+g.Size*scale, g.Y
+		if g.Rot != 0 {
+			gx0, gy0 = g.X-g.Size, g.Y-g.Size
+			gx1, gy1 = g.X+g.Size, g.Y+g.Size*scale
+		}
 		if gx0 < r.X0 {
 			r.X0 = gx0
 		}
 		if gy0 < r.Y0 {
 			r.Y0 = gy0
 		}
-		gx1, gy1 := g.X+g.Size*scale, g.Y
 		if gx1 > r.X1 {
 			r.X1 = gx1
 		}

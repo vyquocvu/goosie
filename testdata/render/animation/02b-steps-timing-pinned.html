@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - steps timing pinned midpoint</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .band { width: 800px; height: 200px; background: #ffffff; }
+  #s1 { animation: s1 4s steps(4, end) -1s 1 normal paused both; }
+  #s2 { animation: s2 4s steps(2, start) -1s 1 normal paused both; }
+  @keyframes s1 {
+    from { background-color: #0000ff; }
+    to { background-color: #ff0000; }
+  }
+  @keyframes s2 {
+    from { background-color: #004400; }
+    to { background-color: #88ff88; }
+  }
+</style>
+</head>
+<body>
+  <div id="s1" class="band"></div>
+  <div id="s2" class="band"></div>
+</body>
+</html>

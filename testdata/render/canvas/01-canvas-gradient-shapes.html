@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas - gradient shapes</title>
+<style>
+  body { margin: 0; padding: 0; background: #fff; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="board" width="800" height="600"></canvas>
+<script>
+  var ctx = document.getElementById("board").getContext("2d");
+
+  var horizontal = ctx.createLinearGradient(0, 0, 800, 0);
+  horizontal.addColorStop(0, "#000000");
+  horizontal.addColorStop(0.5, "#808080");
+  horizontal.addColorStop(1, "#ffffff");
+  ctx.fillStyle = horizontal;
+  ctx.fillRect(0, 0, 800, 120);
+
+  var vertical = ctx.createLinearGradient(0, 120, 0, 240);
+  vertical.addColorStop(0, "#ff0000");
+  vertical.addColorStop(1, "#ffff00");
+  ctx.fillStyle = vertical;
+  ctx.fillRect(0, 120, 800, 120);
+
+  var radial = ctx.createRadialGradient(200, 360, 10, 200, 360, 110);
+  radial.addColorStop(0, "#ff0000");
+  radial.addColorStop(1, "#0000ff");
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 240, 400, 240);
+
+  var eccentric = ctx.createRadialGradient(500, 310, 5, 620, 390, 90);
+  eccentric.addColorStop(0, "#008000");
+  eccentric.addColorStop(1, "#ffffff");
+  ctx.fillStyle = eccentric;
+  ctx.fillRect(400, 240, 400, 240);
+
+  var diagonal = ctx.createLinearGradient(0, 480, 800, 600);
+  diagonal.addColorStop(0, "#000000");
+  diagonal.addColorStop(1, "#ffffff");
+  ctx.fillStyle = diagonal;
+  ctx.beginPath();
+  ctx.moveTo(0, 600);
+  ctx.lineTo(400, 480);
+  ctx.lineTo(800, 600);
+  ctx.closePath();
+  ctx.fill();
+
+  var strokeGradient = ctx.createLinearGradient(0, 0, 800, 0);
+  strokeGradient.addColorStop(0, "#ff00ff");
+  strokeGradient.addColorStop(1, "#00ffff");
+  ctx.strokeStyle = strokeGradient;
+  ctx.lineWidth = 16;
+  ctx.beginPath();
+  ctx.moveTo(0, 240);
+  ctx.lineTo(800, 240);
+  ctx.stroke();
+</script>
+</body>
+</html>

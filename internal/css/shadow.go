@@ -23,6 +23,10 @@ type TextShadow struct {
 }
 
 func ParseBoxShadow(value string) []BoxShadow {
+	return ParseBoxShadowWithEm(value, 16)
+}
+
+func ParseBoxShadowWithEm(value string, em float32) []BoxShadow {
 	value = strings.TrimSpace(value)
 	if strings.EqualFold(value, "none") || value == "" {
 		return nil
@@ -34,7 +38,7 @@ func ParseBoxShadow(value string) []BoxShadow {
 		if layer == "" {
 			return nil
 		}
-		s, ok := parseOneBoxShadow(layer)
+		s, ok := parseOneBoxShadow(layer, em)
 		if !ok {
 			return nil
 		}
@@ -44,6 +48,10 @@ func ParseBoxShadow(value string) []BoxShadow {
 }
 
 func ParseTextShadow(value string) []TextShadow {
+	return ParseTextShadowWithEm(value, 16)
+}
+
+func ParseTextShadowWithEm(value string, em float32) []TextShadow {
 	value = strings.TrimSpace(value)
 	if strings.EqualFold(value, "none") || value == "" {
 		return nil
@@ -55,7 +63,7 @@ func ParseTextShadow(value string) []TextShadow {
 		if layer == "" {
 			return nil
 		}
-		s, ok := parseOneTextShadow(layer)
+		s, ok := parseOneTextShadow(layer, em)
 		if !ok {
 			return nil
 		}
@@ -87,7 +95,7 @@ func splitShadowLayers(value string) []string {
 	return layers
 }
 
-func parseOneBoxShadow(s string) (BoxShadow, bool) {
+func parseOneBoxShadow(s string, em float32) (BoxShadow, bool) {
 	var shadow BoxShadow
 	tokens := splitShadowTokens(s)
 	lengths := []float32{}
@@ -110,7 +118,7 @@ func parseOneBoxShadow(s string) (BoxShadow, bool) {
 			continue
 		}
 		v := ParseValue(tok)
-		if l := resolveShadowLength(v); l != 0 || (v.Type == ValueLength || v.Type == ValueNumber) {
+		if l := resolveShadowLength(v, em); l != 0 || (v.Type == ValueLength || v.Type == ValueNumber) {
 			lengths = append(lengths, l)
 			continue
 		}
@@ -137,7 +145,7 @@ func parseOneBoxShadow(s string) (BoxShadow, bool) {
 	return shadow, true
 }
 
-func parseOneTextShadow(s string) (TextShadow, bool) {
+func parseOneTextShadow(s string, em float32) (TextShadow, bool) {
 	var shadow TextShadow
 	tokens := splitShadowTokens(s)
 	lengths := []float32{}
@@ -156,7 +164,7 @@ func parseOneTextShadow(s string) (TextShadow, bool) {
 			continue
 		}
 		v := ParseValue(tok)
-		if l := resolveShadowLength(v); l != 0 || (v.Type == ValueLength || v.Type == ValueNumber) {
+		if l := resolveShadowLength(v, em); l != 0 || (v.Type == ValueLength || v.Type == ValueNumber) {
 			lengths = append(lengths, l)
 			continue
 		}
@@ -216,6 +224,6 @@ func splitShadowTokens(s string) []string {
 	return tokens
 }
 
-func resolveShadowLength(v Value) float32 {
-	return v.ToLength()
+func resolveShadowLength(v Value, em float32) float32 {
+	return v.ToLengthWithEmAndRem(em, 16)
 }

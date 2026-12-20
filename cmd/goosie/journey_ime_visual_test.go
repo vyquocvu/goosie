@@ -108,7 +108,7 @@ func TestJourneyIMECompositionInksThePreviewOnce(t *testing.T) {
 		t.Fatalf("an untouched contenteditable inks %d dark pixels, want 0", got.dark)
 	}
 
-	drive := func(box ax.Node, steps []string, commit string) (marked, committed inkRegion) {
+	drive := func(box ax.Node, steps []string, commit string, minMarkedColumns int) (marked, committed inkRegion) {
 		browser.click(t, int32((box.X0+box.X1)/2), int32((box.Y0+box.Y1)/2))
 		ink := func() inkRegion {
 			return measure(int(box.X0), int(box.Y0), int(box.X1), int(box.Y1))
@@ -124,7 +124,7 @@ func TestJourneyIMECompositionInksThePreviewOnce(t *testing.T) {
 			if err := browser.window.WritePNG(snap); err != nil {
 				return false
 			}
-			return ink().dark > 0
+			return ink().columns >= minMarkedColumns
 		})
 		shoot()
 		marked = ink()
@@ -133,14 +133,21 @@ func TestJourneyIMECompositionInksThePreviewOnce(t *testing.T) {
 			sess := browser.f.tabMgr.Active().Session()
 			return sess != nil && sess.Marked() == ""
 		})
+		browser.waitFor(t, "the committed passage is inked", func() bool {
+			if err := browser.window.WritePNG(snap); err != nil {
+				return false
+			}
+			got := ink()
+			return got.columns == marked.columns && got.x0 == marked.x0 && got.x1 == marked.x1
+		})
 		shoot()
 		committed = ink()
 		return marked, committed
 	}
 
 	steps := []string{"ti", "tie", "tiế", "tiếng"}
-	iMarked, iCommitted := drive(input, steps, "tiếng")
-	cMarked, cCommitted := drive(editor, steps, "tiếng")
+	iMarked, iCommitted := drive(input, steps, "tiếng", 27/2)
+	cMarked, cCommitted := drive(editor, steps, "tiếng", 26/2)
 	t.Logf("measured goosie ink  #i marked %+v committed %+v | #c marked %+v committed %+v",
 		iMarked, iCommitted, cMarked, cCommitted)
 

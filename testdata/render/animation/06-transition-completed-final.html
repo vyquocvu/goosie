@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Animation - completed transition end state</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .box { width: 400px; height: 110px; background: #008000; transition: background-color 1ms linear, width 1ms linear; }
+  .on { background: #ff0000; width: 620px; }
+  #second { background: #0000aa; height: 80px; transition-property: background-color; transition-duration: 1ms; transition-timing-function: linear; transition-delay: 0s; }
+  #second.on { background: #00bbcc; }
+</style>
+</head>
+<body>
+  <div id="first" class="box"></div>
+  <div id="second"></div>
+  <script>
+    var first = document.getElementById("first");
+    void first.offsetWidth;
+    first.classList.add("on");
+    var second = document.getElementById("second");
+    void second.offsetWidth;
+    second.classList.add("on");
+  </script>
+</body>
+</html>

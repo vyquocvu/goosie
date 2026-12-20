@@ -342,3 +342,35 @@ func TestPromiseFinally(t *testing.T) {
 		t.Errorf("result = %q, want %q", val.Str, "value")
 	}
 }
+
+func TestPromisePrototypeMethods(t *testing.T) {
+	r, err := js.New(js.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Close()
+
+	err = r.Run(`
+		if (typeof Promise.prototype.then !== 'function') throw new Error('Promise.prototype.then missing');
+		if (typeof Promise.prototype.catch !== 'function') throw new Error('Promise.prototype.catch missing');
+		if (typeof Promise.prototype.finally !== 'function') throw new Error('Promise.prototype.finally missing');
+		var boundThen = Promise.prototype.then.bind(Promise.resolve(41));
+		var seen = [];
+		boundThen(function (v) { seen.push(v); });
+		var viaProto = Promise.prototype.then.call(Promise.resolve(42), function (v) { seen.push(v); });
+		if (typeof viaProto.then !== 'function') throw new Error('prototype then should return a promise');
+		var rej = Promise.prototype.then.call(Promise.reject('boom'), null, function (e) { seen.push(e); });
+		if (typeof rej.catch !== 'function') throw new Error('chained promise should have catch');
+	`, "test.js")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r.Tick()
+	got, err := r.Evaluate(`seen.join(",")`)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if got != "41,42,boom" {
+		t.Fatalf("seen = %q, want %q", got, "41,42,boom")
+	}
+}

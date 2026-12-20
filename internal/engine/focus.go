@@ -175,6 +175,24 @@ placed:
 	return changed
 }
 
+func (s *Session) SetKeyboardFocusModality(modality bool) {
+	if s == nil {
+		return
+	}
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(modality)
+	}
+	s.opMu.Lock()
+	s.keyboardFocusModality = modality
+	if modality && s.focus != nil {
+		css.SetFocusVisible(s.focus, true)
+		if s.Styles != nil {
+			s.focusStylePending = true
+		}
+	}
+	s.opMu.Unlock()
+}
+
 func (s *Session) FocusNode(n *dom.Node) bool {
 	return s.focusNode(n, true)
 }
@@ -412,6 +430,9 @@ func (s *Session) setFocusedNodeUnlocked(n *dom.Node) bool {
 func (s *Session) setFocusedNodeLocked(n *dom.Node) ([]trustedEvent, []trustedEvent) {
 	blurEvents := s.focusBlurEventsLocked()
 	focusEvents := s.applyFocusLocked(n)
+	if s.Styles != nil {
+		s.focusStylePending = true
+	}
 	return blurEvents, focusEvents
 }
 
@@ -464,12 +485,17 @@ func (s *Session) applyFocusLocked(n *dom.Node) []trustedEvent {
 		return nil
 	}
 	nextHost := s.delegatesFocusHost(n)
+	modality := s.keyboardFocusModality
+	if s.jsRT != nil {
+		modality = s.jsRT.KeyboardModality()
+	}
+	visible := modality || focusVisibleByDefault(n)
 	css.SetFocus(n, true)
-	css.SetFocusVisible(n, focusVisibleByDefault(n))
+	css.SetFocusVisible(n, visible)
 	events := []trustedEvent{{n, dom.NewTrustedEvent("focus", false, false)}}
 	if nextHost != nil {
 		css.SetFocus(nextHost, true)
-		css.SetFocusVisible(nextHost, focusVisibleByDefault(nextHost))
+		css.SetFocusVisible(nextHost, visible)
 		events = append(events, trustedEvent{nextHost, dom.NewTrustedEvent("focus", false, false)})
 	}
 	events = append(events, trustedEvent{n, dom.NewTrustedEvent("focusin", true, false)})
@@ -487,7 +513,18 @@ func focusVisibleByDefault(n *dom.Node) bool {
 		return true
 	}
 	if n.DataAtom == dom.AtomInput {
-		return !strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "hidden")
+		inputType := strings.ToLower(strings.TrimSpace(n.GetAttribute("type")))
+		if inputType == "" {
+			inputType = "text"
+		}
+		switch inputType {
+		case "hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color":
+			return false
+		}
+		return true
+	}
+	if n.Data == "select" {
+		return true
 	}
 	if dom.IsContentEditable(n) {
 		return true
@@ -1191,6 +1228,10 @@ func (s *Session) EditWithShift(action EditAction, r rune, shift bool) bool {
 	changed, events := s.editControlLocked(action, r, shift)
 	s.opMu.Unlock()
 	dispatchTrustedEvents(events)
+	switch action {
+	case EditLeft, EditRight, EditHome, EditEnd:
+		s.revealTextControlCaret()
+	}
 	return changed
 }
 
@@ -1383,6 +1424,111 @@ func (s *Session) editControlLocked(action EditAction, r rune, shift bool) (bool
 		return false, nil
 	}
 	return false, nil
+}
+
+func (s *Session) revealTextControlCaret() {
+	s.opMu.Lock()
+	if s.jsRT == nil || s.focus == nil || !textSelectableControl(s.focus) {
+		s.opMu.Unlock()
+		return
+	}
+	host := s.focus
+	obj := s.objectFor(host)
+	if obj == nil {
+		s.opMu.Unlock()
+		return
+	}
+	runes := []rune(s.controlValue(host))
+	caret := s.caret
+	x0, y0, x1, y1 := obj.ContentRect()
+	s.opMu.Unlock()
+	if caret < 0 {
+		caret = 0
+	}
+	if caret > len(runes) {
+		caret = len(runes)
+	}
+	fontSize := int32(16)
+	lineHeight := float32(20)
+	var slot frame.FontSlot
+	if obj.Style != nil {
+		if obj.Style.FontSize > 0 {
+			fontSize = int32(obj.Style.FontSize)
+		}
+		slot = obj.Style.FontSlot()
+		if obj.Style.LineHeight > 0 {
+			lineHeight = obj.Style.LineHeight
+		} else {
+			lineHeight = float32(fontSize) * 5 / 4
+		}
+	} else {
+		lineHeight = float32(fontSize) * 5 / 4
+	}
+	advanceOf := func(r rune) int32 {
+		if s.metrics != nil {
+			return s.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+		}
+		return fontSize / 2 * 64
+	}
+	clientW := float64(x1 - x0)
+	clientH := float64(y1 - y0)
+	if clientW <= 0 || clientH <= 0 {
+		return
+	}
+	lineStart := 0
+	linesBefore := 0
+	if host.DataAtom == dom.AtomTextarea {
+		var linePen int32
+		for i := 0; i < caret; i++ {
+			if runes[i] == '\n' {
+				lineStart = i + 1
+				w := float64(linePen) / 64
+				count := 1
+				if clientW > 0 && w > clientW {
+					count = int(w / clientW)
+					if float64(count)*clientW < w {
+						count++
+					}
+				}
+				linesBefore += count
+				linePen = 0
+			} else {
+				linePen += advanceOf(runes[i])
+			}
+		}
+	}
+	var pen int32
+	for _, r := range runes[lineStart:caret] {
+		pen += advanceOf(r)
+	}
+	caretX := float64(pen) / 64
+	caretY := float64(linesBefore) * float64(lineHeight)
+	if host.DataAtom == dom.AtomTextarea && clientW > 0 && caretX >= clientW {
+		caretY = float64(linesBefore+int(caretX/clientW)) * float64(lineHeight)
+	}
+	curLeft := s.jsRT.ElementScrollOffset(host, "scrollLeft")
+	newLeft := curLeft
+	if caretX < curLeft {
+		newLeft = caretX
+	} else if caretX > curLeft+clientW {
+		newLeft = caretX - clientW
+	}
+	if newLeft != curLeft {
+		s.jsRT.SetElementScrollOffset(host, "scrollLeft", newLeft)
+	}
+	if host.DataAtom != dom.AtomTextarea {
+		return
+	}
+	curTop := s.jsRT.ElementScrollOffset(host, "scrollTop")
+	newTop := curTop
+	if caretY < curTop {
+		newTop = caretY
+	} else if caretY > curTop+clientH {
+		newTop = caretY - clientH
+	}
+	if newTop != curTop {
+		s.jsRT.SetElementScrollOffset(host, "scrollTop", newTop)
+	}
 }
 
 func (s *Session) deleteTextControlContent(forward bool) bool {

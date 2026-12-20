@@ -341,6 +341,9 @@ func (r *Runtime) promiseProto_catch(call FunctionCall) Value {
 }
 
 func (r *Runtime) promiseResolve(c *Object, x Value) *Object {
+	if x == nil {
+		x = _undefined
+	}
 	if obj, ok := x.(*Object); ok {
 		xConstructor := nilSafe(obj.self.getStr("constructor", nil))
 		if xConstructor.SameAs(c) {

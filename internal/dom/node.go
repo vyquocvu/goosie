@@ -73,6 +73,7 @@ type Node struct {
 	ReturnValue string
 
 	IsPopoverOpen bool
+	PickerOpen    bool
 
 	IsScopeRoot bool
 
@@ -110,6 +111,13 @@ type Node struct {
 	RangeLimited                  bool
 
 	Doc *Document
+
+	classCache *classCacheEntry
+}
+
+type classCacheEntry struct {
+	value string
+	names []string
 }
 
 type ShadowRoot struct {
@@ -1089,6 +1097,9 @@ func (n *Node) RemoveChild(c *Node) {
 	c.Parent = nil
 	c.PrevSibling = nil
 	c.NextSibling = nil
+	if c.Element() && c.Data == "dialog" {
+		c.IsModal = false
+	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
 	}
@@ -1259,6 +1270,45 @@ func (sr *ShadowRoot) AppendChild(c *Node) {
 	}
 }
 
+func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
+	if sr == nil || c == nil || c == ref {
+		return
+	}
+	if c.Parent != nil {
+		if c.Parent == sr.Host {
+			if !sr.RemoveChild(c) {
+				c.Parent.RemoveChild(c)
+			}
+		} else {
+			c.Parent.RemoveChild(c)
+		}
+	}
+	c.Parent = sr.Host
+	if sr.Host != nil && sr.Host.Doc != nil {
+		c.adopt(sr.Host.Doc)
+		sr.Host.Doc.MarkQueryDirty()
+	}
+	if ref == nil {
+		if sr.LastChild != nil {
+			sr.LastChild.NextSibling = c
+			c.PrevSibling = sr.LastChild
+			sr.LastChild = c
+		} else {
+			sr.FirstChild = c
+			sr.LastChild = c
+		}
+		return
+	}
+	c.NextSibling = ref
+	c.PrevSibling = ref.PrevSibling
+	if ref.PrevSibling != nil {
+		ref.PrevSibling.NextSibling = c
+	} else {
+		sr.FirstChild = c
+	}
+	ref.PrevSibling = c
+}
+
 func (sr *ShadowRoot) RemoveChild(c *Node) bool {
 	if sr == nil || c == nil || sr.Host == nil || c.Parent != sr.Host {
 		return false
@@ -1293,9 +1343,16 @@ func (sr *ShadowRoot) RemoveChild(c *Node) bool {
 	return true
 }
 
+func (n *Node) lowercasesAttributeNames() bool {
+	return n.Namespace == NSHTML && (n.Doc == nil || !n.Doc.IsXML)
+}
+
 func (n *Node) GetAttribute(name string) string {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	for _, a := range n.Attr {
-		if a.Name == name || strings.EqualFold(a.Name, name) {
+		if a.Name == name {
 			return a.Value
 		}
 	}
@@ -1304,7 +1361,16 @@ func (n *Node) GetAttribute(name string) string {
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {
 	for _, a := range n.Attr {
-		if a.NamespaceURI == namespaceURI && strings.EqualFold(a.Name, qualifiedName) {
+		if a.NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if a.Name == qualifiedName {
+				return a.Value, true
+			}
+			continue
+		}
+		if attributeLocalName(a.Name) == qualifiedName {
 			return a.Value, true
 		}
 	}
@@ -1316,7 +1382,59 @@ func isQueryAttr(name string) bool {
 		strings.EqualFold(name, "id") || strings.EqualFold(name, "class")
 }
 
+func (n *Node) SetAttributeNSNull(name, value string) {
+	switch strings.ToLower(name) {
+	case "value", "checked", "selected", "type", "pattern", "multiple", "min", "max", "step":
+		n.SetAttribute(name, value)
+		return
+	}
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		if a.NamespaceURI != "" || a.Name != name {
+			continue
+		}
+		changed := a.Value != value
+		a.Value = value
+		if changed {
+			n.selectAttributeChanged(name)
+			if n.Doc != nil && isQueryAttr(name) {
+				n.Doc.MarkQueryDirty()
+			}
+		}
+		return
+	}
+	n.Attr = append(n.Attr, Attribute{Name: name, Value: value})
+	n.selectAttributeChanged(name)
+	if n.Doc != nil && isQueryAttr(name) {
+		n.Doc.MarkQueryDirty()
+	}
+}
+
+func (n *Node) SetAttributeQualified(name, value string) {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
+	for i := range n.Attr {
+		if n.Attr[i].Name != name {
+			continue
+		}
+		if n.Attr[i].Value == value {
+			return
+		}
+		n.Attr[i].Value = value
+		n.selectAttributeChanged(name)
+		if n.Doc != nil && isQueryAttr(name) {
+			n.Doc.MarkQueryDirty()
+		}
+		return
+	}
+	n.SetAttribute(name, value)
+}
+
 func (n *Node) SetAttribute(name, value string) {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	typeChanged := n.Data == "input" && strings.EqualFold(name, "type")
 	oldType, oldValue := "", ""
 	if typeChanged {
@@ -1336,8 +1454,7 @@ func (n *Node) SetAttribute(name, value string) {
 		n.RangeLimited = false
 	}
 	for i := range n.Attr {
-		if n.Attr[i].Namespace == NSHTML && n.Attr[i].NamespaceURI == "" &&
-			(n.Attr[i].Name == name || strings.EqualFold(n.Attr[i].Name, name)) {
+		if n.Attr[i].NamespaceURI == "" && n.Attr[i].Name == name {
 			attributeChanged := n.Attr[i].Value != value
 			n.Attr[i].Value = value
 			if strings.EqualFold(name, "value") {
@@ -1381,12 +1498,12 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	if namespaceURI == "" {
 		before, had := "", false
 		for _, a := range n.Attr {
-			if a.Namespace == NSHTML && a.NamespaceURI == "" && strings.EqualFold(a.Name, qualifiedName) {
+			if a.NamespaceURI == "" && a.Name == qualifiedName {
 				before, had = a.Value, true
 				break
 			}
 		}
-		n.SetAttribute(qualifiedName, value)
+		n.SetAttributeNSNull(qualifiedName, value)
 		return !had || before != value
 	}
 	localName := qualifiedName
@@ -1400,9 +1517,8 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	for i := range n.Attr {
 		a := &n.Attr[i]
 		if a.NamespaceURI == namespaceURI && attributeLocalName(a.Name) == localName {
-			changed := a.Name != qualifiedName || a.Value != value
+			changed := a.Value != value
 			a.Namespace = namespace
-			a.Name = qualifiedName
 			a.NamespaceURI = namespaceURI
 			a.Value = value
 			if namespaceURI == "" && strings.EqualFold(localName, "value") {
@@ -1424,6 +1540,44 @@ func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
 	return true
 }
 
+func (n *Node) ReplaceAttributeNodeNS(namespaceURI, qualifiedName, value string) {
+	localName := qualifiedName
+	if namespaceURI != "" {
+		localName = attributeLocalName(qualifiedName)
+	}
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		if a.NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if a.Name != qualifiedName {
+				continue
+			}
+		} else if attributeLocalName(a.Name) != localName {
+			continue
+		}
+		namespace := NSOther
+		switch namespaceURI {
+		case "":
+			namespace = NSHTML
+		case "http://www.w3.org/XML/1998/namespace":
+			namespace = NSXML
+		}
+		a.Namespace = namespace
+		a.NamespaceURI = namespaceURI
+		a.Name = qualifiedName
+		a.NameAtom = LookupAttr(qualifiedName)
+		a.Value = value
+		n.selectAttributeChanged(qualifiedName)
+		if n.Doc != nil && isQueryAttr(qualifiedName) {
+			n.Doc.MarkQueryDirty()
+		}
+		return
+	}
+	n.SetAttributeNS(namespaceURI, qualifiedName, value)
+}
+
 func attributeLocalName(qualifiedName string) string {
 	if colon := strings.IndexByte(qualifiedName, ':'); colon >= 0 {
 		return qualifiedName[colon+1:]
@@ -1433,7 +1587,17 @@ func attributeLocalName(qualifiedName string) string {
 
 func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 	for i := range n.Attr {
-		if n.Attr[i].NamespaceURI == namespaceURI && attributeLocalName(n.Attr[i].Name) == localName {
+		if n.Attr[i].NamespaceURI != namespaceURI {
+			continue
+		}
+		if namespaceURI == "" {
+			if n.Attr[i].Name != localName {
+				continue
+			}
+		} else if attributeLocalName(n.Attr[i].Name) != localName {
+			continue
+		}
+		{
 			typeChanged := n.Data == "input" && namespaceURI == "" && strings.EqualFold(localName, "type")
 			oldType, oldValue := "", ""
 			if typeChanged {
@@ -1460,8 +1624,11 @@ func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 }
 
 func (n *Node) HasAttribute(name string) bool {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	for _, a := range n.Attr {
-		if a.Name == name || strings.EqualFold(a.Name, name) {
+		if a.Name == name {
 			return true
 		}
 	}
@@ -1469,6 +1636,9 @@ func (n *Node) HasAttribute(name string) bool {
 }
 
 func (n *Node) RemoveAttribute(name string) {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
 	typeChanged := n.Data == "input" && strings.EqualFold(name, "type")
 	oldType, oldValue := "", ""
 	if typeChanged {
@@ -1488,7 +1658,7 @@ func (n *Node) RemoveAttribute(name string) {
 		n.RangeLimited = false
 	}
 	for i := range n.Attr {
-		if n.Attr[i].Name == name || strings.EqualFold(n.Attr[i].Name, name) {
+		if n.Attr[i].Name == name {
 			n.Attr = append(n.Attr[:i], n.Attr[i+1:]...)
 			if strings.EqualFold(name, "checked") {
 				n.syncInputCheckednessFromAttribute()
@@ -1535,12 +1705,100 @@ func IsDraggable(n *Node) bool {
 	return false
 }
 
+func SplitClassNames(s string) []string {
+	var out []string
+	var seen map[string]bool
+	start := -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\t', '\n', '\f', '\r', ' ':
+			if start >= 0 {
+				out, seen = appendUniqueClass(out, seen, s[start:i])
+				start = -1
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out, seen = appendUniqueClass(out, seen, s[start:])
+	}
+	return out
+}
+
+func appendUniqueClass(out []string, seen map[string]bool, token string) ([]string, map[string]bool) {
+	if token == "" {
+		return out, seen
+	}
+	if seen != nil {
+		if seen[token] {
+			return out, seen
+		}
+		seen[token] = true
+		return append(out, token), seen
+	}
+	for _, existing := range out {
+		if existing == token {
+			return out, seen
+		}
+	}
+	if len(out) >= 16 {
+		seen = make(map[string]bool, len(out)+1)
+		for _, existing := range out {
+			seen[existing] = true
+		}
+		seen[token] = true
+		return append(out, token), seen
+	}
+	return append(out, token), seen
+}
+
+func ClassNamesMatchFold(have, want []string) bool {
+	for _, w := range want {
+		wl := asciiLower(w)
+		found := false
+		for _, h := range have {
+			if asciiLower(h) == wl {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func ClassNamesMatch(have, want []string) bool {
+	for _, w := range want {
+		found := false
+		for _, h := range have {
+			if h == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func (n *Node) ClassList() []string {
-	v := n.GetAttribute("class")
-	if v == "" {
+	value := n.GetAttribute("class")
+	if value == "" {
 		return nil
 	}
-	return strings.Fields(v)
+	if e := n.classCache; e != nil && e.value == value {
+		return e.names
+	}
+	names := SplitClassNames(value)
+	n.classCache = &classCacheEntry{value: value, names: names}
+	return names
 }
 
 func (n *Node) ChildElements() []*Node {
@@ -1595,6 +1853,7 @@ type Document struct {
 	ContentLanguage          string
 	CharacterSet             string
 	ContentType              string
+	FinalURL                 string
 	ParserInput              string
 	HTML                     *Node
 	Head                     *Node
@@ -1602,9 +1861,11 @@ type Document struct {
 	DocType                  *Node
 	QuirksMode               bool
 	LimitedQuirksMode        bool
+	TargetID                 string
 	DesignMode               bool
 	IsXML                    bool
 	IsDOMParserDocument      bool
+	FullscreenElement        *Node
 	idIdx                    map[string]*Node
 	tagIdx                   map[Atom][]*Node
 	tagStrIdx                map[string][]*Node
@@ -1677,7 +1938,7 @@ func (d *Document) rebuildQueryIndex() {
 			}
 			if cls := n.GetAttribute("class"); cls != "" {
 				var prev []string
-				for _, c := range strings.Fields(cls) {
+				for _, c := range SplitClassNames(cls) {
 					dup := false
 					for _, p := range prev {
 						if p == c {
@@ -1737,7 +1998,7 @@ func (d *Document) AllocateNodeID() NodeID {
 func (d *Document) NewElement(tagName string) *Node {
 	name := tagName
 	if !d.IsXML {
-		name = strings.ToLower(tagName)
+		name = asciiLower(tagName)
 	}
 	n := &Node{
 		ID:       d.allocID(),
@@ -1793,38 +2054,90 @@ func (d *Document) NewDoctype(data string) *Node {
 }
 
 func (d *Document) ElementsByClassName(class string) []*Node {
-	if !d.queryIntact() {
-		var result []*Node
-		collectByClass(&d.Node, class, &result)
-		return result
-	}
-	d.ensureQueryIndex()
-	src := d.classIdx[class]
-	if len(src) == 0 {
+	want := SplitClassNames(class)
+	if len(want) == 0 {
 		return nil
 	}
-	out := make([]*Node, len(src))
-	copy(out, src)
+	if d.QuirksMode {
+		return collectByClassFold(&d.Node, want)
+	}
+	if !d.queryIntact() {
+		return collectByClass(&d.Node, want)
+	}
+	d.ensureQueryIndex()
+	if len(want) == 1 {
+		src := d.classIdx[want[0]]
+		out := make([]*Node, len(src))
+		copy(out, src)
+		return out
+	}
+	var out []*Node
+	for _, n := range d.classIdx[want[0]] {
+		if ClassNamesMatch(n.ClassList(), want[1:]) {
+			out = append(out, n)
+		}
+	}
 	return out
 }
 
-func collectByClass(n *Node, class string, result *[]*Node) {
-	if n.Element() {
-		for _, c := range n.ClassList() {
-			if c == class {
-				*result = append(*result, n)
-				break
+func collectByClassFold(n *Node, want []string) []*Node {
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() && ClassNamesMatchFold(node.ClassList(), want) {
+			result = append(result, node)
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return result
+}
+
+func (n *Node) ElementsByClassName(class string) []*Node {
+	want := SplitClassNames(class)
+	if len(want) == 0 {
+		return nil
+	}
+	fold := n.Doc != nil && n.Doc.QuirksMode
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() {
+			have := node.ClassList()
+			if (fold && ClassNamesMatchFold(have, want)) || (!fold && ClassNamesMatch(have, want)) {
+				result = append(result, node)
 			}
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		collectByClass(c, class, result)
+		walk(c)
 	}
+	return result
+}
+
+func collectByClass(n *Node, want []string) []*Node {
+	var result []*Node
+	var walk func(*Node)
+	walk = func(node *Node) {
+		if node.Element() && ClassNamesMatch(node.ClassList(), want) {
+			result = append(result, node)
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return result
 }
 
 func (d *Document) ElementByID(id string) *Node {
 	if id == "" {
-		return findByID(&d.Node, id)
+		return nil
 	}
 	if !d.queryIntact() {
 		return findByID(&d.Node, id)
@@ -1922,7 +2235,7 @@ func matchesTagName(node *Node, tag string, xmlDocument bool) bool {
 	if xmlDocument || node.Namespace != NSHTML {
 		return node.Data == tag
 	}
-	return strings.EqualFold(node.Data, tag)
+	return node.Data == asciiLower(tag)
 }
 
 type PropertyDefinition struct {

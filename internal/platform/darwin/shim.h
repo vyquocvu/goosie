@@ -114,6 +114,9 @@ typedef struct GoosieEvent {
 	int key;        // GOOSIE_EV_KEY: the typed rune, 0 for a control key
 	int mods;       // GOOSIE_EV_KEY: GOOSIE_MOD_* modifier flags
 	int ime;        // GOOSIE_EV_IME: GOOSIE_IME_MARKED or GOOSIE_IME_COMMIT
+	int keycode;    // GOOSIE_EV_KEY: NSEvent keyCode
+	int is_repeat;  // GOOSIE_EV_KEY: NSEvent isARepeat
+	int ime_handled; // GOOSIE_EV_KEY: pressed through NSTextInputClient
 	char text[GOOSIE_EVENT_TEXT_MAX]; // UTF-8 input payload, NUL-terminated
 	int w, h;       // GOOSIE_EV_RESIZE: the new surface size, device pixels
 	double scale;   // the device pixel ratio this event was produced under
@@ -261,7 +264,49 @@ enum {
 	GOOSIE_AX_COMBO_BOX = 12,
 	GOOSIE_AX_OPTION = 13,
 	GOOSIE_AX_HEADING = 14,
-	GOOSIE_AX_LIST_BOX = 15
+	GOOSIE_AX_LIST_BOX = 15,
+	GOOSIE_AX_NAVIGATION = 16,
+	GOOSIE_AX_MAIN = 17,
+	GOOSIE_AX_BANNER = 18,
+	GOOSIE_AX_CONTENTINFO = 19,
+	GOOSIE_AX_FORM = 20,
+	GOOSIE_AX_REGION = 21,
+	GOOSIE_AX_ARTICLE = 22,
+	GOOSIE_AX_COMPLEMENTARY = 23,
+	GOOSIE_AX_LIST = 24,
+	GOOSIE_AX_LISTITEM = 25,
+	GOOSIE_AX_TABLE = 26,
+	GOOSIE_AX_ROW = 27,
+	GOOSIE_AX_CELL = 28,
+	GOOSIE_AX_COLUMNHEADER = 29,
+	GOOSIE_AX_ROWHEADER = 30,
+	GOOSIE_AX_ROWGROUP = 31,
+	GOOSIE_AX_CAPTION = 32,
+	GOOSIE_AX_TABPANEL = 33,
+	GOOSIE_AX_MENU = 34,
+	GOOSIE_AX_MENUBAR = 35,
+	GOOSIE_AX_MENUITEM = 36,
+	GOOSIE_AX_DIALOG = 37,
+	GOOSIE_AX_ALERTDIALOG = 38,
+	GOOSIE_AX_ALERT = 39,
+	GOOSIE_AX_SLIDER = 40,
+	GOOSIE_AX_SPINBUTTON = 41,
+	GOOSIE_AX_SEARCHBOX = 42,
+	GOOSIE_AX_CHECKBOX = 43,
+	GOOSIE_AX_RADIO = 44,
+	GOOSIE_AX_RADIOGROUP = 45,
+	GOOSIE_AX_SWITCH = 46,
+	GOOSIE_AX_TREE = 47,
+	GOOSIE_AX_TREEITEM = 48,
+	GOOSIE_AX_SEPARATOR = 49,
+	GOOSIE_AX_GRID = 50,
+	GOOSIE_AX_GRIDCELL = 51,
+	GOOSIE_AX_TREEGRID = 52,
+	GOOSIE_AX_FIGURE = 53,
+	GOOSIE_AX_DATE = 54,
+	GOOSIE_AX_TIME = 55,
+	GOOSIE_AX_DATETIME = 56,
+	GOOSIE_AX_COLORWELL = 57
 };
 
 enum {
@@ -292,7 +337,33 @@ typedef struct GoosieAxNode {
 	int flags;
 	int first_child;
 	int next_sibling;
+	// Marshaled ax.Node props, already translated on the Go side so the shim
+	// only stores and reports them. checked_state is -1 when the node carries
+	// no checked prop, else the AppKit AXValue for a check box: 0 off, 1 on,
+	// 2 mixed. orientation is 0 unknown/absent, 1 vertical, 2 horizontal -
+	// NSAccessibilityOrientation's own values. The has_* bits keep an
+	// authored false (or 0) distinct from a prop the node never carried.
+	int checked_state;
+	double min_value;
+	int has_min_value;
+	double max_value;
+	int has_max_value;
+	double value_now;
+	int has_value_now;
+	const char *value_text;
+	int has_expanded;
+	int expanded;
+	int has_modal;
+	int modal;
+	int has_required;
+	int required;
+	int orientation;
 } GoosieAxNode;
+
+// GoosieAxRoleName returns the AppKit role string for a GOOSIE_AX_* code as a
+// caller-owned C string the caller frees, or NULL for an unknown code. It
+// exists so the Go tests pin the role table the elements report.
+const char *GoosieAxRoleName(int role);
 
 // GoosieSetAccessibility replaces the window's accessibility tree with n nodes.
 //

@@ -1189,3 +1189,23 @@ func TestSelectionSetBaseAndExtentValidatesBoundaryPoints(t *testing.T) {
 		t.Fatalf("setBaseAndExtent boundary validation = %q, want true|true", val)
 	}
 }
+
+func TestRangeIntersectsNodeIncludesItsRoot(t *testing.T) {
+	d := rangeDOM(t)
+	r := newRangeRuntime(t, d)
+	got, err := r.Evaluate(`
+		var range = new Range();
+		range.selectNodeContents(document.getElementById('p1'));
+		JSON.stringify([
+			range.intersectsNode(document),
+			range.intersectsNode(document.getElementById('p1')),
+			range.intersectsNode(document.getElementById('p2'))
+		]);
+	`)
+	if err != nil {
+		t.Fatalf("intersectsNode: %v", err)
+	}
+	if want := `[true,true,false]`; got != want {
+		t.Fatalf("intersectsNode results = %s, want %s", got, want)
+	}
+}

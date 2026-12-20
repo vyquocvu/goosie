@@ -10,6 +10,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
+	"github.com/vyquocvu/goosie/internal/raster"
 	"github.com/vyquocvu/goosie/internal/surface"
 	"github.com/vyquocvu/goosie/internal/tabs"
 )
@@ -189,6 +190,11 @@ func (f *framePath) pumpPaced() bool {
 	return f.repaintPaced(sess)
 }
 
+func pacedDamage(previous frame.Content, next *paint.LayerDL, bg, pacedBG frame.Color) (frame.Rect, bool) {
+	damage := paint.ContentDamage(previous, next)
+	return damage, !damage.Empty() || bg != pacedBG
+}
+
 func (f *framePath) repaintPaced(sess *engine.Session) bool {
 	scale := f.effectiveScale()
 	list, err := sess.PaintChecked(scale)
@@ -209,7 +215,11 @@ func (f *framePath) repaintPaced(sess *engine.Session) bool {
 	}
 	bg := sess.BackgroundColor()
 	if lyr := f.layer; lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes {
-		f.sched.UpdateLayer(lyr, dl, frame.Rect{})
+		damage, changed := pacedDamage(lyr.ContentSnapshot(), dl, bg, f.pacedBG)
+		if !changed {
+			return false
+		}
+		f.sched.UpdateLayer(lyr, dl, damage)
 		if bg != f.pacedBG {
 			f.pacedBG = bg
 			f.sched.SetPlan(frame.FramePlan{
@@ -332,6 +342,31 @@ func (f *framePath) repaintTab(tab *tabs.Tab, dirty frame.Rect) {
 	f.publishAccessibility()
 }
 
+type accessibilityFrameScheduler struct {
+	*raster.Scheduler
+	path *framePath
+}
+
+func (s *accessibilityFrameScheduler) BeginFrame(ev surface.Event) (*frame.FramePlan, []frame.TileCoord) {
+	f := s.path
+	if ev.Delta == (frame.Point{}) || f.tabMgr == nil {
+		return s.Scheduler.BeginFrame(ev)
+	}
+	previous := s.Viewport().Offset
+	plan, needed := s.Scheduler.BeginFrame(ev)
+	if plan == nil || plan.Viewport.Offset == previous || len(plan.Layers) == 0 {
+		return plan, needed
+	}
+	aw, ok := f.window.(surface.AccessibilityWindow)
+	tab := f.tabMgr.Active()
+	if ok && tab != nil && tab.Layer() == plan.Layers[0] {
+		if sess := tab.Session(); sess != nil {
+			f.publishAccessibilityAt(aw, sess, plan.Viewport.Offset)
+		}
+	}
+	return plan, needed
+}
+
 func (f *framePath) publishAccessibility() {
 	aw, ok := f.window.(surface.AccessibilityWindow)
 	if !ok {
@@ -342,14 +377,22 @@ func (f *framePath) publishAccessibility() {
 		return
 	}
 	tab := f.tabMgr.Active()
-	if tab == nil || tab.Session() == nil {
+	if tab == nil {
 		aw.SetAccessibility(nil)
 		return
 	}
-	effectiveDPR := float32(f.config.dpr) * float32(f.zoom)
-	vp := f.sched.Viewport()
-	aw.SetAccessibility(shiftAx(tab.Session().AccessibilityTree(),
-		float32(vp.Offset.X)/effectiveDPR, float32(vp.Offset.Y)/effectiveDPR))
+	sess := tab.Session()
+	if sess == nil {
+		aw.SetAccessibility(nil)
+		return
+	}
+	f.publishAccessibilityAt(aw, sess, f.sched.ViewportForLayer(tab.Layer()).Offset)
+}
+
+func (f *framePath) publishAccessibilityAt(aw surface.AccessibilityWindow, sess *engine.Session, offset frame.Point) {
+	effectiveDPR := f.effectiveScale()
+	aw.SetAccessibility(shiftAx(sess.AccessibilityTree(),
+		float32(offset.X)/effectiveDPR, float32(offset.Y)/effectiveDPR))
 }
 
 func (f *framePath) scheduleInspectRepaint(tab *tabs.Tab) {

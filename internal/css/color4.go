@@ -85,14 +85,15 @@ func parseColor4Channel(s string, percentScale float64) float64 {
 }
 
 func parseColorFunc(body string) (Color, bool) {
-	alpha := ""
-	hasAlpha := false
-	if i := strings.IndexByte(body, '/'); i >= 0 {
-		alpha, hasAlpha = strings.TrimSpace(body[i+1:]), true
-		body = body[:i]
+	main, alpha, hasAlpha := splitColorAlpha(body)
+	if hasDepth0Comma(main) {
+		return Color{}, false
 	}
-	parts := strings.Fields(body)
-	if hasAlpha && len(strings.Fields(alpha)) != 1 {
+	parts := splitColorFields(main)
+	if hasAlpha && len(splitColorFields(alpha)) != 1 {
+		return Color{}, false
+	}
+	if hasAlpha && !validAlphaToken(alpha) {
 		return Color{}, false
 	}
 	if len(parts) != 4 {
@@ -102,6 +103,18 @@ func parseColorFunc(body string) (Color, bool) {
 	a := alphaComponent(alpha, hasAlpha)
 	num := func(s string) (float64, bool) {
 		s = strings.TrimSpace(s)
+		if strings.EqualFold(s, "none") {
+			return 0, true
+		}
+		if v, ok := evalColorFuncToken(s); ok {
+			if tokenIsPercent(s) {
+				return v / 100, true
+			}
+			return v, true
+		}
+		if isColorFuncToken(s) {
+			return 0, true
+		}
 		if strings.HasSuffix(s, "%") {
 			f, ok := parseFloat64(strings.TrimSuffix(s, "%"))
 			if !ok {
@@ -183,17 +196,16 @@ func clip01(v float64) float64 {
 }
 
 func hwbToRGB(hueDeg, w, b float64) (uint8, uint8, uint8) {
-	rr, gg, bb := hslToRGB(hueDeg, 1, 0.5)
-	r, g, bl := float64(rr)/255, float64(gg)/255, float64(bb)/255
+	r, g, bl := hslToRGBFloat(hueDeg, 1, 0.5)
 	if w+b >= 1 {
 		gray := w / (w + b)
-		v := uint8(gray*255 + 0.5)
+		v := clampByte(gray*255 + 1e-4)
 		return v, v, v
 	}
 	r = r*(1-w-b) + w
 	g = g*(1-w-b) + w
 	bl = bl*(1-w-b) + w
-	return clampByte(r * 255), clampByte(g * 255), clampByte(bl * 255)
+	return clampByte(r*255 + 1e-4), clampByte(g*255 + 1e-4), clampByte(bl*255 + 1e-4)
 }
 
 func labToSRGB(l, a, b float64) (float64, float64, float64) {

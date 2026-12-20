@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/dop251/goja"
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 )
 
@@ -176,6 +177,10 @@ func evalSupportsCondition(cond string) bool {
 	cond = strings.TrimSpace(cond)
 	if cond == "" {
 		return false
+	}
+	lower := strings.ToLower(cond)
+	if strings.HasPrefix(lower, "selector(") && strings.HasSuffix(lower, ")") {
+		return css.SupportsSelector(cond[len("selector(") : len(cond)-1])
 	}
 	if strings.HasPrefix(cond, "(") && strings.HasSuffix(cond, ")") {
 		inner := strings.TrimSpace(cond[1 : len(cond)-1])

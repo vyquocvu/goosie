@@ -96,20 +96,23 @@ const (
 )
 
 type Event struct {
-	Kind      EventKind
-	Delta     frame.Point
-	Pos       frame.Point
-	Button    Button
-	Action    PointerAction
-	Key       rune
-	Mods      KeyMod
-	KeyAction KeyAction
-	Text      string
-	IME       IMEAction
-	AXTarget  AXTarget
-	Size      frame.Size
-	Scale     float32
-	At        time.Time
+	Kind       EventKind
+	Delta      frame.Point
+	Pos        frame.Point
+	Button     Button
+	Action     PointerAction
+	Key        rune
+	Mods       KeyMod
+	KeyAction  KeyAction
+	KeyCode    uint16
+	Repeat     bool
+	IMEHandled bool
+	Text       string
+	IME        IMEAction
+	AXTarget   AXTarget
+	Size       frame.Size
+	Scale      float32
+	At         time.Time
 }
 
 type Window interface {

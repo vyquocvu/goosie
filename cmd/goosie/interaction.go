@@ -59,13 +59,87 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 	if !sess.PressFocusChanged() {
 		return false
 	}
-	f.setWindowIME(sess.Focused() != nil)
+	f.setWindowIME(sess.FocusedEditable())
 	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible") || sess.HasPseudoClassRule("active")) {
 		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
 			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
 		}
 	}
 	f.repaintTab(tab, frame.Rect{})
+	return true
+}
+
+func (f *framePath) afterAuxPress(tab *tabs.Tab) {
+	sess := tab.Session()
+	if sess == nil || !sess.PressFocusChanged() {
+		return
+	}
+	f.setWindowIME(sess.FocusedEditable())
+	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible")) {
+		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
+			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
+		}
+	}
+	f.repaintTab(tab, frame.Rect{})
+}
+
+func (f *framePath) rightPress(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	prevented := tab.Session().RightPressAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	f.afterAuxPress(tab)
+	return prevented
+}
+
+func (f *framePath) rightRelease(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	tab.Session().RightReleaseAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	return true
+}
+
+func (f *framePath) middlePress(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	tab.Session().MiddlePressAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	f.drainSessionNavigation(tab)
+	f.afterAuxPress(tab)
+	return true
+}
+
+func (f *framePath) middleRelease(contentX, contentY int32) bool {
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	info := f.hitTestLinkInfo(contentX, contentY)
+	dx, dy := f.docPoint(contentX, contentY)
+	tab.Session().SetUserActivation(true)
+	prevented, completed := tab.Session().MiddleReleaseAt(dx, dy)
+	tab.Session().SetUserActivation(false)
+	if completed && !prevented && info.href != "" {
+		if targetURL := resolveHref(tab.URL(), info.href); targetURL != "" {
+			f.openLinkInBackgroundTab(tab, targetURL)
+		}
+	}
+	f.drainSessionNavigation(tab)
 	return true
 }
 
@@ -384,11 +458,119 @@ func (f *framePath) reflowAfterControlEdit(tab *tabs.Tab) {
 	}
 }
 
-func (f *framePath) contentKeyAction(key rune, mods surface.KeyMod, action surface.KeyAction) bool {
-	if action == surface.KeyRelease {
-		return f.releaseContentKey(key, mods)
+func contentKeyName(key rune) string {
+	switch key {
+	case '\t':
+		return "Tab"
+	case '\r', '\n':
+		return "Enter"
+	case 0xF700:
+		return "ArrowUp"
+	case 0xF701:
+		return "ArrowDown"
+	case 0xF702:
+		return "ArrowLeft"
+	case 0xF703:
+		return "ArrowRight"
+	case 0xF704:
+		return "Home"
+	case 0xF705:
+		return "End"
+	case keyPageUp:
+		return "PageUp"
+	case keyPageDown:
+		return "PageDown"
+	case 0x7f, '\b':
+		return "Backspace"
+	case 0xF728:
+		return "Delete"
+	case 0x1b:
+		return "Escape"
+	case ' ':
+		return " "
+	default:
+		return string(key)
 	}
-	return f.contentKey(key, mods)
+}
+
+func modifierKeyForCode(keyCode uint16) (string, string, bool) {
+	switch surface.MacKeyCodeToUIEventsCode(keyCode) {
+	case "ShiftLeft":
+		return "Shift", "ShiftLeft", true
+	case "ShiftRight":
+		return "Shift", "ShiftRight", true
+	case "ControlLeft":
+		return "Control", "ControlLeft", true
+	case "ControlRight":
+		return "Control", "ControlRight", true
+	case "AltLeft":
+		return "Alt", "AltLeft", true
+	case "AltRight":
+		return "Alt", "AltRight", true
+	case "MetaLeft":
+		return "Meta", "MetaLeft", true
+	case "MetaRight":
+		return "Meta", "MetaRight", true
+	}
+	return "", "", false
+}
+
+func (f *framePath) pressModifierKey(key, code string, mods surface.KeyMod) bool {
+	if f.tabMgr == nil {
+		return false
+	}
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	tab.Session().KeyDownCancelledWithCode(key, code, mods&surface.ModShift != 0, mods&surface.ModControl != 0, mods&surface.ModOption != 0, mods&surface.ModCommand != 0)
+	return true
+}
+
+func (f *framePath) releaseModifierKey(key, code string, mods surface.KeyMod) bool {
+	if f.tabMgr == nil {
+		return false
+	}
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	sess := tab.Session()
+	if !sess.HasKeyDown(code) {
+		return false
+	}
+	sess.KeyUpWithCode(key, code, mods&surface.ModShift != 0, mods&surface.ModControl != 0, mods&surface.ModOption != 0, mods&surface.ModCommand != 0)
+	return true
+}
+
+func (f *framePath) contentKeyAction(ev surface.Event) bool {
+	if ev.IMEHandled && ev.KeyAction != surface.KeyRelease {
+		return f.contentKeyIMEHandled(ev)
+	}
+	if ev.Key == 0 {
+		if key, code, ok := modifierKeyForCode(ev.KeyCode); ok {
+			if ev.KeyAction == surface.KeyRelease {
+				return f.releaseModifierKey(key, code, ev.Mods)
+			}
+			return f.pressModifierKey(key, code, ev.Mods)
+		}
+	}
+	if ev.KeyAction == surface.KeyRelease {
+		return f.releaseContentKey(ev.Key, ev.Mods)
+	}
+	return f.contentKey(ev.Key, ev.Mods)
+}
+
+func (f *framePath) contentKeyIMEHandled(ev surface.Event) bool {
+	if f.tabMgr == nil {
+		return false
+	}
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	tab.Session().DispatchComposingKeyDown(surface.MacKeyCodeToUIEventsCode(ev.KeyCode))
+	return true
 }
 
 func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
@@ -400,22 +582,20 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 		return false
 	}
 
-	cmd := mods&surface.ModCommand != 0 || mods&surface.ModControl != 0
-	if !cmd && f.mediaKey(tab, key) {
-		return true
-	}
+	sess := tab.Session()
+	shift := mods&surface.ModShift != 0
+	ctrl := mods&surface.ModControl != 0
+	alt := mods&surface.ModOption != 0
+	meta := mods&surface.ModCommand != 0
+	cmd := ctrl || meta
+	keyName := contentKeyName(key)
 	if !cmd {
-		sess := tab.Session()
 		focused := sess.Focused()
 		enter := key == '\r' || key == '\n'
 		space := key == ' '
 		if focused != nil && (enter && engine.IsActivatable(focused) || space && engine.IsSpaceActivatable(focused)) {
-			keyName := "Enter"
-			if space {
-				keyName = " "
-			}
 			sess.SetUserActivation(true)
-			sess.KeyDown(keyName, mods&surface.ModShift != 0, false, mods&surface.ModOption != 0, false)
+			sess.KeyDown(keyName, shift, ctrl, alt, meta)
 			sess.SetUserActivation(false)
 			if sess.HasHeldKey(keyName) && !sess.HeldKeyPrevented(keyName) {
 				f.refreshActiveContent()
@@ -423,28 +603,9 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 			return true
 		}
 	}
-	if !cmd && mods&surface.ModShift != 0 && !tab.Session().FocusedEditable() && tab.Session().FocusedSelect() == nil {
-		if f.extendDocumentSelection(tab, key) {
-			return true
-		}
-	}
-	if !cmd && !tab.Session().FocusedEditable() && tab.Session().FocusedSelect() == nil {
-		if f.scrollContentKey(tab, key, mods&surface.ModShift != 0) {
-			return true
-		}
-	} else if !cmd && (key == keyPageUp || key == keyPageDown) {
-		focused := tab.Session().Focused()
-		if focused == nil || focused.Data != "input" || !strings.EqualFold(focused.GetAttribute("type"), "range") {
-			return true
-		}
-	}
-
 	if key == '\t' && !cmd {
-		shift := mods&surface.ModShift != 0
-		alt := mods&surface.ModOption != 0
-		sess := tab.Session()
 		oldFocus := sess.Focused()
-		sess.PressKey("Tab", shift, false, alt, false)
+		sess.PressKey("Tab", shift, ctrl, alt, meta)
 		focusChanged := sess.Focused() != oldFocus
 		observesFocus := sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible")
 		if focusChanged && observesFocus && !sess.CanDeferControlEditReflow() {
@@ -456,6 +617,42 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 		}
 		f.repaintTab(tab, frame.Rect{})
 		return true
+	}
+	if sess.KeyDownCancelled(keyName, shift, ctrl, alt, meta) {
+		return true
+	}
+	if sess.Composing() {
+		switch keyName {
+		case "Enter", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":
+			return true
+		}
+	}
+	if !cmd && f.mediaKey(tab, key) {
+		return true
+	}
+	if !cmd && shift && !sess.FocusedEditable() && sess.FocusedSelect() == nil {
+		if f.extendDocumentSelection(tab, key) {
+			return true
+		}
+	}
+	if !cmd && !sess.FocusedEditable() && sess.FocusedSelect() == nil {
+		if f.scrollContentKey(tab, key, shift) {
+			return true
+		}
+	} else if !cmd && (key == keyPageUp || key == keyPageDown) {
+		focused := sess.Focused()
+		if focused == nil || focused.Data != "input" || !strings.EqualFold(focused.GetAttribute("type"), "range") {
+			return true
+		}
+	}
+	if !cmd && !sess.FocusedEditable() && sess.FocusedSelect() == nil {
+		switch key {
+		case 0xF700, 0xF701, 0xF702, 0xF703:
+			if sess.KeyDefaultAction(keyName, shift) {
+				f.repaintTab(tab, frame.Rect{})
+				return true
+			}
+		}
 	}
 
 	if tab.Session().Focused() == nil {
@@ -556,13 +753,16 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 		return false
 	}
 
-	sess := tab.Session()
+	sess = tab.Session()
 	if sess.FocusedSelect() != nil && sess.MoveSelect(action) {
 		f.reflowAfterControlEdit(tab)
 		f.repaintTab(tab, frame.Rect{})
 		return true
 	}
 
+	if sess.KeyPressCancelled(keyName, shift, ctrl, alt, meta) {
+		return true
+	}
 	changed := tab.Session().EditWithShift(action, key, mods&surface.ModShift != 0)
 	if f.drainSessionNavigation(tab) {
 		return true
@@ -585,29 +785,29 @@ func (f *framePath) releaseContentKey(key rune, mods surface.KeyMod) bool {
 	if tab == nil || tab.Session() == nil {
 		return false
 	}
-	if mods&surface.ModCommand != 0 || mods&surface.ModControl != 0 {
-		return false
-	}
-	enter := key == '\r' || key == '\n'
-	space := key == ' '
-	if !enter && !space {
-		return false
-	}
-	keyName := "Enter"
-	if space {
-		keyName = " "
-	}
 	sess := tab.Session()
-	if !sess.HasHeldKey(keyName) {
+	keyName := contentKeyName(key)
+	if !sess.HasKeyDown(keyName) {
 		return false
 	}
+	shift := mods&surface.ModShift != 0
+	ctrl := mods&surface.ModControl != 0
+	alt := mods&surface.ModOption != 0
+	meta := mods&surface.ModCommand != 0
 	prevented := sess.HeldKeyPrevented(keyName)
+	held := sess.HasHeldKey(keyName)
 	focused := sess.Focused()
-	sess.SetUserActivation(true)
-	activated := sess.KeyUp(keyName, mods&surface.ModShift != 0, false, mods&surface.ModOption != 0, false)
-	sess.SetUserActivation(false)
+	enter := key == '\r' || key == '\n'
+	activated := false
+	if held {
+		sess.SetUserActivation(true)
+		activated = sess.KeyUp(keyName, shift, ctrl, alt, meta)
+		sess.SetUserActivation(false)
+	} else {
+		activated = sess.KeyUp(keyName, shift, ctrl, alt, meta)
+	}
 	if !activated {
-		if !prevented {
+		if held && !prevented {
 			f.refreshActiveContent()
 		}
 		return true
@@ -1048,6 +1248,22 @@ func (f *framePath) openLinkInNewTab(source *tabs.Tab, targetURL, name string) {
 	}
 	active.SetName(name)
 	f.navigateTabTransitionWithTrust(targetURL, history.TransitionLink, f.navigationTrustForTarget(source, targetURL))
+}
+
+func (f *framePath) openLinkInBackgroundTab(source *tabs.Tab, targetURL string) {
+	if f.tabMgr == nil {
+		return
+	}
+	var tab *tabs.Tab
+	if source.Incognito() {
+		tab = f.tabMgr.NewIncognitoTab()
+	} else {
+		tab = f.tabMgr.NewTab()
+	}
+	_, layer := blankLayer(f.devSize())
+	tab.SetLayer(layer)
+	tab.SetBGColor(frame.RGB(255, 255, 255))
+	f.navigateSpecificTabRequestWithTrustAndHistoryMode(tab, targetURL, history.TransitionLink, navRequest{}, f.navigationTrustForTarget(source, targetURL), false, false)
 }
 
 func (f *framePath) handleLinkClick(href string) {

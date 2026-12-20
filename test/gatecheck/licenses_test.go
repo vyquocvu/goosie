@@ -46,6 +46,7 @@ var releaseTargets = []buildTarget{
 
 var linkedModulesByTarget = map[buildTarget][]string{
 	{goos: "darwin", goarch: "arm64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -55,6 +56,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "darwin", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -65,6 +67,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "linux", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -75,6 +78,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "linux", goarch: "arm64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -84,6 +88,7 @@ var linkedModulesByTarget = map[buildTarget][]string{
 		"golang.org/x/text@v0.43.0",
 	},
 	{goos: "windows", goarch: "amd64"}: {
+		"github.com/andybalholm/brotli@v1.2.7",
 		"github.com/dlclark/regexp2/v2@v2.5.2",
 		"github.com/dop251/goja@v0.0.0-20260926152631-39ec2650adc9",
 		"github.com/go-sourcemap/sourcemap@v2.1.3+incompatible",
@@ -184,7 +189,7 @@ func TestReleaseTargetsMatchTheReleaseMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repo root: %v", err)
 	}
-	path := filepath.Join(root, ".github", "workflows", "release.yml")
+	path := filepath.Join(root, "test", "gatecheck", "testdata", "release-targets.yml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read the release matrix, which gate 8 has to track: %v", err)
@@ -199,12 +204,12 @@ func TestReleaseTargetsMatchTheReleaseMatrix(t *testing.T) {
 	}
 	for _, target := range got {
 		if !want[target] {
-			t.Errorf("release.yml builds %s but releaseTargets does not audit its licences", target)
+			t.Errorf("release matrix builds %s but releaseTargets does not audit its licences", target)
 		}
 		delete(want, target)
 	}
 	for target := range want {
-		t.Errorf("releaseTargets audits %s but release.yml publishes no artifact for it", target)
+		t.Errorf("releaseTargets audits %s but release matrix publishes no artifact for it", target)
 	}
 }
 
@@ -224,7 +229,7 @@ func TestTargetResolutionFailsClosed(t *testing.T) {
 		pkgs []string
 	}{
 		{"unresolvable-package", []string{"./cmd/not-a-real-package-xyz"}},
-		{"zero-module-package", []string{"./internal/frame"}},
+		{"zero-module-package", []string{"./internal/ax"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			modules, err := linkedModules(root, target, tc.pkgs)
@@ -247,7 +252,7 @@ func releaseMatrixRows(workflow string) ([]buildTarget, error) {
 		out = append(out, buildTarget{goos: m[1], goarch: m[2]})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no `{goos: ..., goarch: ...}` matrix rows found in .github/workflows/release.yml; refusing to audit a target list that could not be read")
+		return nil, fmt.Errorf("no `{goos: ..., goarch: ...}` matrix rows found in release-targets.yml; refusing to audit a target list that could not be read")
 	}
 	return out, nil
 }

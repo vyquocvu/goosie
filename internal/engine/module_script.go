@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -19,12 +20,14 @@ import (
 )
 
 const (
-	maxModuleScripts    = 32
+	maxModuleScripts    = 128
 	maxModuleGraphDepth = 8
-	maxModuleGraphBytes = 2 << 20
+	maxModuleGraphBytes = 8 << 20
 )
 
 var errStaticModuleSubset = errors.New("module syntax is outside the supported static default-import subset")
+
+var errModulePending = errors.New("module evaluation pending")
 
 type moduleTokenKind uint8
 
@@ -69,21 +72,32 @@ type moduleExport struct {
 }
 
 type moduleRecord struct {
-	id       int
-	url      string
-	base     string
-	name     string
-	source   string
-	tokens   []moduleToken
-	body     string
-	requests []moduleRequest
-	imports  []moduleImport
-	exports  []moduleExport
-	locals   map[string]bool
-	depth    int
-	state    uint8
-	executed bool
-	running  bool
+	id             int
+	url            string
+	base           string
+	name           string
+	source         string
+	tokens         []moduleToken
+	body           string
+	requests       []moduleRequest
+	imports        []moduleImport
+	exports        []moduleExport
+	locals         map[string]bool
+	depth          int
+	state          uint8
+	executed       bool
+	running        bool
+	dynImportName  string
+	importMetaName string
+	hasTLA         bool
+	pending        bool
+	blocked        bool
+	failed         bool
+	failErr        error
+	entryReport    bool
+	nonce          string
+	dynamic        bool
+	waiters        []*moduleRecord
 }
 
 type moduleEdit struct {
@@ -98,19 +112,135 @@ type moduleExportRef struct {
 }
 
 type moduleLinker struct {
-	session         *Session
-	runtime         *js.Runtime
-	documentURL     string
-	deadline        time.Time
-	records         []*moduleRecord
-	byURL           map[string]*moduleRecord
-	graphBytes      int
-	moduleCount     int
-	registryName    string
-	registryUp      bool
-	registryRecords int
-	resolved        []map[string]moduleExportRef
-	ambiguous       []map[string]bool
+	session          *Session
+	runtime          *js.Runtime
+	documentURL      string
+	deadline         time.Time
+	budgetStarted    bool
+	records          []*moduleRecord
+	byURL            map[string]*moduleRecord
+	graphBytes       int
+	moduleCount      int
+	registryName     string
+	registryUp       bool
+	registryRecords  int
+	resolved         []map[string]moduleExportRef
+	ambiguous        []map[string]bool
+	preparedRecords  int
+	preparedByURL    int
+	importMap        map[string]string
+	importMapScanned bool
+	loadStarted      bool
+	fetchMu          sync.Mutex
+	fetchCache       map[string]*moduleFetchResult
+}
+
+type moduleFetchResult struct {
+	body       []byte
+	headers    map[string]string
+	finalURL   string
+	statusCode int
+	fromModule bool
+	err        error
+	done       chan struct{}
+}
+
+const maxModulePrefetchWorkers = 8
+
+func (l *moduleLinker) beginFetchBudget() {
+	if l.budgetStarted {
+		return
+	}
+	l.restartFetchBudget()
+}
+
+func (l *moduleLinker) restartFetchBudget() {
+	l.budgetStarted = true
+	l.deadline = time.Now().Add(ScriptFetchBudget)
+}
+
+func (l *moduleLinker) fetchCached(base, abs string, dynamic bool) *moduleFetchResult {
+	key := abs
+	if dynamic {
+		key = "\x00dynamic\x00" + abs
+	}
+	l.fetchMu.Lock()
+	if l.fetchCache == nil {
+		l.fetchCache = make(map[string]*moduleFetchResult)
+	}
+	if res, ok := l.fetchCache[key]; ok {
+		l.fetchMu.Unlock()
+		<-res.done
+		return res
+	}
+	res := &moduleFetchResult{done: make(chan struct{})}
+	l.fetchCache[key] = res
+	l.fetchMu.Unlock()
+	res.body, res.headers, res.finalURL, res.statusCode, res.fromModule, res.err = l.fetchModuleUncached(base, abs, dynamic)
+	close(res.done)
+	return res
+}
+
+func isDataURL(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(raw), "data:")
+}
+
+func (l *moduleLinker) fetchModuleUncached(base, abs string, dynamic bool) ([]byte, map[string]string, string, int, bool, error) {
+	if isDataURL(abs) {
+		source, ok := decodeDataScriptURL(abs)
+		if !ok {
+			return nil, nil, "", 0, false, errors.New("invalid data URL module source")
+		}
+		return []byte(source), nil, abs, 200, false, nil
+	}
+	if l.session.moduleFetch != nil {
+		result, err := l.session.moduleFetch(base, abs)
+		if err != nil {
+			return nil, nil, "", 0, true, err
+		}
+		return result.Body, result.Headers, result.URL, result.StatusCode, true, nil
+	}
+	data, err := l.session.fetchScript(ScriptFetchContext{Dynamic: dynamic}, base, abs)
+	if err != nil {
+		return nil, nil, "", 0, false, err
+	}
+	return data, nil, "", 200, false, nil
+}
+
+func (l *moduleLinker) prefetchRequests(record *moduleRecord) {
+	if len(record.requests) == 0 {
+		return
+	}
+	targets := make([]string, 0, len(record.requests))
+	seen := make(map[string]bool)
+	for i := range record.requests {
+		abs, ok := l.resolveModuleSpecifier(record.base, record.requests[i].spec)
+		if !ok || seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		targets = append(targets, abs)
+	}
+	if len(targets) == 0 {
+		return
+	}
+	if remaining := maxModuleScripts - l.moduleCount; remaining <= 0 {
+		return
+	} else if len(targets) > remaining {
+		targets = targets[:remaining]
+	}
+	sem := make(chan struct{}, maxModulePrefetchWorkers)
+	var wg sync.WaitGroup
+	for _, abs := range targets {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(abs string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			l.fetchCached(record.base, abs, record.dynamic)
+		}(abs)
+	}
+	wg.Wait()
 }
 
 func isModuleScript(n *dom.Node) bool {
@@ -129,11 +259,11 @@ func (s *Session) runModuleScripts(runtime *js.Runtime, root *dom.Node, baseURL 
 	if runtime == nil || root == nil {
 		return
 	}
-	linker := newModuleLinker(s, runtime, baseURL, deadline)
+	linker := s.moduleLinkerFor(runtime, baseURL, deadline)
 	if linker == nil {
 		return
 	}
-	defer linker.closeRegistry()
+	linker.scanImportMap(root)
 	externalRemaining := externalLeft
 	var deferred []*dom.Node
 	var visit func(*dom.Node)
@@ -175,13 +305,13 @@ func (s *Session) runModuleScripts(runtime *js.Runtime, root *dom.Node, baseURL 
 }
 
 func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL string) {
-	if !linker.runtime.AllowsScriptURL(baseURL, linker.documentURL) {
+	nonce := strings.TrimSpace(n.GetAttribute("nonce"))
+	if !linker.scriptAllowed(baseURL, nonce) {
 		s.recordScriptError(errors.New("module script blocked by Content-Security-Policy"))
 		return
 	}
 	src := scriptSrc(n)
 	if src == "" {
-		nonce := strings.TrimSpace(n.GetAttribute("nonce"))
 		if !linker.runtime.AllowsInlineScriptWithNonce(nonce) {
 			s.recordScriptError(errors.New("inline module script blocked by Content-Security-Policy"))
 			return
@@ -191,24 +321,112 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 			s.recordScriptError(err)
 			return
 		}
+		record.nonce = nonce
+		record.entryReport = true
 		if err := linker.execute(record); err != nil {
 			s.recordScriptError(err)
 		}
 		return
 	}
-	abs, ok := s.resolveScriptURL(baseURL, src)
+	abs, ok := src, true
+	if !isDataURL(src) {
+		abs, ok = s.resolveScriptURL(baseURL, src)
+	}
 	if !ok {
 		s.recordScriptError(fmt.Errorf("cannot resolve module script %q", src))
 		return
 	}
-	record, err := linker.loadURL(baseURL, abs, 1)
+	record, err := linker.loadURL(baseURL, abs, 1, nonce, false)
 	if err != nil {
 		s.recordScriptError(err)
 		return
 	}
+	record.entryReport = true
 	if err := linker.execute(record); err != nil {
 		s.recordScriptError(err)
 	}
+}
+
+func (l *moduleLinker) scriptAllowed(abs, nonce string) bool {
+	if l.runtime.AllowsScriptURL(abs, l.documentURL) {
+		return true
+	}
+	return nonce != "" && l.runtime.AllowsInlineScriptWithNonce(nonce)
+}
+
+func (s *Session) moduleLinkerFor(runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
+	if s == nil || runtime == nil {
+		return nil
+	}
+	s.moduleMu.Lock()
+	if s.moduleLinkers == nil {
+		s.moduleLinkers = make(map[*js.Runtime]*moduleLinker)
+	}
+	if existing := s.moduleLinkers[runtime]; existing != nil {
+		if !deadline.IsZero() && !existing.budgetStarted {
+			existing.deadline = deadline
+		}
+		s.moduleMu.Unlock()
+		return existing
+	}
+	linker := newModuleLinker(s, runtime, documentURL, deadline)
+	if linker != nil {
+		s.moduleLinkers[runtime] = linker
+	}
+	s.moduleMu.Unlock()
+	if linker != nil {
+		runtime.SetDynamicImportHandler(func(spec, referrer string) (string, error) {
+			return s.dynamicImportWithLinker(linker, spec, referrer)
+		})
+		runtime.SetAsyncModuleCompletionHandler(func(key string, err error) {
+			linker.moduleSettledByKey(key, err)
+		})
+	}
+	return linker
+}
+
+func (s *Session) dynamicImportWithLinker(l *moduleLinker, spec, referrer string) (string, error) {
+	if l == nil {
+		return "", errors.New("module runtime unavailable")
+	}
+	l.scanImportMap(nil)
+	if strings.TrimSpace(spec) == "" {
+		return "", errors.New("dynamic import specifier is empty")
+	}
+	base := referrer
+	if base == "" {
+		base = l.documentURL
+	}
+	abs, ok := l.resolveModuleSpecifier(base, spec)
+	if !ok {
+		return "", fmt.Errorf("cannot resolve module import %q", spec)
+	}
+	l.restartFetchBudget()
+	l.loadStarted = true
+	nonce := ""
+	if referrerRecord := l.byURL[referrer]; referrerRecord != nil {
+		nonce = referrerRecord.nonce
+	}
+	record, err := l.loadURL(base, abs, 1, nonce, true)
+	if err != nil {
+		return "", err
+	}
+	if record.executed {
+		return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+	}
+	if record.failed {
+		return "", record.failErr
+	}
+	if record.pending || record.blocked {
+		return "", js.ErrDynamicImportPending
+	}
+	if err := l.execute(record); err != nil {
+		return "", err
+	}
+	if record.executed {
+		return l.registryName + ".ns(" + strconv.Itoa(record.id) + ")", nil
+	}
+	return "", js.ErrDynamicImportPending
 }
 
 func newModuleLinker(s *Session, runtime *js.Runtime, documentURL string, deadline time.Time) *moduleLinker {
@@ -220,12 +438,14 @@ func newModuleLinker(s *Session, runtime *js.Runtime, documentURL string, deadli
 		return nil
 	}
 	return &moduleLinker{
-		session:      s,
-		runtime:      runtime,
-		documentURL:  documentURL,
-		deadline:     deadline,
-		byURL:        make(map[string]*moduleRecord),
-		registryName: "__goosie_modules_" + hex.EncodeToString(random[:]),
+		session:         s,
+		runtime:         runtime,
+		documentURL:     documentURL,
+		deadline:        deadline,
+		byURL:           make(map[string]*moduleRecord),
+		registryName:    "__goosie_modules_" + hex.EncodeToString(random[:]),
+		preparedRecords: -1,
+		preparedByURL:   -1,
 	}
 }
 
@@ -237,15 +457,16 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 		return nil, js.ErrTooLarge
 	}
 	if l.graphBytes+len(source) > maxModuleGraphBytes {
-		return nil, errors.New("module graph exceeds the 2 MiB admission limit")
+		return nil, errors.New("module graph exceeds the 8 MiB admission limit")
 	}
 	if l.moduleCount >= maxModuleScripts {
-		return nil, errors.New("module graph exceeds the 32-module admission limit")
+		return nil, errors.New("module graph exceeds the 128-module admission limit")
 	}
 	tokens, err := lexModule(source)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	l.loadStarted = true
 	record := &moduleRecord{
 		id:     len(l.records),
 		url:    url,
@@ -268,51 +489,47 @@ func (l *moduleLinker) addRecord(source, base, name, url string, depth int) (*mo
 	return record, nil
 }
 
-func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, error) {
+func (l *moduleLinker) loadURL(base, target string, depth int, nonce string, dynamic bool) (*moduleRecord, error) {
 	if depth > maxModuleGraphDepth {
 		return nil, errors.New("module graph exceeds the 8-level depth limit")
 	}
-	if time.Now().After(l.deadline) {
-		return nil, errors.New("module graph fetch budget exhausted")
+	abs, ok := target, true
+	if !isDataURL(target) {
+		abs, ok = l.session.resolveScriptURL(base, target)
 	}
-	abs, ok := l.session.resolveScriptURL(base, target)
 	if !ok {
 		return nil, fmt.Errorf("cannot resolve module import %q", target)
 	}
-	if !l.runtime.AllowsScriptURL(abs, l.documentURL) {
+	if !l.scriptAllowed(abs, nonce) {
 		return nil, fmt.Errorf("module %q blocked by Content-Security-Policy", abs)
 	}
 	if existing := l.byURL[abs]; existing != nil {
 		return existing, nil
 	}
+	l.beginFetchBudget()
+	if time.Now().After(l.deadline) {
+		return nil, errors.New("module graph fetch budget exhausted")
+	}
 	if l.moduleCount >= maxModuleScripts {
-		return nil, errors.New("module graph exceeds the 32-module admission limit")
+		return nil, errors.New("module graph exceeds the 128-module admission limit")
 	}
 	var body []byte
 	var headers map[string]string
 	finalURL := abs
-	if l.session.moduleFetch != nil {
-		result, err := l.session.moduleFetch(base, abs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch module %q: %w", abs, err)
-		}
-		body = result.Body
-		headers = result.Headers
-		if result.URL != "" {
-			finalURL = result.URL
-		}
-		if result.StatusCode >= 400 {
-			return nil, fmt.Errorf("module %q returned HTTP %d", abs, result.StatusCode)
-		}
-	} else {
-		if l.session.scriptFetch == nil {
+	fetched := l.fetchCached(base, abs, dynamic)
+	if fetched.err != nil {
+		if l.session.moduleFetch == nil && l.session.scriptFetch == nil && l.session.scriptFetchContext == nil {
 			return nil, fmt.Errorf("failed to fetch module %q", abs)
 		}
-		data, err := l.session.scriptFetch(base, abs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch module %q: %w", abs, err)
-		}
-		body = data
+		return nil, fmt.Errorf("failed to fetch module %q: %w", abs, fetched.err)
+	}
+	body = fetched.body
+	headers = fetched.headers
+	if fetched.finalURL != "" {
+		finalURL = fetched.finalURL
+	}
+	if fetched.fromModule && fetched.statusCode >= 400 {
+		return nil, fmt.Errorf("module %q returned HTTP %d", abs, fetched.statusCode)
 	}
 	if time.Now().After(l.deadline) {
 		return nil, errors.New("module graph fetch budget exhausted")
@@ -320,34 +537,35 @@ func (l *moduleLinker) loadURL(base, target string, depth int) (*moduleRecord, e
 	if len(body) > js.MaxScriptBytes {
 		return nil, fmt.Errorf("module %q: %w", abs, js.ErrTooLarge)
 	}
-	if err := validateModuleResponse(l.documentURL, abs, finalURL, headers); err != nil {
-		return nil, fmt.Errorf("module %q: %w", abs, err)
+	if !isDataURL(abs) {
+		if err := validateModuleResponse(l.documentURL, abs, finalURL, headers, fetched.fromModule); err != nil {
+			return nil, fmt.Errorf("module %q: %w", abs, err)
+		}
 	}
 	if l.graphBytes+len(body) > maxModuleGraphBytes {
-		return nil, errors.New("module graph exceeds the 2 MiB admission limit")
+		return nil, errors.New("module graph exceeds the 8 MiB admission limit")
 	}
 	record, err := l.addRecord(string(body), abs, abs, abs, depth)
 	if err != nil {
 		return nil, err
 	}
+	record.nonce = nonce
+	record.dynamic = dynamic
 	return record, nil
 }
 
-func validateModuleResponse(documentURL, requestedURL, finalURL string, headers map[string]string) error {
+func validateModuleResponse(documentURL, requestedURL, finalURL string, headers map[string]string, corsAware bool) error {
 	corsURL := finalURL
 	if corsURL == "" {
 		corsURL = requestedURL
 	}
-	if js.IsCORSRequest(documentURL, requestedURL) || js.IsCORSRequest(documentURL, corsURL) {
+	if corsAware && (js.IsCORSRequest(documentURL, requestedURL) || js.IsCORSRequest(documentURL, corsURL)) {
 		origin := moduleOrigin(documentURL)
 		if headers == nil || origin == "" || !js.CheckCORSResponse(origin, headers, false) {
 			return errors.New("CORS response refused")
 		}
 	}
 	if headers == nil {
-		if js.IsCORSRequest(documentURL, corsURL) {
-			return errors.New("CORS response metadata missing")
-		}
 		return nil
 	}
 	contentType := js.GetHeader(headers, "Content-Type")
@@ -363,6 +581,149 @@ func validateModuleResponse(documentURL, requestedURL, finalURL string, headers 
 	default:
 		return fmt.Errorf("JavaScript MIME type %q refused", contentType)
 	}
+}
+
+func isImportMapScript(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Data != "script" {
+		return false
+	}
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Name, "type") {
+			return strings.EqualFold(strings.TrimSpace(a.Value), "importmap")
+		}
+	}
+	return false
+}
+
+func (l *moduleLinker) scanImportMap(root *dom.Node) {
+	if l.importMapScanned {
+		return
+	}
+	if root == nil && l.session != nil && l.session.Doc != nil {
+		root = &l.session.Doc.Node
+	}
+	if root == nil {
+		return
+	}
+	l.importMapScanned = true
+	if l.loadStarted {
+		return
+	}
+	var visit func(n *dom.Node) bool
+	visit = func(n *dom.Node) bool {
+		if n == nil {
+			return false
+		}
+		if isModuleScript(n) {
+			return true
+		}
+		if isImportMapScript(n) {
+			if parsed, ok := parseImportMap(strings.TrimSpace(n.TextContent())); ok {
+				l.importMap = parsed
+				return true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if visit(c) {
+				return true
+			}
+		}
+		return false
+	}
+	visit(root)
+}
+
+func parseImportMap(text string) (map[string]string, bool) {
+	if text == "" || len(text) > js.MaxScriptBytes {
+		return nil, false
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &top); err != nil {
+		return nil, false
+	}
+	raw, ok := top["imports"]
+	if !ok {
+		return nil, false
+	}
+	var imports map[string]string
+	if err := json.Unmarshal(raw, &imports); err != nil {
+		return nil, false
+	}
+	if len(imports) > 1024 {
+		return nil, false
+	}
+	out := make(map[string]string, len(imports))
+	for key, value := range imports {
+		if key == "" || len(key) > 4096 || len(value) > 4096 {
+			continue
+		}
+		if strings.HasSuffix(key, "/") && !strings.HasSuffix(value, "/") {
+			continue
+		}
+		if !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") && !moduleSpecifierHasScheme(value) {
+			continue
+		}
+		out[key] = value
+	}
+	return out, true
+}
+
+func moduleSpecifierHasScheme(spec string) bool {
+	head := spec
+	if i := strings.IndexAny(head, "/?#"); i >= 0 {
+		head = head[:i]
+	}
+	colon := strings.Index(head, ":")
+	if colon <= 0 {
+		return false
+	}
+	if c := head[0]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		return false
+	}
+	for i := 1; i < colon; i++ {
+		c := head[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *moduleLinker) applyImportMap(spec string) (string, bool) {
+	if len(l.importMap) == 0 || spec == "" {
+		return "", false
+	}
+	if moduleSpecifierHasScheme(spec) {
+		return "", false
+	}
+	if value, ok := l.importMap[spec]; ok {
+		return value, true
+	}
+	bestKey := ""
+	bestValue := ""
+	for key, value := range l.importMap {
+		if strings.HasSuffix(key, "/") && strings.HasPrefix(spec, key) && len(key) > len(bestKey) {
+			bestKey = key
+			bestValue = value
+		}
+	}
+	if bestKey == "" {
+		return "", false
+	}
+	return bestValue + spec[len(bestKey):], true
+}
+
+func (l *moduleLinker) resolveModuleSpecifier(base, spec string) (string, bool) {
+	if isDataURL(spec) {
+		return spec, true
+	}
+	if mapped, ok := l.applyImportMap(spec); ok {
+		if isDataURL(mapped) {
+			return mapped, true
+		}
+		return l.session.resolveScriptURL(l.documentURL, mapped)
+	}
+	return l.session.resolveScriptURL(base, spec)
 }
 
 func moduleOrigin(rawURL string) string {
@@ -384,22 +745,25 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 	if depth > maxModuleGraphDepth {
 		return errors.New("module graph exceeds the 8-level depth limit")
 	}
+	l.beginFetchBudget()
 	if record.state == 2 || record.running {
 		return nil
 	}
 	record.running = true
 	defer func() { record.running = false }()
+	l.prefetchRequests(record)
 	for i := range record.requests {
 		if time.Now().After(l.deadline) {
 			return errors.New("module graph fetch budget exhausted")
 		}
 		request := &record.requests[i]
-		abs, ok := l.session.resolveScriptURL(record.base, request.spec)
+		l.loadStarted = true
+		abs, ok := l.resolveModuleSpecifier(record.base, request.spec)
 		if !ok {
 			return fmt.Errorf("cannot resolve module import %q", request.spec)
 		}
 		request.target = abs
-		target, err := l.loadURL(record.base, abs, depth+1)
+		target, err := l.loadURL(record.base, abs, depth+1, record.nonce, record.dynamic)
 		if err != nil {
 			return err
 		}
@@ -418,13 +782,27 @@ func (l *moduleLinker) loadGraph(record *moduleRecord, depth int) error {
 }
 
 func (l *moduleLinker) prepare(record *moduleRecord) error {
+	if record.state == 2 && l.preparedRecords == len(l.records) && l.preparedByURL == len(l.byURL) && len(l.resolved) == len(l.records) {
+		if err := l.validateBindings(); err != nil {
+			l.preparedRecords = -1
+			l.preparedByURL = -1
+			return err
+		}
+		return nil
+	}
 	if err := l.loadGraph(record, record.depth); err != nil {
+		l.preparedRecords = -1
+		l.preparedByURL = -1
 		return err
 	}
 	l.resolveExports()
 	if err := l.validateBindings(); err != nil {
+		l.preparedRecords = -1
+		l.preparedByURL = -1
 		return err
 	}
+	l.preparedRecords = len(l.records)
+	l.preparedByURL = len(l.byURL)
 	return nil
 }
 
@@ -450,6 +828,11 @@ func (l *moduleLinker) resolveExports() {
 					ref = moduleExportRef{module: exp.targetID, name: "*", ns: true}
 				} else if exp.local == "" {
 					ref = moduleExportRef{module: exp.targetID, name: exp.imported}
+					if exp.targetID >= 0 && exp.targetID < len(l.resolved) {
+						if chased, ok := l.resolved[exp.targetID][exp.imported]; ok {
+							ref = chased
+						}
+					}
 				}
 				next[i][exp.name] = ref
 			}
@@ -539,18 +922,131 @@ func (l *moduleLinker) execute(record *moduleRecord) error {
 	if record.executed {
 		return nil
 	}
+	if record.failed {
+		return record.failErr
+	}
 	if err := l.prepare(record); err != nil {
 		return err
 	}
 	if err := l.ensureRegistry(); err != nil {
 		return err
 	}
-	return l.executeRecord(record)
+	err := l.executeRecord(record)
+	if errors.Is(err, errModulePending) {
+		return nil
+	}
+	if err != nil {
+		record.entryReport = false
+		return err
+	}
+	return nil
+}
+
+func (l *moduleLinker) moduleSettledByKey(key string, err error) {
+	idx := strings.LastIndex(key, ":")
+	if idx < 0 {
+		return
+	}
+	id, convErr := strconv.Atoi(key[idx+1:])
+	if convErr != nil || id < 0 || id >= len(l.records) {
+		return
+	}
+	l.moduleSettled(l.records[id], err)
+}
+
+func (l *moduleLinker) moduleSettled(record *moduleRecord, err error) {
+	if record == nil || !record.pending {
+		return
+	}
+	record.pending = false
+	waiters := record.waiters
+	record.waiters = nil
+	if err != nil {
+		record.failed = true
+		record.failErr = err
+		if record.entryReport {
+			record.entryReport = false
+			l.session.recordScriptError(err)
+		}
+		for _, waiter := range waiters {
+			l.failRecord(waiter, err)
+		}
+		return
+	}
+	record.executed = true
+	for _, waiter := range waiters {
+		l.resumeRecord(waiter)
+	}
+}
+
+func (l *moduleLinker) resumeRecord(record *moduleRecord) {
+	if record.executed || record.failed || record.pending {
+		return
+	}
+	record.blocked = false
+	err := l.executeRecord(record)
+	if errors.Is(err, errModulePending) {
+		return
+	}
+	if err != nil {
+		l.failRecord(record, err)
+		return
+	}
+	waiters := record.waiters
+	record.waiters = nil
+	for _, waiter := range waiters {
+		l.resumeRecord(waiter)
+	}
+}
+
+func (l *moduleLinker) failRecord(record *moduleRecord, err error) {
+	if record.executed {
+		return
+	}
+	if !record.failed {
+		record.failed = true
+		record.failErr = err
+	}
+	record.blocked = false
+	if record.entryReport {
+		record.entryReport = false
+		l.session.recordScriptError(err)
+	}
+	waiters := record.waiters
+	record.waiters = nil
+	for _, waiter := range waiters {
+		l.failRecord(waiter, err)
+	}
+}
+
+func (l *moduleLinker) markFailed(record *moduleRecord, err error) {
+	if record.executed || record.failed {
+		return
+	}
+	record.failed = true
+	record.failErr = err
+}
+
+func (l *moduleLinker) registerWaiter(dep, waiter *moduleRecord) {
+	for _, existing := range dep.waiters {
+		if existing == waiter {
+			waiter.blocked = true
+			return
+		}
+	}
+	dep.waiters = append(dep.waiters, waiter)
+	waiter.blocked = true
 }
 
 func (l *moduleLinker) executeRecord(record *moduleRecord) error {
 	if record.executed {
 		return nil
+	}
+	if record.failed {
+		return record.failErr
+	}
+	if record.pending {
+		return errModulePending
 	}
 	if record.running {
 		return nil
@@ -560,14 +1056,30 @@ func (l *moduleLinker) executeRecord(record *moduleRecord) error {
 	for _, request := range record.requests {
 		target := l.records[request.targetID]
 		if err := l.executeRecord(target); err != nil {
+			if errors.Is(err, errModulePending) {
+				l.registerWaiter(target, record)
+				return errModulePending
+			}
+			l.markFailed(record, err)
 			return err
 		}
 	}
 	wrapped, err := l.wrapModule(record)
 	if err != nil {
+		l.markFailed(record, err)
 		return err
 	}
+	if record.hasTLA {
+		record.pending = true
+		if err := l.runtime.Run(wrapped, record.name); err != nil {
+			record.pending = false
+			l.markFailed(record, err)
+			return err
+		}
+		return errModulePending
+	}
 	if err := l.runtime.Run(wrapped, record.name); err != nil {
+		l.markFailed(record, err)
 		return err
 	}
 	record.executed = true
@@ -620,7 +1132,7 @@ func (l *moduleLinker) registrySource() (string, error) {
 	source.WriteString(strconv.Quote(l.registryName))
 	source.WriteString(",{configurable:true,value:(function(){var records=")
 	source.Write(encoded)
-	source.WriteString(`;var graph={extend:function(entries){Array.prototype.push.apply(records,entries);},ns:function(id){var rec=records[id];if(!rec.n){rec.n=Object.create(null);Object.keys(rec.e).forEach(function(name){Object.defineProperty(rec.n,name,{enumerable:true,get:function(){return graph.get(id,name);}});});Object.preventExtensions(rec.n);}return rec.n;},get:function(id,name){var rec=records[id];if(!rec.r){throw new ReferenceError("module binding accessed before initialization");}var ref=rec.e[name];if(!ref){throw new SyntaxError("module does not provide export "+name);}if(ref[2]){return graph.ns(ref[0]);}var target=records[ref[0]];if(!target.r){throw new ReferenceError("module binding accessed before initialization");}if(!Object.prototype.hasOwnProperty.call(target.v,name)){throw new SyntaxError("module does not provide export "+ref[1]);}return target.v[name];},imports:function(id){var rec=records[id],env=Object.create(null);Object.keys(rec.i).forEach(function(local){var ref=rec.i[local];Object.defineProperty(env,local,{enumerable:true,get:function(){if(ref[2]){return graph.ns(ref[0]);}return graph.get(ref[0],ref[1]);},set:function(){throw new TypeError("module imports are read-only");}});});return env;},set:function(id,value){var rec=records[id];rec.v=value;rec.r=true;}};return graph;})()});`)
+	source.WriteString(`;var graph={extend:function(entries){Array.prototype.push.apply(records,entries);},ns:function(id){var rec=records[id];if(!rec.n){rec.n=Object.create(null);Object.keys(rec.e).forEach(function(name){Object.defineProperty(rec.n,name,{enumerable:true,get:function(){return graph.get(id,name);}});});Object.preventExtensions(rec.n);}return rec.n;},get:function(id,name){var rec=records[id];if(!rec.r){throw new ReferenceError("module binding accessed before initialization");}var ref=rec.e[name];if(!ref){throw new SyntaxError("module does not provide export "+name);}if(ref[2]){return graph.ns(ref[0]);}var target=records[ref[0]];if(!target.r){throw new ReferenceError("module binding accessed before initialization");}if(!Object.prototype.hasOwnProperty.call(target.v,ref[1])){throw new SyntaxError("module does not provide export "+ref[1]);}return target.v[ref[1]];},imports:function(id){var rec=records[id],env=Object.create(null);Object.keys(rec.i).forEach(function(local){var ref=rec.i[local];Object.defineProperty(env,local,{enumerable:true,get:function(){if(ref[2]){return graph.ns(ref[0]);}return graph.get(ref[0],ref[1]);},set:function(){throw new TypeError("module imports are read-only");}});});return env;},set:function(id,value){var rec=records[id];rec.v=value;rec.r=true;}};return graph;})()});`)
 	return source.String(), nil
 }
 
@@ -655,8 +1167,29 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 	idName := l.uniqueName(record, "__goosieModuleID")
 	importsName := l.uniqueName(record, "__goosieImports")
 	exportsName := l.uniqueName(record, "__goosieExports")
+	params := []string{graphName, idName, importsName}
+	args := []string{l.registryName, strconv.Itoa(record.id), l.registryName + ".imports(" + strconv.Itoa(record.id) + ")"}
+	recordURL := moduleRecordURL(record)
+	if record.dynImportName != "" {
+		params = append(params, record.dynImportName)
+		args = append(args, "(function(spec){return __goosieDynamicImport__(spec,"+strconv.Quote(recordURL)+");})")
+	}
+	if record.importMetaName != "" {
+		params = append(params, record.importMetaName)
+		args = append(args, "({url:"+strconv.Quote(recordURL)+",resolve:function(spec){return new URL(String(spec),"+strconv.Quote(recordURL)+").href;}})")
+	}
+	funcKeyword := "(function("
+	settlePrefix := ""
+	settleSuffix := ""
+	if record.hasTLA {
+		key := l.registryName + ":" + strconv.Itoa(record.id)
+		funcKeyword = "(async function("
+		settlePrefix = "__goosieAsyncModuleStart__(" + strconv.Quote(key) + ");"
+		settleSuffix = ".then(function(){__goosieAsyncModuleSettled__(" + strconv.Quote(key) + ");},function(__goosieSettleErr){__goosieAsyncModuleSettled__(" + strconv.Quote(key) + ",__goosieSettleErr);})"
+	}
 	var source strings.Builder
-	fmt.Fprintf(&source, "(function(%s,%s,%s){var %s=Object.create(null);with(%s){\n", graphName, idName, importsName, exportsName, importsName)
+	source.WriteString(settlePrefix)
+	fmt.Fprintf(&source, "%s%s){var %s=Object.create(null);with(%s){\n", funcKeyword, strings.Join(params, ","), exportsName, importsName)
 	source.WriteString(record.body)
 	source.WriteByte('\n')
 	names := make([]string, 0, len(record.exports))
@@ -676,7 +1209,7 @@ func (l *moduleLinker) wrapModule(record *moduleRecord) (string, error) {
 		}
 		fmt.Fprintf(&source, "Object.defineProperty(%s,%s,{enumerable:true,get:function(){return %s;}});\n", exportsName, strconv.Quote(name), local)
 	}
-	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s,%d,%s.imports(%d));", graphName, idName, exportsName, l.registryName, record.id, l.registryName, record.id)
+	fmt.Fprintf(&source, "}%s.set(%s,%s);}).call(undefined,%s)%s;", graphName, idName, exportsName, strings.Join(args, ","), settleSuffix)
 	if len(source.String()) > js.MaxScriptBytes {
 		return "", js.ErrTooLarge
 	}
@@ -701,17 +1234,11 @@ func (l *moduleLinker) uniqueName(record *moduleRecord, base string) string {
 }
 
 func (s *Session) executeDefaultImportModule(runtime *js.Runtime, source, baseURL, name string, deadline time.Time, graphBytes, moduleCount *int) error {
-	linker := newModuleLinker(s, runtime, baseURL, deadline)
+	linker := s.moduleLinkerFor(runtime, baseURL, deadline)
 	if linker == nil {
 		return errors.New("module runtime unavailable")
 	}
-	if graphBytes != nil {
-		linker.graphBytes = *graphBytes
-	}
-	if moduleCount != nil {
-		linker.moduleCount = *moduleCount
-	}
-	defer linker.closeRegistry()
+	linker.scanImportMap(nil)
 	record, err := linker.addRecord(source, baseURL, name, "", 1)
 	if err != nil {
 		return err
@@ -722,25 +1249,34 @@ func (s *Session) executeDefaultImportModule(runtime *js.Runtime, source, baseUR
 	if moduleCount != nil {
 		*moduleCount = linker.moduleCount
 	}
+	record.entryReport = true
 	return linker.execute(record)
 }
 
 func parseModule(record *moduleRecord) error {
 	tokens := record.tokens
 	var edits []moduleEdit
+	depth := 0
 	for i := 0; i < len(tokens); {
 		token := tokens[i]
-		if token.kind != moduleTokenIdentifier || (token.value != "import" && token.value != "export") || !moduleTopLevelAt(tokens, i) {
+		if depth != 0 || token.kind != moduleTokenIdentifier || (token.value != "import" && token.value != "export") {
+			depth += moduleDepthDelta(token)
 			i++
 			continue
 		}
 		if token.value == "import" {
+			if i+1 < len(tokens) && (tokens[i+1].value == "(" || tokens[i+1].value == ".") {
+				depth += moduleDepthDelta(token)
+				i++
+				continue
+			}
 			end, imports, _, err := parseModuleImport(record, tokens, i)
 			if err != nil {
 				return err
 			}
 			edits = append(edits, moduleEdit{start: token.start, end: tokens[end-1].end, text: ""})
 			record.imports = append(record.imports, imports...)
+			depth += moduleDepthRange(tokens, i, end)
 			i = end
 			continue
 		}
@@ -750,6 +1286,7 @@ func parseModule(record *moduleRecord) error {
 		}
 		edits = append(edits, declarationEdits...)
 		record.exports = append(record.exports, exports...)
+		depth += moduleDepthRange(tokens, i, end)
 		i = end
 	}
 	if err := collectModuleLocals(record); err != nil {
@@ -768,21 +1305,218 @@ func parseModule(record *moduleRecord) error {
 	}
 	body.WriteString(record.source[cursor:])
 	record.body = body.String()
-	for _, token := range tokens {
-		if token.kind == moduleTokenIdentifier && token.value == "await" && moduleTopLevelAt(tokens, tokenIndex(tokens, token)) {
-			return errors.New("top-level await is outside the supported static module subset")
-		}
+	if err := rewriteModuleDynamicAndMeta(record); err != nil {
+		return err
 	}
+	record.hasTLA = moduleHasTopLevelAwait(tokens)
 	return nil
 }
 
-func tokenIndex(tokens []moduleToken, target moduleToken) int {
-	for i := range tokens {
-		if tokens[i].start == target.start {
-			return i
+type moduleAwaitFrame struct {
+	funcBody bool
+	arrow    bool
+}
+
+func moduleHasTopLevelAwait(tokens []moduleToken) bool {
+	var stack []moduleAwaitFrame
+	funcDepth := 0
+	push := func(frame moduleAwaitFrame) {
+		stack = append(stack, frame)
+		if frame.funcBody {
+			funcDepth++
+		}
+	}
+	pop := func() {
+		if len(stack) == 0 {
+			return
+		}
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.funcBody {
+			funcDepth--
+		}
+	}
+	popArrow := func() {
+		if len(stack) > 0 && stack[len(stack)-1].arrow {
+			pop()
+		}
+	}
+	for i, token := range tokens {
+		if len(stack) > 0 && stack[len(stack)-1].arrow && i > 0 && token.line > tokens[i-1].line && tokens[i-1].value != "=>" && !moduleExpressionContinues(token) {
+			popArrow()
+		}
+		if token.kind == moduleTokenIdentifier && token.value == "await" && funcDepth == 0 && !moduleAwaitExcluded(tokens, i) {
+			return true
+		}
+		if token.kind != moduleTokenPunct {
+			continue
+		}
+		switch token.value {
+		case ",", ";":
+			popArrow()
+		case "(", "[", "${":
+			push(moduleAwaitFrame{})
+		case "{":
+			push(moduleAwaitFrame{funcBody: moduleBraceOpensFunction(tokens, i)})
+		case ")", "]", "}":
+			popArrow()
+			pop()
+		case "=>":
+			if i+1 >= len(tokens) || tokens[i+1].value != "{" {
+				push(moduleAwaitFrame{funcBody: true, arrow: true})
+			}
+		}
+	}
+	return false
+}
+
+func moduleBraceOpensFunction(tokens []moduleToken, index int) bool {
+	if index == 0 {
+		return false
+	}
+	prev := tokens[index-1]
+	if prev.value == "=>" {
+		return true
+	}
+	if prev.value != ")" {
+		return false
+	}
+	open := moduleMatchingParenOpen(tokens, index-1)
+	if open <= 0 {
+		return false
+	}
+	switch tokens[open-1].value {
+	case "if", "for", "while", "switch", "with", "catch":
+		return false
+	}
+	return true
+}
+
+func moduleMatchingParenOpen(tokens []moduleToken, closeIndex int) int {
+	depth := 0
+	for i := closeIndex; i >= 0; i-- {
+		if tokens[i].kind != moduleTokenPunct {
+			continue
+		}
+		if tokens[i].value == ")" {
+			depth++
+		} else if tokens[i].value == "(" {
+			depth--
+			if depth == 0 {
+				return i
+			}
 		}
 	}
 	return -1
+}
+
+func moduleMatchingParenClose(tokens []moduleToken, openIndex int) int {
+	depth := 0
+	for i := openIndex; i < len(tokens); i++ {
+		if tokens[i].kind != moduleTokenPunct {
+			continue
+		}
+		if tokens[i].value == "(" {
+			depth++
+		} else if tokens[i].value == ")" {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func moduleAwaitExcluded(tokens []moduleToken, index int) bool {
+	if index > 0 && (tokens[index-1].value == "." || tokens[index-1].value == "?.") {
+		return true
+	}
+	if index+1 >= len(tokens) {
+		return false
+	}
+	next := tokens[index+1]
+	if next.value == ":" {
+		return true
+	}
+	if next.value == "(" && !(index > 0 && tokens[index-1].value == "for") {
+		closeIndex := moduleMatchingParenClose(tokens, index+1)
+		if closeIndex >= 0 && closeIndex+1 < len(tokens) && tokens[closeIndex+1].value == "{" {
+			return true
+		}
+	}
+	return false
+}
+
+func moduleFreshName(tokens []moduleToken, base string) string {
+	name := base
+	for {
+		used := false
+		for _, token := range tokens {
+			if token.kind == moduleTokenIdentifier && token.value == name {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return name
+		}
+		name += "_"
+	}
+}
+
+func moduleRecordURL(record *moduleRecord) string {
+	if record.url != "" {
+		return record.url
+	}
+	return record.base
+}
+
+func rewriteModuleDynamicAndMeta(record *moduleRecord) error {
+	if !strings.Contains(record.body, "import") {
+		return nil
+	}
+	tokens, err := lexModule(record.body)
+	if err != nil {
+		return err
+	}
+	dynName := moduleFreshName(tokens, "__goosieDynamicImport")
+	metaName := moduleFreshName(tokens, "__goosieImportMeta")
+	var edits []moduleEdit
+	for i, token := range tokens {
+		if token.kind != moduleTokenIdentifier || token.value != "import" {
+			continue
+		}
+		if i > 0 && (tokens[i-1].value == "." || tokens[i-1].value == "?.") {
+			continue
+		}
+		if i+1 < len(tokens) && tokens[i+1].value == "(" {
+			edits = append(edits, moduleEdit{start: token.start, end: token.end, text: dynName})
+			record.dynImportName = dynName
+			continue
+		}
+		if i+2 < len(tokens) && tokens[i+1].value == "." && tokens[i+2].kind == moduleTokenIdentifier && tokens[i+2].value == "meta" {
+			edits = append(edits, moduleEdit{start: token.start, end: tokens[i+2].end, text: metaName})
+			record.importMetaName = metaName
+		}
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var body strings.Builder
+	cursor := 0
+	for _, edit := range edits {
+		if edit.start < cursor || edit.end < edit.start {
+			return errors.New("overlapping module declarations")
+		}
+		body.WriteString(record.body[cursor:edit.start])
+		body.WriteString(edit.text)
+		cursor = edit.end
+	}
+	body.WriteString(record.body[cursor:])
+	record.body = body.String()
+	return nil
 }
 
 func moduleDepthDelta(token moduleToken) int {
@@ -811,21 +1545,18 @@ func moduleBraceDelta(token moduleToken) int {
 	return 0
 }
 
-func moduleTopLevelAt(tokens []moduleToken, index int) bool {
+func moduleDepthRange(tokens []moduleToken, start, end int) int {
 	depth := 0
-	for i := 0; i < index; i++ {
+	for i := start; i < end; i++ {
 		depth += moduleDepthDelta(tokens[i])
 	}
-	return depth == 0
+	return depth
 }
 
 func parseModuleImport(record *moduleRecord, tokens []moduleToken, start int) (int, []moduleImport, []moduleRequest, error) {
 	i := start + 1
 	if i >= len(tokens) {
 		return 0, nil, nil, errors.New("incomplete import declaration")
-	}
-	if tokens[i].value == "(" || tokens[i].value == "." {
-		return 0, nil, nil, fmt.Errorf("%w: dynamic import and import.meta", errStaticModuleSubset)
 	}
 	var imports []moduleImport
 	var requestIndex int
@@ -1345,37 +2076,44 @@ func moduleStatementStarts(token moduleToken) bool {
 
 func collectModuleLocals(record *moduleRecord) error {
 	tokens := record.tokens
+	depth := 0
 	for i := 0; i < len(tokens); i++ {
-		if !moduleTopLevelAt(tokens, i) || tokens[i].kind != moduleTokenIdentifier || !moduleDeclarationStartAt(tokens, i) {
-			continue
-		}
-		switch tokens[i].value {
-		case "const", "let", "var":
-			names, next, err := parseVariableDeclaration(tokens, i)
-			if err != nil {
-				return err
-			}
-			for _, name := range names {
-				record.locals[name] = true
-			}
-			i = next - 1
-		case "function", "class":
-			name, next, err := parseNamedFunctionOrClass(tokens, i)
-			if err != nil {
-				return err
-			}
-			record.locals[name] = true
-			i = next - 1
-		case "async":
-			if i+1 < len(tokens) && tokens[i+1].value == "function" {
-				name, next, err := parseNamedFunctionOrClass(tokens, i+1)
+		if depth == 0 && tokens[i].kind == moduleTokenIdentifier && moduleDeclarationStartAt(tokens, i) {
+			next := i
+			switch tokens[i].value {
+			case "const", "let", "var":
+				names, end, err := parseVariableDeclaration(tokens, i)
+				if err != nil {
+					return err
+				}
+				for _, name := range names {
+					record.locals[name] = true
+				}
+				next = end
+			case "function", "class":
+				name, end, err := parseNamedFunctionOrClass(tokens, i)
 				if err != nil {
 					return err
 				}
 				record.locals[name] = true
+				next = end
+			case "async":
+				if i+1 < len(tokens) && tokens[i+1].value == "function" {
+					name, end, err := parseNamedFunctionOrClass(tokens, i+1)
+					if err != nil {
+						return err
+					}
+					record.locals[name] = true
+					next = end
+				}
+			}
+			if next > i {
+				depth += moduleDepthRange(tokens, i, next)
 				i = next - 1
+				continue
 			}
 		}
+		depth += moduleDepthDelta(tokens[i])
 	}
 	return nil
 }
@@ -1385,11 +2123,6 @@ func lexModule(source string) ([]moduleToken, error) {
 	tokens, err := lexer.scanCode(false)
 	if err != nil {
 		return nil, err
-	}
-	for i := 0; i+1 < len(tokens); i++ {
-		if tokens[i].kind == moduleTokenIdentifier && tokens[i].value == "import" && (tokens[i+1].value == "(" || tokens[i+1].value == ".") {
-			return nil, fmt.Errorf("%w: dynamic import and import.meta", errStaticModuleSubset)
-		}
 	}
 	return tokens, nil
 }

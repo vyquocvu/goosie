@@ -41,7 +41,7 @@ func TestDocumentFirstChildIsTheDoctypeNotTheHtmlElement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
-	want := `{"ords":["#doctype","HTML"],"firstIsDoctype":true}`
+	want := `{"ords":["html","HTML"],"firstIsDoctype":true}`
 	if got != want {
 		t.Errorf("document child order = %s, want %s", got, want)
 	}

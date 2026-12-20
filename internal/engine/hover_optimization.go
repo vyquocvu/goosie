@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"time"
+
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -37,10 +39,11 @@ func (s *Session) RestyleForHover() error {
 		s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles,
 	); ok {
 		s.workCounts.styleNodeVisits.Add(uint64(incremental.Visited))
+		s.syncTransitions(incremental.PreviousStyles, s.Styles, time.Now())
 
 		layoutChanged := interactiveLayoutChanged(incremental, s.Styles, s.PseudoStyles)
 
-		if !layoutChanged {
+		if !layoutChanged && !s.hasInFlightStyles() {
 			if s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
 				s.styleDirty.Store(false)
 				s.layoutDirty.Store(false)

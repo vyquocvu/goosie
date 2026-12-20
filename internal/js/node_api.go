@@ -12,6 +12,11 @@ func (r *Runtime) jsImportNode(call goja.FunctionCall, target *dom.Document) goj
 	if len(call.Arguments) == 0 {
 		panic(r.vm.NewTypeError("Failed to execute 'importNode': 1 argument required"))
 	}
+	if obj, ok := call.Arguments[0].(*goja.Object); ok {
+		if attr := r.attributeValues[obj]; attr != nil {
+			return r.newJSAttribute(attr.name, attr.namespace, target)
+		}
+	}
 	node := r.getNode(call.Arguments[0])
 	if node == nil {
 		panic(r.vm.NewTypeError("Failed to execute 'importNode': parameter 1 is not of type 'Node'"))
@@ -214,6 +219,14 @@ func (r *Runtime) installNodeTreeMethods() {
 			_ = prototype.Set("moveBefore", moveBefore)
 		}
 	}
+	if r.elementProto != nil {
+		_ = r.vm.Set("__goosieUnscopablesTarget__", r.elementProto)
+		_, _ = r.vm.RunString(`Object.defineProperty(__goosieUnscopablesTarget__, Symbol.unscopables, {
+			value: Object.freeze({ before: true, after: true, replaceWith: true, remove: true, prepend: true, append: true }),
+			configurable: true
+		});`)
+		_ = r.vm.Set("__goosieUnscopablesTarget__", nil)
+	}
 	insertBefore := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.jsInsertBefore(call)
 	}).ToObject(r.vm)
@@ -275,8 +288,7 @@ func (r *Runtime) installNodeTreeMethods() {
 				}
 			}
 		}
-		root := r.getRootNode(node, composed)
-		return r.wrapNode(root)
+		return r.getRootNodeValue(node, composed)
 	})
 	_ = r.nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -361,6 +373,20 @@ func (r *Runtime) compareDocumentPosition(node, other *dom.Node) int {
 	return 2
 }
 
+func (r *Runtime) getRootNodeValue(node *dom.Node, composed bool) goja.Value {
+	if !composed {
+		if sr := r.shadowRootForNode(node); sr != nil && sr.Host != nil {
+			r.mu.Lock()
+			obj := r.shadowRoots[r.wrapCache[sr.Host]]
+			r.mu.Unlock()
+			if obj != nil {
+				return obj
+			}
+		}
+	}
+	return r.wrapNode(r.getRootNode(node, true))
+}
+
 func (r *Runtime) getRootNode(node *dom.Node, composed bool) *dom.Node {
 	current := node
 	for current != nil && current.Parent != nil {
@@ -373,42 +399,72 @@ func (r *Runtime) getRootNode(node *dom.Node, composed bool) *dom.Node {
 }
 
 func lookupNamespaceURI(node *dom.Node, prefix string) string {
-	for n := node; n != nil; n = n.Parent {
+	if node == nil || node.Type == dom.NodeDoctype || node.Type == dom.NodeDocumentFragment {
+		return ""
+	}
+	current := node
+	for current != nil && current.Type != dom.NodeDocument && !current.Element() {
+		current = current.Parent
+	}
+	if current == nil {
+		return ""
+	}
+	switch prefix {
+	case "xml":
+		return "http://www.w3.org/XML/1998/namespace"
+	case "xmlns":
+		return "http://www.w3.org/2000/xmlns/"
+	}
+	if current.Type == dom.NodeDocument && current.Doc != nil {
+		current = documentElementOf(current.Doc)
+	}
+	for n := current; n != nil; n = n.Parent {
 		if !n.Element() {
 			continue
 		}
-		if prefix == "" {
-			if ns := n.GetAttribute("xmlns"); ns != "" {
-				return ns
+		for _, attr := range n.Attr {
+			if prefix == "" && attr.Name == "xmlns" {
+				return attr.Value
 			}
-			if n.NamespaceURI != "" && n.Prefix == "" {
-				return n.NamespaceURI
+			if attr.Name == "xmlns:"+prefix {
+				return attr.Value
 			}
-		} else {
-			attr := "xmlns:" + prefix
-			if ns := n.GetAttribute(attr); ns != "" {
-				return ns
-			}
-			if n.Prefix == prefix && n.NamespaceURI != "" {
-				return n.NamespaceURI
-			}
+		}
+		if n.Prefix == prefix && n.NamespaceURI != "" {
+			return n.NamespaceURI
+		}
+		if prefix == "" && n.Prefix == "" && n.NamespaceURI != "" {
+			return n.NamespaceURI
 		}
 	}
 	return ""
 }
 
 func lookupPrefix(node *dom.Node, namespace string) string {
-	for n := node; n != nil; n = n.Parent {
+	if namespace == "" {
+		return ""
+	}
+	if namespace == "http://www.w3.org/XML/1998/namespace" {
+		return "xml"
+	}
+	if namespace == "http://www.w3.org/2000/xmlns/" {
+		return "xmlns"
+	}
+	current := node
+	if current != nil && current.Type == dom.NodeDocument && current.Doc != nil {
+		current = documentElementOf(current.Doc)
+	}
+	for n := current; n != nil; n = n.Parent {
 		if !n.Element() {
 			continue
-		}
-		if n.NamespaceURI == namespace && n.Prefix != "" {
-			return n.Prefix
 		}
 		for _, attr := range n.Attr {
 			if strings.HasPrefix(attr.Name, "xmlns:") && attr.Value == namespace {
 				return attr.Name[len("xmlns:"):]
 			}
+		}
+		if n.Prefix != "" && n.NamespaceURI == namespace {
+			return n.Prefix
 		}
 	}
 	return ""
@@ -416,6 +472,14 @@ func lookupPrefix(node *dom.Node, namespace string) string {
 
 func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	parent := r.getNode(call.This)
+	var shadowRoot *dom.ShadowRoot
+	if parent == nil {
+		host, root := r.shadowRootFromValue(call.This)
+		if host != nil && root != nil {
+			parent = host
+			shadowRoot = root
+		}
+	}
 	if parent == nil || len(call.Arguments) == 0 {
 		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': a node is required"))
 	}
@@ -430,22 +494,56 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': parameter 2 is not of type 'Node'"))
 		}
 	}
-	parentConnected := parent.IsConnected()
-	if moved.Parent == nil || nodeTreeRoot(parent) != nodeTreeRoot(moved) {
-		panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into a different tree."))
+	switch parent.Type {
+	case dom.NodeDocument, dom.NodeDocumentFragment, dom.NodeElement:
+	default:
+		panic(r.customElementNameException("HierarchyRequestError", "The parent cannot contain children."))
 	}
-	if parent.Type == dom.NodeDocument && (moved.Type == dom.NodeText || moved.Type == dom.NodeCDATASection) {
-		panic(r.customElementNameException("HierarchyRequestError", "Text nodes cannot be moved into a document."))
+	for ancestor := parent; ancestor != nil; ancestor = hostIncludingParent(ancestor) {
+		if ancestor == moved {
+			panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into its descendant."))
+		}
 	}
-	if reference != nil && reference.Parent != parent {
-		panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
+	if parent.Type == dom.NodeDocument {
+		if moved.Type == dom.NodeText || moved.Type == dom.NodeCDATASection {
+			panic(r.customElementNameException("HierarchyRequestError", "Text nodes cannot be moved into a document."))
+		}
+		if moved.Type == dom.NodeElement {
+			for child := parent.FirstChild; child != nil; child = child.NextSibling {
+				if child.Element() && child != moved {
+					panic(r.customElementNameException("HierarchyRequestError", "A document can hold only one element child."))
+				}
+			}
+		}
 	}
 	if moved.Type != dom.NodeElement && moved.Type != dom.NodeText && moved.Type != dom.NodeCDATASection && moved.Type != dom.NodeComment {
 		panic(r.customElementNameException("HierarchyRequestError", "Only elements and character data nodes can be moved."))
 	}
-	for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
-		if ancestor == moved {
-			panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into its descendant."))
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'moveBefore' on 'Element': 2 arguments required"))
+	}
+	parentConnected := parent.IsConnected()
+	if parentConnected != moved.IsConnected() {
+		panic(r.customElementNameException("HierarchyRequestError", "One of the nodes is connected and the other is not."))
+	}
+	if shadowIncludingRoot(parent) != shadowIncludingRoot(moved) {
+		panic(r.customElementNameException("HierarchyRequestError", "The node cannot be moved into a different tree."))
+	}
+	if reference != nil {
+		inShadow := false
+		if shadowRoot != nil {
+			for child := shadowRoot.FirstChild; child != nil; child = child.NextSibling {
+				if child == reference {
+					inShadow = true
+					break
+				}
+			}
+		}
+		if shadowRoot != nil && !inShadow {
+			panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
+		}
+		if shadowRoot == nil && reference.Parent != parent {
+			panic(r.customElementNameException("NotFoundError", "The reference node is not a child of this element."))
 		}
 	}
 	if reference == moved {
@@ -455,15 +553,40 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	wasConnected := parentConnected
-	parent.InsertBefore(moved, reference)
+	wasModal := moved.IsModal
+	oldParent := moved.Parent
+	var removal childRemovalSnapshot
+	if oldParent != nil {
+		removal = childRemovalSnapshot{parent: oldParent, node: moved, previous: moved.PrevSibling, next: moved.NextSibling}
+		r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
+	}
+	if shadowRoot != nil {
+		shadowRoot.InsertBefore(moved, reference)
+	} else {
+		parent.InsertBefore(moved, reference)
+	}
+	if wasModal {
+		moved.IsModal = true
+	}
+	if oldParent != nil {
+		r.queueChildRemoval(oldParent, moved, removal.previous, removal.next)
+	}
+	r.queueInsertionMutation(parent, []*dom.Node{moved}, nil)
 	r.installWindowNamedProperties([]*dom.Node{moved})
 	r.markRadioGroupsDirtyForNodes([]*dom.Node{moved})
 	r.notifyMutation()
 	if wasConnected {
 		var walk func(*dom.Node)
 		walk = func(node *dom.Node) {
-			if node.Type == dom.NodeElement && r.customElementDefinition(node.Data) != nil {
-				r.invokeLifecycleCallback(node, "connectedMoveCallback")
+			if node.Type == dom.NodeElement {
+				if def := r.customElementDefinition(node.Data); def != nil {
+					if hasLifecycleCallback(def, "connectedMoveCallback") {
+						r.invokeLifecycleCallback(node, "connectedMoveCallback")
+					} else {
+						r.invokeLifecycleCallback(node, "disconnectedCallback")
+						r.invokeLifecycleCallback(node, "connectedCallback")
+					}
+				}
 			}
 			if node.ShadowRoot != nil {
 				for child := node.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
@@ -482,6 +605,17 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 type nodeTreeRootKey struct {
 	node       *dom.Node
 	shadowHost *dom.Node
+}
+
+func hostIncludingParent(node *dom.Node) *dom.Node {
+	return node.Parent
+}
+
+func shadowIncludingRoot(node *dom.Node) *dom.Node {
+	for node.Parent != nil {
+		node = node.Parent
+	}
+	return node
 }
 
 func nodeTreeRoot(node *dom.Node) nodeTreeRootKey {
@@ -764,10 +898,26 @@ func (r *Runtime) jsInsertBefore(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
+	clearNonceAttributes(inserted)
 	for _, insertedNode := range inserted {
 		r.activateDOMInsertedSubtree(insertedNode)
 	}
 	return call.Arguments[0]
+}
+
+func clearNonceAttributes(nodes []*dom.Node) {
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		if node.Type == dom.NodeElement && node.GetAttribute("nonce") != "" {
+			node.SetAttribute("nonce", "")
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	for _, node := range nodes {
+		walk(node)
+	}
 }
 
 func (r *Runtime) jsAfter(call goja.FunctionCall) goja.Value {
@@ -1276,7 +1426,10 @@ func nodeStaticName(node *dom.Node) string {
 	case dom.NodeDocumentFragment:
 		return "#document-fragment"
 	case dom.NodeDoctype:
-		return "#doctype"
+		if node.DoctypeName != "" {
+			return node.DoctypeName
+		}
+		return node.Data
 	case dom.NodeProcessingInstruction:
 		return node.Data
 	}

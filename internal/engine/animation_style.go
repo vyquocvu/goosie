@@ -1,0 +1,192 @@
+package engine
+
+import (
+	"strings"
+	"time"
+
+	"github.com/vyquocvu/goosie/internal/css"
+	"github.com/vyquocvu/goosie/internal/dom"
+	"github.com/vyquocvu/goosie/internal/style"
+)
+
+func paintOnlyAnimationProperty(property string) bool {
+	switch property {
+	case "transform", "opacity", "background-color",
+		"border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
+		return true
+	}
+	return false
+}
+
+func (s *Session) inFlightPaintOnly(id dom.NodeID) bool {
+	if s.Transitions != nil {
+		for _, at := range s.Transitions.ForNode(id) {
+			if !paintOnlyAnimationProperty(at.Property) {
+				return false
+			}
+		}
+	}
+	if s.Animations != nil {
+		for property := range s.Animations.ValuesFor(id) {
+			if !paintOnlyAnimationProperty(property) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *Session) refreshPaintOnlyAnimationStyles(now time.Time) bool {
+	if s == nil || s.Arena == nil || s.Styles == nil {
+		return false
+	}
+	ids := s.inFlightNodeIDs()
+	current := make(map[dom.NodeID]bool, len(ids))
+	styles := make(map[dom.NodeID]*style.ComputedStyle, len(ids)+len(s.animatedArena))
+	for _, id := range ids {
+		cs, ok := s.Styles[id]
+		if !ok {
+			continue
+		}
+		if !s.inFlightPaintOnly(id) {
+			return false
+		}
+		animated, applied := s.inFlightStyle(id, cs, now)
+		if !applied {
+			continue
+		}
+		if !layoutStyleEqual(cs, animated) {
+			return false
+		}
+		styles[id] = animated
+		current[id] = false
+	}
+	s.opMu.Lock()
+	for id, layoutAnimated := range s.animatedArena {
+		if _, ok := current[id]; ok {
+			if layoutAnimated {
+				s.opMu.Unlock()
+				return false
+			}
+			continue
+		}
+		if layoutAnimated {
+			s.opMu.Unlock()
+			return false
+		}
+		if base, ok := s.Styles[id]; ok {
+			styles[id] = base
+		}
+	}
+	for i := range s.Arena.Objects {
+		obj := &s.Arena.Objects[i]
+		if obj.Node == nil {
+			continue
+		}
+		if st, ok := styles[obj.Node.ID]; ok {
+			obj.Style = st
+		}
+	}
+	s.animatedArena = current
+	s.opMu.Unlock()
+	return true
+}
+
+func (s *Session) animatedLayoutStyles() map[dom.NodeID]*style.ComputedStyle {
+	if s.Styles == nil {
+		return s.Styles
+	}
+	ids := s.inFlightNodeIDs()
+	if len(ids) == 0 {
+		s.animatedArena = nil
+		return s.Styles
+	}
+	now := time.Now()
+	var out map[dom.NodeID]*style.ComputedStyle
+	applied := make(map[dom.NodeID]bool, len(ids))
+	for _, id := range ids {
+		cs, ok := s.Styles[id]
+		if !ok {
+			continue
+		}
+		display, ok := s.inFlightStyle(id, cs, now)
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[dom.NodeID]*style.ComputedStyle, len(s.Styles))
+			for key, value := range s.Styles {
+				out[key] = value
+			}
+		}
+		out[id] = display
+		applied[id] = !layoutStyleEqual(cs, display)
+	}
+	if out == nil {
+		s.animatedArena = nil
+		return s.Styles
+	}
+	s.animatedArena = applied
+	return out
+}
+
+func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool {
+	switch property {
+	case "background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
+		c, ok := css.ParseColor(value)
+		if !ok {
+			return false
+		}
+		ApplyTransitionValue(cs, property, c, 0, true)
+		return true
+	}
+	switch property {
+	case "opacity", "width", "height", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top", "padding-right", "padding-bottom", "padding-left":
+		n, unit, ok := parseNumericValue(value)
+		if !ok || (unit != "" && unit != "px") {
+			return false
+		}
+		ApplyTransitionValue(cs, property, css.Color{}, n, false)
+		return true
+	case "padding", "margin":
+		return applyAnimatedBoxShorthand(cs, property, value)
+	case "transform":
+		cs.Transform = css.ParseTransform(value)
+		return true
+	}
+	return false
+}
+
+func applyAnimatedBoxShorthand(cs *style.ComputedStyle, property, value string) bool {
+	parts := strings.Fields(value)
+	if len(parts) == 0 || len(parts) > 4 {
+		return false
+	}
+	nums := make([]float64, len(parts))
+	for i, part := range parts {
+		n, unit, ok := parseNumericValue(part)
+		if !ok || (unit != "" && unit != "px") {
+			return false
+		}
+		nums[i] = n
+	}
+	top := nums[0]
+	right := top
+	bottom := top
+	left := top
+	if len(nums) >= 2 {
+		right = nums[1]
+		left = nums[1]
+	}
+	if len(nums) >= 3 {
+		bottom = nums[2]
+	}
+	if len(nums) == 4 {
+		left = nums[3]
+	}
+	ApplyTransitionValue(cs, property+"-top", css.Color{}, top, false)
+	ApplyTransitionValue(cs, property+"-right", css.Color{}, right, false)
+	ApplyTransitionValue(cs, property+"-bottom", css.Color{}, bottom, false)
+	ApplyTransitionValue(cs, property+"-left", css.Color{}, left, false)
+	return true
+}

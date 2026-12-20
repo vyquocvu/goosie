@@ -79,7 +79,7 @@ var globalEventHandlerTypes = []string{
 	"mouseout", "mouseover", "mouseup", "paste", "pause", "play", "playing",
 	"pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout",
 	"pointerover", "pointerup", "progress",
-	"ratechange", "reset", "resize", "scroll", "scrollend", "securitypolicyviolation",
+	"ratechange", "reset", "resize", "scroll", "scrollend", "scrollsnapchange", "scrollsnapchanging", "securitypolicyviolation",
 	"seeked", "seeking", "select", "slotchange", "stalled", "submit", "suspend",
 	"timeupdate", "toggle", "touchcancel", "touchend", "touchmove", "touchstart",
 	"volumechange", "waiting", "webkitanimationend",
@@ -104,9 +104,14 @@ func (r *Runtime) installGlobalEventHandlerAttributes() {
 
 func (r *Runtime) setupProtoChain() {
 	r.tagProtos = make(map[string]*goja.Object)
-	r.ifaceCtors = make(map[string]*goja.Object)
+	if r.ifaceCtors == nil {
+		r.ifaceCtors = make(map[string]*goja.Object)
+	}
 
 	r.eventTargetProto = r.vm.NewObject()
+	if r.windowProto != nil {
+		_ = r.windowProto.SetPrototype(r.eventTargetProto)
+	}
 	r.nodeProto = r.newChildProto(r.eventTargetProto)
 	r.attrProto = r.newChildProto(r.nodeProto)
 	r.elementProto = r.newChildProto(r.nodeProto)
@@ -114,6 +119,23 @@ func (r *Runtime) setupProtoChain() {
 	r.htmlElementProto = r.newChildProto(r.elementProto)
 	r.unknownElementProto = r.newChildProto(r.htmlElementProto)
 	r.documentProto = r.newChildProto(r.nodeProto)
+	_ = r.documentProto.Set("exitFullscreen", func(call goja.FunctionCall) goja.Value {
+		p := r.newPromiseObj()
+		if r.domDoc != nil {
+			r.domDoc.FullscreenElement = nil
+			r.notifyMutation()
+			r.queueFullscreenChange()
+		}
+		r.resolvePromise(p, goja.Undefined())
+		return p.obj
+	})
+	_ = r.documentProto.DefineAccessorProperty("fullscreenElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Doc == nil || node.Doc.FullscreenElement == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(node.Doc.FullscreenElement)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.documentProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("Failed to execute 'createEvent': 1 argument required"))
@@ -311,6 +333,46 @@ func (r *Runtime) setupProtoChain() {
 	}
 	r.characterDataProto = r.newChildProto(r.nodeProto)
 	r.textProto = r.newChildProto(r.characterDataProto)
+	r.defineConstructor("CDATASection", r.textProto)
+	_ = r.textProto.Set("splitText", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection) {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		units := characterDataCodeUnits(node)
+		offset := int(call.Argument(0).ToInteger())
+		if offset < 0 || offset > len(units) {
+			panic(r.domError("IndexSizeError", "The offset is larger than the node's length."))
+		}
+		head := goja.StringFromUTF16(units[:offset]).String()
+		tail := goja.StringFromUTF16(units[offset:]).String()
+		node.DataContent = head
+		newNode := node.Doc.NewText(tail)
+		if node.Parent != nil {
+			node.Parent.InsertBefore(newNode, node.NextSibling)
+		}
+		if node.Doc != nil {
+			node.Doc.MarkQueryDirty()
+		}
+		r.notifyMutation()
+		return r.wrapNode(newNode)
+	})
+	_ = r.textProto.DefineAccessorProperty("wholeText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeText {
+			return r.vm.ToValue("")
+		}
+		start := node
+		for start.PrevSibling != nil && start.PrevSibling.Type == dom.NodeText {
+			start = start.PrevSibling
+		}
+		var builder strings.Builder
+		for current := start; current != nil && current.Type == dom.NodeText; current = current.NextSibling {
+			builder.WriteString(current.DataContent)
+		}
+		return r.vm.ToValue(builder.String())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	r.installAssignedSlotAccessor(r.textProto)
 	r.commentProto = r.newChildProto(r.characterDataProto)
 	r.processingInstructionProto = r.newChildProto(r.characterDataProto)
 	_ = r.processingInstructionProto.DefineAccessorProperty("target", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -383,9 +445,16 @@ func (r *Runtime) setupProtoChain() {
 			}
 			return r.wrapNode(r.domDoc.NewElement("img"))
 		})
+		_ = doc.Set("__createAudio__", func(call goja.FunctionCall) goja.Value {
+			if r.domDoc == nil {
+				return goja.Null()
+			}
+			return r.wrapNode(r.domDoc.NewElement("audio"))
+		})
 	}
 
 	r.installImageConstructor()
+	r.installAudioConstructor()
 }
 
 func (r *Runtime) installCharacterDataAccessors() {
@@ -716,8 +785,12 @@ func (r *Runtime) defineConstructor(name string, p *goja.Object) *goja.Object {
 		ctor, ok := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 			doc := dom.NewDocument()
 			doc.IsXML = true
+			doc.CharacterSet = "UTF-8"
+			doc.ContentType = "application/xml"
+			r.setDetachedDocumentURL(doc, "about:blank")
 			value := r.wrapDetachedDocument(doc)
 			if object, ok := value.(*goja.Object); ok {
+				_ = object.SetPrototype(r.documentProto)
 				return object
 			}
 			return r.vm.NewObject()
@@ -1005,6 +1078,9 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLCanvasElement":
 		r.installUnsignedReflection(p, "width", "width", 300, nil)
 		r.installUnsignedReflection(p, "height", "height", 150, nil)
+		_ = p.Set("toDataURL", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return r.jsCanvasToDataURL(call)
+		}))
 	case "HTMLLinkElement":
 		r.installURLReflection(p, "href", "href")
 		r.installStringReflection(p, "rel", "rel")
@@ -1513,6 +1589,20 @@ func (r *Runtime) installTemplateInterface(p *goja.Object) {
 	_ = p.DefineAccessorProperty("content", getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+func (r *Runtime) installAssignedSlotAccessor(p *goja.Object) {
+	_ = p.DefineAccessorProperty("assignedSlot", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Null()
+		}
+		slot := node.AssignedSlot()
+		if slot == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(slot)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
 func (r *Runtime) installSlotInterface(p *goja.Object) {
 	r.installStringReflection(p, "name", "name")
 	_ = p.Set("assignedNodes", func(call goja.FunctionCall) goja.Value {
@@ -1677,6 +1767,40 @@ func (r *Runtime) installBoolReflection(p *goja.Object, prop, attr string) {
 	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+func (r *Runtime) installKeywordReflection(p *goja.Object, prop, attr string, keywords []string, invalidDefault string) {
+	canonical := make(map[string]string, len(keywords))
+	for _, keyword := range keywords {
+		canonical[keyword] = keyword
+	}
+	r.installEnumeratedReflection(p, prop, attr, canonical, invalidDefault)
+}
+
+func (r *Runtime) installEnumeratedReflection(p *goja.Object, prop, attr string, canonical map[string]string, invalidDefault string) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue("")
+		}
+		raw := node.GetAttribute(attr)
+		if raw == "" {
+			return r.vm.ToValue("")
+		}
+		if value, ok := canonical[asciiLowerString(raw)]; ok {
+			return r.vm.ToValue(value)
+		}
+		return r.vm.ToValue(invalidDefault)
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		r.setReflectedAttribute(node, attr, call.Argument(0).String(), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
 type longSetter func(v int64) (int64, *goja.Object)
 
 func (r *Runtime) installUnsignedReflection(p *goja.Object, prop, attr string, def int64, check longSetter) {
@@ -1792,6 +1916,9 @@ func (r *Runtime) installURLReflection(p *goja.Object, prop, attr string) {
 		}
 		if node.Data == "script" && attr == "src" && node.IsConnected() {
 			r.queueDynamicScript(node)
+		}
+		if node.Data == "link" && attr == "href" && node.IsConnected() {
+			r.queueDynamicLink(node)
 		}
 		return goja.Undefined()
 	})
@@ -2238,7 +2365,7 @@ func (r *Runtime) installNodeAccessors() {
 			set: function(v) {
 				var nid = this.__nid__;
 				if (nid === undefined) return;
-				document.__setTextContent__(nid, String(v));
+				document.__setTextContent__(nid, v === null || v === undefined ? '' : String(v));
 			},
 			configurable: true,
 			enumerable: true
@@ -2315,8 +2442,14 @@ func (r *Runtime) installNodeAccessors() {
 		if node == nil || (node.Type != dom.NodeText && node.Type != dom.NodeCDATASection && node.Type != dom.NodeComment && node.Type != dom.NodeProcessingInstruction) {
 			return goja.Undefined()
 		}
-		if len(call.Arguments) > 0 && !goja.IsNull(call.Arguments[0]) && !goja.IsUndefined(call.Arguments[0]) {
-			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(call.Arguments[0]))
+		if len(call.Arguments) > 0 {
+			value := call.Arguments[0]
+			if goja.IsNull(value) {
+				value = r.vm.ToValue("")
+			} else if goja.IsUndefined(value) {
+				value = r.vm.ToValue("undefined")
+			}
+			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(value))
 			if node.Doc != nil {
 				node.Doc.MarkQueryDirty()
 			}
@@ -2324,6 +2457,42 @@ func (r *Runtime) installNodeAccessors() {
 		}
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_FALSE)
+
+	for _, spec := range []struct {
+		name string
+		next bool
+	}{{"nextElementSibling", true}, {"previousElementSibling", false}} {
+		spec := spec
+		_ = r.nodeProto.DefineAccessorProperty(spec.name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil {
+				return goja.Null()
+			}
+			sibling := node.NextSibling
+			if !spec.next {
+				sibling = node.PrevSibling
+			}
+			for sibling != nil && !sibling.Element() {
+				if spec.next {
+					sibling = sibling.NextSibling
+				} else {
+					sibling = sibling.PrevSibling
+				}
+			}
+			if sibling == nil {
+				return goja.Null()
+			}
+			return r.wrapNode(sibling)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+
+	_ = r.nodeProto.DefineAccessorProperty("baseURI", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if baseURL := r.documentBaseURLForNode(node); baseURL != nil {
+			return r.vm.ToValue(baseURL.String())
+		}
+		return r.vm.ToValue("")
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 	_ = r.nodeProto.DefineAccessorProperty("isConnected", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -2366,6 +2535,9 @@ func (r *Runtime) installNodeAccessors() {
 			return r.vm.ToValue(baseURL.String())
 		}
 		return r.vm.ToValue("")
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.documentProto.DefineAccessorProperty("referrer", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(r.referrer)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
@@ -2426,6 +2598,7 @@ func (r *Runtime) installElementAccessors() {
 	r.installStringReflection(r.elementProto, "id", "id")
 	r.installStringReflection(r.elementProto, "className", "class")
 	r.installStringReflection(r.elementProto, "slot", "slot")
+	r.installAssignedSlotAccessor(r.elementProto)
 	r.installARIAMixin(r.elementProto)
 
 	_ = r.elementProto.DefineAccessorProperty("classList", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -2684,6 +2857,9 @@ func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domIn
 		if domInsertion && node.Data == "script" && node.IsConnected() {
 			r.queueDynamicScript(node)
 		}
+		if domInsertion && node.Data == "link" && node.IsConnected() {
+			r.queueDynamicLink(node)
+		}
 		if node.Data == "details" && node.HasAttribute("open") {
 			if domInsertion {
 				r.normalizeDOMInsertedDetailsGroup(node)
@@ -2823,6 +2999,14 @@ func documentSetInnerHTML(r *Runtime, nid int, html string, forceHTMLFragment ..
 
 func (r *Runtime) installHTMLElementAccessors() {
 	p := r.htmlElementProto
+	r.installLongReflection(p, "headingOffset", "headingoffset", 0)
+	r.installBoolReflection(p, "headingReset", "headingreset")
+	r.installKeywordReflection(p, "inputMode", "inputmode", []string{"none", "text", "tel", "url", "email", "numeric", "decimal", "search"}, "")
+	r.installKeywordReflection(p, "enterKeyHint", "enterkeyhint", []string{"enter", "done", "go", "next", "previous", "search", "send"}, "")
+	r.installEnumeratedReflection(p, "autocapitalize", "autocapitalize", map[string]string{
+		"off": "none", "none": "none", "on": "sentences", "sentences": "sentences",
+		"words": "words", "characters": "characters",
+	}, "sentences")
 	datasetProto := r.vm.NewObject()
 	r.defineConstructor("DOMStringMap", datasetProto)
 	_ = r.vm.Set("__datasetProto__", datasetProto)
@@ -3081,9 +3265,129 @@ func (r *Runtime) tokenListObject(node *dom.Node, attribute string) *goja.Object
 	if obj := r.tokenListObjects[key]; obj != nil {
 		return obj
 	}
-	obj := r.vm.NewDynamicObject(&domTokenList{r: r, node: node, attribute: attribute})
+	state := &domTokenList{r: r, node: node, attribute: attribute}
+	obj := r.vm.NewDynamicObject(state)
+	_ = obj.SetPrototype(r.ensureDOMTokenListProto())
+	if r.domTokenListStates == nil {
+		r.domTokenListStates = map[*goja.Object]*domTokenList{}
+	}
+	r.domTokenListStates[obj] = state
 	r.tokenListObjects[key] = obj
 	return obj
+}
+
+func (r *Runtime) domTokenListReceiver(this goja.Value, method string) *domTokenList {
+	if obj, ok := this.(*goja.Object); ok && obj != nil {
+		if state := r.domTokenListStates[obj]; state != nil {
+			return state
+		}
+	}
+	panic(r.vm.NewTypeError("Failed to execute '" + method + "' on 'DOMTokenList': Illegal invocation."))
+}
+
+func (r *Runtime) domTokenListMethod(fnName, displayName string, argCount int, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	return r.nativeNamedFunction(fnName, displayName, argCount, impl)
+}
+
+func (r *Runtime) domTokenListArrayIterator(values []goja.Value) goja.Value {
+	items := make([]interface{}, len(values))
+	for i, value := range values {
+		items[i] = value
+	}
+	arr := r.vm.NewArray(items...)
+	iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]")
+	if err != nil || iterator == nil {
+		return arr
+	}
+	callFn, ok := goja.AssertFunction(iterator)
+	if !ok {
+		return arr
+	}
+	result, err := callFn(arr)
+	if err != nil {
+		return arr
+	}
+	return result
+}
+
+func (r *Runtime) ensureDOMTokenListProto() *goja.Object {
+	if r.domTokenListProto != nil {
+		return r.domTokenListProto
+	}
+	proto := r.vm.NewObject()
+	r.defineConstructor("DOMTokenList", proto)
+	method := func(name string, argCount int, impl func(goja.FunctionCall) goja.Value) {
+		_ = proto.DefineDataProperty(name, r.domTokenListMethod(name, name, argCount, impl), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	method("add", 0, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "add").add(call)
+	})
+	method("remove", 0, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "remove").remove(call)
+	})
+	method("replace", 2, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "replace").replace(call)
+	})
+	method("toggle", 1, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "toggle").toggle(call)
+	})
+	method("contains", 1, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "contains").contains(call)
+	})
+	method("item", 1, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "item").item(call)
+	})
+	method("supports", 1, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "supports").supports(call)
+	})
+	method("forEach", 1, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "forEach").forEach(call)
+	})
+	method("keys", 0, func(call goja.FunctionCall) goja.Value {
+		t := r.domTokenListReceiver(call.This, "keys")
+		values := make([]goja.Value, 0, len(t.tokens()))
+		for i := range t.tokens() {
+			values = append(values, r.vm.ToValue(i))
+		}
+		return r.domTokenListArrayIterator(values)
+	})
+	valuesFn := r.domTokenListMethod("values", "values", 0, func(call goja.FunctionCall) goja.Value {
+		t := r.domTokenListReceiver(call.This, "values")
+		values := make([]goja.Value, 0, len(t.tokens()))
+		for _, token := range t.tokens() {
+			values = append(values, r.vm.ToValue(token))
+		}
+		return r.domTokenListArrayIterator(values)
+	})
+	_ = proto.DefineDataProperty("values", valuesFn, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	method("entries", 0, func(call goja.FunctionCall) goja.Value {
+		t := r.domTokenListReceiver(call.This, "entries")
+		values := make([]goja.Value, 0, len(t.tokens()))
+		for i, token := range t.tokens() {
+			values = append(values, r.vm.NewArray(r.vm.ToValue(i), r.vm.ToValue(token)))
+		}
+		return r.domTokenListArrayIterator(values)
+	})
+	method("toString", 0, func(call goja.FunctionCall) goja.Value {
+		return r.domTokenListReceiver(call.This, "toString").stringValue()
+	})
+	_ = proto.DefineDataPropertySymbol(goja.SymIterator, valuesFn, goja.FLAG_TRUE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	lengthGet := r.domTokenListMethod("length", "get length", 0, func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(len(r.domTokenListReceiver(call.This, "length").tokens()))
+	})
+	_ = proto.DefineAccessorProperty("length", lengthGet, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	valueGet := r.domTokenListMethod("value", "get value", 0, func(call goja.FunctionCall) goja.Value {
+		t := r.domTokenListReceiver(call.This, "value")
+		return r.vm.ToValue(t.node.GetAttribute(t.attribute))
+	})
+	valueSet := r.domTokenListMethod("value", "set value", 1, func(call goja.FunctionCall) goja.Value {
+		t := r.domTokenListReceiver(call.This, "value")
+		t.Set("value", call.Argument(0))
+		return goja.Undefined()
+	})
+	_ = proto.DefineAccessorProperty("value", valueGet, valueSet, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	r.domTokenListProto = proto
+	return proto
 }
 
 type domTokenList struct {
@@ -3093,16 +3397,15 @@ type domTokenList struct {
 }
 
 func (t *domTokenList) tokens() []string {
-	value := t.node.GetAttribute(t.attribute)
-	return strings.FieldsFunc(value, func(r rune) bool {
-		return r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' '
-	})
+	return dom.SplitClassNames(t.node.GetAttribute(t.attribute))
 }
 
 func (t *domTokenList) setTokens(tokens []string) {
 	oldValue, hadOld := t.node.GetAttribute(t.attribute), t.node.HasAttribute(t.attribute)
 	if len(tokens) == 0 {
-		t.node.RemoveAttribute(t.attribute)
+		if t.node.HasAttribute(t.attribute) {
+			t.node.SetAttribute(t.attribute, "")
+		}
 	} else {
 		t.node.SetAttribute(t.attribute, strings.Join(tokens, " "))
 	}
@@ -3119,11 +3422,18 @@ func (t *domTokenList) setTokens(tokens []string) {
 	}
 }
 
+func (t *domTokenList) requireToken(cls string) {
+	if cls == "" {
+		panic(t.r.domError("SyntaxError", "The token provided must not be empty."))
+	}
+	if strings.ContainsAny(cls, " \t\n\r\f") {
+		panic(t.r.domError("InvalidCharacterError", "The token provided must not contain whitespace."))
+	}
+}
+
 func (t *domTokenList) tokenArg(call goja.FunctionCall) string {
 	cls := call.Argument(0).String()
-	if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-		panic(t.r.domError("InvalidCharacterError", "Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-	}
+	t.requireToken(cls)
 	return cls
 }
 
@@ -3132,138 +3442,14 @@ func (t *domTokenList) Get(key string) goja.Value {
 	case "length":
 		return t.r.vm.ToValue(len(t.tokens()))
 	case "value":
-		return t.r.vm.ToValue(strings.Join(t.tokens(), " "))
-	case "add":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			var requested []string
-			for _, value := range call.Arguments {
-				cls := value.String()
-				if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-					panic(t.r.domError("InvalidCharacterError", "Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-				}
-				requested = append(requested, cls)
+		return t.r.vm.ToValue(t.node.GetAttribute(t.attribute))
+	case "add", "remove", "replace", "toggle", "contains", "item", "toString", "supports", "forEach", "keys", "values", "entries":
+		if proto := t.r.domTokenListProto; proto != nil {
+			if value := proto.Get(key); value != nil && !goja.IsUndefined(value) {
+				return value
 			}
-			existing := t.tokens()
-			seen := make(map[string]bool, len(existing)+len(requested))
-			for _, c := range existing {
-				seen[c] = true
-			}
-			changed := false
-			for _, cls := range requested {
-				if !seen[cls] {
-					existing = append(existing, cls)
-					seen[cls] = true
-					changed = true
-				}
-			}
-			if changed || len(requested) > 0 {
-				t.setTokens(existing)
-			}
-			return goja.Undefined()
-		})
-	case "remove":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			requested := make(map[string]bool, len(call.Arguments))
-			for _, value := range call.Arguments {
-				cls := value.String()
-				if cls == "" || strings.ContainsAny(cls, " \t\n\r\f") {
-					panic(t.r.domError("InvalidCharacterError", "Failed to execute 'remove' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-				}
-				requested[cls] = true
-			}
-			existing := t.tokens()
-			filtered := make([]string, 0, len(existing))
-			found := false
-			for _, c := range existing {
-				if !requested[c] {
-					filtered = append(filtered, c)
-				} else {
-					found = true
-				}
-			}
-			if found {
-				t.setTokens(filtered)
-			} else if t.node.HasAttribute(t.attribute) {
-				t.setTokens(existing)
-			}
-			return goja.Undefined()
-		})
-	case "replace":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			oldToken := t.tokenArg(call)
-			newToken := call.Argument(1).String()
-			if newToken == "" || strings.ContainsAny(newToken, " \t\n\r\f") {
-				panic(t.r.domError("InvalidCharacterError", "Failed to execute 'replace' on 'DOMTokenList': The token provided must not be empty and must not contain whitespace."))
-			}
-			existing := t.tokens()
-			oldIndex := -1
-			newExists := false
-			for i, token := range existing {
-				if token == oldToken && oldIndex < 0 {
-					oldIndex = i
-				}
-				if token == newToken {
-					newExists = true
-				}
-			}
-			if oldIndex < 0 {
-				return t.r.vm.ToValue(false)
-			}
-			if oldToken == newToken {
-				t.setTokens(existing)
-				return t.r.vm.ToValue(true)
-			}
-			if newExists {
-				existing = append(existing[:oldIndex], existing[oldIndex+1:]...)
-			} else {
-				existing[oldIndex] = newToken
-			}
-			t.setTokens(existing)
-			return t.r.vm.ToValue(true)
-		})
-	case "toggle":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			cls := t.tokenArg(call)
-			existing := t.tokens()
-			for i, c := range existing {
-				if c == cls {
-					if len(call.Arguments) < 2 || goja.IsUndefined(call.Argument(1)) || call.Argument(1).ToBoolean() == false {
-						rest := append(existing[:i], existing[i+1:]...)
-						t.setTokens(rest)
-						return t.r.vm.ToValue(false)
-					}
-					return t.r.vm.ToValue(true)
-				}
-			}
-			if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) && !call.Argument(1).ToBoolean() {
-				return t.r.vm.ToValue(false)
-			}
-			t.setTokens(append(existing, cls))
-			return t.r.vm.ToValue(true)
-		})
-	case "contains":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			cls := call.Argument(0).String()
-			for _, c := range t.tokens() {
-				if c == cls {
-					return t.r.vm.ToValue(true)
-				}
-			}
-			return t.r.vm.ToValue(false)
-		})
-	case "item":
-		return t.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			i := int(call.Argument(0).ToInteger())
-			list := t.tokens()
-			if i < 0 || i >= len(list) {
-				return goja.Null()
-			}
-			return t.r.vm.ToValue(list[i])
-		})
-	case "toString":
-		return t.r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			return t.r.vm.ToValue(strings.Join(t.tokens(), " "))
-		})
+		}
+		return nil
 	}
 	if i, err := strconv.Atoi(key); err == nil {
 		list := t.tokens()
@@ -3272,6 +3458,187 @@ func (t *domTokenList) Get(key string) goja.Value {
 		}
 	}
 	return nil
+}
+
+func (t *domTokenList) supports(call goja.FunctionCall) goja.Value {
+	token := call.Argument(0).String()
+	supported := domTokenListSupportedTokens(t.attribute)
+	if supported == nil {
+		panic(t.r.vm.NewTypeError("Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens."))
+	}
+	for _, candidate := range supported {
+		if candidate == token {
+			return t.r.vm.ToValue(true)
+		}
+	}
+	return t.r.vm.ToValue(false)
+}
+
+func domTokenListSupportedTokens(attribute string) []string {
+	switch attribute {
+	case "sandbox":
+		return []string{"allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock", "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin", "allow-scripts", "allow-storage-access-by-user-activation", "allow-top-navigation", "allow-top-navigation-by-user-activation", "allow-top-navigation-to-custom-protocols"}
+	case "rel":
+		return []string{"alternate", "author", "bookmark", "external", "help", "icon", "license", "manifest", "me", "modulepreload", "next", "nofollow", "noopener", "noreferrer", "opener", "prev", "privacy-policy", "search", "stylesheet", "tag", "terms"}
+	}
+	return nil
+}
+
+func (t *domTokenList) forEach(call goja.FunctionCall) goja.Value {
+	fn, ok := goja.AssertFunction(call.Argument(0))
+	if !ok {
+		panic(t.r.vm.NewTypeError("Failed to execute 'forEach' on 'DOMTokenList': parameter 1 is not of type 'Function'."))
+	}
+	var thisArg goja.Value = goja.Undefined()
+	if len(call.Arguments) > 1 {
+		thisArg = call.Argument(1)
+	}
+	for i, token := range t.tokens() {
+		if _, err := fn(thisArg, t.r.vm.ToValue(token), t.r.vm.ToValue(i), call.This); err != nil {
+			panic(err)
+		}
+	}
+	return goja.Undefined()
+}
+
+func (t *domTokenList) add(call goja.FunctionCall) goja.Value {
+	var requested []string
+	for _, value := range call.Arguments {
+		cls := value.String()
+		t.requireToken(cls)
+		requested = append(requested, cls)
+	}
+	existing := t.tokens()
+	seen := make(map[string]bool, len(existing)+len(requested))
+	for _, c := range existing {
+		seen[c] = true
+	}
+	changed := false
+	for _, cls := range requested {
+		if !seen[cls] {
+			existing = append(existing, cls)
+			seen[cls] = true
+			changed = true
+		}
+	}
+	if changed || len(requested) > 0 || t.node.HasAttribute(t.attribute) {
+		t.setTokens(existing)
+	}
+	return goja.Undefined()
+}
+
+func (t *domTokenList) remove(call goja.FunctionCall) goja.Value {
+	requested := make(map[string]bool, len(call.Arguments))
+	for _, value := range call.Arguments {
+		cls := value.String()
+		t.requireToken(cls)
+		requested[cls] = true
+	}
+	existing := t.tokens()
+	filtered := make([]string, 0, len(existing))
+	found := false
+	for _, c := range existing {
+		if !requested[c] {
+			filtered = append(filtered, c)
+		} else {
+			found = true
+		}
+	}
+	if found || t.node.HasAttribute(t.attribute) {
+		t.setTokens(filtered)
+	}
+	return goja.Undefined()
+}
+
+func (t *domTokenList) replace(call goja.FunctionCall) goja.Value {
+	oldToken := call.Argument(0).String()
+	newToken := call.Argument(1).String()
+	if oldToken == "" || newToken == "" {
+		panic(t.r.domError("SyntaxError", "The token provided must not be empty."))
+	}
+	if strings.ContainsAny(oldToken, " \t\n\r\f") || strings.ContainsAny(newToken, " \t\n\r\f") {
+		panic(t.r.domError("InvalidCharacterError", "The token provided must not contain whitespace."))
+	}
+	existing := t.tokens()
+	oldIndex := -1
+	newIndex := -1
+	for i, token := range existing {
+		if token == oldToken && oldIndex < 0 {
+			oldIndex = i
+		}
+		if token == newToken {
+			newIndex = i
+		}
+	}
+	if oldIndex < 0 {
+		return t.r.vm.ToValue(false)
+	}
+	if oldToken == newToken {
+		t.setTokens(existing)
+		return t.r.vm.ToValue(true)
+	}
+	insertAt := oldIndex
+	if newIndex >= 0 && newIndex < insertAt {
+		insertAt = newIndex
+	}
+	filtered := make([]string, 0, len(existing))
+	for _, token := range existing {
+		if token == oldToken || token == newToken {
+			continue
+		}
+		filtered = append(filtered, token)
+	}
+	if insertAt > len(filtered) {
+		insertAt = len(filtered)
+	}
+	filtered = append(filtered, "")
+	copy(filtered[insertAt+1:], filtered[insertAt:])
+	filtered[insertAt] = newToken
+	t.setTokens(filtered)
+	return t.r.vm.ToValue(true)
+}
+
+func (t *domTokenList) toggle(call goja.FunctionCall) goja.Value {
+	cls := t.tokenArg(call)
+	existing := t.tokens()
+	for i, c := range existing {
+		if c == cls {
+			if len(call.Arguments) < 2 || goja.IsUndefined(call.Argument(1)) || call.Argument(1).ToBoolean() == false {
+				rest := append(existing[:i], existing[i+1:]...)
+				t.setTokens(rest)
+				return t.r.vm.ToValue(false)
+			}
+			return t.r.vm.ToValue(true)
+		}
+	}
+	if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) && !call.Argument(1).ToBoolean() {
+		return t.r.vm.ToValue(false)
+	}
+	t.setTokens(append(existing, cls))
+	return t.r.vm.ToValue(true)
+}
+
+func (t *domTokenList) contains(call goja.FunctionCall) goja.Value {
+	cls := call.Argument(0).String()
+	for _, c := range t.tokens() {
+		if c == cls {
+			return t.r.vm.ToValue(true)
+		}
+	}
+	return t.r.vm.ToValue(false)
+}
+
+func (t *domTokenList) item(call goja.FunctionCall) goja.Value {
+	i := int(call.Argument(0).ToInteger())
+	list := t.tokens()
+	if i < 0 || i >= len(list) {
+		return goja.Null()
+	}
+	return t.r.vm.ToValue(list[i])
+}
+
+func (t *domTokenList) stringValue() goja.Value {
+	return t.r.vm.ToValue(t.node.GetAttribute(t.attribute))
 }
 
 func (t *domTokenList) Set(key string, value goja.Value) bool {
@@ -3295,7 +3662,7 @@ func (t *domTokenList) Set(key string, value goja.Value) bool {
 
 func (t *domTokenList) Has(key string) bool {
 	switch key {
-	case "length", "value", "add", "remove", "replace", "toggle", "contains", "item", "toString":
+	case "length", "value", "add", "remove", "replace", "toggle", "contains", "item", "toString", "supports", "forEach", "keys", "values", "entries":
 		return true
 	}
 	i, err := strconv.Atoi(key)
@@ -3318,6 +3685,7 @@ func (r *Runtime) attributesObject(node *dom.Node) *goja.Object {
 		return obj
 	}
 	target := r.vm.NewDynamicObject(&namedNodeMap{r: r, node: node})
+	_ = target.SetPrototype(r.ensureNamedNodeMapProto())
 	proxy := r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		OwnKeys: func(target *goja.Object) *goja.Object {
 			keys := target.GetOwnPropertyNames()
@@ -3342,6 +3710,7 @@ func (r *Runtime) attributesObject(node *dom.Node) *goja.Object {
 	})
 	obj := r.vm.ToValue(proxy).(*goja.Object)
 	r.attributesObjects[node] = obj
+	r.attributesNodes[obj] = node
 	return obj
 }
 
@@ -3367,133 +3736,203 @@ func (m *namedNodeMap) attrAt(i int) goja.Value {
 }
 
 func (m *namedNodeMap) Get(key string) goja.Value {
-	switch key {
-	case "length":
+	if key == "length" {
 		return m.r.vm.ToValue(len(m.node.Attr))
-	case "item":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			v := m.attrAt(int(call.Argument(0).ToInteger()))
-			if v == nil {
-				return goja.Null()
+	}
+	if proto := m.r.namedNodeMapProto; proto != nil {
+		if value := proto.Get(key); value != nil && !goja.IsUndefined(value) {
+			if isNamedNodeMapBuiltin(key) {
+				return value
 			}
-			return v
-		})
-	case "getNamedItem":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			name := call.Argument(0).String()
-			for i := range m.node.Attr {
-				if strings.EqualFold(m.node.Attr[i].Name, name) {
-					return m.attrAt(i)
-				}
-			}
-			return goja.Null()
-		})
-	case "getNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'getNamedItemNS': 2 arguments required"))
-			}
-			namespace := ""
-			if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
-				namespace = value.String()
-			}
-			localName := call.Argument(1).String()
-			for i, attr := range m.node.Attr {
-				if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
-					return m.attrAt(i)
-				}
-			}
-			return goja.Null()
-		})
-	case "removeNamedItem":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) == 0 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'removeNamedItem': 1 argument required"))
-			}
-			name := call.Argument(0).String()
-			for i, attr := range m.node.Attr {
-				if strings.EqualFold(attr.Name, name) {
-					return m.r.jsRemoveAttributeNode(goja.FunctionCall{This: m.r.wrapNode(m.node), Arguments: []goja.Value{m.attrAt(i)}})
-				}
-			}
-			panic(m.r.domError("NotFoundError", "The attribute was not found"))
-		})
-	case "removeNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'removeNamedItemNS': 2 arguments required"))
-			}
-			namespace := ""
-			if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
-				namespace = value.String()
-			}
-			localName := call.Argument(1).String()
-			for i, attr := range m.node.Attr {
-				if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
-					return m.r.jsRemoveAttributeNode(goja.FunctionCall{This: m.r.wrapNode(m.node), Arguments: []goja.Value{m.attrAt(i)}})
-				}
-			}
-			panic(m.r.domError("NotFoundError", "The attribute was not found"))
-		})
-	case "setNamedItem", "setNamedItemNS":
-		return m.r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) == 0 {
-				panic(m.r.vm.NewTypeError("Failed to execute 'setNamedItem': 1 argument required"))
-			}
-			obj, ok := call.Argument(0).(*goja.Object)
-			if !ok || m.r.attributeValues[obj] == nil {
-				panic(m.r.vm.NewTypeError("parameter 1 is not of type 'Attr'"))
-			}
-			attribute := m.r.attributeValues[obj]
-			if attribute.owner != nil && attribute.owner != m.node {
-				panic(m.r.domError("InUseAttributeError", "The attribute is already in use by another element"))
-			}
-			oldValue, hadOld := "", false
-			for _, existing := range m.node.Attr {
-				if existing.NamespaceURI == attribute.namespace && strings.EqualFold(domAttributeLocalName(existing.Name), domAttributeLocalName(attribute.name)) {
-					oldValue, hadOld = existing.Value, true
-					break
-				}
-			}
-			m.node.SetAttributeNS(attribute.namespace, attribute.name, attribute.value)
-			attribute.owner = m.node
-			var old *string
-			if hadOld {
-				old = &oldValue
-			}
-			m.r.notifyAttributeMutation(m.node, attribute.namespace, domAttributeLocalName(attribute.name), old)
-			m.r.notifyCustomElementAttributeChanged(m.node, domAttributeLocalName(attribute.name), oldValue, hadOld, attribute.value, true, attribute.namespace)
-			m.r.notifyMutation()
-			if !hadOld {
-				return goja.Null()
-			}
-			return m.r.newJSAttribute(attribute.name, attribute.namespace)
-		})
+			return nil
+		}
 	}
 	if i, err := strconv.Atoi(key); err == nil {
 		return m.attrAt(i)
 	}
+	lookup := attributeNameForLookup(m.node, key)
 	for i, attr := range m.node.Attr {
-		if strings.EqualFold(attr.Name, key) {
+		if namedNodeMapPropertyVisible(m.node, attr.Name) && attributeNameForLookup(m.node, attr.Name) == lookup {
 			return m.attrAt(i)
 		}
 	}
 	return nil
 }
 
+func namedNodeMapPropertyVisible(node *dom.Node, name string) bool {
+	if attributeNamesLowercased(node) {
+		return asciiLowerString(name) == name
+	}
+	return true
+}
+
+func (r *Runtime) namedNodeMapForValue(value goja.Value) *dom.Node {
+	obj, ok := value.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	return r.attributesNodes[obj]
+}
+
+func (r *Runtime) namedNodeMapItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	index := int(call.Argument(0).ToInteger())
+	if index < 0 || index >= len(node.Attr) {
+		return goja.Null()
+	}
+	return r.jsAttributeForNode(node, node.Attr[index])
+}
+
+func (r *Runtime) namedNodeMapGetNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	lookup := attributeNameForLookup(node, call.Argument(0).String())
+	for i, attr := range node.Attr {
+		if attr.Name == lookup {
+			return r.jsAttributeForNode(node, node.Attr[i])
+		}
+	}
+	return goja.Null()
+}
+
+func (r *Runtime) namedNodeMapGetNamedItemNS(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'getNamedItemNS': 2 arguments required"))
+	}
+	namespace := ""
+	if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
+		namespace = value.String()
+	}
+	localName := call.Argument(1).String()
+	for i, attr := range node.Attr {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name == localName {
+				return r.jsAttributeForNode(node, node.Attr[i])
+			}
+			continue
+		}
+		if domAttributeLocalName(attr.Name) == localName {
+			return r.jsAttributeForNode(node, node.Attr[i])
+		}
+	}
+	return goja.Null()
+}
+
+func (r *Runtime) namedNodeMapSetNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	return r.jsSetAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: call.Arguments})
+}
+
+func (r *Runtime) namedNodeMapSetNamedItemNS(call goja.FunctionCall) goja.Value {
+	return r.namedNodeMapSetNamedItem(call)
+}
+
+func (r *Runtime) namedNodeMapRemoveNamedItem(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) == 0 {
+		panic(r.vm.NewTypeError("Failed to execute 'removeNamedItem': 1 argument required"))
+	}
+	lookup := attributeNameForLookup(node, call.Argument(0).String())
+	for i, attr := range node.Attr {
+		if attr.Name != lookup {
+			continue
+		}
+		return r.jsRemoveAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: []goja.Value{r.jsAttributeForNode(node, node.Attr[i])}})
+	}
+	panic(r.domError("NotFoundError", "The attribute was not found"))
+}
+
+func (r *Runtime) namedNodeMapRemoveNamedItemNS(call goja.FunctionCall) goja.Value {
+	node := r.namedNodeMapForValue(call.This)
+	if node == nil {
+		return goja.Null()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'removeNamedItemNS': 2 arguments required"))
+	}
+	namespace := ""
+	if value := call.Argument(0); value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {
+		namespace = value.String()
+	}
+	localName := call.Argument(1).String()
+	for i, attr := range node.Attr {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name != localName {
+				continue
+			}
+		} else if domAttributeLocalName(attr.Name) != localName {
+			continue
+		}
+		return r.jsRemoveAttributeNode(goja.FunctionCall{This: r.wrapNode(node), Arguments: []goja.Value{r.jsAttributeForNode(node, node.Attr[i])}})
+	}
+	panic(r.domError("NotFoundError", "The attribute was not found"))
+}
+
+func (r *Runtime) ensureNamedNodeMapProto() *goja.Object {
+	if r.namedNodeMapProto != nil {
+		return r.namedNodeMapProto
+	}
+	proto := r.vm.NewObject()
+	if constructor, ok := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		panic(r.vm.NewTypeError("Illegal constructor"))
+	}).(*goja.Object); ok {
+		_ = constructor.Set("prototype", proto)
+		_ = proto.DefineDataProperty("constructor", constructor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+		_ = r.vm.Set("NamedNodeMap", constructor)
+	}
+	define := func(name string, value goja.Value) {
+		_ = proto.DefineDataProperty(name, value, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+	define("item", r.vm.ToValue(r.namedNodeMapItem))
+	define("getNamedItem", r.vm.ToValue(r.namedNodeMapGetNamedItem))
+	define("getNamedItemNS", r.vm.ToValue(r.namedNodeMapGetNamedItemNS))
+	define("setNamedItem", r.vm.ToValue(r.namedNodeMapSetNamedItem))
+	define("setNamedItemNS", r.vm.ToValue(r.namedNodeMapSetNamedItemNS))
+	define("removeNamedItem", r.vm.ToValue(r.namedNodeMapRemoveNamedItem))
+	define("removeNamedItemNS", r.vm.ToValue(r.namedNodeMapRemoveNamedItemNS))
+	if iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]"); err == nil {
+		_ = proto.DefineDataPropertySymbol(goja.SymIterator, iterator, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+	r.namedNodeMapProto = proto
+	return proto
+}
+
 func (m *namedNodeMap) Set(string, goja.Value) bool { return false }
 
 func (m *namedNodeMap) Has(key string) bool {
-	switch key {
-	case "length", "item", "getNamedItem", "getNamedItemNS", "setNamedItem", "setNamedItemNS", "removeNamedItem", "removeNamedItemNS":
+	if key == "length" || isNamedNodeMapBuiltin(key) {
 		return true
 	}
-	i, err := strconv.Atoi(key)
-	if err == nil {
+	if i, err := strconv.Atoi(key); err == nil {
 		return i >= 0 && i < len(m.node.Attr)
 	}
+	if m.r.namedNodeMapProto != nil && m.r.namedNodeMapProto.Get(key) != nil && !goja.IsUndefined(m.r.namedNodeMapProto.Get(key)) {
+		return false
+	}
+	lookup := attributeNameForLookup(m.node, key)
 	for _, attr := range m.node.Attr {
-		if strings.EqualFold(attr.Name, key) {
+		if namedNodeMapPropertyVisible(m.node, attr.Name) && attributeNameForLookup(m.node, attr.Name) == lookup {
 			return true
 		}
 	}
@@ -3511,16 +3950,32 @@ func (m *namedNodeMap) Keys() []string {
 		seen[key] = true
 	}
 	for _, attr := range m.node.Attr {
-		if attr.Name != "" && !seen[attr.Name] {
-			keys = append(keys, attr.Name)
-			seen[attr.Name] = true
+		if attr.Name == "" || !namedNodeMapPropertyVisible(m.node, attr.Name) || seen[attr.Name] {
+			continue
 		}
+		keys = append(keys, attr.Name)
+		seen[attr.Name] = true
 	}
 	return keys
 }
 
 func (r *Runtime) installAnchorInterface(p *goja.Object) {
 	r.installHyperlinkURLInterface(p)
+
+	_ = p.Set("toString", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() || node.Namespace != dom.NSHTML || node.Data != "a" {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !node.HasAttribute("href") {
+			return r.vm.ToValue("")
+		}
+		href, _, ok := r.resolveURLForNode(node.GetAttribute("href"), node)
+		if !ok {
+			return r.vm.ToValue(node.GetAttribute("href"))
+		}
+		return r.vm.ToValue(href)
+	})
 
 	for _, prop := range []string{"target", "rel", "download", "hreflang", "type", "name", "ping", "referrerPolicy"} {
 		r.installStringReflection(p, prop, strings.ToLower(prop))
@@ -3806,6 +4261,30 @@ func (r *Runtime) installImageConstructor() {
 	_ = r.vm.Set("__imgProto__", nil)
 	if err == nil && v != nil {
 		_ = r.vm.Set("Image", v)
+	}
+}
+
+func (r *Runtime) installAudioConstructor() {
+	audioProto := r.protoForTag("audio")
+	_ = r.vm.Set("__audioProto__", audioProto)
+	v, err := r.vm.RunString(`(function(proto) {
+		function Audio(src) {
+			if (!(this instanceof Audio)) throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			var el = document.__createAudio__();
+			if (arguments.length > 0) el.src = src;
+			return el;
+		}
+		Object.defineProperty(Audio, 'prototype', { value: proto, writable: false, enumerable: false, configurable: false });
+		return Audio;
+	})(__audioProto__)`)
+	_ = r.vm.Set("__audioProto__", nil)
+	if err == nil && v != nil {
+		_ = r.vm.Set("Audio", v)
+		if win := r.vm.Get("window"); win != nil {
+			if winObj, ok := win.(*goja.Object); ok {
+				_ = winObj.Set("Audio", v)
+			}
+		}
 	}
 }
 
@@ -4301,6 +4780,10 @@ func (r *Runtime) showPicker(node *dom.Node, isSelect bool) {
 	if !isSelect && inputType(node) == "file" {
 		r.requestFilePicker(node)
 	}
+	if isSelect {
+		node.PickerOpen = true
+		r.notifyMutation()
+	}
 	r.SetTransientUserActivation(false)
 }
 
@@ -4498,7 +4981,7 @@ func (r *Runtime) installInputValueAccessors(p *goja.Object) {
 			set: function(v) {
 				var nid = this.__nid__;
 				if (nid === undefined) return;
-				document.__setValue__(nid, v === null ? '' : String(v));
+				document.__setValue__(nid, v === null || v === undefined ? '' : String(v));
 			},
 			configurable: true,
 			enumerable: true
@@ -4715,4 +5198,13 @@ func (r *Runtime) domError(name, msg string) *goja.Object {
 	e := r.vm.NewTypeError(msg)
 	_ = e.Set("name", name)
 	return e
+}
+
+func (r *Runtime) queueFullscreenChange() {
+	r.queueMicrotask(func() error {
+		if r.domDoc != nil {
+			r.dispatchWithWindowStep(&r.domDoc.Node, dom.NewTrustedEvent("fullscreenchange", false, false))
+		}
+		return nil
+	})
 }

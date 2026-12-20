@@ -249,6 +249,35 @@ func TestJSTransportPreservesBaseAddressGuard(t *testing.T) {
 	}
 }
 
+func TestJSTransportNonGetPostMethodsReachTheWire(t *testing.T) {
+	seen := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.Header.Get("Access-Control-Request-Method")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	client := net.DefaultClient()
+	defer client.Close()
+	transport := jsTransport{client: client, ctx: context.Background(), documentURL: server.URL + "/page"}
+	for _, method := range []string{"OPTIONS", "PUT"} {
+		resp, err := transport.Fetch(context.Background(), server.URL+"/api", method, map[string]string{"Access-Control-Request-Method": "PUT"}, nil)
+		if err != nil {
+			t.Fatalf("fetch %s: %v", method, err)
+		}
+		if resp.Status != http.StatusOK || string(resp.Body) != "ok" {
+			t.Fatalf("fetch %s = %d %q", method, resp.Status, resp.Body)
+		}
+		if got := <-seen; got != method+" PUT" {
+			t.Fatalf("server saw %q for %s", got, method)
+		}
+	}
+	plain := jsTransport{client: &securityClient{responses: map[string]securityResponse{}}, documentURL: "https://document.example/page"}
+	if _, err := plain.Fetch(context.Background(), "https://document.example/api", "OPTIONS", nil, nil); err == nil {
+		t.Fatal("fetch OPTIONS through a GET/POST-only client must fail honestly")
+	}
+}
+
 func TestSitePermissionsCookiesCoverTransportAndReset(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]string{}

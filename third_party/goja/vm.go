@@ -108,10 +108,21 @@ func (vm *vm) resume(ctx *execCtx) {
 	vm.refStack = append(vm.refStack, ctx.refStack...)
 }
 
+type asyncIterPhase uint8
+
+const (
+	asyncIterPhaseNext asyncIterPhase = iota
+	asyncIterPhaseValue
+	asyncIterPhaseBody
+)
+
 type iterStackItem struct {
-	val  Value
-	f    iterNextFunc
-	iter *iteratorRecord
+	val          Value
+	f            iterNextFunc
+	iter         *iteratorRecord
+	asyncIter    *asyncIteratorRecord
+	phase        asyncIterPhase
+	catchClosing bool
 }
 
 type ref interface {
@@ -781,6 +792,13 @@ func (vm *vm) restoreStacks(iterLen, refLen uint32) (ex *Exception) {
 		if iter := iterTail[i].iter; iter != nil {
 			ex1 := vm.try(func() {
 				iter.returnIter()
+			})
+			if ex1 != nil && ex == nil {
+				ex = ex1
+			}
+		} else if arec := iterTail[i].asyncIter; arec != nil {
+			ex1 := vm.try(func() {
+				vm.closeAsyncIterSync(arec)
 			})
 			if ex1 != nil && ex == nil {
 				ex = ex1
@@ -4002,6 +4020,20 @@ func (n *newGeneratorFunc) exec(vm *vm) {
 	vm.pc++
 }
 
+type newAsyncGeneratorFunc struct {
+	newFunc
+}
+
+func (n *newAsyncGeneratorFunc) exec(vm *vm) {
+	obj := vm.r.newAsyncGeneratorFunc(n.name, n.length, n.strict)
+	obj.prg = n.prg
+	obj.stash = vm.stash
+	obj.privEnv = vm.privEnv
+	obj.src = n.source
+	vm.push(obj.val)
+	vm.pc++
+}
+
 type newMethod struct {
 	newFunc
 	homeObjOffset uint32
@@ -4041,6 +4073,15 @@ func (n *newGeneratorMethod) exec(vm *vm) {
 	n._exec(vm, &obj.methodFuncObject)
 }
 
+type newAsyncGeneratorMethod struct {
+	newMethod
+}
+
+func (n *newAsyncGeneratorMethod) exec(vm *vm) {
+	obj := vm.r.newAsyncGeneratorMethod(n.name, n.length, n.strict)
+	n._exec(vm, &obj.methodFuncObject)
+}
+
 type newArrowFunc struct {
 	newFunc
 }
@@ -4068,6 +4109,8 @@ func getHomeObject(v Value) *Object {
 		case *methodFuncObject:
 			return fn.homeObject
 		case *generatorMethodFuncObject:
+			return fn.homeObject
+		case *asyncGeneratorMethodFuncObject:
 			return fn.homeObject
 		case *asyncMethodFuncObject:
 			return fn.homeObject
@@ -5138,6 +5181,262 @@ func (jmp iterNext) exec(vm *vm) {
 		vm.throw(ex.val)
 		return
 	}
+}
+
+func (vm *vm) closeAsyncIterSync(rec *asyncIteratorRecord) {
+	m := toMethod(rec.iterator.self.getStr("return", nil))
+	if m == nil {
+		return
+	}
+	raw := m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+	vm.r.toObject(raw)
+}
+
+type _iteratePAsync struct{}
+
+var iteratePAsync _iteratePAsync
+
+func (_iteratePAsync) exec(vm *vm) {
+	rec := vm.r.getAsyncIterator(vm.stack[vm.sp-1])
+	vm.iterStack = append(vm.iterStack, iterStackItem{asyncIter: rec})
+	vm.sp--
+	vm.pc++
+}
+
+type _iterAsyncCallNext struct{}
+
+var iterAsyncCallNext _iterAsyncCallNext
+
+func (_iterAsyncCallNext) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	rec := vm.iterStack[l].asyncIter
+	vm.iterStack[l].phase = asyncIterPhaseNext
+	if rec.next == nil {
+		vm.throw(vm.r.NewTypeError("iterator.next is not a function"))
+		return
+	}
+	r := vm.r
+	if !rec.sync {
+		raw := rec.next(FunctionCall{This: rec.iterator})
+		vm.push(nilSafe(raw))
+		vm.pc++
+		return
+	}
+	vm.iterStack[l].phase = asyncIterPhaseValue
+	promiseCap := r.newPromiseCapability(r.getPromise())
+	var raw Value
+	if ex := vm.try(func() {
+		raw = rec.next(FunctionCall{This: rec.iterator})
+	}); ex != nil {
+		promiseCap.reject(ex.val)
+		vm.push(promiseCap.promise)
+		vm.pc++
+		return
+	}
+	obj, ok := raw.(*Object)
+	if !ok {
+		promiseCap.reject(r.NewTypeError("Iterator result %s is not an object", nilSafe(raw).String()))
+		vm.push(promiseCap.promise)
+		vm.pc++
+		return
+	}
+	var done bool
+	var val Value
+	if ex := vm.try(func() {
+		done = iteratorComplete(obj)
+		val = iteratorValue(obj)
+	}); ex != nil {
+		promiseCap.reject(ex.val)
+		vm.push(promiseCap.promise)
+		vm.pc++
+		return
+	}
+	if done {
+		promiseCap.resolve(r.createIterResultObject(val, true))
+		vm.push(promiseCap.promise)
+		vm.pc++
+		return
+	}
+	var wrapped *Object
+	if ex := vm.try(func() {
+		wrapped = r.promiseResolve(r.getPromise(), val)
+	}); ex != nil {
+		promiseCap.reject(ex.val)
+		vm.push(promiseCap.promise)
+		vm.pc++
+		return
+	}
+	wrapped.self.(*Promise).addReactions(&promiseReaction{
+		typ: promiseReactionFulfill,
+		handler: &jobCallback{callback: func(call FunctionCall) Value {
+			promiseCap.resolve(r.createIterResultObject(call.Argument(0), false))
+			return _undefined
+		}},
+	}, &promiseReaction{
+		typ: promiseReactionReject,
+		handler: &jobCallback{callback: func(call FunctionCall) Value {
+			promiseCap.reject(call.Argument(0))
+			return _undefined
+		}},
+	})
+	vm.push(promiseCap.promise)
+	vm.pc++
+}
+
+type iterAsyncNextResult int32
+
+func (jmp iterAsyncNextResult) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	raw := vm.stack[vm.sp-1]
+	obj, ok := raw.(*Object)
+	if !ok {
+		vm.throw(vm.r.NewTypeError("Iterator result %s is not an object", nilSafe(raw).String()))
+		return
+	}
+	if iteratorComplete(obj) {
+		vm.sp--
+		vm.pc += int(jmp)
+		return
+	}
+	vm.iterStack[l].val = iteratorValue(obj)
+	vm.sp--
+	vm.pc++
+}
+
+type _iterAsyncSetPhaseBody struct{}
+
+var iterAsyncSetPhaseBody _iterAsyncSetPhaseBody
+
+func (_iterAsyncSetPhaseBody) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	vm.iterStack[l].phase = asyncIterPhaseBody
+	vm.pc++
+}
+
+type _enumPopAsync struct{}
+
+var enumPopAsync _enumPopAsync
+
+func (_enumPopAsync) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	vm.iterStack[l] = iterStackItem{}
+	vm.iterStack = vm.iterStack[:l]
+	vm.pc++
+}
+
+type iterAsyncCloseCall int32
+
+func (jmp iterAsyncCloseCall) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	rec := vm.iterStack[l].asyncIter
+	vm.iterStack[l] = iterStackItem{}
+	vm.iterStack = vm.iterStack[:l]
+	if rec.sync {
+		vm.closeAsyncIterSync(rec)
+		vm.pc += int(jmp)
+		return
+	}
+	m := toMethod(rec.iterator.self.getStr("return", nil))
+	if m == nil {
+		vm.pc += int(jmp)
+		return
+	}
+	raw := m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+	vm.push(nilSafe(raw))
+	vm.pc++
+}
+
+type _iterAsyncCloseCheck struct{}
+
+var iterAsyncCloseCheck _iterAsyncCloseCheck
+
+func (_iterAsyncCloseCheck) exec(vm *vm) {
+	v := vm.pop()
+	if _, ok := v.(*Object); !ok {
+		vm.throw(vm.r.NewTypeError("Iterator result %s is not an object", nilSafe(v).String()))
+		return
+	}
+	vm.pc++
+}
+
+type iterAsyncCatchBegin int32
+
+func (jmp iterAsyncCatchBegin) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	if l < 0 || vm.iterStack[l].asyncIter == nil {
+		vm.pc += int(jmp)
+		return
+	}
+	rec := vm.iterStack[l].asyncIter
+	phase := vm.iterStack[l].phase
+	exVal := vm.stack[vm.sp-1]
+	if !rec.sync && phase == asyncIterPhaseNext {
+		vm.iterStack[l] = iterStackItem{}
+		vm.iterStack = vm.iterStack[:l]
+		vm.pc += int(jmp)
+		return
+	}
+	if rec.sync {
+		_ = vm.try(func() {
+			vm.closeAsyncIterSync(rec)
+		})
+		l2 := len(vm.iterStack) - 1
+		vm.iterStack[l2] = iterStackItem{}
+		vm.iterStack = vm.iterStack[:l2]
+		vm.pc += int(jmp)
+		return
+	}
+	vm.iterStack[l].catchClosing = true
+	vm.result = exVal
+	vm.sp--
+	var m func(FunctionCall) Value
+	ex := vm.try(func() {
+		m = toMethod(rec.iterator.self.getStr("return", nil))
+	})
+	if ex != nil || m == nil {
+		l2 := len(vm.iterStack) - 1
+		vm.iterStack[l2] = iterStackItem{}
+		vm.iterStack = vm.iterStack[:l2]
+		vm.push(exVal)
+		vm.pc += int(jmp)
+		return
+	}
+	var raw Value
+	ex = vm.try(func() {
+		raw = m(FunctionCall{This: rec.iterator, Arguments: []Value{_undefined}})
+	})
+	if ex != nil {
+		l2 := len(vm.iterStack) - 1
+		vm.iterStack[l2] = iterStackItem{}
+		vm.iterStack = vm.iterStack[:l2]
+		vm.push(exVal)
+		vm.pc += int(jmp)
+		return
+	}
+	vm.push(nilSafe(raw))
+	vm.pc++
+}
+
+type _iterAsyncPopItem struct{}
+
+var iterAsyncPopItem _iterAsyncPopItem
+
+func (_iterAsyncPopItem) exec(vm *vm) {
+	l := len(vm.iterStack) - 1
+	if l >= 0 && vm.iterStack[l].asyncIter != nil && vm.iterStack[l].catchClosing {
+		vm.iterStack[l] = iterStackItem{}
+		vm.iterStack = vm.iterStack[:l]
+	}
+	vm.pc++
+}
+
+type _iterAsyncHandler2Cleanup struct{}
+
+var iterAsyncHandler2Cleanup _iterAsyncHandler2Cleanup
+
+func (_iterAsyncHandler2Cleanup) exec(vm *vm) {
+	vm.sp -= 2
+	vm.pc++
 }
 
 type iterGetNextOrUndef struct{}

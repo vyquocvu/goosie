@@ -13,7 +13,22 @@ func (r *Runtime) setupDocumentImplementation() {
 	_ = r.docObj().Set("implementation", impl)
 }
 
+func (r *Runtime) domImplementationPrototype() *goja.Object {
+	if c := r.ifaceCtors["DOMImplementation"]; c != nil {
+		if proto, ok := c.Get("prototype").(*goja.Object); ok {
+			return proto
+		}
+	}
+	proto := r.vm.NewObject()
+	_ = proto.Set("hasFeature", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(true)
+	})
+	r.defineConstructor("DOMImplementation", proto)
+	return proto
+}
+
 func (r *Runtime) installDOMImplementation(impl *goja.Object, owner *dom.Document) {
+	_ = impl.SetPrototype(r.domImplementationPrototype())
 	_ = impl.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
 		return r.jsCreateHTMLDocument(call)
 	})
@@ -41,9 +56,10 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 		qualifiedName = "undefined"
 	}
 	localName := qualifiedName
+	var prefix string
 	if qualifiedName != "" {
 		var exception string
-		_, localName, exception = validateDOMElementQName(namespace, qualifiedName)
+		prefix, localName, exception = validateDOMElementQName(namespace, qualifiedName)
 		if exception != "" {
 			panic(r.domError(exception, "The namespace and qualified name are not valid for an element"))
 		}
@@ -77,6 +93,7 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 	if qualifiedName != "" {
 		element := created.NewElement(qualifiedName)
 		element.DataAtom = dom.Lookup(localName)
+		element.Prefix = prefix
 		element.NamespaceURI = namespace
 		switch namespace {
 		case "http://www.w3.org/1999/xhtml":
@@ -102,11 +119,9 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	title := ""
 	hasTitle := false
-	if len(call.Arguments) > 0 {
-		if v := call.Arguments[0]; v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
-			hasTitle = true
-			title = v.String()
-		}
+	if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) {
+		hasTitle = true
+		title = call.Argument(0).String()
 	}
 	source := "<!DOCTYPE html><html><head></head><body></body></html>"
 	if hasTitle {
@@ -118,9 +133,13 @@ func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	if err != nil {
 		return goja.Null()
 	}
-	if titleNode := firstTitle(doc); titleNode != nil && title != "" {
-		setNodeText(titleNode, title)
+	if titleNode := firstTitle(doc); titleNode != nil && hasTitle {
+		setNodeText(titleNode, "")
+		titleNode.AppendChild(doc.NewText(title))
 	}
+	doc.CharacterSet = "UTF-8"
+	doc.ContentType = "text/html"
+	r.setDetachedDocumentURL(doc, "about:blank")
 	return r.wrapDetachedDocument(doc)
 }
 
@@ -140,6 +159,16 @@ func (r *Runtime) wrapDetachedDocumentWithRegistry(doc *dom.Document, registry *
 			return r.iframeWindow(frame)
 		}
 		return goja.Null()
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = obj.DefineAccessorProperty("scrollingElement", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		root := documentElementOf(doc)
+		if doc.QuirksMode {
+			root = documentBodyOf(doc)
+		}
+		if root == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(root)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	impl := r.vm.NewObject()
 	r.installDOMImplementation(impl, doc)
@@ -372,6 +401,9 @@ func (r *Runtime) createDocumentType(call goja.FunctionCall, doc *dom.Document) 
 		return goja.Null()
 	}
 	name := call.Arguments[0].String()
+	if !validDOMDoctypeName(name) {
+		panic(r.domError("InvalidCharacterError", "Failed to execute 'createDocumentType': the name is not valid"))
+	}
 	node := doc.NewDoctype(name)
 	node.DoctypeName = name
 	if len(call.Arguments) > 1 {

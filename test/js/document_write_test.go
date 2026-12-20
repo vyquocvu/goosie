@@ -571,3 +571,30 @@ func TestDocumentWriteNoDOMExists(t *testing.T) {
 		t.Errorf("document.writeln should be a function even without DOM, got %q", val)
 	}
 }
+
+// qc:BR-124
+func TestDocumentWriteAfterParsingExecutesWrittenScript(t *testing.T) {
+	d := testDOM(t)
+	r := newDOMRuntime(t, d)
+
+	r.FireDocumentLifecycle()
+
+	if err := r.Run(`document.write('<script>window.__dwRan = 7;</script><p id="w">x</p>')`, "test"); err != nil {
+		t.Fatalf("document.write: %v", err)
+	}
+
+	val, err := r.Evaluate(`String(window.__dwRan)`)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if val != "7" {
+		t.Fatalf("written inline script ran = %q, want 7", val)
+	}
+	val, err = r.Evaluate(`document.getElementById('w') !== null`)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if val != "true" {
+		t.Errorf("written element missing after document.write, got %q", val)
+	}
+}

@@ -24,6 +24,12 @@ func TestShouldDownloadAttachment(t *testing.T) {
 		{"application/xhtml+xml", "", false},
 		{"text/plain", "", false},
 		{"text/html; charset=utf-8", "", false},
+		{"text/css", "", false},
+		{"text/csv; charset=utf-8", "", false},
+		{"application/json", "", false},
+		{"application/problem+json", "", false},
+		{"application/xml", "", false},
+		{"application/javascript", "", false},
 		{"", "", false},
 		{"IMAGE/PNG", "", true},
 	}

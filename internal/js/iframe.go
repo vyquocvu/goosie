@@ -209,6 +209,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = win.Set("focus", r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }))
 	_ = win.Set("blur", r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }))
+	r.installWindowDialogAndFind(win, func() *dom.Document { return r.iframeDocument(frame) })
 	if r.iframeRegistries == nil {
 		r.iframeRegistries = make(map[*dom.Node]*CustomElementRegistry)
 	}
@@ -259,6 +260,14 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	_ = win.Set("Node", r.vm.Get("Node"))
 	_ = win.Set("Element", r.vm.Get("Element"))
 	_ = win.Set("CustomElementRegistry", r.vm.Get("CustomElementRegistry"))
+	_ = win.Set("Window", r.vm.Get("Window"))
+	if windowConstructor := r.iframeInterfaceConstructor(frame, "Window"); windowConstructor != nil && !goja.IsUndefined(windowConstructor) {
+		if constructorObject, ok := windowConstructor.(*goja.Object); ok {
+			if windowPrototype, ok := constructorObject.Get("prototype").(*goja.Object); ok && windowPrototype != nil {
+				_ = win.SetPrototype(windowPrototype)
+			}
+		}
+	}
 	_ = win.Set("customElements", customElements)
 	location := r.vm.NewObject()
 	locationHref := func() string {
@@ -348,9 +357,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 		_ = location.DefineAccessorProperty(property, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	}
 	_ = win.Set("location", location)
-	_ = win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
-		return r.jsGetComputedStyle(call)
-	})
+	_ = win.Set("getComputedStyle", r.nativeNamedFunction("getComputedStyle", "getComputedStyle", 1, r.jsGetComputedStyle))
 	_ = win.Set("open", func(call goja.FunctionCall) goja.Value {
 		if child := r.iframeChildRuntimes[frame]; child != nil {
 			opened := child.openWindowCall(call)
@@ -1346,6 +1353,37 @@ func (r *Runtime) iframeForDocument(doc *dom.Document) *dom.Node {
 	return r.iframeFormerDocuments[doc]
 }
 
+func (r *Runtime) RuntimeForDocument(doc *dom.Document) *Runtime {
+	return r.runtimeForDocument(doc)
+}
+
+func (r *Runtime) IFrameDocument(frame *dom.Node) *dom.Document {
+	if r == nil || frame == nil {
+		return nil
+	}
+	return r.iframeDocuments[frame]
+}
+
+func (r *Runtime) FrameElementForDocument(doc *dom.Document) *dom.Node {
+	if r == nil || doc == nil {
+		return nil
+	}
+	if owner := r.runtimeForDocument(doc); owner != nil && owner.iframeParent != nil {
+		return owner.iframeParent.iframeForDocument(doc)
+	}
+	return r.iframeForDocument(doc)
+}
+
+func (r *Runtime) EnsureIFrameRuntime(frame *dom.Node) *Runtime {
+	if r == nil || frame == nil {
+		return nil
+	}
+	if child := r.iframeChildRuntimes[frame]; child != nil {
+		return child
+	}
+	return r.ensureIFrameInitialRuntime(frame, r.iframeLocations[frame])
+}
+
 func (r *Runtime) installWindowFrameProperties() {
 	if r.domDoc == nil || r.vm == nil {
 		return
@@ -1537,6 +1575,7 @@ func (r *Runtime) parseSrcdoc(frame *dom.Node, markup string) (*dom.Document, er
 func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, childURL string) (*Runtime, map[string]goja.Value, error) {
 	opts := r.opts
 	opts.DOM = doc
+	opts.Referrer = r.opts.URL
 	if childURL != "" {
 		opts.URL = childURL
 	}
@@ -1546,6 +1585,8 @@ func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, chil
 	opts.OnFocusRestore = nil
 	opts.ActiveElement = nil
 	opts.ImageLoader = nil
+	opts.FindProvider = nil
+	opts.PrintProvider = nil
 	child, err := New(opts)
 	if err != nil {
 		return nil, nil, err
@@ -2083,6 +2124,16 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 		return value
 	}
 	if object, ok := value.(*goja.Object); ok {
+		if depth == 0 && len(seen) == 0 {
+			if r.importingChildValues[object] {
+				return value
+			}
+			if r.importingChildValues == nil {
+				r.importingChildValues = map[*goja.Object]bool{}
+			}
+			r.importingChildValues[object] = true
+			defer delete(r.importingChildValues, object)
+		}
 		if parentValue, exists := child.iframeParentObjects[object]; exists {
 			return parentValue
 		}
@@ -3245,12 +3296,17 @@ func (r *Runtime) flushIFrameLoads() {
 				doc, _ = r.iframeLoader(r.opts.URL, src)
 			}
 			if doc != nil {
+				location := r.resolveURLString(src)
+				if doc.FinalURL != "" {
+					location = doc.FinalURL
+					r.iframeLocations[frame] = location
+				}
 				r.setIFrameDocument(frame, doc)
 				r.markIFrameSourceLoaded(frame)
 				if win := r.iframeWindows[frame]; win != nil {
 					_ = win.Set("document", r.wrapIFrameDocument(frame))
 				}
-				r.installExternalIFrameRuntime(frame, doc, r.resolveURLString(src))
+				r.installExternalIFrameRuntime(frame, doc, location)
 			}
 		}
 		if r.iframeLoadedSources[frame] == "" {

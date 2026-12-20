@@ -88,6 +88,7 @@ func (r *Runtime) jsCreateLegacyEvent(interfaceName string) goja.Value {
 	_ = event.Set("__dispatching", false)
 	_ = event.Set("__initialized", false)
 	_ = event.Set("__goosieEvent", true)
+	_ = event.Set("timeStamp", r.eventTimestampNow())
 	_ = event.Set("__composedPath", r.vm.NewArray())
 	_ = event.Set("preventDefault", func() {
 		if event.Get("cancelable").ToBoolean() && !event.Get("__passiveListener").ToBoolean() {

@@ -404,17 +404,6 @@ func (tb *treeBuilder) allowNode(parent *Node) bool {
 		tb.err = fmt.Errorf("HTML node limit exceeded (%d)", tb.limits.Nodes)
 		return false
 	}
-	if parent == tb.current() || parent == &tb.doc.Node {
-		depth := 1
-		if parent != &tb.doc.Node {
-			depth = len(tb.openStack) + 1
-		}
-		if depth > tb.limits.Depth {
-			tb.err = fmt.Errorf("HTML tree depth limit exceeded (%d)", tb.limits.Depth)
-			return false
-		}
-		return true
-	}
 	depth := 0
 	for p := parent; p != nil; p = p.Parent {
 		depth++
@@ -520,6 +509,29 @@ var svgTagAdjustments = map[string]string{
 	"lineargradient": "linearGradient", "radialgradient": "radialGradient", "textpath": "textPath",
 }
 
+var svgAttributeAdjustments = map[string]string{
+	"attributename": "attributeName", "attributetype": "attributeType", "basefrequency": "baseFrequency",
+	"baseprofile": "baseProfile", "calcmode": "calcMode", "clippathunits": "clipPathUnits",
+	"diffuseconstant": "diffuseConstant", "edgemode": "edgeMode", "filterunits": "filterUnits",
+	"glyphref": "glyphRef", "gradienttransform": "gradientTransform", "gradientunits": "gradientUnits",
+	"kernelmatrix": "kernelMatrix", "kernelunitlength": "kernelUnitLength", "keypoints": "keyPoints",
+	"keysplines": "keySplines", "keytimes": "keyTimes", "lengthadjust": "lengthAdjust",
+	"limitingconeangle": "limitingConeAngle", "markerheight": "markerHeight", "markerunits": "markerUnits",
+	"markerwidth": "markerWidth", "maskcontentunits": "maskContentUnits", "maskunits": "maskUnits",
+	"numoctaves": "numOctaves", "pathlength": "pathLength", "patterncontentunits": "patternContentUnits",
+	"patterntransform": "patternTransform", "patternunits": "patternUnits", "pointsatx": "pointsAtX",
+	"pointsaty": "pointsAtY", "pointsatz": "pointsAtZ", "preservealpha": "preserveAlpha",
+	"preserveaspectratio": "preserveAspectRatio", "primitiveunits": "primitiveUnits", "refx": "refX",
+	"refy": "refY", "repeatcount": "repeatCount", "repeatdur": "repeatDur",
+	"requiredextensions": "requiredExtensions", "requiredfeatures": "requiredFeatures",
+	"specularconstant": "specularConstant", "specularexponent": "specularExponent",
+	"spreadmethod": "spreadMethod", "startoffset": "startOffset", "stddeviation": "stdDeviation",
+	"stitchtiles": "stitchTiles", "surfacescale": "surfaceScale", "systemlanguage": "systemLanguage",
+	"tablevalues": "tableValues", "targetx": "targetX", "targety": "targetY", "textlength": "textLength",
+	"viewbox": "viewBox", "viewtarget": "viewTarget", "xchannelselector": "xChannelSelector",
+	"ychannelselector": "yChannelSelector", "zoomandpan": "zoomAndPan",
+}
+
 var foreignBreakoutElements = map[string]bool{
 	"b": true, "big": true, "blockquote": true, "body": true, "br": true, "center": true,
 	"code": true, "dd": true, "div": true, "dl": true, "dt": true, "em": true, "embed": true,
@@ -546,6 +558,10 @@ var rawTextEndTags = map[string]string{
 func (tb *treeBuilder) mergeAttrs(n *Node, attrs []Attribute) {
 	for _, a := range attrs {
 		if n.GetAttribute(a.Name) == "" && !n.HasAttribute(a.Name) {
+			if tb.limits.Attributes > 0 && len(n.Attr) >= tb.limits.Attributes {
+				tb.err = fmt.Errorf("HTML attribute count limit exceeded (%d)", tb.limits.Attributes)
+				return
+			}
 			n.Attr = append(n.Attr, a)
 		}
 	}
@@ -750,6 +766,17 @@ func (tb *treeBuilder) insertMathMLElement(tag string, attrs []Attribute, selfCl
 	return n
 }
 
+func adjustSVGAttributes(attrs []Attribute) []Attribute {
+	for i := range attrs {
+		attr := &attrs[i]
+		if adjusted := svgAttributeAdjustments[strings.ToLower(attr.Name)]; adjusted != "" {
+			attr.Name = adjusted
+			attr.NameAtom = LookupAttr(adjusted)
+		}
+	}
+	return attrs
+}
+
 func adjustForeignAttributes(attrs []Attribute) []Attribute {
 	for i := range attrs {
 		attr := &attrs[i]
@@ -805,6 +832,25 @@ func (tb *treeBuilder) fosterInsertionLocation() (*Node, *Node) {
 			return parent, nil
 		}
 		return table, nil
+	}
+	for i, elem := range tb.openStack {
+		if !isTableElement(elem) {
+			continue
+		}
+		if elem.Parent != nil {
+			if elem.Parent.IsHTMLTemplate() {
+				return elem.Parent.TemplateContent(), nil
+			}
+			return elem.Parent, elem
+		}
+		if i > 0 {
+			parent := tb.openStack[i-1]
+			if parent.IsHTMLTemplate() {
+				return parent.TemplateContent(), nil
+			}
+			return parent, nil
+		}
+		return elem, nil
 	}
 	return &tb.doc.Node, nil
 }
@@ -1294,6 +1340,7 @@ func (tb *treeBuilder) processStartTag(tag string, attrs []Attribute, selfClose 
 	}
 	if tag == "svg" || tb.svgDepth > 0 {
 		attrs = adjustForeignAttributes(attrs)
+		attrs = adjustSVGAttributes(attrs)
 		if tag == "svg" {
 			tb.svgDepth++
 		}

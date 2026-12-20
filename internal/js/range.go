@@ -67,6 +67,47 @@ func (r *Runtime) adjustLiveRangesForCharacterData(node *dom.Node, offset, end, 
 	visit(root)
 }
 
+func (r *Runtime) adjustLiveRangesForTextMerge(parent, target, merged *dom.Node, index, offset, mergedLength int) {
+	root := r
+	for root.iframeParent != nil {
+		root = root.iframeParent
+	}
+	visited := make(map[*Runtime]bool)
+	var visit func(*Runtime)
+	visit = func(runtime *Runtime) {
+		if runtime == nil || visited[runtime] {
+			return
+		}
+		visited[runtime] = true
+		for ran := range runtime.liveRanges {
+			adjust := func(boundary *rangeBoundary) {
+				if boundary.container == merged {
+					boundary.container = target
+					boundary.offset += offset
+					return
+				}
+				if boundary.container != parent {
+					return
+				}
+				switch boundary.offset {
+				case index:
+					boundary.container = target
+					boundary.offset = offset
+				case index + 1:
+					boundary.container = target
+					boundary.offset = mergedLength
+				}
+			}
+			adjust(&ran.start)
+			adjust(&ran.end)
+		}
+		for _, child := range runtime.iframeChildRuntimes {
+			visit(child)
+		}
+	}
+	visit(root)
+}
+
 func (r *Runtime) adjustLiveRangesForNodeRemoval(parent, removed *dom.Node, index int) {
 	root := r
 	for root.iframeParent != nil {
@@ -254,6 +295,9 @@ func (r *Runtime) installRangeMethods(obj *goja.Object, ran *jsRange) {
 	})
 	_ = obj.Set("comparePoint", func(call goja.FunctionCall) goja.Value {
 		return r.jsRangeComparePoint(call, ran)
+	})
+	_ = obj.Set("intersectsNode", func(call goja.FunctionCall) goja.Value {
+		return r.jsRangeIntersectsNode(call, ran)
 	})
 	_ = obj.Set("toString", func(call goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(rangeToString(ran))
@@ -1176,6 +1220,30 @@ func (r *Runtime) jsRangeIsPointInRange(call goja.FunctionCall, ran *jsRange) go
 	return r.vm.ToValue(compareBoundaryPoints(ran.start, point) <= 0 && compareBoundaryPoints(point, ran.end) <= 0)
 }
 
+func (r *Runtime) jsRangeIntersectsNode(call goja.FunctionCall, ran *jsRange) goja.Value {
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'intersectsNode': 1 argument required"))
+	}
+	node := r.getNode(call.Arguments[0])
+	if node == nil {
+		panic(r.vm.NewTypeError("Failed to execute 'intersectsNode': parameter 1 is not of type 'Node'"))
+	}
+	if nodeRoot(node) != nodeRoot(ran.start.container) {
+		return r.vm.ToValue(false)
+	}
+	if node == nodeRoot(node) {
+		return r.vm.ToValue(true)
+	}
+	parent := node.Parent
+	if parent == nil {
+		return r.vm.ToValue(false)
+	}
+	offset := childIndex(parent, node)
+	beforeEnd := compareBoundaryPoints(rangeBoundary{container: parent, offset: offset}, ran.end) < 0
+	afterStart := compareBoundaryPoints(rangeBoundary{container: parent, offset: offset + nodeChildCount(node)}, ran.start) > 0
+	return r.vm.ToValue(beforeEnd && afterStart)
+}
+
 func (r *Runtime) jsRangeComparePoint(call goja.FunctionCall, ran *jsRange) goja.Value {
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'comparePoint': 2 arguments required"))
@@ -1370,6 +1438,7 @@ func (r *Runtime) normalizeNode(node *dom.Node) {
 			r.replaceCharacterDataUnits(child, appendAt, 0, characterDataCodeUnits(next))
 			index := childIndex(node, next)
 			removal := snapshotChildRemovals([]*dom.Node{next})[0]
+			r.adjustLiveRangesForTextMerge(node, child, next, index, appendAt, appendAt+len(characterDataCodeUnits(next)))
 			r.adjustLiveRangesForNodeRemoval(node, next, index)
 			node.RemoveChild(next)
 			r.queueChildRemoval(node, next, removal.previous, removal.next)

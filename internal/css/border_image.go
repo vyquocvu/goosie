@@ -22,21 +22,25 @@ const (
 )
 
 type BorderImage struct {
-	Source    string
-	HasSlice  bool
-	Slice     [4]float32
-	SlicePct  [4]bool
-	Fill      bool
-	HasWidth  bool
-	Width     [4]float32
-	WidthU    [4]BorderImageWidthUnit
-	WidthPct  [4]bool
-	HasOutset bool
-	Outset    [4]float32
-	OutsetN   [4]bool
-	HasRepeat bool
-	RepeatX   BorderImageRepeat
-	RepeatY   BorderImageRepeat
+	Source         string
+	SourceRaw      string
+	HasSlice       bool
+	Slice          [4]float32
+	SlicePct       [4]bool
+	Fill           bool
+	HasWidth       bool
+	Width          [4]float32
+	WidthU         [4]BorderImageWidthUnit
+	WidthPct       [4]bool
+	HasOutset      bool
+	Outset         [4]float32
+	OutsetN        [4]bool
+	HasRepeat      bool
+	RepeatX        BorderImageRepeat
+	RepeatY        BorderImageRepeat
+	SliceComputed  string
+	WidthComputed  string
+	OutsetComputed string
 }
 
 func ParseBorderImageSource(value string) string {
@@ -251,7 +255,14 @@ func ParseBorderImageShorthand(value string) (source, slice, width, outset, repe
 		return "", "", "", "", "", false
 	}
 	repeat = strings.Join(repToks, " ")
-	toks := strings.Fields(parts[0])
+	toks := splitTopLevel(parts[0], ' ')
+	kept := toks[:0]
+	for _, tok := range toks {
+		if strings.TrimSpace(tok) != "" {
+			kept = append(kept, strings.TrimSpace(tok))
+		}
+	}
+	toks = kept
 	srcIdx := -1
 	for i, tok := range toks {
 		l := strings.ToLower(tok)

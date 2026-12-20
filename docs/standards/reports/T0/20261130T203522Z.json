@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "tier": "T0",
+  "state": "closed",
+  "commit": "780dc3adebe358f6ea82ccf575e6b5c628ce10a3",
+  "head": "4bb7d3e5f90c9434b429c5b894b287be83dbdff8",
+  "dirty": false,
+  "metadata_dirty": false,
+  "started": "2026-11-30T20:35:22Z",
+  "finished": "2026-11-30T20:40:14Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {},
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T0-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 80.617,
+      "log": "artifacts/standards/T0/20261130T203522Z/T0-G1.log",
+      "log_sha256": "1a5222aa54a241d28f9a183b74ee2644384c7eb73bc4ebb43888b1897b87c611"
+    },
+    {
+      "id": "T0-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 6.998,
+      "log": "artifacts/standards/T0/20261130T203522Z/T0-G2.log",
+      "log_sha256": "13e154df5600208143a3a3a421c724b70dbeb86ca17aa1c82855b710f6025604"
+    },
+    {
+      "id": "T0-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.306,
+      "log": "artifacts/standards/T0/20261130T203522Z/T0-G3.log",
+      "log_sha256": "736765e17145bcbe92389ada99b152e0784e4d1ccbd9517bc7d4c9f67ffed8e2"
+    },
+    {
+      "id": "T0-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 98.134,
+      "log": "artifacts/standards/T0/20261130T203522Z/T0-G4.log",
+      "log_sha256": "899953cb2180ed5318936ce9191fc11ddf77b7b9cfe48da0c71d83f36fe0e8dd"
+    },
+    {
+      "id": "T0-G5",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 103.728,
+      "log": "artifacts/standards/T0/20261130T203522Z/T0-G5.log",
+      "log_sha256": "77af5267647e1c4a860e8e8726f61646836cc7380f04aea56e29304100ab944c"
+    }
+  ]
+}

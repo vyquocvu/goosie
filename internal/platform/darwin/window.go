@@ -12,6 +12,9 @@ import "C"
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -131,6 +134,7 @@ func translate(ce C.GoosieEvent) (surface.Event, bool) {
 			ev.Button = button(ce.button)
 		case C.GOOSIE_POINTER_RELEASE:
 			ev.Action = surface.PointerRelease
+			ev.Button = button(ce.button)
 		case C.GOOSIE_POINTER_MOTION:
 			ev.Action = surface.PointerMotion
 		default:
@@ -140,6 +144,9 @@ func translate(ce C.GoosieEvent) (surface.Event, bool) {
 		ev.Kind = surface.EvKey
 		ev.Key = rune(ce.key)
 		ev.Mods = surface.KeyMod(ce.mods)
+		ev.KeyCode = uint16(ce.keycode)
+		ev.Repeat = ce.is_repeat != 0
+		ev.IMEHandled = ce.ime_handled != 0
 		if ce.action == C.GOOSIE_KEY_RELEASE {
 			ev.KeyAction = surface.KeyRelease
 		}
@@ -291,20 +298,36 @@ func (f *cgoAx) str(s string) *C.char {
 
 func (f *cgoAx) emit(siblings []ax.Node) {
 	for i, n := range siblings {
+		st := marshalAXState(n)
 		cur := len(f.nodes)
 		f.nodes = append(f.nodes, C.GoosieAxNode{
-			role:         axRoleCode(n.Role),
-			x0:           C.float(n.X0),
-			y0:           C.float(n.Y0),
-			x1:           C.float(n.X1),
-			y1:           C.float(n.Y1),
-			identifier:   f.str(n.ID),
-			label:        f.str(n.Label),
-			value:        f.str(n.Value),
-			href:         f.str(n.Href),
-			flags:        axFlags(n),
-			first_child:  -1,
-			next_sibling: -1,
+			role:          axRoleCode(n.Role),
+			x0:            C.float(n.X0),
+			y0:            C.float(n.Y0),
+			x1:            C.float(n.X1),
+			y1:            C.float(n.Y1),
+			identifier:    f.str(n.ID),
+			label:         f.str(n.Label),
+			value:         f.str(n.Value),
+			href:          f.str(n.Href),
+			flags:         axFlags(n, st),
+			first_child:   -1,
+			next_sibling:  -1,
+			checked_state: C.int(st.checkedState),
+			min_value:     C.double(st.minValue),
+			has_min_value: axCBool(st.hasMinValue),
+			max_value:     C.double(st.maxValue),
+			has_max_value: axCBool(st.hasMaxValue),
+			value_now:     C.double(st.valueNow),
+			has_value_now: axCBool(st.hasValueNow),
+			value_text:    f.str(st.valueText),
+			has_expanded:  axCBool(st.hasExpanded),
+			expanded:      axCBool(st.expanded),
+			has_modal:     axCBool(st.hasModal),
+			modal:         axCBool(st.modal),
+			has_required:  axCBool(st.hasRequired),
+			required:      axCBool(st.required),
+			orientation:   C.int(st.orientation),
 		})
 		if len(n.Children) > 0 {
 			f.nodes[cur].first_child = C.int(len(f.nodes))
@@ -350,26 +373,257 @@ func axRoleCode(role ax.Role) C.int {
 		return C.GOOSIE_AX_HEADING
 	case ax.RoleListBox:
 		return C.GOOSIE_AX_LIST_BOX
+	case ax.RoleNavigation:
+		return C.GOOSIE_AX_NAVIGATION
+	case ax.RoleMain:
+		return C.GOOSIE_AX_MAIN
+	case ax.RoleBanner:
+		return C.GOOSIE_AX_BANNER
+	case ax.RoleContentInfo:
+		return C.GOOSIE_AX_CONTENTINFO
+	case ax.RoleForm:
+		return C.GOOSIE_AX_FORM
+	case ax.RoleRegion:
+		return C.GOOSIE_AX_REGION
+	case ax.RoleArticle:
+		return C.GOOSIE_AX_ARTICLE
+	case ax.RoleComplementary:
+		return C.GOOSIE_AX_COMPLEMENTARY
+	case ax.RoleList:
+		return C.GOOSIE_AX_LIST
+	case ax.RoleListItem:
+		return C.GOOSIE_AX_LISTITEM
+	case ax.RoleTable:
+		return C.GOOSIE_AX_TABLE
+	case ax.RoleRow:
+		return C.GOOSIE_AX_ROW
+	case ax.RoleCell:
+		return C.GOOSIE_AX_CELL
+	case ax.RoleColumnHeader:
+		return C.GOOSIE_AX_COLUMNHEADER
+	case ax.RoleRowHeader:
+		return C.GOOSIE_AX_ROWHEADER
+	case ax.RoleRowGroup:
+		return C.GOOSIE_AX_ROWGROUP
+	case ax.RoleCaption:
+		return C.GOOSIE_AX_CAPTION
+	case ax.RoleTabPanel:
+		return C.GOOSIE_AX_TABPANEL
+	case ax.RoleMenu:
+		return C.GOOSIE_AX_MENU
+	case ax.RoleMenuBar:
+		return C.GOOSIE_AX_MENUBAR
+	case ax.RoleMenuItem:
+		return C.GOOSIE_AX_MENUITEM
+	case ax.RoleDialog:
+		return C.GOOSIE_AX_DIALOG
+	case ax.RoleAlertDialog:
+		return C.GOOSIE_AX_ALERTDIALOG
+	case ax.RoleAlert:
+		return C.GOOSIE_AX_ALERT
+	case ax.RoleSlider:
+		return C.GOOSIE_AX_SLIDER
+	case ax.RoleSpinButton:
+		return C.GOOSIE_AX_SPINBUTTON
+	case ax.RoleSearchBox:
+		return C.GOOSIE_AX_SEARCHBOX
+	case ax.RoleCheckBox:
+		return C.GOOSIE_AX_CHECKBOX
+	case ax.RoleRadio:
+		return C.GOOSIE_AX_RADIO
+	case ax.RoleRadioGroup:
+		return C.GOOSIE_AX_RADIOGROUP
+	case ax.RoleSwitch:
+		return C.GOOSIE_AX_SWITCH
+	case ax.RoleTree:
+		return C.GOOSIE_AX_TREE
+	case ax.RoleTreeItem:
+		return C.GOOSIE_AX_TREEITEM
+	case ax.RoleSeparator:
+		return C.GOOSIE_AX_SEPARATOR
+	case ax.RoleGrid:
+		return C.GOOSIE_AX_GRID
+	case ax.RoleGridCell:
+		return C.GOOSIE_AX_GRIDCELL
+	case ax.RoleTreeGrid:
+		return C.GOOSIE_AX_TREEGRID
+	case ax.RoleFigure:
+		return C.GOOSIE_AX_FIGURE
+	case ax.RoleDate:
+		return C.GOOSIE_AX_DATE
+	case ax.RoleTime:
+		return C.GOOSIE_AX_TIME
+	case ax.RoleDateTime:
+		return C.GOOSIE_AX_DATETIME
+	case ax.RoleColorWell:
+		return C.GOOSIE_AX_COLORWELL
 	default:
 		return C.GOOSIE_AX_GROUP
 	}
 }
 
-func axFlags(n ax.Node) C.int {
+func axFlags(n ax.Node, st axMarshaledState) C.int {
 	var flags C.int
-	if n.Selected {
+	if st.selected {
 		flags |= C.GOOSIE_AX_SELECTED
 	}
-	if n.Disabled {
+	if st.disabled {
 		flags |= C.GOOSIE_AX_DISABLED
 	}
 	if n.AddressBar {
 		flags |= C.GOOSIE_AX_ADDRESS_BAR
 	}
-	if n.Focused {
+	if st.focused {
 		flags |= C.GOOSIE_AX_FOCUSED
 	}
 	return flags
+}
+
+func axCBool(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func axAppKitRoleName(role ax.Role) string {
+	s := C.GoosieAxRoleName(axRoleCode(role))
+	if s == nil {
+		return ""
+	}
+	defer C.free(unsafe.Pointer(s))
+	return C.GoString(s)
+}
+
+type axMarshaledState struct {
+	checkedState int
+	minValue     float64
+	hasMinValue  bool
+	maxValue     float64
+	hasMaxValue  bool
+	valueNow     float64
+	hasValueNow  bool
+	valueText    string
+	hasValueText bool
+	expanded     bool
+	hasExpanded  bool
+	modal        bool
+	hasModal     bool
+	required     bool
+	hasRequired  bool
+	orientation  int
+	selected     bool
+	disabled     bool
+	focused      bool
+}
+
+func marshalAXState(n ax.Node) axMarshaledState {
+	st := axMarshaledState{checkedState: -1, selected: n.Selected, disabled: n.Disabled, focused: n.Focused}
+	var minText, maxText, nowText, textText string
+	var hasMinText, hasMaxText, hasNowText, hasTextText bool
+	for _, p := range n.Props {
+		switch p.Name {
+		case "checked":
+			switch n.Role {
+			case ax.RoleCheckBox, ax.RoleRadio, ax.RoleSwitch:
+				switch strings.ToLower(strings.TrimSpace(p.Value)) {
+				case "true":
+					st.checkedState = 1
+				case "false":
+					st.checkedState = 0
+				case "mixed":
+					st.checkedState = 2
+				}
+			}
+		case "selected":
+			st.selected = axBoolValue(p.Value)
+		case "disabled":
+			if axBoolValue(p.Value) {
+				st.disabled = true
+			}
+		case "focused":
+			if axBoolValue(p.Value) {
+				st.focused = true
+			}
+		case "expanded":
+			st.hasExpanded = true
+			st.expanded = axBoolValue(p.Value)
+		case "modal":
+			st.hasModal = true
+			st.modal = axBoolValue(p.Value)
+		case "required":
+			st.hasRequired = true
+			st.required = axBoolValue(p.Value)
+		case "orientation":
+			switch strings.ToLower(strings.TrimSpace(p.Value)) {
+			case "vertical":
+				st.orientation = 1
+			case "horizontal":
+				st.orientation = 2
+			}
+		case "valuemin":
+			minText, hasMinText = p.Value, true
+		case "valuemax":
+			maxText, hasMaxText = p.Value, true
+		case "valuenow":
+			nowText, hasNowText = p.Value, true
+		case "valuetext":
+			textText, hasTextText = p.Value, true
+		}
+	}
+	switch n.Role {
+	case ax.RoleSlider, ax.RoleSpinButton, ax.RoleProgressBar, ax.RoleMeter:
+		minValue, minOK := axNumberValue(minText)
+		maxValue, maxOK := axNumberValue(maxText)
+		nowValue, nowOK := axNumberValue(nowText)
+		if n.Role == ax.RoleProgressBar {
+			if hasMaxText && maxOK && hasNowText && nowOK {
+				lo := 0.0
+				if hasMinText && minOK {
+					lo = minValue
+				}
+				if maxValue > lo {
+					st.valueNow = (nowValue - lo) / (maxValue - lo)
+					st.hasValueNow = true
+					st.minValue = 0
+					st.hasMinValue = true
+					st.maxValue = 1
+					st.hasMaxValue = true
+				}
+			}
+		} else {
+			if hasMinText && minOK {
+				st.minValue = minValue
+				st.hasMinValue = true
+			}
+			if hasMaxText && maxOK {
+				st.maxValue = maxValue
+				st.hasMaxValue = true
+			}
+			if hasNowText && nowOK {
+				st.valueNow = nowValue
+				st.hasValueNow = true
+			}
+		}
+		if hasTextText && strings.TrimSpace(textText) != "" &&
+			(!hasNowText || strings.TrimSpace(textText) != strings.TrimSpace(nowText)) {
+			st.valueText = textText
+			st.hasValueText = true
+		}
+	}
+	return st
+}
+
+func axBoolValue(s string) bool {
+	return strings.EqualFold(strings.TrimSpace(s), "true")
+}
+
+func axNumberValue(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
 }
 
 func (w *Window) SetAccessibility(nodes []ax.Node) {

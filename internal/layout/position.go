@@ -25,10 +25,10 @@ func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 			anchors[obj.Style.AnchorName] = ObjectID(i)
 		}
 	}
-	positionSubtree(a, root, icb, icb, anchors, anchorNodes)
+	positionSubtree(a, root, icb, icb, anchors, anchorNodes, nil)
 }
 
-func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID) {
+func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
 	if s != nil && s.Display == style.DisplayNone {
@@ -54,53 +54,16 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 			shiftSubtree(a, id, dx, dy)
 			obj = a.Get(id)
 		case style.PositionSticky:
-			rel := containingBlock{cb.x0, cb.y0, cb.w, cb.h}
-			parentObj := a.Get(obj.Parent)
-			if parentObj != nil && parentObj.Style != nil {
-				x0, y0, x1, y1 := parentObj.ContentRect()
-				rel = containingBlock{x0, y0, x1 - x0, y1 - y0}
-			}
-			dx := float32(0)
-			if s.HasLeft {
-				dx = pctLen(a, s.Left, rel.w)
-			} else if s.HasRight {
-				dx = -pctLen(a, s.Right, rel.w)
-			}
-			dy := float32(0)
-			if s.HasTop {
-				dy = icb.y0 + pctLenV(a, s.Top, rel.h) - obj.Y
-				if dy < 0 {
-					dy = 0
-				}
-			} else if s.HasBottom {
-				dy = icb.y0 + icb.h - pctLenV(a, s.Bottom, rel.h) - (obj.Y + obj.H)
-				if dy > 0 {
-					dy = 0
-				}
-			}
-			if parentObj != nil && parentObj.Style != nil {
-				_, py0, _, py1 := parentObj.ContentRect()
-				if dy > 0 && obj.Y+obj.H+dy > py1 {
-					dy = py1 - (obj.Y + obj.H)
-					if dy < 0 {
-						dy = 0
-					}
-				} else if dy < 0 && obj.Y+dy < py0 {
-					dy = py0 - obj.Y
-					if dy > 0 {
-						dy = 0
-					}
-				}
-			}
+			dx, dy := stickyShift(a, id, obj, icb)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)
 				obj = a.Get(id)
 			}
 		case style.PositionAbsolute:
-			placeOutOfFlow(a, id, cb, anchors, anchorNodes)
+			placeOutOfFlow(a, id, cb, anchors, anchorNodes, parent)
 			obj = a.Get(id)
 		case style.PositionFixed:
-			placeOutOfFlow(a, id, icb, anchors, anchorNodes)
+			placeOutOfFlow(a, id, icb, anchors, anchorNodes, nil)
 			obj = a.Get(id)
 		}
 		if s.OffsetPath != "" && s.OffsetPath != "none" && s.OffsetDistance != 0 {
@@ -122,11 +85,364 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 		}
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes)
+		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes, obj)
 	}
 }
 
-func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID) {
+func axisScrollContainer(s *style.ComputedStyle, vertical bool) bool {
+	if s == nil {
+		return false
+	}
+	isContainer := func(o style.Overflow) bool {
+		return o == style.OverflowAuto || o == style.OverflowScroll || o == style.OverflowHidden
+	}
+	if vertical {
+		return isContainer(s.OverflowY) || isContainer(s.Overflow)
+	}
+	return isContainer(s.OverflowX) || isContainer(s.Overflow)
+}
+
+func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (containingBlock, float32) {
+	for pid := a.Get(id).Parent; pid != 0; pid = a.Get(pid).Parent {
+		p := a.Get(pid)
+		if p.Style == nil || !axisScrollContainer(p.Style, vertical) {
+			continue
+		}
+		pb := containingBlock{
+			x0: p.X + p.BorderLeft + p.PaddingLeft,
+			y0: p.Y + p.BorderTop + p.PaddingTop,
+			w:  p.W,
+			h:  p.H,
+		}
+		var scroll float32
+		if a.ScrollProvider != nil {
+			if vertical {
+				scroll = float32(a.ScrollProvider(p, "scrollTop"))
+			} else {
+				scroll = float32(a.ScrollProvider(p, "scrollLeft"))
+			}
+		}
+		return pb, scroll
+	}
+	if vertical {
+		return icb, a.RootScrollY
+	}
+	return icb, a.RootScrollX
+}
+
+func subtreeMarginBox(a *Arena, root ObjectID) (float32, float32, float32, float32, bool) {
+	var x0, y0, x1, y1 float32
+	found := false
+	stack := []ObjectID{}
+	if parent := a.Get(root); parent != nil {
+		stack = append(stack, parent.FirstKid)
+	}
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if id == 0 {
+			continue
+		}
+		o := a.Get(id)
+		if o == nil {
+			continue
+		}
+		if o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
+			continue
+		}
+		ox0, oy0, ox1, oy1 := o.BorderRect()
+		ox0 -= o.MarginLeft
+		oy0 -= o.MarginTop
+		ox1 += o.MarginRight
+		oy1 += o.MarginBottom
+		if !found {
+			x0, y0, x1, y1 = ox0, oy0, ox1, oy1
+			found = true
+		} else {
+			if ox0 < x0 {
+				x0 = ox0
+			}
+			if oy0 < y0 {
+				y0 = oy0
+			}
+			if ox1 > x1 {
+				x1 = ox1
+			}
+			if oy1 > y1 {
+				y1 = oy1
+			}
+		}
+		stack = append(stack, o.FirstKid)
+		stack = append(stack, o.NextSibling)
+	}
+	return x0, y0, x1, y1, found
+}
+
+func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float32, float32) {
+	s := obj.Style
+	parentObj := a.Get(obj.Parent)
+	hasParent := parentObj != nil && parentObj.Style != nil
+	var px0, py0, px1, py1 float32
+	if hasParent {
+		px0, py0, px1, py1 = parentObj.ContentRect()
+	}
+	bw := obj.BorderW()
+	bh := obj.BorderH()
+	var dx, dy float32
+	if s.HasTop || s.HasBottom {
+		pb, scrollY := scrollportFor(a, id, true, icb)
+		if s.HasBottom {
+			inset := pctLenV(a, s.Bottom, pb.h)
+			dy = pb.y0 + pb.h - inset + scrollY - (obj.Y + bh)
+			if dy > 0 {
+				dy = 0
+			}
+		}
+		if s.HasTop {
+			inset := pctLenV(a, s.Top, pb.h)
+			topDy := pb.y0 + scrollY + inset - (obj.Y + dy)
+			if topDy > 0 {
+				dy += topDy
+			}
+		}
+		if hasParent && axisScrollContainer(parentObj.Style, true) {
+			if _, ey0, _, ey1, found := subtreeMarginBox(a, obj.Parent); found {
+				if ey1 > py1 {
+					py1 = ey1
+				}
+				if ey0 < py0 {
+					py0 = ey0
+				}
+			}
+		}
+		if hasParent {
+			maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
+			if dy > maxDy {
+				dy = maxDy
+			}
+			minDy := py0 - (obj.Y - obj.MarginTop)
+			if dy < minDy {
+				dy = minDy
+			}
+		}
+	}
+	if s.HasLeft || s.HasRight {
+		pb, scrollX := scrollportFor(a, id, false, icb)
+		if s.HasRight {
+			inset := pctLen(a, s.Right, pb.w)
+			dx = pb.x0 + pb.w - inset + scrollX - (obj.X + bw)
+			if dx > 0 {
+				dx = 0
+			}
+		}
+		if s.HasLeft {
+			inset := pctLen(a, s.Left, pb.w)
+			leftDx := pb.x0 + scrollX + inset - (obj.X + dx)
+			if leftDx > 0 {
+				dx += leftDx
+			}
+		}
+		if hasParent && axisScrollContainer(parentObj.Style, false) {
+			if ex0, _, ex1, _, found := subtreeMarginBox(a, obj.Parent); found {
+				if ex1 > px1 {
+					px1 = ex1
+				}
+				if ex0 < px0 {
+					px0 = ex0
+				}
+			}
+		}
+		if hasParent {
+			maxDx := px1 - (obj.X + bw + obj.MarginRight)
+			if dx > maxDx {
+				dx = maxDx
+			}
+			minDx := px0 - (obj.X - obj.MarginLeft)
+			if dx < minDx {
+				dx = minDx
+			}
+		}
+	}
+	return dx, dy
+}
+
+func verticalChild(s *style.ComputedStyle) bool {
+	return s != nil && (s.WritingMode == "vertical-rl" || s.WritingMode == "vertical-lr")
+}
+
+func flexStaticOffsets(parent, child *Object) (float32, float32) {
+	if parent == nil || parent.Style == nil || child == nil || child.Style == nil {
+		return 0, 0
+	}
+	s := parent.Style
+	vertical := s.WritingMode == "vertical-rl" || s.WritingMode == "vertical-lr"
+	dir := s.FlexDirection
+	if vertical {
+		switch dir {
+		case style.FlexRow:
+			dir = style.FlexColumn
+		case style.FlexRowReverse:
+			dir = style.FlexColumnReverse
+		case style.FlexColumn:
+			dir = style.FlexRow
+		case style.FlexColumnReverse:
+			dir = style.FlexRowReverse
+		}
+	}
+	row := dir == style.FlexRow || dir == style.FlexRowReverse
+	mainSize, crossSize := parent.W, parent.H
+	mainChild := child.W + child.MarginLeft + child.MarginRight
+	crossChild := child.H + child.MarginTop + child.MarginBottom
+	if !row {
+		mainSize, crossSize = parent.H, parent.W
+		mainChild, crossChild = child.H+child.MarginTop+child.MarginBottom, child.W+child.MarginLeft+child.MarginRight
+	}
+	mainFree := mainSize - mainChild
+	crossFree := crossSize - crossChild
+	reverse := dir == style.FlexRowReverse || dir == style.FlexColumnReverse
+	if row && s.Direction == "rtl" {
+		reverse = !reverse
+	}
+	if vertical && row {
+		reverse = s.WritingMode == "vertical-rl"
+	}
+	justify := normalizeAxis(s.JustifyContent)
+	var mainLead float32
+	switch justify {
+	case "":
+		if reverse {
+			mainLead = mainFree
+		}
+	case "center":
+		mainLead = mainFree / 2
+	case "flex-start":
+		if reverse {
+			mainLead = mainFree
+		}
+	case "flex-end":
+		if !reverse {
+			mainLead = mainFree
+		}
+	case "space-around", "space-evenly":
+		mainLead = mainFree / 2
+	case "space-between":
+		if reverse {
+			mainLead = mainFree
+		}
+	}
+	rawJustify := strings.ToLower(strings.TrimSpace(s.JustifyContent))
+	if row {
+		switch rawJustify {
+		case "left":
+			mainLead = 0
+		case "right":
+			mainLead = mainFree
+		case "start":
+			mainLead = 0
+			if s.Direction == "rtl" || vertical && reverse {
+				mainLead = mainFree
+			}
+		case "end":
+			mainLead = mainFree
+			if s.Direction == "rtl" || vertical && reverse {
+				mainLead = 0
+			}
+		}
+	} else {
+		switch rawJustify {
+		case "top", "start", "left":
+			mainLead = 0
+		case "right":
+			if vertical {
+				mainLead = mainFree
+			} else {
+				mainLead = 0
+			}
+		case "bottom", "end":
+			mainLead = mainFree
+		}
+	}
+	if rawJustify == "space-between" && reverse {
+		mainLead = mainFree
+	}
+	align := strings.ToLower(strings.TrimSpace(child.Style.AlignSelf))
+	if align == "" || align == "auto" {
+		align = strings.ToLower(strings.TrimSpace(s.AlignItems))
+	}
+	crossReverse := s.FlexWrap == style.FlexWrapReverse
+	if vertical && !row && s.WritingMode == "vertical-rl" {
+		crossReverse = !crossReverse
+	}
+	alignReverse := !row && (s.Direction == "rtl" || vertical && s.WritingMode == "vertical-rl")
+	var crossLead float32
+	switch align {
+	case "center", "safe center", "unsafe center":
+		crossLead = crossFree / 2
+	case "flex-start":
+		if crossReverse {
+			crossLead = crossFree
+		}
+	case "flex-end":
+		if !crossReverse {
+			crossLead = crossFree
+		}
+	case "start":
+		if alignReverse {
+			crossLead = crossFree
+		}
+	case "end":
+		if !alignReverse {
+			crossLead = crossFree
+		}
+	case "self-start":
+		switch {
+		case row && verticalChild(child.Style) && child.Style.Direction == "rtl":
+			crossLead = crossFree
+		case child.Style.WritingMode == "vertical-rl" && child.Style.Direction == "rtl":
+			crossLead = crossFree
+		case child.Style.WritingMode == s.WritingMode && vertical:
+			if alignReverse {
+				crossLead = crossFree
+			}
+		}
+	case "self-end":
+		crossLead = crossFree
+		if row && verticalChild(child.Style) && child.Style.Direction == "rtl" {
+			crossLead = 0
+		} else if child.Style.WritingMode == s.WritingMode && vertical && alignReverse {
+			crossLead = 0
+		}
+	case "left", "right":
+		crossLead = 0
+		if vertical {
+			crossLead = crossFree
+		} else if align == "right" {
+			crossLead = crossFree
+		}
+	case "last baseline":
+		if alignReverse {
+			crossLead = 0
+		} else {
+			crossLead = crossFree
+		}
+	case "baseline", "first baseline":
+		if alignReverse {
+			crossLead = crossFree
+		} else {
+			crossLead = 0
+		}
+	default:
+		if crossReverse {
+			crossLead = crossFree
+		}
+	}
+	if row {
+		return mainLead, crossLead
+	}
+	return crossLead, mainLead
+}
+
+func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
 	obj.flags &^= flagOutOfFlow
@@ -146,6 +462,12 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	x := obj.StaticX
 	w := obj.W
 	shrinkW := pctLen(a, s.Width, cb.w) < 0
+	if shrinkW {
+		if rw, _, replaced := replacedSize(a, obj, cb.w); replaced {
+			w = rw
+			shrinkW = false
+		}
+	}
 	centerX := normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight
 	stretched := false
 	if !shrinkW {
@@ -170,6 +492,9 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 
 	y := obj.StaticY
+	if !s.HasTop && !s.HasBottom && cb.h > 0 && (y < cb.y0-0.5 || y > cb.y0+cb.h+0.5) {
+		y = cb.y0 + obj.MarginTop
+	}
 	h := obj.H
 	explicitH := pctLenV(a, s.Height, sizeH) >= 0
 	centerY := normalizeAxis(s.AlignSelf) == "center" && s.HasTop && s.HasBottom
@@ -189,6 +514,18 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		y = cb.y0 + obj.MarginTop + insetT
 	} else if s.HasTop {
 		y = cb.y0 + obj.MarginTop + insetT
+	}
+
+	if parent != nil && parent.Style != nil && (parent.Style.Display == style.DisplayFlex || parent.Style.Display == style.DisplayInlineFlex) {
+		if parent.Style.Direction == "rtl" {
+		}
+		flexX, flexY := flexStaticOffsets(parent, obj)
+		if !s.HasLeft && !s.HasRight {
+			x += flexX + obj.MarginLeft
+		}
+		if !s.HasTop && !s.HasBottom {
+			y += flexY + obj.MarginTop
+		}
 	}
 
 	if s.WidthAnchor != "" {
@@ -268,6 +605,19 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		blockInto(a, id, measureW)
 	}
 	obj = a.Get(id)
+	if explicitH {
+		obj.H = h
+		if obj.DefiniteH < 0 {
+			obj.DefiniteH = h
+			if imposedHeightAffectsContent(a, id) {
+				clearInlineLaidOut(a, id)
+				blockIntoSized(a, id, measureW)
+				obj = a.Get(id)
+				obj.H = h
+				obj.DefiniteH = h
+			}
+		}
+	}
 	inlineInto(a, id)
 	obj = a.Get(id)
 	if s.WidthAnchor != "" {
@@ -310,6 +660,19 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 				obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
 			}
 			obj = a.Get(id)
+			wantW := obj.W
+			if finalW := wantW + obj.MarginLeft + obj.MarginRight + extra; finalW != measureW && finalW > 0 {
+				clearInlineLaidOut(a, id)
+				state := setPctBase(a, pctBase(a, cb.w), cb.h)
+				blockInto(a, id, finalW)
+				restorePctBase(a, state)
+				inlineInto(a, id)
+				obj = a.Get(id)
+				obj.W = wantW
+				if s.HasRight && !s.HasLeft {
+					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
+				}
+			}
 		}
 	}
 	if explicitH {
@@ -400,7 +763,10 @@ func absposContentW(a *Arena, id ObjectID) (float32, bool) {
 	walk = func(cid ObjectID) {
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 			k := a.Get(kid)
-			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if isOutOfFlow(k.Style) && (k.Node == nil || !k.Node.Text()) {
 				continue
 			}
 			if k.FirstKid == 0 {

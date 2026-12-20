@@ -58,15 +58,24 @@ type cssomRuntimeState struct {
 	admission    CSSOMAdmissionFunc
 	constructed  map[*goja.Object]*cachedCSSRules
 	documentDeps map[*dom.Document][]goja.Value
+	cached       CSSOMOverlay
+	cachedOK     bool
+	ownerDoc     *dom.Document
+	owners       []*dom.Node
+	ownersOK     bool
 }
 
 func (r *Runtime) cssomState() *cssomRuntimeState {
 	if r == nil || r.vm == nil || r.cssStyleSheetProto == nil {
 		return nil
 	}
+	if r.cssomStatePtr != nil {
+		return r.cssomStatePtr
+	}
 	if value := r.cssStyleSheetProto.Get(cssomStateKey); value != nil && !goja.IsUndefined(value) {
 		if object, ok := value.(*goja.Object); ok {
 			if holder, ok := object.Export().(*cssomStateObject); ok {
+				r.cssomStatePtr = holder.state
 				return holder.state
 			}
 		}
@@ -76,6 +85,7 @@ func (r *Runtime) cssomState() *cssomRuntimeState {
 		documentDeps: make(map[*dom.Document][]goja.Value),
 	}
 	_ = r.cssStyleSheetProto.DefineDataProperty(cssomStateKey, r.vm.NewDynamicObject(&cssomStateObject{state: state}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	r.cssomStatePtr = state
 	return state
 }
 
@@ -95,6 +105,17 @@ func (r *Runtime) CSSOMOverlaySnapshot() CSSOMOverlay {
 	return r.cssomOverlaySnapshot()
 }
 
+func (r *Runtime) CSSOMRevision() uint64 {
+	state := r.cssomState()
+	if state == nil {
+		return 0
+	}
+	state.mu.Lock()
+	revision := state.revision
+	state.mu.Unlock()
+	return revision
+}
+
 func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 	state := r.cssomState()
 	if state == nil {
@@ -102,14 +123,29 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 	}
 	state.mu.Lock()
 	revision := state.revision
+	if state.cachedOK && state.cached.Revision == revision {
+		cached := state.cached
+		state.mu.Unlock()
+		return cached
+	}
 	adopted := make(map[*dom.Document][]goja.Value, len(state.documentDeps))
 	for doc, sheets := range state.documentDeps {
 		adopted[doc] = append([]goja.Value(nil), sheets...)
 	}
+	ownersOK := state.ownersOK && state.ownerDoc == r.domDoc
+	owners := append([]*dom.Node(nil), state.owners...)
 	state.mu.Unlock()
-	out := CSSOMOverlay{Revision: revision}
 	doc := r.domDoc
-	for _, owner := range styleSheetOwners(doc) {
+	if !ownersOK {
+		owners = styleSheetOwners(doc)
+		state.mu.Lock()
+		state.ownerDoc = doc
+		state.owners = append([]*dom.Node(nil), owners...)
+		state.ownersOK = true
+		state.mu.Unlock()
+	}
+	out := CSSOMOverlay{Revision: revision}
+	for _, owner := range owners {
 		view := r.sheetRuleView(owner)
 		sheet := CSSOMSheet{
 			Owner:   owner,
@@ -147,6 +183,8 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 	}
 	state.mu.Lock()
 	out.Revision = state.revision
+	state.cached = out
+	state.cachedOK = true
 	state.mu.Unlock()
 	return out
 }
@@ -281,7 +319,7 @@ func (r *Runtime) newConstructedStyleSheet(newTarget *goja.Object) *goja.Object 
 		}
 	}
 	_ = obj.SetPrototype(prototype)
-	view := &cachedCSSRules{object: obj, constructed: true}
+	view := &cachedCSSRules{object: obj, constructed: true, base: r.sheetBaseURL(nil)}
 	if state := r.cssomState(); state != nil {
 		state.mu.Lock()
 		state.constructed[obj] = view
@@ -344,16 +382,245 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 		}
 	}
 	view.effective = text
-	view.parsed = css.Parse(text).Rules
+	view.parsed = cssRulesForCSSOM(text)
 	view.rules = r.wrapCSSRules(view, view.parsed)
 	r.markCSSOMDirty()
 }
 
+func splitFontFaceSrcComponents(value string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, value[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, value[start:])
+	return out
+}
+
+func validFontFaceSrc(value string) bool {
+	for _, component := range splitFontFaceSrcComponents(value) {
+		if validFontFaceSrcComponent(strings.TrimSpace(component)) {
+			return true
+		}
+	}
+	return false
+}
+
+func validFontFaceSrcComponent(component string) bool {
+	lower := strings.ToLower(component)
+	if !(strings.HasPrefix(lower, "url(") || strings.HasPrefix(lower, "local(")) {
+		return false
+	}
+	open := strings.IndexByte(component, '(')
+	if open < 0 {
+		return false
+	}
+	depth := 0
+	close := -1
+	for i := open; i < len(component); i++ {
+		if component[i] == '(' {
+			depth++
+		} else if component[i] == ')' {
+			depth--
+			if depth == 0 {
+				close = i
+				break
+			}
+		}
+	}
+	if close < 0 || strings.TrimSpace(component[open+1:close]) == "" {
+		return false
+	}
+	if strings.HasPrefix(lower, "local(") && !validFontLocalReference(component[open+1:close]) {
+		return false
+	}
+	if strings.HasPrefix(lower, "url(") {
+		body := strings.TrimSpace(component[open+1 : close])
+		if body == "" {
+			return false
+		}
+		if body[0] != '"' && body[0] != '\'' && strings.ContainsAny(body, " \t\n\r") {
+			return false
+		}
+	}
+	rest := strings.TrimSpace(component[close+1:])
+	if strings.HasPrefix(lower, "local(") && rest != "" {
+		return false
+	}
+	seenTech := false
+	for rest != "" {
+		r, next, ok := consumeFontFaceFunction(rest)
+		if !ok {
+			return false
+		}
+		if r == "format" && seenTech {
+			return false
+		}
+		if r == "tech" {
+			seenTech = true
+		}
+		rest = next
+	}
+	return true
+}
+
+func consumeFontFaceFunction(text string) (string, string, bool) {
+	text = strings.TrimSpace(text)
+	open := strings.IndexByte(text, '(')
+	if open <= 0 {
+		return "", "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(text[:open]))
+	if name != "format" && name != "tech" {
+		return "", "", false
+	}
+	depth := 0
+	for i := open; i < len(text); i++ {
+		if text[i] == '(' {
+			depth++
+		} else if text[i] == ')' {
+			depth--
+			if depth == 0 {
+				body := strings.TrimSpace(text[open+1 : i])
+				if name == "format" && !validFontFormatTokens(body) {
+					return "", "", false
+				}
+				if name == "local" && !validFontLocalReference(body) {
+					return "", "", false
+				}
+				if name == "tech" && !validFontTechReference(body) {
+					return "", "", false
+				}
+				return name, strings.TrimSpace(text[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func validFontLocalReference(body string) bool {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return false
+	}
+	if body[0] == '"' || body[0] == '\'' {
+		return len(body) >= 2 && body[len(body)-1] == body[0]
+	}
+	switch strings.ToLower(strings.Join(strings.Fields(body), " ")) {
+	case "default", "inherit", "initial", "unset", "revert", "revert-layer", "none", "normal", "auto":
+		return false
+	}
+	return true
+}
+
+func validFontTechReference(body string) bool {
+	known := map[string]bool{"color-colrv0": true, "color-colrv1": true, "color-svg": true, "color-sbix": true, "color-cbdt": true, "variations": true, "palettes": true, "incremental": true, "features-opentype": true, "features-aat": true, "features-graphite": true}
+	for _, token := range strings.Split(strings.ToLower(body), ",") {
+		if !known[strings.TrimSpace(token)] {
+			return false
+		}
+	}
+	return strings.TrimSpace(body) != ""
+}
+
+func canonicalFontFaceSrc(value string) string {
+	lower := strings.ToLower(value)
+	var b strings.Builder
+	for i := 0; i < len(value); {
+		idx := strings.Index(lower[i:], "tech(")
+		if idx < 0 {
+			b.WriteString(value[i:])
+			break
+		}
+		idx += i
+		b.WriteString(value[i:idx])
+		open := idx + len("tech(")
+		depth := 1
+		end := open
+		for end < len(value) && depth > 0 {
+			if value[end] == '(' {
+				depth++
+			} else if value[end] == ')' {
+				depth--
+			}
+			end++
+		}
+		if depth != 0 {
+			b.WriteString(value[idx:])
+			break
+		}
+		b.WriteString("tech(")
+		b.WriteString(strings.ToLower(value[open : end-1]))
+		b.WriteString(")")
+		i = end
+	}
+	return b.String()
+}
+func validFontFormatTokens(body string) bool {
+	if body == "" {
+		return false
+	}
+	tokens := strings.Fields(strings.ToLower(body))
+	if len(tokens) != 1 {
+		return false
+	}
+	token := strings.Trim(tokens[0], "\"'")
+	switch token {
+	case "collection", "opentype", "truetype", "woff", "woff2", "embedded-opentype", "svg", "auto", "default", "inherit", "initial", "none", "normal", "xyzzy":
+		return token == "collection" || token == "opentype" || token == "truetype" || token == "woff" || token == "woff2" || token == "embedded-opentype" || token == "svg"
+	}
+	return strings.HasPrefix(tokens[0], "\"") || strings.HasPrefix(tokens[0], "'")
+}
 func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uint32) {
-	r.admitCSSOMText(source)
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(source)), "@font-face") {
+		r.admitCSSOMText(source)
+	}
 	parsed := css.Parse(source)
+	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 1 {
+		if uint64(index) > uint64(len(view.parsed)) {
+			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
+		}
+		at := int(index)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index >= at {
+				info.index++
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		rule := css.Rule{SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(parsed.FontFaces[0].Declarations)}
+		view.parsed = append(view.parsed, css.Rule{})
+		copy(view.parsed[at+1:], view.parsed[at:])
+		view.parsed[at] = rule
+		view.rules = append(view.rules, nil)
+		copy(view.rules[at+1:], view.rules[at:])
+		view.rules[at] = r.wrapCSSStyleRule(view, at)
+		view.effective += "\n" + source
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if len(parsed.Rules) != 1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
+	}
+	for _, selector := range parsed.Rules[0].SelectorStrs {
+		if strings.HasPrefix(strings.TrimSpace(selector), "@") {
+			continue
+		}
+		if _, err := css.ParseSelectorList(selector); err != nil {
+			panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
+		}
 	}
 	if uint64(index) > uint64(len(view.parsed)) {
 		max := len(view.parsed)
@@ -364,7 +631,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
 	r.admitCSSOMText(text)
-	next := css.Parse(text).Rules
+	next := cssRulesForCSSOM(text)
 	if len(next) != len(view.parsed)+1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
@@ -383,7 +650,119 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 	r.notifyCSSOMChange(view)
 }
 
+func isFontFaceCSSRule(rule css.Rule) bool {
+	return len(rule.SelectorStrs) == 1 && rule.SelectorStrs[0] == "@font-face"
+}
+
+func filterFontFaceDeclarations(decls []css.Declaration) []css.Declaration {
+	out := make([]css.Declaration, 0, len(decls))
+	for _, d := range decls {
+		name := strings.ToLower(strings.TrimSpace(d.Property))
+		if !validFontFaceDescriptor(name, strings.TrimSpace(d.Value)) {
+			continue
+		}
+		if name == "font-width" || name == "font-stretch" {
+			d.Property = "font-width"
+		}
+		if name == "src" {
+			d.Value = canonicalFontFaceSrc(d.Value)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func validFontFaceDescriptor(name, value string) bool {
+	v := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	switch name {
+	case "font-stretch", "font-width":
+		if v == "auto" {
+			return true
+		}
+		keywords := map[string]bool{"ultra-condensed": true, "extra-condensed": true, "condensed": true, "semi-condensed": true, "normal": true, "semi-expanded": true, "expanded": true, "extra-expanded": true, "ultra-expanded": true}
+		fields := strings.Fields(v)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, f := range fields {
+			if keywords[f] {
+				continue
+			}
+			if strings.HasSuffix(f, "%") {
+				if n, err := strconv.ParseFloat(strings.TrimSuffix(f, "%"), 64); err == nil && n >= 0 {
+					continue
+				}
+			}
+			return false
+		}
+		return true
+	case "ascent-override", "descent-override", "line-gap-override":
+		if v == "normal" {
+			return true
+		}
+		if strings.HasSuffix(v, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil && n >= 0 {
+				return true
+			}
+		}
+		return false
+	case "size-adjust":
+		if v == "auto" {
+			return true
+		}
+		if strings.HasSuffix(v, "%") {
+			if n, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil && n >= 0 {
+				return true
+			}
+		}
+		return false
+	case "font-style":
+		if v == "normal" || v == "italic" {
+			return true
+		}
+		return strings.HasPrefix(v, "oblique") && !strings.Contains(v, "normal")
+	case "font-weight":
+		fields := strings.Fields(v)
+		if len(fields) == 0 || len(fields) > 2 {
+			return false
+		}
+		for _, f := range fields {
+			switch f {
+			case "normal", "bold":
+			default:
+				if n, err := strconv.ParseFloat(f, 64); err != nil || n < 1 || n > 1000 {
+					return false
+				}
+			}
+		}
+		return true
+	case "font-family":
+		return strings.TrimSpace(value) != ""
+	case "src":
+		return validFontFaceSrc(value)
+	case "unicode-range", "font-display", "font-feature-settings", "font-variation-settings":
+		return strings.TrimSpace(value) != ""
+	}
+	return false
+}
+
 func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
+	if uint64(index) < uint64(len(view.parsed)) && isFontFaceCSSRule(view.parsed[int(index)]) {
+		at := int(index)
+		view.parsed = append(view.parsed[:at], view.parsed[at+1:]...)
+		view.rules = append(view.rules[:at], view.rules[at+1:]...)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index > at {
+				info.index--
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		if len(view.parsed) == 0 {
+			view.effective = ""
+		}
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if uint64(index) >= uint64(len(view.parsed)) {
 		max := int64(len(view.parsed)) - 1
 		panic(r.domError("IndexSizeError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The index provided ("+strconv.FormatUint(uint64(index), 10)+") is larger than the maximum index ("+strconv.FormatInt(max, 10)+")."))
@@ -394,7 +773,7 @@ func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
 		panic(r.domError("SyntaxError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The rule could not be removed."))
 	}
 	r.admitCSSOMText(text)
-	next := css.Parse(text).Rules
+	next := cssRulesForCSSOM(text)
 	if len(next) != len(view.parsed)-1 {
 		panic(r.domError("SyntaxError", "Failed to execute 'deleteRule' on 'CSSStyleSheet': The rule could not be removed."))
 	}
@@ -501,7 +880,7 @@ func cssomTextSegments(text string, ruleCount int) ([]cssomTextSegment, bool) {
 			i++
 		}
 	segmentDone:
-		count := len(css.Parse(text[start:i]).Rules)
+		count := cssomStylesheetRuleCount(css.Parse(text[start:i]))
 		segments = append(segments, cssomTextSegment{start: start, end: i, ruleStart: ruleStart, ruleCount: count})
 		ruleStart += count
 	}
@@ -523,16 +902,17 @@ func cssomSegmentForRule(segments []cssomTextSegment, index int) (cssomTextSegme
 
 func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
 	parsed := css.Parse(text)
-	if index < 0 || index > len(parsed.Rules) {
+	count := cssomStylesheetRuleCount(parsed)
+	if index < 0 || index > count {
 		return "", false
 	}
-	if index == len(parsed.Rules) {
+	if index == count {
 		if text != "" && !isCSSOMSpace(text[len(text)-1]) {
 			text += "\n"
 		}
 		return text + rule, true
 	}
-	segments, ok := cssomTextSegments(text, len(parsed.Rules))
+	segments, ok := cssomTextSegments(text, count)
 	if !ok {
 		return "", false
 	}
@@ -545,10 +925,11 @@ func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
 
 func mutateCSSOMRuleText(text string, index int, replacement string, remove bool) (string, bool) {
 	parsed := css.Parse(text)
-	if index < 0 || index >= len(parsed.Rules) {
+	count := cssomStylesheetRuleCount(parsed)
+	if index < 0 || index >= count {
 		return "", false
 	}
-	segments, ok := cssomTextSegments(text, len(parsed.Rules))
+	segments, ok := cssomTextSegments(text, count)
 	if !ok {
 		return "", false
 	}

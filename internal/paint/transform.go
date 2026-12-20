@@ -6,11 +6,17 @@ import (
 )
 
 func ResolveTransform(funcs []css.TransformFunc, origin css.TransformOrigin, elementWidth, elementHeight float32) frame.Matrix3x2 {
+	return ResolveTransformAt(funcs, origin, 0, 0, elementWidth, elementHeight)
+}
+
+func ResolveTransformAt(funcs []css.TransformFunc, origin css.TransformOrigin, x, y, elementWidth, elementHeight float32) frame.Matrix3x2 {
 	if len(funcs) == 0 {
 		return frame.MatrixIdentity
 	}
 
 	ox, oy := origin.ResolveOrigin(elementWidth, elementHeight)
+	ox += x
+	oy += y
 
 	result := frame.MatrixTranslate(ox, oy)
 

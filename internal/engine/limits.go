@@ -200,6 +200,7 @@ func (b *cssBudget) check(src string, inline bool) error {
 				return geometryRefusal(geometryBranchNonFinite, property, t.Value, t.Unit, n, t.NumVal)
 			}
 			if t.Type != css.TokenNumber && !isBorderRadiusProperty(property) &&
+				!(property == "" && strings.EqualFold(t.Unit, "n")) &&
 				(math.Abs(n) > MaxGeometry || math.Abs(t.NumVal) > MaxGeometry) {
 				return geometryRefusal(geometryBranchMagnitude, property, t.Value, t.Unit, n, t.NumVal)
 			}
@@ -306,11 +307,11 @@ func selectorFanOut(sel css.Selector, stats documentStats) int64 {
 	for _, c := range key.Conditions {
 		switch c.Type {
 		case css.CondID:
-			sum += int64(stats.keyCount[keyID+c.Value])
+			sum += int64(stats.idCount[c.Value])
 		case css.CondClass:
-			sum += int64(stats.keyCount[keyClass+c.Value])
+			sum += int64(stats.classCount[c.Value])
 		case css.CondType:
-			sum += int64(stats.keyCount[keyTag+c.Value])
+			sum += int64(stats.tagCount[c.Value])
 		}
 	}
 	if sum < 1 {
@@ -322,18 +323,16 @@ func selectorFanOut(sel css.Selector, stats documentStats) int64 {
 type documentStats struct {
 	nodes, depth, siblings int
 	elements               int
-	keyCount               map[string]int
+	idCount                map[string]int
+	classCount             map[string]int
+	tagCount               map[string]int
 }
-
-const (
-	keyID    = "i:"
-	keyClass = "c:"
-	keyTag   = "t:"
-)
 
 func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
 	var stats documentStats
-	stats.keyCount = make(map[string]int)
+	stats.idCount = make(map[string]int, 64)
+	stats.classCount = make(map[string]int, 64)
+	stats.tagCount = make(map[string]int, 32)
 	if doc == nil {
 		return stats, fmt.Errorf("missing document")
 	}
@@ -341,8 +340,9 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 		n     *dom.Node
 		depth int
 	}
-	stack := []entry{{&doc.Node, 0}}
-	seen := make(map[*dom.Node]bool)
+	stack := make([]entry, 0, 64)
+	stack = append(stack, entry{&doc.Node, 0})
+	seen := make(map[*dom.Node]bool, 256)
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -368,12 +368,12 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 		}
 		if e.n.Element() {
 			stats.elements++
-			stats.keyCount[keyTag+e.n.Data]++
+			stats.tagCount[e.n.Data]++
 			if id := e.n.GetAttribute("id"); id != "" {
-				stats.keyCount[keyID+id]++
+				stats.idCount[id]++
 			}
 			for _, cls := range e.n.ClassList() {
-				stats.keyCount[keyClass+cls]++
+				stats.classCount[cls]++
 			}
 		}
 		if visit != nil {
@@ -422,6 +422,14 @@ func validateStyle(s *style.ComputedStyle) error {
 }
 
 func validateArena(a *layout.Arena) error {
+	return validateArenaMode(a, false)
+}
+
+func validateArenaPrePositioning(a *layout.Arena) error {
+	return validateArenaMode(a, true)
+}
+
+func validateArenaMode(a *layout.Arena, prePositioning bool) error {
 	if a == nil || len(a.Objects) < 2 {
 		return fmt.Errorf("missing layout arena")
 	}
@@ -433,10 +441,42 @@ func validateArena(a *layout.Arena) error {
 		if err := validateStyle(o.Style); err != nil {
 			return fmt.Errorf("object %d: %w", i, err)
 		}
+		if prePositioning && o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
+			continue
+		}
 		if !safeGeometry(o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
-			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline) ||
+			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, o.LastBaseline) ||
 			!safeGeometry(o.ContentRect()) || !safeGeometry(o.BorderRect()) {
-			return fmt.Errorf("layout object %d geometry must be finite with absolute value <= %d CSS pixels", i, MaxGeometry)
+			tag := ""
+			if o.Node != nil {
+				tag = o.Node.Data
+			}
+			ancestry := ""
+			for p, depth := o.Parent, 0; p != 0 && depth < 6; depth++ {
+				po := &a.Objects[p]
+				pt := ""
+				if po.Node != nil {
+					pt = po.Node.Data
+				}
+				disp := ""
+				if po.Style != nil {
+					disp = fmt.Sprintf(" disp=%v pos=%v gridRows=%v", po.Style.Display, po.Style.Position, len(po.GridRows))
+				}
+				ancestry += fmt.Sprintf(" <- %q(obj %d y=%v h=%v mt=%v mb=%v%s)", pt, p, po.Y, po.H, po.MarginTop, po.MarginBottom, disp)
+				p = po.Parent
+			}
+			styleBits := ""
+			if o.Style != nil {
+				styleBits = fmt.Sprintf(" pos=%v top=%v bottom=%v left=%v right=%v hasT=%v hasB=%v hasL=%v hasR=%v height=%v minH=%v maxH=%v fontSize=%v lineHeight=%v staticX=%v staticY=%v definiteH=%v transform=%v",
+					o.Style.Position, o.Style.Top, o.Style.Bottom, o.Style.Left, o.Style.Right, o.Style.HasTop, o.Style.HasBottom, o.Style.HasLeft, o.Style.HasRight,
+					o.Style.Height, o.Style.MinHeight, o.Style.MaxHeight, o.Style.FontSize, o.Style.LineHeight, o.StaticX, o.StaticY, o.DefiniteH, o.Style.Transform)
+			}
+			if o.Node != nil && o.Node.Element() {
+				styleBits += fmt.Sprintf(" id=%q class=%q", o.Node.GetAttribute("id"), o.Node.GetAttribute("class"))
+			}
+			return fmt.Errorf("layout object %d geometry must be finite with absolute value <= %d CSS pixels: tag=%q x=%v y=%v w=%v h=%v mt=%v mr=%v mb=%v ml=%v pt=%v pr=%v pb=%v pl=%v bt=%v br=%v bb=%v bl=%v baseline=%v%s%s",
+				i, MaxGeometry, tag, o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
+				o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, styleBits, ancestry)
 		}
 	}
 	return nil
@@ -557,7 +597,12 @@ func checkedSheets(doc *dom.Document, sources []string, base string, linker CSSL
 	stats, err := walkDocument(doc, func(n *dom.Node) error {
 		if n.Element() && n.Data == "style" {
 			if css.MatchMediaWithOptions(n.GetAttribute("media"), mediaOpts) {
-				all = append(all, cssSource{text: n.TextContent()})
+				text := n.TextContent()
+				source := cssSource{text: text}
+				if linker != nil && strings.Contains(strings.ToLower(text), "@import") {
+					source = cssSource{text: expandCSSImports(linker, base, absolutizeCSSURLs(text, base), linked, sub, cache, 1, onMixed), remote: true}
+				}
+				all = append(all, source)
 			}
 		}
 		if n.Element() && n.Data == "link" && linker != nil && linksLeft > 0 && !n.HasAttribute("disabled") {

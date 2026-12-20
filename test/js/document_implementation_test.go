@@ -220,7 +220,7 @@ func TestDetachedDocumentTitleIsTextAndIsWritable(t *testing.T) {
 }
 
 // qc:BR-208
-func TestDocumentImplementationOmitsUnimplementedMembers(t *testing.T) {
+func TestDocumentImplementationExposesHasFeature(t *testing.T) {
 	rt := detachedRuntime(t, `<!DOCTYPE html><html><head><title>Main</title></head><body></body></html>`)
 	got := evalString(t, rt, `[
 		Object.keys(document.implementation).join(","),
@@ -229,7 +229,7 @@ func TestDocumentImplementationOmitsUnimplementedMembers(t *testing.T) {
 		typeof document.implementation.createHTMLDocument,
 		String(typeof document.title) + "," + String(document.title)
 	].join("|")`)
-	want := "createHTMLDocument,createDocumentType,createDocument|function|undefined|function|string,Main"
+	want := "createHTMLDocument,createDocumentType,createDocument|function|function|function|string,Main"
 	if got != want {
 		t.Errorf("implementation members: got %q want %q", got, want)
 	}

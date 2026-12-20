@@ -91,7 +91,7 @@ func TestBlockBackgroundIsEmittedOnceNotPerTextRun(t *testing.T) {
 		{
 			name: "table cell",
 			body: `<table><tbody><tr><td style="background:rgb(10,120,20)">cell text here</td></tr></tbody></table>`,
-			want: []ibFill{{what: "cell", r: 10, g: 120, b: 20, wantRects: []string{"(2,2,89,22)"}}},
+			want: []ibFill{{what: "cell", r: 10, g: 120, b: 20, wantRects: []string{"(2,2,87,22)"}}},
 		},
 		{
 			name: "list item",

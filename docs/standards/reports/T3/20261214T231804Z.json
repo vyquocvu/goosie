@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "tier": "T3",
+  "state": "closed",
+  "commit": "8c686d8c45ee06ad3ce16291db9f3cd242648a6b",
+  "head": "8c686d8c45ee06ad3ce16291db9f3cd242648a6b",
+  "dirty": false,
+  "metadata_dirty": true,
+  "started": "2026-12-14T23:18:04Z",
+  "finished": "2026-12-14T23:20:18Z",
+  "environment": {
+    "go": "go version go1.26.11 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {
+    "testdata/wpt-config.json": {
+      "sha256": "9c17e40388bc9be885004594242983169ce473ff5153ab34ab8a230719639f71",
+      "values": {
+        "wpt_min_pass_rate": 85.0,
+        "wpt_per_test_threshold": 95.0
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T3-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 14.557,
+      "log": "artifacts/standards/T3/20261214T231804Z/T3-G1.log",
+      "log_sha256": "9750f06a9d8db0d53c53c8155ec5f23bba9b09df94a333099623a962cd692668"
+    },
+    {
+      "id": "T3-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 5.478,
+      "log": "artifacts/standards/T3/20261214T231804Z/T3-G2.log",
+      "log_sha256": "89583f4f03e723ddae4de876668bc2ca0ab1f91fcb6f7e5520a55c40fe2c177a"
+    },
+    {
+      "id": "T3-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 111.022,
+      "log": "artifacts/standards/T3/20261214T231804Z/T3-G3.log",
+      "log_sha256": "322da98b1cced6c92e91eb996aa57c91cf64e858a34a342ab4c4ad6d4d983879"
+    },
+    {
+      "id": "T3-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 3.421,
+      "log": "artifacts/standards/T3/20261214T231804Z/T3-G4.log",
+      "log_sha256": "b5d70a260a7288b6a45ff8f66ea4d9947693db08d0926e84aa6fd8f5cace9fa0"
+    }
+  ]
+}

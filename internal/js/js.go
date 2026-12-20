@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,11 +17,14 @@ import (
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/media"
+	"github.com/vyquocvu/goosie/internal/net"
 )
 
-const DefaultTimeout = 5 * time.Second
+const DefaultTimeout = 10 * time.Second
 
-const MaxScriptBytes = 1 << 20
+const MaxScriptBytes = 4 << 20
+
+const MaxDocumentScriptBytes = 32 << 20
 
 const MaxMicrotasksPerCheckpoint = 100000
 
@@ -28,6 +33,21 @@ func (r *Runtime) timeout() time.Duration {
 		return r.opts.Timeout
 	}
 	return DefaultTimeout
+}
+
+func (r *Runtime) admitScriptSource(n int) bool {
+	if n > MaxScriptBytes {
+		return false
+	}
+	for {
+		current := r.scriptBytesAdmitted.Load()
+		if current+int64(n) > MaxDocumentScriptBytes {
+			return false
+		}
+		if r.scriptBytesAdmitted.CompareAndSwap(current, current+int64(n)) {
+			return true
+		}
+	}
 }
 
 func (r *Runtime) callBounded(fn func() (goja.Value, error)) (goja.Value, error) {
@@ -46,6 +66,15 @@ func (r *Runtime) callBounded(fn func() (goja.Value, error)) (goja.Value, error)
 	var err error
 	func() {
 		defer func() { r.scriptExecutionDepth-- }()
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					err = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
 		v, err = fn()
 	}()
 	if err == nil {
@@ -73,6 +102,8 @@ type Options struct {
 	Timeout           time.Duration
 	Console           io.Writer
 	URL               string
+	Referrer          string
+	NavigationStart   time.Time
 	Title             string
 	DOM               *dom.Document
 
@@ -86,6 +117,11 @@ type Options struct {
 	ClipboardProvider        ClipboardProvider
 	ClipboardPermissionState func(documentURL, name string) string
 
+	DialogHandler  DialogHandler
+	DialogProvider DialogProvider
+	PrintProvider  PrintProvider
+	FindProvider   FindProvider
+
 	WebSocketDialer WebSocketDialer
 
 	WorkerDialer        WorkerDialer
@@ -93,22 +129,23 @@ type Options struct {
 
 	CSP *CSPPolicy
 
-	OnMutation             func()
-	OnFocusChange          func(*dom.Node, bool)
-	OnFocusRestore         func(*dom.Node)
-	OnUserInput            func(*dom.Node) bool
-	OnNumberInputEdit      func(*dom.Node, bool)
-	OnEmailInputEdit       func(*dom.Node, string)
-	OnActiveState          func(*dom.Node, bool)
-	OnTabNavigation        func(backwards bool)
-	OnTabNavigationFrom    func(from *dom.Node, backwards bool)
-	OnTestDriverKeyDefault func(key string, shift, ctrl, alt, meta bool)
-	ActiveElement          func() *dom.Node
-	OnEscapeKey            func() bool
-	OnTestDriverPointer    func(action string, x, y float32, button int) bool
-	OnTestDriverWheel      func(x, y float32, deltaX, deltaY float64)
-	OnTestDriverTouch      func(id, phase string, x, y float32)
-	OnViewportScroll       func(x, y float64)
+	OnMutation               func()
+	OnFocusChange            func(*dom.Node, bool)
+	OnFocusRestore           func(*dom.Node)
+	OnUserInput              func(*dom.Node) bool
+	OnNumberInputEdit        func(*dom.Node, bool)
+	OnEmailInputEdit         func(*dom.Node, string)
+	OnActiveState            func(*dom.Node, bool)
+	OnTabNavigation          func(backwards bool)
+	OnTabNavigationFrom      func(from *dom.Node, backwards bool)
+	OnTestDriverKeyDefault   func(key string, shift, ctrl, alt, meta bool)
+	OnTestDriverKeyDefaultAt func(target *dom.Node, key string, shift, ctrl, alt, meta bool)
+	ActiveElement            func() *dom.Node
+	OnEscapeKey              func() bool
+	OnTestDriverPointer      func(action string, x, y float32, button int) bool
+	OnTestDriverWheel        func(x, y float32, deltaX, deltaY float64)
+	OnTestDriverTouch        func(id, phase string, x, y float32)
+	OnViewportScroll         func(x, y float64)
 
 	Storage *OriginStorageRegistry
 
@@ -136,6 +173,10 @@ type Options struct {
 	ImageLoader ImageLoader
 
 	ImagePixelSink func(node *dom.Node, rawSrc string, pixels any)
+
+	FontFaceLoader func(family, source string, data []byte, descriptors map[string]string) error
+
+	StreamFetcher StreamFetcher
 }
 
 type Kind uint8
@@ -187,6 +228,8 @@ type Runtime struct {
 	vm                       *goja.Runtime
 	opts                     Options
 	title                    string
+	referrer                 string
+	performanceOrigin        time.Time
 	closed                   bool
 	workerClosed             bool
 	workerParent             *Runtime
@@ -197,6 +240,10 @@ type Runtime struct {
 	hasBeenActive            bool
 	transientActivationUntil time.Time
 	testUserActivationHook   bool
+	testKeyboardModality     func(bool)
+	cssomDeclaration         func(prop, value string) bool
+	cssomDeclarationValue    func(prop, value string) (string, bool)
+	keyboardModality         atomic.Bool
 	documentDomains          map[*dom.Document]string
 	mu                       sync.Mutex
 	timers                   map[int]*timer
@@ -206,12 +253,27 @@ type Runtime struct {
 	scriptExecutionDepth     int
 	currentScript            *dom.Node
 	timedOut                 atomic.Bool
+	scriptBytesAdmitted      atomic.Int64
 	consoleOut               io.Writer
 
 	broadcastStateMu sync.Mutex
 	broadcastState   *broadcastState
 
 	microtasks []func() error
+
+	fontsMu            sync.Mutex
+	fontsReady         *promiseObj
+	fontsFaceSet       *goja.Object
+	fontsReadyResolved bool
+	fontFaceStates     map[*goja.Object]*fontFaceState
+
+	perfEntries   []perfEntry
+	perfObservers []*perfObserver
+	perfMu        sync.Mutex
+	pendingPerf   []perfEntry
+
+	eventSourceMu sync.Mutex
+	eventSources  []*eventSource
 
 	domDoc                             *dom.Document
 	history                            *historyObj
@@ -260,6 +322,10 @@ type Runtime struct {
 	cssStyleSheetProto                 *goja.Object
 	cssRuleProto                       *goja.Object
 	cssStyleRuleProto                  *goja.Object
+	cssImportRuleProto                 *goja.Object
+	cssFontFeatureValuesRuleProto      *goja.Object
+	windowProto                        *goja.Object
+	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object
 	fileListProto                      *goja.Object
 	characterDataProto                 *goja.Object
@@ -270,8 +336,13 @@ type Runtime struct {
 	tagProtos                          map[string]*goja.Object
 	ifaceCtors                         map[string]*goja.Object
 	tokenListObjects                   map[domTokenListKey]*goja.Object
+	domTokenListProto                  *goja.Object
+	domTokenListStates                 map[*goja.Object]*domTokenList
 	attributesObjects                  map[*dom.Node]*goja.Object
+	attributesNodes                    map[*goja.Object]*dom.Node
+	namedNodeMapProto                  *goja.Object
 	childNodeLists                     map[*dom.Node]goja.Value
+	liveCollections                    map[*goja.Object]*liveCollectionFns
 	attributeNodes                     map[*dom.Node]map[string]*goja.Object
 	ariaElementReferences              map[*dom.Node]map[string]goja.Value
 	ariaElementListReferences          map[*dom.Node]map[string]goja.Value
@@ -369,7 +440,16 @@ type Runtime struct {
 	dynamicScriptErrors                []string
 	dynamicScriptLimit                 int
 	dynamicScriptCount                 int
+	pendingDynamicLinks                []*dom.Node
+	dynamicLinkQueued                  map[*dom.Node]bool
+	dynamicLinkStarted                 map[*dom.Node]string
+	dynamicLinkCSS                     map[*dom.Node]string
 	iframeModuleRunner                 func(runtime *Runtime, doc *dom.Document, documentURL string)
+	dynamicImportHandler               DynamicImportHandler
+	pendingDynamicImports              []pendingDynamicImport
+	asyncModuleHandler                 AsyncModuleCompletionHandler
+	pendingAsyncModules                []pendingAsyncModule
+	asyncModuleStarts                  map[string]time.Time
 	iframeChildRuntimes                map[*dom.Node]*Runtime
 	iframeConnectedContexts            map[*dom.Node]bool
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
@@ -382,6 +462,7 @@ type Runtime struct {
 	reportingWindowError               bool
 	iframeParentObjects                map[*goja.Object]goja.Value
 	iframeImportedParentValues         map[*goja.Object]*goja.Object
+	importingChildValues               map[*goja.Object]bool
 	liveRanges                         map[*jsRange]struct{}
 	iframePendingEvents                map[*dom.Node][]iframePendingListener
 	iframePendingOnMsg                 map[*dom.Node]goja.Value
@@ -392,6 +473,7 @@ type Runtime struct {
 	styleObjects                       map[*dom.Node]*goja.Object
 	cssStyleSheetObjects               map[*dom.Node]*goja.Object
 	styleSheetLists                    map[*dom.Document]goja.Value
+	cssomStatePtr                      *cssomRuntimeState
 	cssRuleLists                       map[*dom.Node]*cachedCSSRules
 	cssMediaLists                      map[*dom.Node]goja.Value
 	sheetDisabled                      map[*dom.Node]bool
@@ -403,6 +485,11 @@ type Runtime struct {
 	cssRuleWrappers                    map[*goja.Object]cssRuleInfo
 	ruleStyleObjects                   map[*goja.Object]*goja.Object
 	selectorPlans                      map[string]*selectorPlan
+	xpathEvaluatorProto                *goja.Object
+	xpathExpressionProto               *goja.Object
+	xpathResultProto                   *goja.Object
+	xpathExpressions                   map[*goja.Object]*xpathCompiled
+	xpathResults                       map[*goja.Object]*xpathResultState
 
 	canvasContexts map[int]*canvasContext2D
 
@@ -438,6 +525,7 @@ type Runtime struct {
 	customElementConstructionRegistry          *CustomElementRegistry
 	execCommandTypingStyles                    map[*dom.Document]map[string]execCommandTypingStyle
 	elementInternals                           map[*dom.Node]*elementInternalsState
+	submitBehaviors                            map[*goja.Object]*submitBehaviorState
 	promiseProto                               *goja.Object
 
 	nodeWrappers         map[int]*goja.Object
@@ -454,22 +542,37 @@ type Runtime struct {
 	hasPlatformClipboard bool
 	clipboardItems       map[*goja.Object]*clipboardItemData
 
+	dialogProvider DialogHandler
+	findProvider   FindProvider
+	printProvider  PrintProvider
+
 	mutBudget MutationBudget
 	subBudget SubresourceBudget
 
-	computedStyle ComputedStyleFunc
-	pseudoStyle   PseudoStyleFunc
-	linkedCSS     LinkedCSSFunc
+	computedStyle              ComputedStyleFunc
+	staticComputedStyle        ComputedStyleFunc
+	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
+	pseudoStyle                PseudoStyleFunc
+	linkedCSS                  LinkedCSSFunc
 
 	layoutGeometry LayoutGeometryProvider
 	offsetParent   OffsetParentProvider
 
-	scrollMu        sync.Mutex
-	scrollPositions map[scrollKey]float64
-	windowScrollX   float64
-	windowScrollY   float64
-	scrollQueued    map[*dom.Node]bool
-	scrollQueue     []*dom.Node
+	scrollMu           sync.Mutex
+	scrollPositions    map[scrollKey]float64
+	windowScrollX      float64
+	windowScrollY      float64
+	scrollQueued       map[*dom.Node]bool
+	scrollQueue        []*dom.Node
+	scrollTurns        map[*dom.Node]*scrollTurn
+	scrollTurnOrder    []*dom.Node
+	scrollAnims        map[*dom.Node]*scrollAnimation
+	touchHolds         int
+	touchFlings        map[*dom.Node]*touchFling
+	snapStates         map[*dom.Node]*snapTargetState
+	snapInitialDoc     *dom.Document
+	snapInitialPending []*dom.Node
+	snapInitialSwept   bool
 
 	dprMu            sync.Mutex
 	devicePixelRatio float64
@@ -552,6 +655,7 @@ func New(opts Options) (*Runtime, error) {
 	r := &Runtime{
 		opts:                       opts,
 		title:                      opts.Title,
+		referrer:                   opts.Referrer,
 		vm:                         goja.New(),
 		timers:                     make(map[int]*timer),
 		fileValues:                 make(map[*goja.Object]*browserFile),
@@ -592,11 +696,19 @@ func New(opts Options) (*Runtime, error) {
 		mediaQueryQueued:           make(map[*mediaQueryList]bool),
 	}
 
+	r.keyboardModality.Store(true)
+	r.dialogProvider = opts.DialogHandler
+	if r.dialogProvider == nil {
+		r.dialogProvider = opts.DialogProvider
+	}
+	r.findProvider = opts.FindProvider
+	r.printProvider = opts.PrintProvider
 	r.setupConsole(consoleWriter)
 	r.setupDocument()
 	r.setupWindow()
 	r.setupDOMException()
 	r.setupDOM()
+	r.setupXPath()
 	r.installInputEventConstructors()
 	r.installTouchEvents()
 	r.queueInitialDetailsToggleEvents()
@@ -608,15 +720,24 @@ func New(opts Options) (*Runtime, error) {
 	r.setupXHR(opts.HTTPClient)
 	r.setupTimers()
 	r.setupPromise()
+	r.setupDynamicImport()
+	r.setupAsyncModule()
 	r.setupCookies()
 	r.setupFonts()
 	r.setupIndexedDB()
 	r.setupIntersectionObserver()
 	r.setupRAF()
+	r.setupIdleCallback()
+	r.setupExtras()
+	r.setupIteratorHelpers()
+	r.setupEventSource()
 	r.setupAnimations()
 	r.setupStorage()
 	r.setupURLAPI()
 	r.setupTextEncoding()
+	r.setupIntl()
+	r.setupQueueMicrotask()
+	r.setupReportError()
 	r.setupFloat16Array()
 	r.setupFileAPI()
 	r.setupResponse()
@@ -650,6 +771,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupDOMParser()
 	r.setupXMLSerializer()
 	r.setupUnsupportedAPIs()
+	r.linkWindowPrototype()
 	_ = timeout
 
 	return r, nil
@@ -730,13 +852,48 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("window", win)
 	_ = win.Set("self", win)
 	_ = win.Set("globalThis", win)
+	r.setupWindowConstructor(win)
 	nav := r.vm.NewObject()
-	_ = nav.Set("userAgent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Goosie/2.0")
-	_ = nav.Set("platform", "MacIntel")
+	_ = nav.Set("userAgent", net.DefaultUserAgent())
+	_ = nav.Set("platform", net.NavigatorPlatform())
 	_ = nav.Set("language", "en-US")
 	_ = nav.Set("languages", r.vm.ToValue([]string{"en-US", "en"}))
 	_ = nav.Set("cookieEnabled", true)
 	_ = nav.Set("onLine", true)
+	_ = nav.Set("javaEnabled", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(false)
+	})
+	_ = nav.Set("webdriver", false)
+	_ = nav.Set("vendor", "Google Inc.")
+	hardwareConcurrency := runtime.NumCPU()
+	if hardwareConcurrency < 1 {
+		hardwareConcurrency = 1
+	}
+	_ = nav.Set("hardwareConcurrency", hardwareConcurrency)
+	_ = nav.Set("deviceMemory", 8)
+	_ = nav.Set("maxTouchPoints", 0)
+	plugins := r.vm.NewObject()
+	_ = plugins.Set("length", 0)
+	_ = plugins.Set("item", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
+	_ = plugins.Set("namedItem", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
+	_ = plugins.Set("refresh", func(call goja.FunctionCall) goja.Value {
+		return goja.Undefined()
+	})
+	_ = plugins.SetSymbol(goja.SymIterator, func(call goja.FunctionCall) goja.Value {
+		iterator := r.vm.NewObject()
+		_ = iterator.Set("next", func(call goja.FunctionCall) goja.Value {
+			result := r.vm.NewObject()
+			_ = result.Set("done", true)
+			_ = result.Set("value", goja.Undefined())
+			return result
+		})
+		return iterator
+	})
+	_ = nav.Set("plugins", plugins)
 	activation := r.vm.NewObject()
 	_ = activation.DefineAccessorProperty("isActive", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(r.HasTransientUserActivation())
@@ -745,7 +902,9 @@ func (r *Runtime) setupWindow() {
 		return r.vm.ToValue(r.hasBeenActive)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = nav.Set("userActivation", activation)
+	_ = nav.Set("userAgentData", r.navigatorUAData())
 	_ = win.Set("navigator", nav)
+	r.setupBeacon()
 	r.setupScreen(win)
 
 	_ = win.Set("matchMedia", func(call goja.FunctionCall) goja.Value {
@@ -772,9 +931,8 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("parent", win)
 	r.installWindowIdentity(win)
 	r.setupWindowOpen(win)
-	_ = win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
-		return r.jsGetComputedStyle(call)
-	})
+	r.setupWindowDialogAndFind()
+	_ = win.Set("getComputedStyle", r.nativeNamedFunction("getComputedStyle", "getComputedStyle", 1, r.jsGetComputedStyle))
 }
 
 const (
@@ -1251,7 +1409,7 @@ func mediaFeatureMatches(feature string, width, height float32, dpr float64, can
 		return (value == "fine") == finePointer, true
 	case "prefers-reduced-motion":
 		if value == "" {
-			return true, true
+			return opts.ReducedMotion, true
 		}
 		if value != "reduce" && value != "no-preference" {
 			return false, false
@@ -1259,13 +1417,26 @@ func mediaFeatureMatches(feature string, width, height float32, dpr float64, can
 		return (value == "reduce") == opts.ReducedMotion, true
 	case "prefers-contrast":
 		if value == "" {
-			return true, true
+			return opts.HighContrast, true
 		}
 		switch value {
 		case "more", "custom":
 			return opts.HighContrast, true
 		case "no-preference":
 			return !opts.HighContrast, true
+		case "less":
+			return false, true
+		default:
+			return false, false
+		}
+	case "forced-colors":
+		switch value {
+		case "":
+			return false, true
+		case "none":
+			return true, true
+		case "active":
+			return false, true
 		default:
 			return false, false
 		}
@@ -1547,12 +1718,42 @@ func runtimeOrigin(u *url.URL) string {
 	return scheme + "://" + host + ":" + port
 }
 
+func (r *Runtime) SetKeyboardModality(modality bool) {
+	if r == nil {
+		return
+	}
+	r.keyboardModality.Store(modality)
+	css.SetKeyboardModality(modality)
+	css.SetKeyboardModalityFor(r.domDoc, modality)
+}
+
+func (r *Runtime) KeyboardModality() bool {
+	if r == nil {
+		return true
+	}
+	return r.keyboardModality.Load()
+}
+
+func (r *Runtime) SetTestKeyboardModalityHook(fn func(bool)) {
+	if r == nil {
+		return
+	}
+	r.testKeyboardModality = fn
+}
+
 func (r *Runtime) EnableTestUserActivationHook() {
 	if r == nil {
 		return
 	}
 	r.testUserActivationHook = true
 	_ = r.vm.Set("__goosieGrantUserActivation", func() { r.SetTransientUserActivation(true) })
+	_ = r.vm.Set("__goosieSetKeyboardModality", func(call goja.FunctionCall) goja.Value {
+		r.SetKeyboardModality(call.Argument(0).ToBoolean())
+		if r.testKeyboardModality != nil {
+			r.testKeyboardModality(call.Argument(0).ToBoolean())
+		}
+		return goja.Undefined()
+	})
 	_ = r.vm.Set("__goosieTestDriverClick", func(call goja.FunctionCall) goja.Value {
 		r.testDriverClick(call.Argument(0))
 		return goja.Undefined()
@@ -1566,6 +1767,12 @@ func (r *Runtime) EnableTestUserActivationHook() {
 	_ = r.vm.Set("__goosieTestDriverKeyDefault", func(call goja.FunctionCall) goja.Value {
 		if r.opts.OnTestDriverKeyDefault != nil {
 			r.opts.OnTestDriverKeyDefault(call.Argument(0).String(), call.Argument(1).ToBoolean(), call.Argument(2).ToBoolean(), call.Argument(3).ToBoolean(), call.Argument(4).ToBoolean())
+		}
+		return goja.Undefined()
+	})
+	_ = r.vm.Set("__goosieTestDriverKeyDefaultAt", func(call goja.FunctionCall) goja.Value {
+		if r.opts.OnTestDriverKeyDefaultAt != nil && len(call.Arguments) >= 6 {
+			r.opts.OnTestDriverKeyDefaultAt(r.getNode(call.Argument(0)), call.Argument(1).String(), call.Argument(2).ToBoolean(), call.Argument(3).ToBoolean(), call.Argument(4).ToBoolean(), call.Argument(5).ToBoolean())
 		}
 		return goja.Undefined()
 	})
@@ -1760,7 +1967,9 @@ func (r *Runtime) setupDOM() {
 	r.wrapCache = make(map[*dom.Node]int)
 	r.styleObjects = make(map[*dom.Node]*goja.Object)
 	r.tokenListObjects = make(map[domTokenListKey]*goja.Object)
+	r.domTokenListStates = make(map[*goja.Object]*domTokenList)
 	r.attributesObjects = make(map[*dom.Node]*goja.Object)
+	r.attributesNodes = make(map[*goja.Object]*dom.Node)
 	r.childNodeLists = make(map[*dom.Node]goja.Value)
 	r.attributeNodes = make(map[*dom.Node]map[string]*goja.Object)
 	r.ariaElementReferences = make(map[*dom.Node]map[string]goja.Value)
@@ -1877,6 +2086,19 @@ func (r *Runtime) setupDOM() {
 	_ = r.htmlElementProto.Set("click", func(call goja.FunctionCall) goja.Value {
 		return r.clickHTMLElement(call)
 	})
+	_ = r.htmlElementProto.Set("requestFullscreen", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		p := r.newPromiseObj()
+		if node == nil || r.domDoc == nil {
+			r.rejectPromise(p, r.domError("TypeError", "The element is not usable"))
+			return p.obj
+		}
+		r.domDoc.FullscreenElement = node
+		r.notifyMutation()
+		r.queueFullscreenChange()
+		r.resolvePromise(p, goja.Undefined())
+		return p.obj
+	})
 	_ = r.elementProto.Set("setPointerCapture", func(call goja.FunctionCall) goja.Value {
 		if node := r.getNode(call.This); node != nil {
 			r.domDoc.RequestPointerCapture(node)
@@ -1959,6 +2181,9 @@ func (r *Runtime) setupDOM() {
 	_ = r.elementProto.Set("getContext", func(call goja.FunctionCall) goja.Value {
 		return r.jsGetContext(call)
 	})
+	_ = r.elementProto.Set("toDataURL", func(call goja.FunctionCall) goja.Value {
+		return r.jsCanvasToDataURL(call)
+	})
 	_ = r.elementProto.Set("querySelector", func(call goja.FunctionCall) goja.Value {
 		return r.jsQuerySelector(call)
 	})
@@ -1977,6 +2202,9 @@ func (r *Runtime) setupDOM() {
 			return goja.Null()
 		}
 		wanted := call.Arguments[0].String()
+		if wanted == "" {
+			return goja.Null()
+		}
 		var found *dom.Node
 		for child := root.FirstChild; child != nil && found == nil; child = child.NextSibling {
 			child.Walk(func(node *dom.Node) bool {
@@ -1992,6 +2220,9 @@ func (r *Runtime) setupDOM() {
 	_ = r.elementProto.Set("matches", func(call goja.FunctionCall) goja.Value {
 		return r.jsMatches(call)
 	})
+	_ = r.elementProto.Set("webkitMatchesSelector", func(call goja.FunctionCall) goja.Value {
+		return r.jsMatches(call)
+	})
 	_ = r.elementProto.Set("closest", func(call goja.FunctionCall) goja.Value {
 		return r.jsClosest(call)
 	})
@@ -2000,6 +2231,9 @@ func (r *Runtime) setupDOM() {
 	})
 	_ = r.elementProto.Set("insertAdjacentElement", func(call goja.FunctionCall) goja.Value {
 		return r.jsInsertAdjacentElement(call)
+	})
+	_ = r.elementProto.Set("insertAdjacentText", func(call goja.FunctionCall) goja.Value {
+		return r.jsInsertAdjacentText(call)
 	})
 	_ = r.elementProto.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
@@ -2070,7 +2304,14 @@ func (r *Runtime) setupDOM() {
 		return r.jsCreateTextNode(call)
 	})
 	_ = doc.Set("createComment", func(call goja.FunctionCall) goja.Value {
-		return r.jsCreateComment(call)
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'createComment': 1 argument required"))
+		}
+		data := call.Argument(0)
+		if goja.IsUndefined(data) {
+			data = r.vm.ToValue("undefined")
+		}
+		return r.wrapNode(r.domDoc.NewComment(data.String()))
 	})
 	r.installCreateCDATASection(doc, r.domDoc)
 	r.installCreateProcessingInstruction(doc, r.domDoc)
@@ -2111,6 +2352,9 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return r.vm.ToValue("")
 		}
+		if node.Type == dom.NodeDocument || node.Type == dom.NodeDoctype {
+			return goja.Null()
+		}
 		if isRangeCharacterData(node) {
 			return goja.StringFromUTF16(characterDataCodeUnits(node))
 		}
@@ -2123,9 +2367,15 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return goja.Undefined()
 		}
+		if node.Type == dom.NodeDocument || node.Type == dom.NodeDoctype {
+			return goja.Undefined()
+		}
 		if isRangeCharacterData(node) {
 			r.replaceCharacterDataUnits(node, 0, len(characterDataCodeUnits(node)), characterDataValueUnits(textValue))
 			return goja.Undefined()
+		}
+		if goja.IsNull(textValue) {
+			textValue = r.vm.ToValue("")
 		}
 		r.setNodeTextContent(node, textValue.String())
 		return goja.Undefined()
@@ -2750,7 +3000,7 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 			r.defineCheckedAccessor(obj)
 			r.defineValueAccessor(obj)
 		}
-		if node.Data == "video" {
+		if node.Data == "video" || node.Data == "audio" {
 			r.defineMediaAccessors(obj)
 		}
 		if node.Data == "dialog" {
@@ -3415,6 +3665,9 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'insertAdjacentElement': 2 arguments required"))
 	}
+	if call.Argument(0).String() == "" {
+		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
+	}
 	position := strings.ToLower(call.Argument(0).String())
 	if position != "beforebegin" && position != "afterbegin" && position != "beforeend" && position != "afterend" {
 		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
@@ -3437,7 +3690,7 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 		parent = target.Parent
 		reference = target.NextSibling
 	}
-	if parent == nil || parent.Type == dom.NodeDocument {
+	if parent == nil {
 		return goja.Null()
 	}
 	r.jsInsertBefore(goja.FunctionCall{
@@ -3453,6 +3706,51 @@ func (r *Runtime) jsInsertAdjacentElement(call goja.FunctionCall) goja.Value {
 		},
 	})
 	return call.Argument(1)
+}
+
+func (r *Runtime) jsInsertAdjacentText(call goja.FunctionCall) goja.Value {
+	target := r.getNode(call.This)
+	if target == nil || !target.Element() {
+		return goja.Undefined()
+	}
+	if len(call.Arguments) < 2 {
+		panic(r.vm.NewTypeError("Failed to execute 'insertAdjacentText': 2 arguments required"))
+	}
+	position := strings.ToLower(call.Argument(0).String())
+	if position != "beforebegin" && position != "afterbegin" && position != "beforeend" && position != "afterend" {
+		panic(r.domError("SyntaxError", "The position provided is not a valid position."))
+	}
+	doc := target.Doc
+	if doc == nil {
+		return goja.Undefined()
+	}
+	text := doc.NewText(call.Argument(1).String())
+	var parent, reference *dom.Node
+	switch position {
+	case "beforebegin":
+		parent = target.Parent
+		reference = target
+	case "afterbegin":
+		parent = target
+		reference = target.FirstChild
+	case "beforeend":
+		parent = target
+	case "afterend":
+		parent = target.Parent
+		reference = target.NextSibling
+	}
+	if parent == nil {
+		return goja.Undefined()
+	}
+	var ref goja.Value = goja.Null()
+	if reference != nil {
+		ref = r.wrapNode(reference)
+	}
+	r.jsInsertBefore(goja.FunctionCall{
+		This:      r.wrapNode(parent),
+		Arguments: []goja.Value{r.wrapNode(text), ref},
+	})
+	return goja.Undefined()
 }
 
 func (r *Runtime) jsPrepend(call goja.FunctionCall) goja.Value {
@@ -3882,6 +4180,8 @@ func (r *Runtime) Tick() bool {
 	if closed {
 		return false
 	}
+	r.drainPendingPerf()
+	r.drainEventSources()
 	r.DrainFetchCallbacks()
 	r.DrainWSEvents()
 	r.DrainWorkerMessages()
@@ -3892,39 +4192,64 @@ func (r *Runtime) Tick() bool {
 		return false
 	}
 	r.flushIFrameLoads()
+	r.tickAsyncModules()
+	if r.tickDynamicImports() {
+		_ = r.drainMicrotasks()
+		return true
+	}
 	if r.tickDynamicScripts() {
+		return true
+	}
+	if r.tickDynamicLinks() {
 		return true
 	}
 	if r.tickIFrameChildren() {
 		return true
 	}
 	now := time.Now()
-	var next *timer
+	var due []*timer
 	for _, candidate := range r.timers {
 		if now.Before(candidate.nextFire) {
 			continue
 		}
-		if next == nil || candidate.nextFire.Before(next.nextFire) ||
-			(candidate.nextFire.Equal(next.nextFire) && candidate.id < next.id) {
-			next = candidate
-		}
+		due = append(due, candidate)
 	}
-	if next == nil {
+	if len(due) == 0 {
 		return false
 	}
-	if next.repeat {
-		next.nextFire = now.Add(next.interval)
-	} else {
-		delete(r.timers, next.id)
+	slices.SortFunc(due, func(a, b *timer) int {
+		if a.nextFire.Before(b.nextFire) {
+			return -1
+		}
+		if b.nextFire.Before(a.nextFire) {
+			return 1
+		}
+		switch {
+		case a.id < b.id:
+			return -1
+		case a.id > b.id:
+			return 1
+		}
+		return 0
+	})
+	for _, next := range due {
+		if r.timers[next.id] != next {
+			continue
+		}
+		if next.repeat {
+			next.nextFire = now.Add(next.interval)
+		} else {
+			delete(r.timers, next.id)
+		}
+		next.beforeLoad = false
+		if err := r.runTimerCallback(next); err != nil {
+			return true
+		}
+		if err := r.drainMicrotasks(); err != nil {
+			return true
+		}
+		r.flushIFrameLoads()
 	}
-	next.beforeLoad = false
-	if err := r.runTimerCallback(next); err != nil {
-		return true
-	}
-	if err := r.drainMicrotasks(); err != nil {
-		return true
-	}
-	r.flushIFrameLoads()
 	return true
 }
 
@@ -3992,6 +4317,19 @@ func (r *Runtime) tickIFrameChildren() bool {
 	return work
 }
 
+func (r *Runtime) TickIFrameRAF(timestamp time.Time) {
+	if r == nil {
+		return
+	}
+	r.eachIFrameChild(func(child *Runtime) bool {
+		if child.HasPendingRAF() {
+			child.TickRAF(timestamp)
+		}
+		child.TickIFrameRAF(timestamp)
+		return false
+	})
+}
+
 func (r *Runtime) runClassicScript(src, sourceURL string, node *dom.Node) error {
 	previous := r.currentScript
 	r.currentScript = node
@@ -4007,7 +4345,7 @@ func (r *Runtime) Run(src, sourceURL string) error {
 	}
 	r.mu.Unlock()
 
-	if len(src) > MaxScriptBytes {
+	if !r.admitScriptSource(len(src)) {
 		return ErrTooLarge
 	}
 
@@ -4022,22 +4360,45 @@ func (r *Runtime) Run(src, sourceURL string) error {
 		r.vm.Interrupt(ErrInterrupted)
 	})
 
-	prog, err := goja.Compile(sourceURL, replaceGojaMaxCodePointEscape(src), false)
+	prog, err := goja.Compile(sourceURL, replaceGojaMaxCodePointEscape(rewriteDynamicImport(src)), false)
 	if err != nil {
 		timer.Stop()
 		return r.mapError(err, sourceURL)
 	}
 
 	outermostScript := r.scriptExecutionDepth == 0
+	var runErr error
 	r.scriptExecutionDepth++
-	_, runErr := r.vm.RunProgram(prog)
-	r.scriptExecutionDepth--
+	func() {
+		defer func() { r.scriptExecutionDepth-- }()
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					runErr = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
+		_, runErr = r.vm.RunProgram(prog)
+	}()
 
 	var drainErr error
 	if outermostScript {
 		previousScript := r.currentScript
 		r.currentScript = nil
-		drainErr = r.drainMicrotasks()
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if perr, ok := scriptPanicError(rec); ok {
+						drainErr = perr
+					} else {
+						panic(rec)
+					}
+				}
+			}()
+			drainErr = r.drainMicrotasks()
+		}()
 		r.currentScript = previousScript
 	}
 	timer.Stop()
@@ -4068,7 +4429,7 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 	}
 	r.mu.Unlock()
 
-	if len(expr) > MaxScriptBytes {
+	if !r.admitScriptSource(len(expr)) {
 		return "", ErrTooLarge
 	}
 
@@ -4088,8 +4449,20 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 	if err != nil {
 		return "", r.mapError(err, "eval")
 	}
-	val, err := r.vm.RunProgram(prog)
-	_ = r.drainMicrotasks()
+	var val goja.Value
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if perr, ok := scriptPanicError(rec); ok {
+					err = perr
+				} else {
+					panic(rec)
+				}
+			}
+		}()
+		val, err = r.vm.RunProgram(prog)
+		_ = r.drainMicrotasks()
+	}()
 	if err != nil {
 		var ie *goja.InterruptedError
 		if fired.Load() && errors.As(err, &ie) {
@@ -4104,6 +4477,20 @@ func (r *Runtime) Evaluate(expr string) (string, error) {
 		return "null", nil
 	}
 	return val.String(), nil
+}
+
+func scriptPanicError(rec interface{}) (error, bool) {
+	switch v := rec.(type) {
+	case *goja.Exception:
+		return v, true
+	case *goja.InterruptedError:
+		return v, true
+	case *goja.StackOverflowError:
+		return v, true
+	case *goja.Object:
+		return errors.New(v.String()), true
+	}
+	return nil, false
 }
 
 func (r *Runtime) mapError(err error, sourceURL string) error {
@@ -4256,6 +4643,7 @@ func (r *Runtime) Close() error {
 			_ = runner.Terminate()
 		}
 	}
+	r.closeWebSockets()
 	r.objectURLMu.Lock()
 	clear(r.objectURLs)
 	r.objectURLBytes = 0
@@ -4282,6 +4670,7 @@ func (r *Runtime) SetDOM(doc *dom.Document) {
 	r.associateNullRegistryAttributesInDocument(doc)
 	r.setupDOM()
 	r.installAnimationElementAPI(getAnimRegistry(r))
+	_ = r.ensureDOMTokenListProto()
 	r.setupStyleSheetInterfaces()
 	r.setupElementInternals()
 	r.setupRange()
@@ -4603,6 +4992,8 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		ports := eventPorts(object.Get("ports"), r.vm)
 		message := dom.NewMessageEvent(typ, bubbles, cancelable, data, readString("origin"), readString("lastEventId"), source, ports)
 		event = &message.Event
+	case "SnapEvent":
+		event = dom.NewScrollSnapEvent(typ, bubbles, cancelable, r.getNode(object.Get("snapTargetBlock")), r.getNode(object.Get("snapTargetInline")))
 	case "MouseEvent":
 		mouse := dom.NewMouseEvent(typ, bubbles, cancelable, readInt32("clientX"), readInt32("clientY"), readInt32("screenX"), readInt32("screenY"), readInt("button"))
 		mouse.AltKey = readBool("altKey", false)
@@ -4639,6 +5030,12 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		keyboard.ShiftKey = readBool("shiftKey", false)
 		keyboard.MetaKey = readBool("metaKey", false)
 		keyboard.Repeat = readBool("repeat", false)
+		keyboard.Location = readInt("location")
+		keyboard.IsComposing = readBool("isComposing", false)
+		keyboard.CharCode = readInt("charCode")
+		if keyboard.CharCode == 0 {
+			keyboard.CharCode = readInt("which")
+		}
 		event = &keyboard.Event
 	case "InputEvent":
 		var data *string
@@ -4654,6 +5051,17 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 	default:
 		if strings.HasPrefix(typ, "key") {
 			keyboard := dom.NewKeyboardEvent(typ, bubbles, cancelable, readString("key"), readString("code"))
+			keyboard.AltKey = readBool("altKey", false)
+			keyboard.CtrlKey = readBool("ctrlKey", false)
+			keyboard.ShiftKey = readBool("shiftKey", false)
+			keyboard.MetaKey = readBool("metaKey", false)
+			keyboard.Repeat = readBool("repeat", false)
+			keyboard.Location = readInt("location")
+			keyboard.IsComposing = readBool("isComposing", false)
+			keyboard.CharCode = readInt("charCode")
+			if keyboard.CharCode == 0 {
+				keyboard.CharCode = readInt("which")
+			}
 			event = &keyboard.Event
 		} else {
 			event = dom.NewEvent(typ, bubbles, cancelable)
@@ -4759,11 +5167,12 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 	}
 	_ = obj.Set("type", e.Type)
 	_ = obj.Set("bubbles", e.Bubbles())
+	_ = obj.Set("composed", e.Composed())
 	_ = obj.DefineAccessorProperty("cancelable", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(e.Cancelable())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = obj.Set("isTrusted", e.IsTrusted())
-	_ = obj.Set("timeStamp", float64(e.TimeStamp().UnixMilli()))
+	_ = obj.Set("timeStamp", r.eventTimestamp(e.TimeStamp()))
 	_ = obj.Set("__goosieEvent", true)
 	_ = obj.Set("__initialized", true)
 	_ = obj.Set("__dispatching", e.CurrentTarget() != nil)
@@ -4801,6 +5210,24 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 	if hashChange := e.AsHashChange(); hashChange != nil {
 		_ = obj.Set("oldURL", hashChange.OldURL)
 		_ = obj.Set("newURL", hashChange.NewURL)
+	}
+	if snapEvent := e.AsScrollSnap(); snapEvent != nil {
+		if snapEvent.SnapTargetBlock == nil {
+			_ = obj.Set("snapTargetBlock", goja.Null())
+			_ = obj.Set("snapTargetY", goja.Null())
+		} else {
+			block := r.wrapNode(snapEvent.SnapTargetBlock)
+			_ = obj.Set("snapTargetBlock", block)
+			_ = obj.Set("snapTargetY", block)
+		}
+		if snapEvent.SnapTargetInline == nil {
+			_ = obj.Set("snapTargetInline", goja.Null())
+			_ = obj.Set("snapTargetX", goja.Null())
+		} else {
+			inline := r.wrapNode(snapEvent.SnapTargetInline)
+			_ = obj.Set("snapTargetInline", inline)
+			_ = obj.Set("snapTargetX", inline)
+		}
 	}
 	if popState := e.AsPopState(); popState != nil {
 		if value, ok := popState.State.(goja.Value); ok {
@@ -4964,6 +5391,11 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		_ = obj.Set("shiftKey", ke.ShiftKey)
 		_ = obj.Set("metaKey", ke.MetaKey)
 		_ = obj.Set("repeat", ke.Repeat)
+		_ = obj.Set("location", ke.Location)
+		_ = obj.Set("isComposing", ke.IsComposing)
+		_ = obj.Set("charCode", ke.CharCode)
+		_ = obj.Set("keyCode", ke.CharCode)
+		_ = obj.Set("which", ke.CharCode)
 	}
 	if input := e.AsInput(); input != nil {
 		if input.Data == nil {
@@ -5343,14 +5775,11 @@ func (r *Runtime) dataTransferStringItem(dt *dom.DataTransfer, format string) *g
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = entry.Set("getAsFile", func(goja.FunctionCall) goja.Value { return goja.Null() })
 	_ = entry.Set("getAsString", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 || goja.IsNull(call.Arguments[0]) || goja.IsUndefined(call.Arguments[0]) {
+		callback, ok := r.dataTransferItemGetAsStringCallback(call)
+		if !ok {
 			return goja.Undefined()
 		}
 		if (dt.Mode() != dom.DataTransferReadWrite && dt.Mode() != dom.DataTransferReadOnly) || !dt.HasItemID(format, id) {
-			return goja.Undefined()
-		}
-		callback, ok := goja.AssertFunction(call.Arguments[0])
-		if !ok {
 			return goja.Undefined()
 		}
 		data := dt.GetData(format)
@@ -5400,7 +5829,10 @@ func (r *Runtime) dataTransferFileItem(dt *dom.DataTransfer, file *goja.Object, 
 		}
 		return r.vm.ToValue("")
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = entry.Set("getAsString", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+	_ = entry.Set("getAsString", func(call goja.FunctionCall) goja.Value {
+		_, _ = r.dataTransferItemGetAsStringCallback(call)
+		return goja.Undefined()
+	})
 	_ = entry.Set("getAsFile", func(goja.FunctionCall) goja.Value {
 		if (dt.Mode() != dom.DataTransferReadWrite && dt.Mode() != dom.DataTransferReadOnly) || !containsFile() {
 			return goja.Null()
@@ -5413,6 +5845,21 @@ func (r *Runtime) dataTransferFileItem(dt *dom.DataTransfer, file *goja.Object, 
 	})
 	cache[key] = entry
 	return entry
+}
+
+func (r *Runtime) dataTransferItemGetAsStringCallback(call goja.FunctionCall) (goja.Callable, bool) {
+	if len(call.Arguments) == 0 {
+		panic(r.vm.NewTypeError("Failed to execute 'getAsString' on 'DataTransferItem': 1 argument required, but only 0 present."))
+	}
+	argument := call.Arguments[0]
+	if goja.IsNull(argument) || goja.IsUndefined(argument) {
+		return nil, false
+	}
+	callback, ok := goja.AssertFunction(argument)
+	if !ok {
+		panic(r.vm.NewTypeError("Failed to execute 'getAsString' on 'DataTransferItem': parameter 1 is not of type 'Function'."))
+	}
+	return callback, true
 }
 
 func (r *Runtime) setupDragDrop() {
@@ -5458,6 +5905,9 @@ func (r *Runtime) setupDragDrop() {
 		return r.vm.ToValue(len(r.ensureDataTransferItemOrder(binding.dt)))
 	}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_FALSE)
 	r.defineInterfaceToStringTag("DataTransferItemList", itemsProto)
+	if iterator, err := r.vm.RunString("Array.prototype[Symbol.iterator]"); err == nil {
+		_ = itemsProto.DefineDataPropertySymbol(goja.SymIterator, iterator, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	_ = r.vm.Set("DataTransferItemList", itemListCtorVal)
 
 	dtProto := r.vm.NewObject()
@@ -5635,10 +6085,11 @@ func (r *Runtime) jsSetAttribute(call goja.FunctionCall) goja.Value {
 	}
 	name := call.Arguments[0].String()
 	value := call.Arguments[1].String()
+	r.requireAttributeLocalName(name, "setAttribute")
 	before, hadValue := node.GetAttribute(name), node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
 	r.preparePopoverAttributeChange(node, name, value, true)
-	node.SetAttribute(name, value)
+	node.SetAttributeQualified(name, value)
 	canvasResized := isCanvasDimensionAttribute(node, name)
 	if canvasResized {
 		r.resetCanvasForAttribute(node)
@@ -5691,6 +6142,9 @@ func (r *Runtime) jsSetAttributeNS(call goja.FunctionCall) goja.Value {
 	}
 	name := call.Arguments[1].String()
 	value := call.Arguments[2].String()
+	if _, _, exception := validateDOMAttributeQName(ns, name); exception != "" {
+		panic(r.domError(exception, "Failed to execute 'setAttributeNS': the qualified name is not valid"))
+	}
 	before, hadAttribute := node.GetAttributeNS(ns, name)
 	beforeOpen := node.HasAttribute(name) && node.GetAttribute(name) != ""
 	beforeDetailsOpen := ns == "" && node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
@@ -5741,9 +6195,17 @@ func (r *Runtime) jsRemoveAttribute(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	oldValue := node.GetAttribute(name)
+	removedName, removedNamespace := "", ""
+	for _, attr := range node.Attr {
+		if attributeNameForLookup(node, attr.Name) == attributeNameForLookup(node, name) {
+			removedName, removedNamespace = attr.Name, attr.NamespaceURI
+			break
+		}
+	}
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
 	r.preparePopoverAttributeChange(node, name, "", false)
 	node.RemoveAttribute(name)
+	r.detachAttributeNode(node, removedNamespace, removedName)
 	if isCanvasDimensionAttribute(node, name) {
 		r.resetCanvasForAttribute(node)
 	}
@@ -5775,17 +6237,20 @@ func (r *Runtime) jsRemoveAttributeNS(call goja.FunctionCall) goja.Value {
 	localName := call.Arguments[1].String()
 	beforeDetailsOpen := namespace == "" && node.Data == "details" && strings.EqualFold(localName, "open") && node.HasAttribute("open")
 	oldValue, hadAttribute := "", false
+	removedName := ""
 	for _, attr := range node.Attr {
 		name := attr.Name
-		if colon := strings.IndexByte(name, ':'); colon >= 0 {
-			name = name[colon+1:]
+		if namespace != "" {
+			name = domAttributeLocalName(name)
 		}
-		if attr.NamespaceURI == namespace && strings.EqualFold(name, localName) {
+		if attr.NamespaceURI == namespace && name == localName {
 			oldValue, hadAttribute = attr.Value, true
+			removedName = attr.Name
 			break
 		}
 	}
 	if node.RemoveAttributeNS(namespace, localName) {
+		r.detachAttributeNode(node, namespace, removedName)
 		if namespace == "" && isCanvasDimensionAttribute(node, localName) {
 			r.resetCanvasForAttribute(node)
 		}
@@ -5809,6 +6274,7 @@ func (r *Runtime) jsToggleAttribute(call goja.FunctionCall) goja.Value {
 		panic(r.vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required"))
 	}
 	name := call.Arguments[0].String()
+	r.requireAttributeLocalName(name, "toggleAttribute")
 	has := node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && has
 	forcePresent := !has
@@ -5866,7 +6332,16 @@ func (r *Runtime) jsHasAttributeNS(call goja.FunctionCall) goja.Value {
 	}
 	localName := call.Arguments[1].String()
 	for _, attr := range node.Attr {
-		if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
+		if attr.NamespaceURI != namespace {
+			continue
+		}
+		if namespace == "" {
+			if attr.Name == localName {
+				return r.vm.ToValue(true)
+			}
+			continue
+		}
+		if domAttributeLocalName(attr.Name) == localName {
 			return r.vm.ToValue(true)
 		}
 	}
@@ -5946,8 +6421,9 @@ func (r *Runtime) jsCreateElementInDocument(call goja.FunctionCall, doc *dom.Doc
 	}
 	tag := call.Arguments[0].String()
 	if !doc.IsXML {
-		tag = strings.ToLower(tag)
+		tag = asciiLowerString(tag)
 	}
+	r.requireElementLocalName(tag, "createElement")
 	node := doc.NewElement(tag)
 	if doc.IsXML {
 		if strings.EqualFold(doc.ContentType, "application/xhtml+xml") {
@@ -6298,6 +6774,12 @@ func (r *Runtime) notifyMutation() {
 	r.mu.Lock()
 	r.mutations++
 	r.mu.Unlock()
+	if state := r.cssomState(); state != nil {
+		state.mu.Lock()
+		state.ownersOK = false
+		state.cachedOK = false
+		state.mu.Unlock()
+	}
 	if r.opts.OnMutation != nil {
 		r.opts.OnMutation()
 	}
@@ -6356,6 +6838,21 @@ func (r *Runtime) ChainOnTestDriverKeyDefault(fn func(key string, shift, ctrl, a
 		}
 	} else {
 		r.opts.OnTestDriverKeyDefault = fn
+	}
+}
+
+func (r *Runtime) ChainOnTestDriverKeyDefaultAt(fn func(target *dom.Node, key string, shift, ctrl, alt, meta bool)) {
+	if r == nil || fn == nil {
+		return
+	}
+	previous := r.opts.OnTestDriverKeyDefaultAt
+	if previous != nil {
+		r.opts.OnTestDriverKeyDefaultAt = func(target *dom.Node, key string, shift, ctrl, alt, meta bool) {
+			previous(target, key, shift, ctrl, alt, meta)
+			fn(target, key, shift, ctrl, alt, meta)
+		}
+	} else {
+		r.opts.OnTestDriverKeyDefaultAt = fn
 	}
 }
 

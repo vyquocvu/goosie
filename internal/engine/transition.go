@@ -21,6 +21,9 @@ type ActiveTransition struct {
 	StartNum   float64
 	EndNum     float64
 	IsColor    bool
+
+	lastProgress float64
+	hasProgress  bool
 }
 
 func (at *ActiveTransition) Progress(now time.Time) float64 {
@@ -40,7 +43,7 @@ func (at *ActiveTransition) Progress(now time.Time) float64 {
 }
 
 func (at *ActiveTransition) Done(now time.Time) bool {
-	return at.Progress(now) >= 1
+	return now.Sub(at.StartTime) >= at.Delay+at.Duration
 }
 
 func InterpolateColor(from, to css.Color, progress float64) css.Color {
@@ -75,6 +78,11 @@ func NewTransitionTracker() *TransitionTracker {
 }
 
 func (tt *TransitionTracker) Add(at *ActiveTransition) {
+	if at == nil {
+		return
+	}
+	at.lastProgress = at.Progress(at.StartTime)
+	at.hasProgress = true
 	for i, existing := range tt.active {
 		if existing.NodeID == at.NodeID && existing.Property == at.Property {
 			tt.active[i] = at
@@ -84,14 +92,35 @@ func (tt *TransitionTracker) Add(at *ActiveTransition) {
 	tt.active = append(tt.active, at)
 }
 
-func (tt *TransitionTracker) RemoveCompleted(now time.Time) {
-	kept := tt.active[:0]
+func (tt *TransitionTracker) Update(now time.Time) bool {
+	changed := false
 	for _, at := range tt.active {
-		if !at.Done(now) {
-			kept = append(kept, at)
+		p := at.Progress(now)
+		if !at.hasProgress || p != at.lastProgress {
+			at.lastProgress = p
+			at.hasProgress = true
+			changed = true
 		}
 	}
+	return changed
+}
+
+func (tt *TransitionTracker) TakeCompleted(now time.Time) []*ActiveTransition {
+	var done []*ActiveTransition
+	kept := tt.active[:0]
+	for _, at := range tt.active {
+		if at.Done(now) {
+			done = append(done, at)
+			continue
+		}
+		kept = append(kept, at)
+	}
 	tt.active = kept
+	return done
+}
+
+func (tt *TransitionTracker) RemoveCompleted(now time.Time) {
+	tt.TakeCompleted(now)
 }
 
 func (tt *TransitionTracker) Active() []*ActiveTransition {
@@ -100,6 +129,40 @@ func (tt *TransitionTracker) Active() []*ActiveTransition {
 
 func (tt *TransitionTracker) HasActive() bool {
 	return len(tt.active) > 0
+}
+
+func (tt *TransitionTracker) ForNode(nodeID dom.NodeID) []*ActiveTransition {
+	var out []*ActiveTransition
+	for _, at := range tt.active {
+		if at.NodeID == nodeID {
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+func (tt *TransitionTracker) NodeIDs() []dom.NodeID {
+	var ids []dom.NodeID
+	seen := make(map[dom.NodeID]bool, len(tt.active))
+	for _, at := range tt.active {
+		if seen[at.NodeID] {
+			continue
+		}
+		seen[at.NodeID] = true
+		ids = append(ids, at.NodeID)
+	}
+	return ids
+}
+
+func (tt *TransitionTracker) Cancel(nodeID dom.NodeID, property string) {
+	kept := tt.active[:0]
+	for _, at := range tt.active {
+		if at.NodeID == nodeID && at.Property == property {
+			continue
+		}
+		kept = append(kept, at)
+	}
+	tt.active = kept
 }
 
 func HasTransitionFor(cs *style.ComputedStyle, property string) (css.Transition, bool) {

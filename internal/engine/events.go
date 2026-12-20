@@ -78,6 +78,24 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 	if s.Doc == nil {
 		return false
 	}
+	code, location := dom.KeyboardEventCode(key)
+	if s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false) {
+		return false
+	}
+	if s.pendingKey != nil {
+		return false
+	}
+	if s.KeyPressCancelled(key, shift, ctrl, alt, meta) {
+		return false
+	}
+	return s.keyDefaultAction(key, shift)
+}
+
+func (s *Session) dispatchKeyDown(key, code string, location int, shift, ctrl, alt, meta, composing bool) bool {
+	s.keyboardFocusModality = true
+	if s.jsRT != nil {
+		s.jsRT.SetKeyboardModality(true)
+	}
 	s.pendingKey = nil
 	s.clearKeyboardActiveLocked()
 	active := s.keyboardActivationTarget(key)
@@ -86,31 +104,138 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 		s.keyboardActiveMarked = markKeyboardActive(active)
 	}
 
-	down := dom.NewKeyboardEvent("keydown", true, true, key, "")
+	identity := code
+	if identity == "" {
+		identity = key
+	}
+	if s.keysDown == nil {
+		s.keysDown = make(map[string]bool)
+	}
+	repeat := s.keysDown[identity]
+	s.keysDown[identity] = true
+	s.lastKeyDownIdentity = identity
+	s.lastKeyDownRepeat = repeat
+
+	down := dom.NewKeyboardEvent("keydown", true, true, key, code)
 	down.ShiftKey, down.CtrlKey, down.AltKey, down.MetaKey = shift, ctrl, alt, meta
+	down.Repeat = repeat
+	down.Location = location
+	down.IsComposing = composing
 	prevented := !dom.DispatchEvent(s.keyTarget(), &down.Event)
 	if active != nil {
 		s.pendingKey = &heldKey{key: key, node: active, prevented: prevented}
 	}
 	if prevented {
 		s.clearKeyboardActiveLocked()
+	}
+	return prevented
+}
+
+func (s *Session) KeyDownCancelled(key string, shift, ctrl, alt, meta bool) bool {
+	if s.Doc == nil {
 		return false
 	}
-	if active != nil {
+	code, location := dom.KeyboardEventCode(key)
+	return s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false)
+}
+
+func (s *Session) KeyDownCancelledWithCode(key, code string, shift, ctrl, alt, meta bool) bool {
+	if s.Doc == nil {
 		return false
 	}
-	return s.keyDefaultAction(key, shift)
+	_, location := dom.KeyboardEventCode(code)
+	return s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false)
+}
+
+func (s *Session) KeyPressCancelled(key string, shift, ctrl, alt, meta bool) bool {
+	if s == nil || s.Doc == nil || ctrl || meta {
+		return false
+	}
+	if s.Composing() {
+		return false
+	}
+	host := s.focus
+	if host == nil || !(dom.IsContentEditable(host) || textSelectableControl(host)) {
+		return false
+	}
+	charCode := 0
+	if key == "Enter" {
+		charCode = 13
+	} else {
+		runes := []rune(key)
+		if len(runes) != 1 || runes[0] < 0x20 || runes[0] == 0x7f {
+			return false
+		}
+		charCode = int(runes[0])
+	}
+	code, location := dom.KeyboardEventCode(key)
+	identity := code
+	if identity == "" {
+		identity = key
+	}
+	press := dom.NewKeyboardEvent("keypress", true, true, key, code)
+	press.ShiftKey, press.CtrlKey, press.AltKey, press.MetaKey = shift, ctrl, alt, meta
+	press.Repeat = s.lastKeyDownIdentity == identity && s.lastKeyDownRepeat
+	press.Location = location
+	press.CharCode = charCode
+	return !dom.DispatchEvent(s.keyTarget(), &press.Event)
+}
+
+func (s *Session) DispatchComposingKeyDown(code string) {
+	if s == nil || s.Doc == nil {
+		return
+	}
+	_, location := dom.KeyboardEventCode(code)
+	s.dispatchKeyDown("Process", code, location, false, false, false, false, true)
+}
+
+func (s *Session) Composing() bool {
+	if s == nil {
+		return false
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.imeComposing
+}
+
+func (s *Session) HasKeyDown(key string) bool {
+	if s == nil {
+		return false
+	}
+	code, _ := dom.KeyboardEventCode(key)
+	identity := code
+	if identity == "" {
+		identity = key
+	}
+	return s.keysDown[identity]
 }
 
 func (s *Session) KeyUp(key string, shift, ctrl, alt, meta bool) bool {
+	code, _ := dom.KeyboardEventCode(key)
+	return s.keyUpWithCode(key, code, shift, ctrl, alt, meta)
+}
+
+func (s *Session) KeyUpWithCode(key, code string, shift, ctrl, alt, meta bool) bool {
+	return s.keyUpWithCode(key, code, shift, ctrl, alt, meta)
+}
+
+func (s *Session) keyUpWithCode(key, code string, shift, ctrl, alt, meta bool) bool {
 	if s.Doc == nil {
 		return false
 	}
 	pending := s.pendingKey
 	s.pendingKey = nil
 
-	up := dom.NewKeyboardEvent("keyup", true, true, key, "")
+	_, location := dom.KeyboardEventCode(code)
+	identity := code
+	if identity == "" {
+		identity = key
+	}
+	delete(s.keysDown, identity)
+
+	up := dom.NewKeyboardEvent("keyup", true, true, key, code)
 	up.ShiftKey, up.CtrlKey, up.AltKey, up.MetaKey = shift, ctrl, alt, meta
+	up.Location = location
 	dom.DispatchEvent(s.keyTarget(), &up.Event)
 
 	activated := pending != nil && pending.key == key && !pending.prevented &&
@@ -160,6 +285,8 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		}
 	}
 	switch key {
+	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+		return s.scrollKeyDefault(key, shift)
 	case "Tab":
 		if shift {
 			s.FocusPrev()
@@ -174,6 +301,9 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		if n := s.focus; IsSpaceActivatable(n) {
 			return s.activateKeyboardTarget(n)
 		}
+		if s.focus == nil || (!textSelectableControl(s.focus) && !dom.IsContentEditable(s.focus)) {
+			return s.scrollKeyDefault(key, shift)
+		}
 	case "Escape":
 		if s.selectPopupNode() != nil {
 			s.CloseSelectPopup()
@@ -182,6 +312,52 @@ func (s *Session) keyDefaultAction(key string, shift bool) bool {
 		s.Edit(EditEscape, 0x1b)
 	}
 	return false
+}
+
+func (s *Session) KeyDefaultAction(key string, shift bool) bool {
+	return s.keyDefaultAction(key, shift)
+}
+
+func (s *Session) scrollKeyDefault(key string, shift bool) bool {
+	if s == nil {
+		return false
+	}
+	focus := s.focus
+	if textSelectableControl(focus) || focus != nil && dom.IsContentEditable(focus) {
+		switch key {
+		case "ArrowLeft":
+			s.EditWithShift(EditLeft, 0, shift)
+		case "ArrowRight":
+			s.EditWithShift(EditRight, 0, shift)
+		case "ArrowUp":
+			if focus.DataAtom == dom.AtomInput {
+				s.EditWithShift(EditHome, 0, shift)
+			} else {
+				s.EditWithShift(EditUp, 0, shift)
+			}
+		case "ArrowDown":
+			if focus.DataAtom == dom.AtomInput {
+				s.EditWithShift(EditEnd, 0, shift)
+			} else {
+				s.EditWithShift(EditDown, 0, shift)
+			}
+		case "Home":
+			s.EditWithShift(EditHome, 0, shift)
+		case "End":
+			s.EditWithShift(EditEnd, 0, shift)
+		case "PageUp", "PageDown":
+		default:
+			return false
+		}
+		return true
+	}
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt == nil {
+		return false
+	}
+	return rt.ScrollForKey(focus, key, shift)
 }
 
 func (s *Session) keyboardActivationTarget(key string) *dom.Node {

@@ -553,7 +553,7 @@ func TestInterceptContentKeyConsumedWhenFocused(t *testing.T) {
 	}
 
 	consumed := false
-	cw.onContentKey = func(k rune, m surface.KeyMod, a surface.KeyAction) bool { consumed = true; return true }
+	cw.onContentKey = func(ev surface.Event) bool { consumed = true; return true }
 	if !cw.intercept(key) {
 		t.Fatal("key not consumed when onContentKey handled it")
 	}
@@ -561,7 +561,7 @@ func TestInterceptContentKeyConsumedWhenFocused(t *testing.T) {
 		t.Fatal("onContentKey not called")
 	}
 
-	cw.onContentKey = func(k rune, m surface.KeyMod, a surface.KeyAction) bool { return false }
+	cw.onContentKey = func(ev surface.Event) bool { return false }
 	if cw.intercept(key) {
 		t.Fatal("key consumed when onContentKey declined")
 	}
@@ -575,8 +575,8 @@ func TestInterceptBareTabReachesContentKey(t *testing.T) {
 	var gotKey rune
 	var gotMods surface.KeyMod
 	called := false
-	cw.onContentKey = func(k rune, m surface.KeyMod, a surface.KeyAction) bool {
-		gotKey, gotMods, called = k, m, true
+	cw.onContentKey = func(ev surface.Event) bool {
+		gotKey, gotMods, called = ev.Key, ev.Mods, true
 		return true
 	}
 	if !cw.intercept(surface.Event{Kind: surface.EvKey, Key: '\t', Mods: surface.ModShift}) {

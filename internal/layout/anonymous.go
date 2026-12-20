@@ -8,12 +8,12 @@ import (
 
 func wrapInlineRuns(a *Arena, id ObjectID) {
 	obj := a.Get(id)
-	if obj.flags&flagAnonymous != 0 {
+	if obj.flags&flagAnonymous != 0 && (obj.Style == nil || obj.Style.Display != style.DisplayTableCell) {
 		return
 	}
 	stacked := false
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		if isFlowBlock(a.Get(kid)) {
+		if isFlowBlock(a.Get(kid)) || holdsFlowBlockContent(a, kid) {
 			stacked = true
 			break
 		}
@@ -31,7 +31,7 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || isFlowBlock(k) {
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isFlowBlock(k) || holdsFlowBlockContent(a, kid) {
 			flush()
 			continue
 		}
@@ -97,7 +97,11 @@ func isFlowBlock(obj *Object) bool {
 	if isFlowFloat(obj.Style) {
 		return true
 	}
-	return obj.Style.Display != style.DisplayInlineBlock
+	switch obj.Style.Display {
+	case style.DisplayInlineBlock, style.DisplayInlineFlex, style.DisplayInlineGrid, style.DisplayInlineTable:
+		return false
+	}
+	return true
 }
 
 func spliceAnonymousBlock(a *Arena, parent ObjectID, kids []ObjectID, s *style.ComputedStyle) {

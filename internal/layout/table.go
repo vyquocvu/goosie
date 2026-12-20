@@ -2,6 +2,7 @@ package layout
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -37,7 +38,28 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		spacingH, spacingV = 0, 0
 	}
 
+	contentExtra := obj.BorderLeft + obj.BorderRight + obj.PaddingLeft + obj.PaddingRight
+	captionContent := float32(0)
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
+			continue
+		}
+		if w := blockMaxContentW(a, kid); w > captionContent {
+			captionContent = w
+		}
+	}
+	if captionContent > contentW+contentExtra {
+		contentW = captionContent - contentExtra
+		if contentW < 0 {
+			contentW = 0
+		}
+		obj = a.Get(id)
+		obj.W = contentW
+	}
 	captionH := float32(0)
+	captionMaxW := float32(0)
+	var bottomCaptions []ObjectID
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
@@ -47,7 +69,19 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		k.Y = contentY + captionH
 		blockInto(a, kid, contentW)
 		inlineInto(a, kid)
-		captionH += a.Get(kid).BorderH()
+		if k = a.Get(kid); k.BorderW() > captionMaxW {
+			captionMaxW = k.BorderW()
+		}
+		if k.Style != nil && strings.EqualFold(k.Style.CaptionSide, "bottom") {
+			bottomCaptions = append(bottomCaptions, kid)
+			continue
+		}
+		captionH += k.BorderH()
+	}
+	if captionMaxW > contentW {
+		contentW = captionMaxW
+		obj = a.Get(id)
+		obj.W = captionMaxW
 	}
 
 	var rows []tableRow
@@ -62,7 +96,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		return obj.H
 	}
 
-	gaps := spacingH * float32(colCount+1)
+	visibleCols := colCount
+	for _, collapsedCol := range collapsedTableColumns(a, id, colCount) {
+		if collapsedCol {
+			visibleCols--
+		}
+	}
+	gaps := spacingH * float32(visibleCols+1)
 	available := contentW - gaps
 	if s.BorderCollapse {
 		available = contentW
@@ -72,10 +112,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if autoWidth {
 		intrinsicContainingW = 0
 	}
-	colMin, colMax := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
-	colMin, colMax, colCount = floorColWidths(a, id, colMin, colMax, colCount, intrinsicContainingW)
+	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
+	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	percent := tableColumnPercents(a, id, cells, colCount)
 	if autoWidth {
-		percent := tableColumnPercents(a, cells, colCount)
 		percentSum := float32(0)
 		for _, p := range percent {
 			percentSum += p
@@ -111,7 +151,51 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if available < 0 {
 		available = 0
 	}
-	colW := distributeColumns(colMin, colMax, available)
+	var colW []float32
+	fixedAssign := false
+	if !autoWidth && s.TableLayout == "fixed" {
+		for i := range colMin {
+			if percent[i] <= 0 && colMax[i] > 0 {
+				fixedAssign = true
+				break
+			}
+		}
+	}
+	if fixedAssign {
+		colW = make([]float32, colCount)
+		fixedSum := float32(0)
+		for i := range colW {
+			if percent[i] > 0 {
+				colW[i] = percent[i] * available
+			} else {
+				colW[i] = colMax[i]
+				fixedSum += colMax[i]
+			}
+		}
+		excess := available - sumOf(colW)
+		if excess > 0 && fixedSum > 0 {
+			for i := range colW {
+				if percent[i] <= 0 {
+					colW[i] += excess * colMax[i] / fixedSum
+				}
+			}
+		}
+	} else {
+		colW = distributeColumns(colMin, colMax, available, colFixed)
+	}
+	collapsedCols := collapsedTableColumns(a, id, colCount)
+	if len(collapsedCols) > 0 {
+		changed := false
+		for i := range colW {
+			if i < len(collapsedCols) && collapsedCols[i] {
+				colW[i] = 0
+				changed = true
+			}
+		}
+		if changed && autoWidth {
+			available = sumOf(colW)
+		}
+	}
 	if s != nil {
 		leftAuto := s.MarginLeftAuto
 		rightAuto := s.MarginRightAuto
@@ -156,7 +240,32 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	for i := range colX {
 		colX[i] = x
-		x += colW[i] + spacingH
+		x += colW[i]
+		if i >= len(collapsedCols) || !collapsedCols[i] {
+			x += spacingH
+		}
+	}
+
+	captionW := available + gaps + obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft
+	if !s.BorderCollapse {
+		captionW += obj.BorderRight
+	}
+	captionH = 0
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
+			continue
+		}
+		if strings.EqualFold(k.Style.CaptionSide, "bottom") {
+			continue
+		}
+		k.X = contentX
+		k.Y = contentY + captionH
+		clearInlineLaidOut(a, kid)
+		blockInto(a, kid, captionW)
+		inlineInto(a, kid)
+		k = a.Get(kid)
+		captionH += k.BorderH()
 	}
 
 	type rowBox struct{ y, h float32 }
@@ -166,10 +275,45 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if !s.BorderCollapse {
 		cursor += spacingV
 	}
+	hasCollapsedRow := false
+	collapsedRows := make([]bool, len(rows))
 	for ri := range rows {
 		rowY := cursor
 		rowH := reserved[ri]
-		if rs := a.Get(rows[ri].id).Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
+		rowObj := a.Get(rows[ri].id)
+		collapsedRow := rowObj.Style != nil && rowObj.Style.Visibility == "collapse"
+		if !collapsedRow && rowObj.Parent != 0 {
+			if group := a.Get(rowObj.Parent); group.Style != nil && group.Style.Visibility == "collapse" {
+				collapsedRow = true
+			}
+		}
+		if collapsedRow {
+			hasCollapsedRow = true
+			collapsedRows[ri] = true
+			rowH = 0
+			for _, cid := range rows[ri].cells {
+				cell := a.Get(cid)
+				cell.X, cell.Y = contentX, rowY
+				cell.W, cell.H = 0, 0
+			}
+			if rowObj.Style != nil {
+				rowObj.X = contentX
+				rowObj.W = available + gaps
+				if !s.BorderCollapse {
+					rowObj.X += spacingH
+					rowObj.W -= 2 * spacingH
+					if rowObj.W < 0 {
+						rowObj.W = 0
+					}
+				}
+				rowObj.Y = rowY
+				rowObj.H = 0
+			}
+			placed[ri] = rowBox{rowY, 0}
+			cursor = rowY
+			continue
+		}
+		if rs := rowObj.Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
 			rowH = rs.Height
 		}
 		for _, cid := range rows[ri].cells {
@@ -201,16 +345,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				cell.BorderBottom = 0
 			}
 			h := cell.MarginTop + cell.BorderH() + cell.MarginBottom
-			if h > rowH {
+			if c.rowSpan == 1 && h > rowH {
 				rowH = h
-			}
-			if c.rowSpan > 1 {
-				share := h / float32(c.rowSpan)
-				for r := c.row; r < c.row+c.rowSpan && r < len(reserved); r++ {
-					if share > reserved[r] {
-						reserved[r] = share
-					}
-				}
 			}
 		}
 		placed[ri] = rowBox{rowY, rowH}
@@ -230,6 +366,163 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cursor = rowY + rowH + spacingV
 	}
 
+	rowHeights := make([]float32, len(rows))
+	for i := range rows {
+		rowHeights[i] = placed[i].h
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.rowSpan <= 1 {
+			continue
+		}
+		end := c.row + c.rowSpan
+		if end > len(rows) {
+			end = len(rows)
+		}
+		if end <= c.row {
+			continue
+		}
+		spanHasCollapsed := false
+		for r := c.row; r < end; r++ {
+			if collapsedRows[r] {
+				spanHasCollapsed = true
+			}
+		}
+		if spanHasCollapsed {
+			continue
+		}
+		cell := a.Get(c.id)
+		need := cell.MarginTop + cell.BorderH() + cell.MarginBottom
+		have := spacingV * float32(end-c.row-1)
+		base := float32(0)
+		for r := c.row; r < end; r++ {
+			have += rowHeights[r]
+			base += rowHeights[r]
+		}
+		if need <= have {
+			continue
+		}
+		deficit := need - have
+		for r := c.row; r < end; r++ {
+			if base > 0 {
+				rowHeights[r] += deficit * rowHeights[r] / base
+			} else {
+				rowHeights[r] += deficit / float32(end-c.row)
+			}
+		}
+	}
+	groupStart := make(map[ObjectID]int)
+	groupEnd := make(map[ObjectID]int)
+	for i := range rows {
+		parent := a.Get(rows[i].id).Parent
+		if parent == 0 {
+			continue
+		}
+		ps := a.Get(parent).Style
+		if ps == nil {
+			continue
+		}
+		switch ps.Display {
+		case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+			if _, ok := groupStart[parent]; !ok {
+				groupStart[parent] = i
+			}
+			groupEnd[parent] = i
+		}
+	}
+	for gid, start := range groupStart {
+		end := groupEnd[gid]
+		gs := a.Get(gid).Style
+		if gs == nil || gs.Height <= 0 {
+			continue
+		}
+		total := float32(0)
+		for i := start; i <= end; i++ {
+			total += rowHeights[i]
+		}
+		if gs.Height <= total {
+			continue
+		}
+		deficit := gs.Height - total
+		for i := start; i <= end; i++ {
+			if total > 0 {
+				rowHeights[i] += deficit * rowHeights[i] / total
+			} else {
+				rowHeights[i] += deficit / float32(end-start+1)
+			}
+		}
+	}
+	if obj.DefiniteH > 0 && len(rows) > 0 {
+		target := obj.DefiniteH
+		live := len(rows)
+		if hasCollapsedRow {
+			for _, collapsed := range collapsedRows {
+				if collapsed {
+					target -= obj.DefiniteH / float32(len(rows))
+					live--
+				}
+			}
+		}
+		total := spacingV * float32(max(live-1, 0))
+		for _, h := range rowHeights {
+			total += h
+		}
+		if live > 0 && target > total {
+			base := float32(0)
+			for i := range rowHeights {
+				if !collapsedRows[i] {
+					base += rowHeights[i]
+				}
+			}
+			deficit := target - total
+			for i := range rowHeights {
+				if collapsedRows[i] {
+					continue
+				}
+				if base > 0 {
+					rowHeights[i] += deficit * rowHeights[i] / base
+				} else {
+					rowHeights[i] += deficit / float32(live)
+				}
+			}
+		}
+	}
+	rowY := contentY + captionH
+	if !s.BorderCollapse {
+		rowY += spacingV
+	}
+	for i := range rows {
+		if old := placed[i].y; old != rowY {
+			shiftSubtree(a, rows[i].id, 0, rowY-old)
+		}
+		placed[i] = rowBox{rowY, rowHeights[i]}
+		row := a.Get(rows[i].id)
+		row.Y = rowY
+		row.H = rowHeights[i]
+		rowY += rowHeights[i]
+		if !collapsedRows[i] {
+			rowY += spacingV
+		}
+	}
+	if len(rows) > 0 {
+		cursor = rowY
+	}
+	for gid, start := range groupStart {
+		end := groupEnd[gid]
+		g := a.Get(gid)
+		g.Y = placed[start].y
+		g.H = placed[end].y + placed[end].h - g.Y
+		g.X = contentX
+		g.W = available + gaps
+		if !s.BorderCollapse {
+			g.X += spacingH
+			g.W -= 2 * spacingH
+			if g.W < 0 {
+				g.W = 0
+			}
+		}
+	}
+
 	for i := range cells {
 		c := &cells[i]
 		last := c.row + c.rowSpan
@@ -246,7 +539,16 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cell := a.Get(c.id)
 		inner := box - cell.MarginTop - cell.MarginBottom - cell.PaddingTop - cell.PaddingBottom -
 			cell.BorderTop - cell.BorderBottom
-		if inner <= cell.H {
+		if inner < 0 {
+			inner = 0
+		}
+		spanHasCollapsed := false
+		for r := c.row; r < last; r++ {
+			if collapsedRows[r] {
+				spanHasCollapsed = true
+			}
+		}
+		if inner <= cell.H && !spanHasCollapsed {
 			continue
 		}
 		grow := inner - cell.H
@@ -256,6 +558,16 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	for _, cid := range bottomCaptions {
+		k := a.Get(cid)
+		k.X = contentX
+		k.Y = cursor
+		clearInlineLaidOut(a, cid)
+		blockInto(a, cid, captionW)
+		inlineInto(a, cid)
+		k = a.Get(cid)
+		cursor += k.BorderH()
+	}
 	height := cursor - contentY
 
 	obj = a.Get(id)
@@ -438,8 +750,80 @@ func cellByRef(cells []tableCell, id ObjectID) *tableCell {
 	return nil
 }
 
-func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, colCount int, containingW float32) ([]float32, []float32, int) {
+func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, fixed []bool, colCount int, containingW float32) ([]float32, []float32, []bool, int) {
 	var defs []float32
+	var walk func(pid ObjectID, fallback float32)
+	walk = func(pid ObjectID, fallback float32) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				w := cellSpecifiedWidth(a, k.Style, containingW)
+				if k.Style.WidthCalc.Set && k.Style.WidthCalc.Expr.FuncHasPercent() {
+					w = -1
+				}
+				if w < 0 {
+					w = fallback
+				}
+				span := tableSpan(a, kid, "span")
+				for i := 0; i < span; i++ {
+					defs = append(defs, w)
+				}
+			case style.DisplayTableColumnGroup:
+				hasColumns := false
+				for c := k.FirstKid; c != 0; c = a.Get(c).NextSibling {
+					if cs := a.Get(c).Style; cs != nil && (cs.Display == style.DisplayTableColumn || cs.Display == style.DisplayTableColumnGroup) {
+						hasColumns = true
+						break
+					}
+				}
+				if hasColumns {
+					groupW := cellSpecifiedWidth(a, k.Style, containingW)
+					if groupW < 0 {
+						groupW = fallback
+					}
+					walk(kid, groupW)
+					continue
+				}
+				w := cellSpecifiedWidth(a, k.Style, containingW)
+				if w < 0 {
+					w = fallback
+				}
+				span := tableSpan(a, kid, "span")
+				for i := 0; i < span; i++ {
+					defs = append(defs, w)
+				}
+			}
+		}
+	}
+	walk(id, -1)
+	for len(colMin) < len(defs) {
+		colMin = append(colMin, 0)
+		colMax = append(colMax, 0)
+		fixed = append(fixed, false)
+		colCount = len(colMin)
+	}
+	for i := range defs {
+		if i >= len(colMin) || defs[i] < 0 {
+			continue
+		}
+		fixed[i] = true
+		if defs[i] > colMin[i] {
+			colMin[i] = defs[i]
+		}
+		if defs[i] > colMax[i] {
+			colMax[i] = defs[i]
+		}
+	}
+	return colMin, colMax, fixed, colCount
+}
+
+func tableColumnPercents(a *Arena, id ObjectID, cells []tableCell, colCount int) []float32 {
+	percent := make([]float32, colCount)
+	index := 0
 	var walk func(pid ObjectID)
 	walk = func(pid ObjectID) {
 		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -449,10 +833,16 @@ func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, colCount in
 			}
 			switch k.Style.Display {
 			case style.DisplayTableColumn:
-				w := cellSpecifiedWidth(a, k.Style, containingW)
+				p := float32(0)
+				if isPctLength(k.Style.Width) {
+					p = float32(-10000-k.Style.Width) / 100
+				}
 				span := tableSpan(a, kid, "span")
-				for i := 0; i < span; i++ {
-					defs = append(defs, w)
+				for i := 0; i < span && index < colCount; i++ {
+					if p > percent[index] {
+						percent[index] = p
+					}
+					index++
 				}
 			case style.DisplayTableColumnGroup:
 				walk(kid)
@@ -460,24 +850,6 @@ func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, colCount in
 		}
 	}
 	walk(id)
-	for len(colMin) < len(defs) {
-		colMin = append(colMin, 0)
-		colMax = append(colMax, 0)
-		colCount = len(colMin)
-	}
-	for i := range defs {
-		if i >= len(colMin) || defs[i] < 0 {
-			continue
-		}
-		if defs[i] > colMin[i] {
-			colMin[i] = defs[i]
-		}
-	}
-	return colMin, colMax, colCount
-}
-
-func tableColumnPercents(a *Arena, cells []tableCell, colCount int) []float32 {
-	percent := make([]float32, colCount)
 	for i := range cells {
 		c := &cells[i]
 		if c.colSpan != 1 || c.col < 0 || c.col >= colCount {
@@ -487,7 +859,7 @@ func tableColumnPercents(a *Arena, cells []tableCell, colCount int) []float32 {
 		if s == nil || !isPctLength(s.Width) {
 			continue
 		}
-		p := float32(-2-s.Width) / 100
+		p := float32(-10000-s.Width) / 100
 		if p > percent[c.col] {
 			percent[c.col] = p
 		}
@@ -495,9 +867,10 @@ func tableColumnPercents(a *Arena, cells []tableCell, colCount int) []float32 {
 	return percent
 }
 
-func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32) {
+func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32, []bool) {
 	colMin := make([]float32, colCount)
 	colMax := make([]float32, colCount)
+	fixed := make([]bool, colCount)
 	for i := range cells {
 		c := &cells[i]
 		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW)
@@ -508,6 +881,9 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 				}
 				if c.maxW > colMax[c.col] {
 					colMax[c.col] = c.maxW
+				}
+				if cs := a.Get(c.id).Style; cs != nil && (cs.WidthCalc.Set || (cs.Width >= 0 && !isPctLength(cs.Width))) {
+					fixed[c.col] = true
 				}
 			}
 			continue
@@ -533,19 +909,71 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 		spread(c.minW, colMin)
 		spread(c.maxW, colMax)
 	}
-	return colMin, colMax
+	return colMin, colMax, fixed
 }
 
-func distributeColumns(colMin, colMax []float32, available float32) []float32 {
+func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
+	collapsed := make([]bool, colCount)
+	index := 0
+	var walk func(pid ObjectID, inherited bool)
+	walk = func(pid ObjectID, inherited bool) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				collapsedHere := inherited || k.Style.Visibility == "collapse"
+				span := tableSpan(a, kid, "span")
+				for i := 0; i < span && index < colCount; i++ {
+					collapsed[index] = collapsedHere
+					index++
+				}
+			case style.DisplayTableColumnGroup:
+				before := index
+				walk(kid, inherited || k.Style.Visibility == "collapse")
+				if index == before {
+					collapsedHere := inherited || k.Style.Visibility == "collapse"
+					span := tableSpan(a, kid, "span")
+					for i := 0; i < span && index < colCount; i++ {
+						collapsed[index] = collapsedHere
+						index++
+					}
+				}
+			}
+		}
+	}
+	walk(id, false)
+	return collapsed[:index]
+}
+
+func distributeColumns(colMin, colMax []float32, available float32, fixed []bool) []float32 {
 	widths := make([]float32, len(colMin))
 	totalMax, totalMin := sumOf(colMax), sumOf(colMin)
+	flexCount := 0
+	flexMax := float32(0)
+	for i := range fixed {
+		if !fixed[i] {
+			flexCount++
+			flexMax += colMax[i]
+		}
+	}
 	switch {
 	case len(colMin) == 0:
 	case totalMax <= available:
 		excess := available - totalMax
 		for i := range widths {
 			widths[i] = colMax[i]
-			if totalMax > 0 {
+			if flexCount > 0 {
+				if !fixed[i] {
+					if flexMax > 0 {
+						widths[i] += excess * colMax[i] / flexMax
+					} else {
+						widths[i] += excess / float32(flexCount)
+					}
+				}
+			} else if totalMax > 0 {
 				widths[i] += excess * colMax[i] / totalMax
 			} else {
 				widths[i] += excess / float32(len(colMin))
@@ -585,6 +1013,12 @@ func sumOf(v []float32) float32 {
 func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32) (float32, float32) {
 	obj := a.Get(id)
 	minW, maxW := measureInlineContent(a, id)
+	if obj.Style != nil && flexWritingVertical(obj.Style) {
+		maxW = verticalMaxContentBlock(a, id)
+		if minW > maxW {
+			minW = maxW
+		}
+	}
 	if obj.Style == nil {
 		return minW, maxW
 	}
@@ -594,8 +1028,6 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 		ubw[3] + ubw[1]
 	if collapse {
 		chrome = pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) + ubw[3]
-	} else {
-		chrome += spacingH
 	}
 	if minW > 0 {
 		minW += chrome
@@ -603,8 +1035,32 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 	if maxW > 0 {
 		maxW += chrome
 	}
-	if w := cellSpecifiedWidth(a, s, containingW); w > maxW {
-		maxW = w
+	widthChrome := chrome
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		widthChrome = 0
+	}
+	if w := cellSpecifiedWidth(a, s, containingW); w >= 0 {
+		if w += widthChrome; w > maxW {
+			maxW = w
+		}
+	}
+	if maxWidth := resolveBoxMaxWidth(a, s, containingW); maxWidth >= 0 {
+		maxWidth += widthChrome
+		if maxW > maxWidth {
+			maxW = maxWidth
+		}
+		if minW > maxWidth {
+			minW = maxWidth
+		}
+	}
+	if minWidth := resolveBoxMinWidth(a, s, containingW); minWidth > 0 {
+		minWidth += widthChrome
+		if minW < minWidth {
+			minW = minWidth
+		}
+		if maxW < minWidth {
+			maxW = minWidth
+		}
 	}
 	return minW, maxW
 }
@@ -664,9 +1120,13 @@ func lastRowBorder(a *Arena, id ObjectID, cells []tableCell, rowCount int) (floa
 func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 	cur := float32(0)
 	pending := float32(0)
+	noWrap := noWrapStyle(a.Get(id).Style)
 	flush := func() {
 		if cur > maxW {
 			maxW = cur
+		}
+		if noWrap && cur > minW {
+			minW = cur
 		}
 		cur = 0
 		pending = 0
@@ -710,10 +1170,32 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			flush()
 			continue
 		}
-		subMin, subMax := measureInlineContent(a, kid)
+		if isReplacedElement(k) && !isBlock(k) {
+			w := k.W
+			if w <= 0 {
+				if rw, _, ok := replacedSize(a, k, a.ViewportW); ok {
+					w = rw
+				}
+			}
+			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
+				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
+			if w+chrome > minW {
+				minW = w + chrome
+			}
+			cur += pending + w + chrome
+			pending = 0
+			continue
+		}
+		var subMin, subMax float32
+		if isBlock(k) && flexWritingVertical(k.Style) && !flexWritingVertical(a.Get(id).Style) {
+			subMax = verticalMaxContentBlock(a, kid)
+			subMin = subMax
+		} else {
+			subMin, subMax = measureInlineContent(a, kid)
+		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
-				flexMargin(k.Style.MarginLeft) + flexMargin(k.Style.MarginRight)
+				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
 			if own := declaredOuterW(k.Style); own >= 0 {
 				if own > subMax {
 					subMax = own
