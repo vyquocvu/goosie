@@ -1819,7 +1819,16 @@ func ClassNamesMatch(have, want []string) bool {
 }
 
 func (n *Node) ClassList() []string {
-	value := n.GetAttribute("class")
+	if len(n.Attr) == 0 {
+		return nil
+	}
+	value := ""
+	for _, a := range n.Attr {
+		if a.Name == "class" {
+			value = a.Value
+			break
+		}
+	}
 	if value == "" {
 		return nil
 	}

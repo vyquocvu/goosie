@@ -178,15 +178,13 @@ func (r *Runtime) clientRectFromNodeInfo(node *dom.Node, info LayoutBoxInfo) [4]
 	if node == nil {
 		return rect
 	}
-	if styleFn := r.computedStyleProvider(); styleFn != nil {
-		if style := styleFn(node); style != nil && style["position"] == "fixed" {
-			r.scrollMu.Lock()
-			x, y := r.windowScrollX, r.windowScrollY
-			r.scrollMu.Unlock()
-			rect[0] += x
-			rect[1] += y
-			return rect
-		}
+	if info.FixedPosition {
+		r.scrollMu.Lock()
+		x, y := r.windowScrollX, r.windowScrollY
+		r.scrollMu.Unlock()
+		rect[0] += x
+		rect[1] += y
+		return rect
 	}
 	adjX, adjY := r.ancestorScrollOffset(node)
 	rect[0] -= adjX

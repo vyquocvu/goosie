@@ -2022,8 +2022,43 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 	visit := func(candidate *dom.Node) bool {
 		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
 	}
+	if len(sel.Parts) == 1 {
+		conds := sel.Parts[0].Conditions
+		switch combinator {
+		case '>':
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.Element() && matchConditions(conds, c, ix) {
+					return true
+				}
+			}
+			return false
+		case '+':
+			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
+				if !sib.Element() {
+					continue
+				}
+				return matchConditions(conds, sib, ix)
+			}
+			return false
+		case '~':
+			for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
+				if sib.Element() && matchConditions(conds, sib, ix) {
+					return true
+				}
+			}
+			return false
+		}
+	}
 	switch combinator {
-	case '+', '~':
+	case '+':
+		for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
+			if !sib.Element() {
+				continue
+			}
+			return walkHasCandidate(sib, visit)
+		}
+		return false
+	case '~':
 		for sib := n.NextSibling; sib != nil; sib = sib.NextSibling {
 			if !sib.Element() {
 				continue
