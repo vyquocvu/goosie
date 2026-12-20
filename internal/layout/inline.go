@@ -1437,6 +1437,25 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 	}
 	k = a.Get(nodeID)
 	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display == style.DisplayInline
+	if inlineEdgesHere && !bc.nowrap && noWrapStyle(k.Style) && current.w > 0 && len(current.runs) > 0 {
+		parentNoWrap := k.Parent != 0 && noWrapStyle(a.Get(k.Parent).Style)
+		if !parentNoWrap {
+			w := maxContentW(a, nodeID, true) + k.MarginLeft + k.PaddingLeft + k.BorderLeft + k.MarginRight + k.PaddingRight + k.BorderRight
+			extra := edges.left + edges.right
+			if current.w+extra+w > bc.avail {
+				current.w += edges.right
+				edges.right = 0
+				trimTrailingSpaces(a, current)
+				if len(current.runs) > 0 {
+					*lines = append(*lines, *current)
+					bc.nextLine(current.h)
+				}
+				*current = lineBox{}
+				bc.firstLineOpen = false
+				k = a.Get(nodeID)
+			}
+		}
+	}
 	if inlineEdgesHere {
 		edges.left += k.MarginLeft + k.PaddingLeft + k.BorderLeft
 	}
