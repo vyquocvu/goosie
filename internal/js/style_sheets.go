@@ -510,7 +510,28 @@ func (r *Runtime) ownerStyleSheet(node *dom.Node) goja.Value {
 	if node == nil || node.Doc == nil {
 		return goja.Null()
 	}
-	for _, owner := range styleSheetOwners(node.Doc) {
+	var owners []*dom.Node
+	if node.Doc == r.domDoc {
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			if state.ownersOK && state.ownerDoc == r.domDoc {
+				owners = append([]*dom.Node(nil), state.owners...)
+			}
+			state.mu.Unlock()
+			if owners == nil {
+				owners = styleSheetOwners(node.Doc)
+				state.mu.Lock()
+				state.ownerDoc = r.domDoc
+				state.owners = append([]*dom.Node(nil), owners...)
+				state.ownersOK = true
+				state.mu.Unlock()
+			}
+		}
+	}
+	if owners == nil {
+		owners = styleSheetOwners(node.Doc)
+	}
+	for _, owner := range owners {
 		if owner == node {
 			return r.wrapCSSStyleSheet(node)
 		}
