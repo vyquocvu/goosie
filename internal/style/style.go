@@ -2188,6 +2188,10 @@ func sortCascade(entries []cascadeEntry) {
 	})
 }
 
+func capSlice(s []cascadeEntry) int {
+	return cap(s)
+}
+
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
 	cs := DefaultStyle()
 	if parent != nil {
@@ -2286,10 +2290,16 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 	hintDecls := presentationalHints(n, vp.W)
 
 	if cap := ruleDecls - ruleImportant + len(inlineDecls) + len(hintDecls); cap > 0 {
-		normal = make([]cascadeEntry, 0, cap)
+		normal = index.normalScratch[:0]
+		if cap > capSlice(normal) {
+			normal = make([]cascadeEntry, 0, cap)
+		}
 	}
 	if cap := ruleImportant + len(inlineDecls); cap > 0 {
-		important = make([]cascadeEntry, 0, cap)
+		important = index.importantScratch[:0]
+		if cap > capSlice(important) {
+			important = make([]cascadeEntry, 0, cap)
+		}
 	}
 
 	cqW, cqH := findNearestContainerDimensions(n, result, vp)
@@ -2369,6 +2379,12 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 		if againstOwnFont(e.decl.Property) {
 			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
+	}
+	if normal != nil {
+		index.normalScratch = normal[:0]
+	}
+	if important != nil {
+		index.importantScratch = important[:0]
 	}
 
 	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" && !declaresTextAlign(normal, important) {

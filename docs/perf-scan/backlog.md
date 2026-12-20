@@ -146,3 +146,13 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - `walkDocument`/`walkDocumentWithHint`: **`6,828 MB → 4,479 MB → 2,175 MB` (-4.65 GB, -68.1%)**.
   - Total `alloc_space` (bản đã settle): **`16,610 MB → 11,757 MB` (-4.85 GB, -29.2%)**.
   - `Việt_Nam` vẫn settle sạch (`stderr: ""`, PNG `343,214 B`), `internal/engine`, `internal/archtest`, `go vet` xanh.
+
+### PERF-012 — Tái sử dụng `normalScratch` / `importantScratch` trong `style.computeStyle`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/style/matcher.go`:`ruleIndex.normalScratch`, `ruleIndex.importantScratch`; `internal/style/style.go`:`computeStyle`, `capSlice`.
+- Kết quả (`after-perf013/mem.prof`): `computeStyle` giảm **`2,603 MB → 2,215 MB` (-388 MB, -14.9%)**; `internal/style`, `test/style`, `archtest`, `go vet` xanh.
+
+### PERF-013 — Dùng `floatChildren` cache trong `layout.collectNestedFloats`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/layout/inline.go`:`collectNestedFloats`.
+- Kết quả (`after-perf013/`): `Trang_Chính` RSS giảm còn **`155.5 MB`** (mức thấp nhất, `-26.4 MB` so với baseline `181.9 MB`); `Việt_Nam` RSS giảm còn **`1,359 MB`** (`-1.04 GB` so với baseline `2,402 MB`), total `alloc_space` **`11,630 MB`** (`-4.98 GB` so với `16,610 MB`).

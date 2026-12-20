@@ -9,18 +9,20 @@ import (
 )
 
 type ruleIndex struct {
-	byID        map[string][]*indexedSelector
-	byClass     map[string][]*indexedSelector
-	byTag       map[string][]*indexedSelector
-	unkeyed     []*indexedSelector
-	part        []*indexedSelector
-	slotted     []*indexedSelector
-	declCount   int
-	stamp       int
-	properties  map[string]dom.PropertyDefinition
-	selectors   []css.Selector
-	candScratch []*indexedSelector
-	pseudoMask  uint8
+	byID             map[string][]*indexedSelector
+	byClass          map[string][]*indexedSelector
+	byTag            map[string][]*indexedSelector
+	unkeyed          []*indexedSelector
+	part             []*indexedSelector
+	slotted          []*indexedSelector
+	declCount        int
+	stamp            int
+	properties       map[string]dom.PropertyDefinition
+	selectors        []css.Selector
+	candScratch      []*indexedSelector
+	normalScratch    []cascadeEntry
+	importantScratch []cascadeEntry
+	pseudoMask       uint8
 }
 
 type indexedSelector struct {
