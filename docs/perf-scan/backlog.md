@@ -18,12 +18,13 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 ## Mục đã vào hàng (seed từ baseline 2026-12-20)
 
 ### PERF-001 — CSSOM snapshot walk toàn DOM mỗi lần đọc style, không cache theo revision
-- Trạng thái/severity: verified · Important
+- Trạng thái/severity: verified · Important · **một phần (2026-12-20)**: cache đúng đã vào tree; đo lại cho thấy chỉ Việt Nam −6,5% user CPU. Số 9s/22s của các lần đo trước bị **rút lại** (cache stale render thiếu style, PNG 72-75KB thay vì 270-343KB).
 - Vị trí: `internal/js/cssom_overlay.go`:`Runtime.cssomOverlaySnapshot`; `internal/js/style_sheets.go`:`styleSheetOwners`; `internal/engine/computed_style.go`:`flushCSSOMStyles`/`refreshStylesForCSSOMRead`.
 - Bằng chứng: `sample` 5s trên bài Việt Nam — leaf nóng nhất `dom.(*Node).Walk`, `styleSheetOwners.func1`, `baseURLForDocument.func1`; hàm snapshot được gọi trước khi engine so revision nên early-out không tránh được chi phí. Báo cáo: `baseline-2026-12-20.md`.
+- Đo trước/sau 2026-12-20 (cùng harness, sha `66695c09` dirty): trước Trang Chính 20s/19.50s user/373MB, Việt Nam 89s/91.94s user/2.88GB; sau Trang Chính 20s/19.32s user/395MB, Việt Nam 86s/85.93s user/2.85GB. Chi tiết + lệnh: `reports/2026-12-20-66695c09-PERF-001.md`.
 - Tác động: mỗi `getComputedStyle`/`getBoundingClientRect`/observer-check trên trang có `<link>` đều trả giá O(số node) × số sheet; nhân với số entry observer.
-- Chưa biết: tỷ lệ chi phí snapshot so với toàn bộ 80s (cần đo trước/sau khi cache — việc của phase fix).
-- Điều kiện đóng: `scripts/perf-baseline.sh` trên hai URL giảm wall ít nhất một bậc độ lớn và profile không còn `Walk` thống trị mỗi frame; test hiện có của js/engine xanh.
+- Chưa biết: phần `Walk` còn lại khi DOM mutation liên tục (owner list phải walk lại sau mỗi mutation để không stale); chưa có profile của bản cuối.
+- Điều kiện đóng: owner list được cập nhật tăng dần (không walk lại mỗi mutation), đo bằng `scripts/perf-baseline.sh`: user CPU Việt Nam giảm ≥ 25% so với 91.94s, hoặc `sample` không còn `dom.(*Node).Walk` dưới `flushCSSOMStyles`; test js/engine xanh.
 - Ước lượng: M
 
 ### PERF-002 — Refresh/RefreshNode/Restyle đều rebuild toàn trang và re-parse toàn bộ CSS
