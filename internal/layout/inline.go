@@ -1362,23 +1362,32 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 					edges.left, edges.right = 0, 0
 				}
 			}
-			wordID, wordObj := a.Alloc()
-			nodeCopy := *k.Node
-			nodeCopy.DataContent = word
-			wordObj.Node = &nodeCopy
-			if a.wordSeq < ^uint16(0) {
-				a.setKey(wordID, NewBoxKey(uint32(nodeCopy.ID), BoxKindWord, a.wordSeq))
-				a.wordSeq++
-			}
-			wordObj.Style = wordStyle
-			wordObj.Parent = a.Get(nodeID).Parent
-			if lastWordID == 0 {
-				firstWordID = wordID
+			wordID := nodeID
+			if len(words) == 1 && k.Node.DataContent == word {
+				k.Style = wordStyle
+				k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+				k.Baseline = 0
+				k.flags &^= flagInlineLaidOut | flagHasBaseline | flagHasLastBaseline
 			} else {
-				a.Get(lastWordID).NextSibling = wordID
-				wordObj.PrevSibling = lastWordID
+				var wordObj *Object
+				wordID, wordObj = a.Alloc()
+				nodeCopy := *k.Node
+				nodeCopy.DataContent = word
+				wordObj.Node = &nodeCopy
+				if a.wordSeq < ^uint16(0) {
+					a.setKey(wordID, NewBoxKey(uint32(nodeCopy.ID), BoxKindWord, a.wordSeq))
+					a.wordSeq++
+				}
+				wordObj.Style = wordStyle
+				wordObj.Parent = a.Get(nodeID).Parent
+				if lastWordID == 0 {
+					firstWordID = wordID
+				} else {
+					a.Get(lastWordID).NextSibling = wordID
+					wordObj.PrevSibling = lastWordID
+				}
+				lastWordID = wordID
 			}
-			lastWordID = wordID
 			current.runs = append(current.runs, textRun{
 				text:     word,
 				size:     metrics.size,

@@ -101,12 +101,16 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Ước lượng: S (đã xong)
 
 ### PERF-008 — `layout.collectInline` → `Arena.Alloc` chiếm 50.8% tổng allocation (`7.28 GB`) trên bài `Việt_Nam`
-- Trạng thái/severity: verified · Important (hạng #1 tiếp theo)
-- Vị trí: `internal/layout/inline.go`:`collectInline`; `internal/layout/grid.go`:`gridItemMaxContentW`; `internal/layout/block.go`:`clearInlineLaidOut`.
-- Bằng chứng: `mem.prof` (`artifacts/perf-scan/after-perf007-3efc9343/mem.prof`): `collectInline` `7,275.47 MB` cum (`50.81%`), riêng `Arena.Alloc` `5,170.04 MB` (`36.11%`); `inuse_space` chỉ ~`396 MB`.
-- Tác động: gây GC nặng và chiếm phần lớn thời gian còn lại (~37.9s) trên bài `Việt_Nam`.
-- Điều kiện đóng: giảm số lần `clearInlineLaidOut`/`collectInline` lặp hoặc tái sử dụng vùng scratch `Arena.Objects`, đo lại `Việt_Nam` giảm rõ rệt cả `alloc_space` lẫn wall time.
-- Ước lượng: M/L
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/layout/inline.go`:`collectInline`.
+- Cách sửa: khi `len(words) == 1 && k.Node.DataContent == word`, tái sử dụng trực tiếp `nodeID` và reset `X/Y/W/H/Baseline/flags` thay vì gọi `a.Alloc()` + copy `*k.Node` lặp lại qua các pass `clearInlineLaidOut` + `inlineInto`.
+- Kết quả (`artifacts/perf-scan/after-perf008/`):
+  - `Arena.Alloc`: **`5,170 MB` → biến mất khỏi top 10**!
+  - `collectInline` cum: **`7,275 MB → 1,296 MB` (-82.2%)**.
+  - `Việt_Nam` Max RSS: **`2,409 MB → 1,338 MB` (-1.07 GB, -44.5%!)**.
+  - `Trang_Chính` Max RSS: **`171 MB → 158 MB` (-13 MB)**.
+  - Total `alloc_space`: **`14,318 MB → 12,787 MB` (-1.53 GB)**.
+  - `internal/layout`, `test/layout`, `internal/archtest`, `go vet` đều pass.
 
 ### Tổng hợp đo lại trước commit (Linux x86_64, Go 1.26.11, `1440×900`, `DPR=1`, headless)
 - `Trang_Chính`: `14.41s → 13.56s` (**-0.85s, -5.9%**), RSS `181.9 MB → 167.1 MB` (**-14.8 MB**), PNG giữ nguyên `245,185 B`.
