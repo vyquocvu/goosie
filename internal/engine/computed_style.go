@@ -4986,13 +4986,11 @@ func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {
 }
 
 func (s *Session) cssomMutationChanged() {
-	if s == nil || s.jsRT == nil {
+	if s == nil {
 		return
 	}
-	if s.cssomOverlay == nil && s.jsRT.CSSOMRevision() == s.cssomRevision {
-		return
-	}
-	_ = s.flushCSSOMStyles(true)
+	s.styleDirty.Store(true)
+	s.layoutDirty.Store(true)
 }
 
 func (s *Session) flushCSSOMStyles(relayout bool) error {
