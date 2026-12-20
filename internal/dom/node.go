@@ -1363,6 +1363,9 @@ func (n *Node) lowercasesAttributeNames() bool {
 }
 
 func (n *Node) GetAttribute(name string) string {
+	if len(n.Attr) == 0 {
+		return ""
+	}
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1375,6 +1378,9 @@ func (n *Node) GetAttribute(name string) string {
 }
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {
+	if len(n.Attr) == 0 {
+		return "", false
+	}
 	for _, a := range n.Attr {
 		if a.NamespaceURI != namespaceURI {
 			continue
@@ -1644,6 +1650,9 @@ func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 }
 
 func (n *Node) HasAttribute(name string) bool {
+	if len(n.Attr) == 0 {
+		return false
+	}
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}

@@ -1370,14 +1370,23 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 			return false
 		}
 		local := n.Data
+		if local == c.Value {
+			return true
+		}
 		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
 			local = local[idx+1:]
+			if local == c.Value {
+				return true
+			}
 		}
 		if n.Doc != nil && n.Doc.IsXML {
-			return local == c.Value
+			return false
 		}
 		return strings.EqualFold(local, c.Value)
 	case CondClass:
+		if len(n.Attr) == 0 {
+			return false
+		}
 		quirks := n.Doc != nil && n.Doc.QuirksMode
 		for _, cls := range n.ClassList() {
 			if c.ClassPrefix {
@@ -1396,6 +1405,9 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		}
 		return false
 	case CondID:
+		if len(n.Attr) == 0 {
+			return false
+		}
 		id := n.GetAttribute("id")
 		if id == c.Value {
 			return true
@@ -1422,35 +1434,25 @@ func matchTypeNamespace(n *dom.Node, namespace string) bool {
 }
 
 func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
+	if len(n.Attr) == 0 {
+		return "", false
+	}
 	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
 	for _, a := range n.Attr {
-		local := a.Name
-		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
-			local = local[idx+1:]
-		}
 		switch namespace {
-		case "*":
-			match := local == name
-			if html {
-				match = strings.EqualFold(local, name)
-			}
-			if match {
-				return a.Value, true
-			}
 		case "":
-			match := a.Name == name
-			if html {
-				match = strings.EqualFold(a.Name, name)
+			if a.NamespaceURI != "" {
+				continue
 			}
-			if match && a.NamespaceURI == "" {
+			if a.Name == name || (html && strings.EqualFold(a.Name, name)) {
 				return a.Value, true
 			}
 		default:
-			match := local == name
-			if html {
-				match = strings.EqualFold(local, name)
+			local := a.Name
+			if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+				local = local[idx+1:]
 			}
-			if match {
+			if local == name || (html && strings.EqualFold(local, name)) {
 				return a.Value, true
 			}
 		}

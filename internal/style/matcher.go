@@ -1,7 +1,6 @@
 package style
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -212,17 +211,7 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	collect(ix.byTag[n.Data])
 	collect(ix.unkeyed)
 	collect(ix.part)
-	switch len(out) {
-	case 0, 1:
-	case 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16:
-		for i := 1; i < len(out); i++ {
-			for j := i; j > 0 && out[j].rank < out[j-1].rank; j-- {
-				out[j], out[j-1] = out[j-1], out[j]
-			}
-		}
-	default:
-		sort.Slice(out, func(i, j int) bool { return out[i].rank < out[j].rank })
-	}
+
 	ix.candScratch = out
 	return out
 }
