@@ -512,26 +512,26 @@ func svgPaint(st svgState) (fill, stroke svgColor, sw float64) {
 
 func svgElementState(parent svgState, el xml.StartElement) svgState {
 	st := parent
-	st.opacity *= svgOpacity(svgAttr(el, "opacity"))
-	if v := svgAttr(el, "fill"); v != "" {
+	st.opacity *= svgOpacity(svgStyleProp(el, "opacity"))
+	if v := svgStyleProp(el, "fill"); v != "" {
 		if strings.HasPrefix(v, "url(") {
 			st.fill = svgColor{none: true}
-		} else if c, ok := svgColorOf(v, svgOpacity(svgAttr(el, "fill-opacity"))); ok {
+		} else if c, ok := svgColorOf(v, svgOpacity(svgStyleProp(el, "fill-opacity"))); ok {
 			st.fill = c
 		}
-	} else if v := svgAttr(el, "fill-opacity"); v != "" {
+	} else if v := svgStyleProp(el, "fill-opacity"); v != "" {
 		st.fill.a *= svgOpacity(v)
 	}
-	if v := svgAttr(el, "stroke"); v != "" {
+	if v := svgStyleProp(el, "stroke"); v != "" {
 		if strings.HasPrefix(v, "url(") {
 			st.stroke = svgColor{none: true}
-		} else if c, ok := svgColorOf(v, svgOpacity(svgAttr(el, "stroke-opacity"))); ok {
+		} else if c, ok := svgColorOf(v, svgOpacity(svgStyleProp(el, "stroke-opacity"))); ok {
 			st.stroke = c
 		}
-	} else if v := svgAttr(el, "stroke-opacity"); v != "" {
+	} else if v := svgStyleProp(el, "stroke-opacity"); v != "" {
 		st.stroke.a *= svgOpacity(v)
 	}
-	if v := svgAttr(el, "stroke-width"); v != "" {
+	if v := svgStyleProp(el, "stroke-width"); v != "" {
 		st.strokeW = svgStrokeWidth(v)
 	}
 	if v := svgStyleProp(el, "fill-rule"); v != "" {
