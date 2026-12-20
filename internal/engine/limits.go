@@ -329,10 +329,19 @@ type documentStats struct {
 }
 
 func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
+	return walkDocumentWithHint(doc, documentStats{}, visit)
+}
+
+func walkDocumentWithHint(doc *dom.Document, hint documentStats, visit func(*dom.Node) error) (documentStats, error) {
+	idCap := max(64, len(hint.idCount))
+	classCap := max(64, len(hint.classCount))
+	tagCap := max(32, len(hint.tagCount))
+	seenCap := max(256, hint.nodes)
+	stackCap := max(64, hint.depth*2)
 	var stats documentStats
-	stats.idCount = make(map[string]int, 64)
-	stats.classCount = make(map[string]int, 64)
-	stats.tagCount = make(map[string]int, 32)
+	stats.idCount = make(map[string]int, idCap)
+	stats.classCount = make(map[string]int, classCap)
+	stats.tagCount = make(map[string]int, tagCap)
 	if doc == nil {
 		return stats, fmt.Errorf("missing document")
 	}
@@ -340,9 +349,9 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 		n     *dom.Node
 		depth int
 	}
-	stack := make([]entry, 0, 64)
+	stack := make([]entry, 0, stackCap)
 	stack = append(stack, entry{&doc.Node, 0})
-	seen := make(map[*dom.Node]struct{}, 256)
+	seen := make(map[*dom.Node]struct{}, seenCap)
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]

@@ -137,3 +137,12 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - Total `alloc_space`: **`16,610 MB → 14,148 MB` (-2.46 GB, -14.8%)**.
   - `Việt_Nam` wall: **`69.70s → 61.75s` (-7.95s, -11.4%)**, vẫn settle sạch (`stderr: ""`).
   - `internal/engine`, `internal/archtest`, `go vet` xanh.
+
+### PERF-011 — Pre-size `seen`/`idCount`/`classCount`/`tagCount`/`stack` trong `walkDocumentWithHint`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/engine/limits.go`:`walkDocument`, `walkDocumentWithHint`; `internal/engine/computed_style.go`:`collectCSSOMSheets`.
+- Cách sửa: truyền `documentStats` của lần walk trước trên cùng `s.Doc` làm capacity hint cho `walkDocumentWithHint`, triệt tiêu map-doubling trong mỗi lần validate DOM.
+- Kết quả (`after-perf011/mem.prof`):
+  - `walkDocument`/`walkDocumentWithHint`: **`6,828 MB → 4,479 MB → 2,175 MB` (-4.65 GB, -68.1%)**.
+  - Total `alloc_space` (bản đã settle): **`16,610 MB → 11,757 MB` (-4.85 GB, -29.2%)**.
+  - `Việt_Nam` vẫn settle sạch (`stderr: ""`, PNG `343,214 B`), `internal/engine`, `internal/archtest`, `go vet` xanh.
