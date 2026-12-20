@@ -342,14 +342,14 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 	}
 	stack := make([]entry, 0, 64)
 	stack = append(stack, entry{&doc.Node, 0})
-	seen := make(map[*dom.Node]bool, 256)
+	seen := make(map[*dom.Node]struct{}, 256)
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if seen[e.n] {
+		if _, dup := seen[e.n]; dup {
 			return stats, fmt.Errorf("document node cycle")
 		}
-		seen[e.n] = true
+		seen[e.n] = struct{}{}
 		stats.nodes++
 		if stats.nodes > MaxDocumentNodes {
 			return stats, fmt.Errorf("HTML node limit exceeded (%d)", MaxDocumentNodes)

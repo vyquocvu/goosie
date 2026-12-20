@@ -127,3 +127,13 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - `absolutizeCSSURLs` (`866 MB`), `expandCSSImports` (`833 MB`), `strings.Builder.WriteByte` (`964 MB`): **biến mất khỏi top 10**.
   - `internal/engine`, `internal/archtest`, `go vet` xanh.
   - Nút nóng mới duy nhất chiếm `41.1%` (`6,828 MB`): `PERF-010` (`engine.walkDocument`).
+
+### PERF-010 — `engine.walkDocument` cấp phát `seen`/`idCount` lớn lặp lại trong `collectCSSOMSheets`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/engine/limits.go`:`walkDocument`; `internal/engine/engine.go`:`Session.cssomStats*`; `internal/engine/computed_style.go`:`collectCSSOMSheets`.
+- Cách sửa: đổi `seen` sang `map[*dom.Node]struct{}` và cache `(documentStats, inline cssBudget)` trên `Session` theo `(s.Doc, s.styleDOMSeq)` khi `s.opMu` đang giữ (giữ nguyên toàn bộ kiểm tra cycle/limits khi DOM thay đổi).
+- Kết quả (`after-perf010/mem.prof`):
+  - `walkDocument`: **`6,828 MB → 4,479 MB` (-2.35 GB, -34.4%)**.
+  - Total `alloc_space`: **`16,610 MB → 14,148 MB` (-2.46 GB, -14.8%)**.
+  - `Việt_Nam` wall: **`69.70s → 61.75s` (-7.95s, -11.4%)**, vẫn settle sạch (`stderr: ""`).
+  - `internal/engine`, `internal/archtest`, `go vet` xanh.

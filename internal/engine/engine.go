@@ -88,6 +88,11 @@ type Session struct {
 	loadSheetsInstalled     bool
 	styleDOMSeq             uint64
 	styleDOMSeqInstalled    uint64
+	cssomStatsCache         documentStats
+	cssomInlineBudgetCache  cssBudget
+	cssomStatsSeq           uint64
+	cssomStatsDoc           *dom.Document
+	cssomStatsOK            bool
 
 	imgMu sync.Mutex
 

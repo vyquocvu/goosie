@@ -6065,19 +6065,34 @@ func (s *Session) admitCSSOMText(text string) error {
 }
 
 func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet, error) {
-	budget := &cssBudget{}
-	stats, err := walkDocument(s.Doc, func(n *dom.Node) error {
-		for _, attribute := range n.Attr {
-			if strings.EqualFold(attribute.Name, "style") {
-				if err := budget.check(attribute.Value, true); err != nil {
-					return err
+	domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+	var budget *cssBudget
+	var stats documentStats
+	if s.cssomStatsOK && s.cssomStatsDoc == s.Doc && s.cssomStatsSeq == domSeq {
+		copied := s.cssomInlineBudgetCache
+		budget = &copied
+		stats = s.cssomStatsCache
+	} else {
+		budget = &cssBudget{}
+		var err error
+		stats, err = walkDocument(s.Doc, func(n *dom.Node) error {
+			for _, attribute := range n.Attr {
+				if strings.EqualFold(attribute.Name, "style") {
+					if err := budget.check(attribute.Value, true); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		s.cssomStatsCache = stats
+		s.cssomInlineBudgetCache = *budget
+		s.cssomStatsSeq = domSeq
+		s.cssomStatsDoc = s.Doc
+		s.cssomStatsOK = true
 	}
 	all := make([]cssSource, 0, len(s.authorCSS)+len(overlay.Sheets)+8)
 	for _, source := range s.authorCSS {
