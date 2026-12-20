@@ -3446,6 +3446,10 @@ func clearInlineLaidOut(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	obj.flags &^= flagInlineLaidOut
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && ((k.Node != nil && k.Node.Text()) || k.Style.Display == style.DisplayInline) {
+			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+		}
 		clearInlineLaidOut(a, kid)
 	}
 }
