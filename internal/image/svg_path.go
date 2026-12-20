@@ -226,8 +226,8 @@ func svgPath(d string) []pathSubpath {
 			rx, ok1 := p.number()
 			ry, ok2 := p.number()
 			rot, ok3 := p.number()
-			laf, ok4 := p.number()
-			sf, ok5 := p.number()
+			laf, ok4 := p.flag()
+			sf, ok5 := p.flag()
 			x, ok6 := p.number()
 			y, ok7 := p.number()
 			if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
@@ -239,7 +239,7 @@ func svgPath(d string) []pathSubpath {
 			} else {
 				p1 = [2]float64{x, y}
 			}
-			for _, q := range flattenArc(cur, rx, ry, rot, laf != 0, sf != 0, p1) {
+			for _, q := range flattenArc(cur, rx, ry, rot, laf, sf, p1) {
 				pts = append(pts, q)
 			}
 			haveC, haveQ = false, false
@@ -268,6 +268,22 @@ type pathParser struct {
 }
 
 func (p *pathParser) eof() bool { return p.i >= len(p.s) }
+
+func (p *pathParser) flag() (bool, bool) {
+	p.skipSep()
+	if p.eof() {
+		return false, false
+	}
+	switch p.s[p.i] {
+	case '0':
+		p.i++
+		return false, true
+	case '1':
+		p.i++
+		return true, true
+	}
+	return false, false
+}
 
 func (p *pathParser) skipSep() {
 	for p.i < len(p.s) {
