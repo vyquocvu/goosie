@@ -1920,6 +1920,7 @@ type Resolver struct {
 	snapshotInputs             treeInputSnapshot
 	snapshotStates             map[dom.NodeID]interactiveSnapshot
 	snapshotProperties         map[string]dom.PropertyDefinition
+	lastResultSize             int
 }
 
 func NewResolver(sheets []*css.Stylesheet) *Resolver {
@@ -1938,11 +1939,12 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.index.loadDocumentProperties(doc)
-	result := make(map[dom.NodeID]*ComputedStyle)
+	result := make(map[dom.NodeID]*ComputedStyle, r.lastResultSize)
 	six := css.NewSiblingIndex()
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
 		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
+	r.lastResultSize = len(result)
 	if r.incrementalInteractiveSafe {
 		r.snapshotInteractiveState(doc, vp)
 	}

@@ -256,3 +256,22 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - `Trang_Chính`: **`3.76s → 3.53s`** (`stderr: ""`, RSS `443 MB`, tổng giảm **-75.0% / 4× nhanh hơn** so với `14.11s`).
   - `Việt_Nam`: **`31.65s → 28.35s`** (`stderr: ""`, RSS `1,506 MB`, tổng giảm **-53.7% / -32.83s** so với `61.18s`).
   - Tổng `alloc_space`: **`7,818 MB → 7,193.54 MB`** (**-56.7%**, đã cắt bỏ **9.42 GB** cấp phát so với `16,610 MB`); `ClassList` (`1.15s`) biến mất khỏi top 12 CPU, `computeStyle` giảm `9.00s → 6.74s` (`2,256 MB → 1,825 MB`).
+
+### PERF-031 — Cache metrics trong `refreshLayoutForCSSOMRead`, bỏ double `RestyleAndReflow` trong `PumpJS`, và short-circuit `gridItemMaxContentW` cho container `blockifiesChildren`
+- Trạng thái/severity: **fixed (local commit `11326458`)** · Important
+- Vị trí: `internal/engine/cssom_view.go`:`refreshLayoutForCSSOMRead`; `internal/engine/engine.go`:`PumpJS`; `internal/layout/grid.go`:`gridItemMaxContentW`.
+- Kết quả (`artifacts/perf-scan/after-perf031/`): `Trang_Chính` **`3.53s → 3.50s`**, `Việt_Nam` **`28.35s → 26.44s`** (`aeshashbody` giảm một nửa `1.98s → 1.00s`, `collectInline` `4.68s → 3.87s`).
+
+### PERF-032 — Bỏ `measureAutoCols` cho các cột grid mà `sizeGridTracks` không đọc `content[i]` (như `minmax(0, 60rem)` và `0px`)
+- Trạng thái/severity: **fixed (local commit `0bd4e6da`)** · Important
+- Vị trí: `internal/layout/grid.go`:`trackNeedsContentSize`, `measureAutoCols`.
+- Bằng chứng trước (`artifacts/perf-scan/after-perf031/vn.cpu`): `gridItemMaxContentW` chiếm **6.03s / 8.59s (70.2% toàn bộ layout)** do đo toàn cây bài `Việt_Nam` rồi `sizeGridTracks` bỏ qua `content[i]`.
+- Kết quả (`artifacts/perf-scan/after-perf032/`):
+  - `Trang_Chính`: **`3.50s → 3.38s`**, PNG giữ nguyên `598,805 B`, `stderr: ""`.
+  - `Việt_Nam`: **`26.44s → 22.11s` (-4.33s)**, PNG giữ nguyên `787,794 B`, `stderr: ""`.
+  - Tổng `alloc_space`: **`7,215 MB → 6,424.16 MB` (-791 MB; tổng giảm -61.3% / -10.19 GB so với `16,610 MB`)**; `collectInline` giảm **`1,426 MB → 918 MB`** và biến mất khỏi top 12 CPU.
+
+### PERF-033/034 — Precompute `hasPart`, fast-path `inViewport`/`inContainerUnits`, template `DefaultStyle`, pre-size `ResolveViewport` map và deduplicate `validateStyle`
+- Trạng thái/severity: **fixed (local commits `5234f301` + HEAD)** · Important
+- Vị trí: `internal/style/matcher.go`, `internal/style/style.go`, `internal/engine/limits.go`.
+- Kết quả (`artifacts/perf-scan/after-perf034/`): `Trang_Chính` **`3.24s`** (`stderr: ""`, RSS `456 MB`, **-77.5% / 4.4× nhanh hơn baseline `14.41s`**), `Việt_Nam` **`22.1–23.1s`** (`stderr: ""`, **-63% / 2.7× nhanh hơn `61.18s`**).

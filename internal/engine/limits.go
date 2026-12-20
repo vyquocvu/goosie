@@ -543,10 +543,14 @@ func validateArenaMode(a *layout.Arena, prePositioning bool) error {
 	if len(a.Objects) > MaxLayoutObjects {
 		return fmt.Errorf("layout object limit exceeded (%d)", MaxLayoutObjects)
 	}
+	var prevStyle *style.ComputedStyle
 	for i := 1; i < len(a.Objects); i++ {
 		o := &a.Objects[i]
-		if err := validateStyle(o.Style); err != nil {
-			return fmt.Errorf("object %d: %w", i, err)
+		if o.Style != prevStyle {
+			if err := validateStyle(o.Style); err != nil {
+				return fmt.Errorf("object %d: %w", i, err)
+			}
+			prevStyle = o.Style
 		}
 		if prePositioning && o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
 			continue
