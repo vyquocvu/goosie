@@ -243,3 +243,16 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - `Trang_Chính`: **`4.31s → 3.76s`** (`stderr: ""`, RSS `488 MB`, tổng giảm **-73.4%** so với `14.11s`).
   - `Việt_Nam`: **`40.10s → 35.10s`** (`stderr: ""`, RSS `1,491 MB`, tổng giảm **-42.6% / -26.08s** so với `61.18s`).
   - Tổng `alloc_space`: **`8,585 MB → 7,706.87 MB`** (**-53.6%** so với `16,610 MB` lúc mới settle); cả `styleSheetOwners` (`2.19s`) lẫn `strings.(*Builder).WriteString` (`419 MB`) đều biến mất khỏi top profile.
+
+### PERF-029 — Dùng `LayoutBoxInfo.FixedPosition` trong `clientRectFromNodeInfo`, tối ưu `:has()` 1-part và inline quét `class`
+- Trạng thái/severity: **fixed (local commit `3b2bd8e2`)** · Important
+- Vị trí: `internal/js/cssom_view.go`:`clientRectFromNodeInfo`; `internal/engine/iframe_layout.go`; `internal/css/selector.go`:`matchHasSelector`; `internal/dom/node.go`:`ClassList`.
+- Kết quả (`artifacts/perf-scan/after-perf029/`): `Việt_Nam` **`35.10s → 31.65s` (-3.45s)**; `GetAttribute` (`2.04s`) biến mất khỏi top 12 CPU; `css.matchConditions` `5.73s → 4.33s`.
+
+### PERF-030 — Kiểm tra scroll offset trước khi gọi `computedStyleProvider` trong `ancestorScrollOffset` và cache `ClassList` trực tiếp trên `dom.Node`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/js/cssom_view.go`:`ancestorScrollOffset`; `internal/dom/node.go`:`Node.classValid`/`classNames`, `ClassList`, `InvalidateClassCache`; `internal/js/custom_elements.go`.
+- Kết quả (`artifacts/perf-scan/after-perf030/`):
+  - `Trang_Chính`: **`3.76s → 3.53s`** (`stderr: ""`, RSS `443 MB`, tổng giảm **-75.0% / 4× nhanh hơn** so với `14.11s`).
+  - `Việt_Nam`: **`31.65s → 28.35s`** (`stderr: ""`, RSS `1,506 MB`, tổng giảm **-53.7% / -32.83s** so với `61.18s`).
+  - Tổng `alloc_space`: **`7,818 MB → 7,193.54 MB`** (**-56.7%**, đã cắt bỏ **9.42 GB** cấp phát so với `16,610 MB`); `ClassList` (`1.15s`) biến mất khỏi top 12 CPU, `computeStyle` giảm `9.00s → 6.74s` (`2,256 MB → 1,825 MB`).

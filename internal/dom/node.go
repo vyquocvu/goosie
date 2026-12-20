@@ -113,12 +113,8 @@ type Node struct {
 
 	Doc *Document
 
-	classCache *classCacheEntry
-}
-
-type classCacheEntry struct {
-	value string
-	names []string
+	classValid bool
+	classNames []string
 }
 
 type ShadowRoot struct {
@@ -1819,7 +1815,12 @@ func ClassNamesMatch(have, want []string) bool {
 }
 
 func (n *Node) ClassList() []string {
+	if n.classValid {
+		return n.classNames
+	}
 	if len(n.Attr) == 0 {
+		n.classNames = nil
+		n.classValid = true
 		return nil
 	}
 	value := ""
@@ -1830,13 +1831,13 @@ func (n *Node) ClassList() []string {
 		}
 	}
 	if value == "" {
+		n.classNames = nil
+		n.classValid = true
 		return nil
 	}
-	if e := n.classCache; e != nil && e.value == value {
-		return e.names
-	}
 	names := SplitClassNames(value)
-	n.classCache = &classCacheEntry{value: value, names: names}
+	n.classNames = names
+	n.classValid = true
 	return names
 }
 
@@ -1990,8 +1991,19 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	}
 }
 
+func (n *Node) InvalidateClassCache() {
+	if n != nil {
+		n.classValid = false
+		n.classNames = nil
+	}
+}
+
 func (n *Node) noteAttrMutation() {
-	if n == nil || !n.Element() || n.Doc == nil {
+	if n == nil {
+		return
+	}
+	n.classValid = false
+	if !n.Element() || n.Doc == nil {
 		return
 	}
 	switch n.Data {

@@ -150,6 +150,11 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if !parent.Element() || styleFn == nil {
 			continue
 		}
+		sx := r.ElementScrollOffset(parent, "scrollLeft")
+		sy := r.ElementScrollOffset(parent, "scrollTop")
+		if sx == 0 && sy == 0 {
+			continue
+		}
 		style := styleFn(parent)
 		if style == nil {
 			continue
@@ -160,8 +165,8 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if !isScrollContainer {
 			continue
 		}
-		dx += r.ElementScrollOffset(parent, "scrollLeft")
-		dy += r.ElementScrollOffset(parent, "scrollTop")
+		dx += sx
+		dy += sy
 	}
 	return dx, dy
 }
