@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -45,8 +46,28 @@ func noWrapStyle(s *style.ComputedStyle) bool {
 	return s.TextWrap == "nowrap"
 }
 
-func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
-	var out []floatIntrusion
+var floatIntrusionPool = sync.Pool{
+	New: func() any {
+		s := make([]floatIntrusion, 0, 32)
+		return &s
+	},
+}
+
+func borrowFloatIntrusions() *[]floatIntrusion {
+	sp := floatIntrusionPool.Get().(*[]floatIntrusion)
+	*sp = (*sp)[:0]
+	return sp
+}
+
+func releaseFloatIntrusions(sp *[]floatIntrusion) {
+	if cap(*sp) <= 4096 {
+		*sp = (*sp)[:0]
+		floatIntrusionPool.Put(sp)
+	}
+}
+
+func collectFloatIntrusionsInto(a *Arena, id ObjectID, out []floatIntrusion) []floatIntrusion {
+	out = out[:0]
 	prev := ObjectID(0)
 	for c := id; c != 0; {
 		co := a.Get(c)
@@ -78,6 +99,10 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 		c = co.Parent
 	}
 	return out
+}
+
+func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
+	return collectFloatIntrusionsInto(a, id, nil)
 }
 
 func hasNestedFloat(a *Arena, id ObjectID) bool {
@@ -1043,11 +1068,15 @@ func inlineInto(a *Arena, id ObjectID) {
 			inlineCap = float32(1 << 20)
 		}
 	}
+	intrBuf := borrowFloatIntrusions()
+	intrs := collectFloatIntrusionsInto(a, id, *intrBuf)
+	*intrBuf = intrs
+	defer releaseFloatIntrusions(intrBuf)
 	bc := &breakCtx{
 		contentW:      inlineCap,
 		x0:            obj.X + obj.PaddingLeft + obj.BorderLeft,
 		strut:         strut,
-		in:            collectFloatIntrusions(a, id),
+		in:            intrs,
 		nowrap:        noWrapStyle(obj.Style),
 		vertical:      vertical,
 		firstLine:     firstLine,

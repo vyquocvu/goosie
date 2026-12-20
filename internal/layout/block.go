@@ -536,7 +536,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				lead := float32(0)
 				avail := contentW
 				if startsNewFC(a, k) && !blockifiedInline && !isFlowFloat(k.Style) && !isOutOfFlow(k.Style) {
-					if intrs := collectFloatIntrusions(a, id); len(intrs) > 0 {
+					intrBuf := borrowFloatIntrusions()
+					intrs := collectFloatIntrusionsInto(a, id, *intrBuf)
+					*intrBuf = intrs
+					if len(intrs) > 0 {
 						bc := breakCtx{contentW: contentW, x0: contentX, in: intrs}
 						h := k.BorderH()
 						if h <= 0 {
@@ -546,6 +549,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							lead, avail = l, av
 						}
 					}
+					releaseFloatIntrusions(intrBuf)
 				}
 				k.X = contentX + lead + k.MarginLeft + centerBlockChildLead(obj, k, avail)
 				k.Y = contentY + y + topMargin.value()
