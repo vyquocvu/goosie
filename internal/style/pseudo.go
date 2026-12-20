@@ -220,9 +220,20 @@ func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*ind
 	inheritFromParent(&cs, parent)
 	cs.inheritedFont = readFontGroup(&cs)
 	if len(parent.Custom) > 0 {
-		cs.Custom = make(map[string]string, len(parent.Custom))
-		for name, value := range parent.Custom {
-			cs.Custom[name] = value
+		hasCustom := false
+		for _, e := range entries {
+			if strings.HasPrefix(e.decl.Property, "--") {
+				hasCustom = true
+				break
+			}
+		}
+		if hasCustom {
+			cs.Custom = make(map[string]string, len(parent.Custom))
+			for name, value := range parent.Custom {
+				cs.Custom[name] = value
+			}
+		} else {
+			cs.Custom = parent.Custom
 		}
 	}
 

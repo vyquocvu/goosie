@@ -80,6 +80,59 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 	return out
 }
 
+func hasNestedFloat(a *Arena, id ObjectID) bool {
+	for _, kid := range a.floatChildren(id) {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || k.flags&flagOutOfFlow != 0 {
+			continue
+		}
+		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+			if _, ok := floatIntrusionFor(a, kid); ok {
+				return true
+			}
+			continue
+		}
+		if startsNewFC(a, k) {
+			continue
+		}
+		if hasNestedFloat(a, kid) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFloatIntrusions(a *Arena, id ObjectID) bool {
+	prev := ObjectID(0)
+	for c := id; c != 0; {
+		co := a.Get(c)
+		for _, kid := range a.floatChildren(c) {
+			if kid == prev {
+				continue
+			}
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+				if _, ok := floatIntrusionFor(a, kid); ok {
+					return true
+				}
+				continue
+			}
+			if prev != 0 && !startsNewFC(a, k) && hasNestedFloat(a, kid) {
+				return true
+			}
+		}
+		if startsNewFC(a, co) {
+			break
+		}
+		prev = c
+		c = co.Parent
+	}
+	return false
+}
+
 func (a *Arena) floatChildren(id ObjectID) []ObjectID {
 	if kids, ok := a.floatKids[id]; ok {
 		return kids
@@ -587,7 +640,7 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 	if isReplacedElement(obj) {
 		return false
 	}
-	if len(collectFloatIntrusions(a, id)) > 0 {
+	if hasFloatIntrusions(a, id) {
 		return false
 	}
 	ok := true
