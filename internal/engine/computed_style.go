@@ -4999,15 +4999,23 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s == nil || s.jsRT == nil || s.Doc == nil {
 		return nil
 	}
-	if s.cssomOverlay == nil && s.jsRT != nil && !s.loadSheetsInstalled && s.jsRT.CSSOMRevision() == s.cssomRevision {
-		return nil
+	if s.cssomOverlay == nil && s.jsRT != nil && s.jsRT.CSSOMRevision() == s.cssomRevision {
+		if !s.loadSheetsInstalled {
+			return nil
+		}
+		s.opMu.Lock()
+		unchanged := s.Doc.StylesheetSeq() == s.styleDOMSeqInstalled && s.styleInstalled.dom != "" && s.mediaOptions() == s.styleInstalled.media
+		s.opMu.Unlock()
+		if unchanged {
+			return nil
+		}
 	}
-	overlay := s.cssomOverlaySnapshot()
 	if !s.opMu.TryLock() {
 		s.styleDirty.Store(true)
 		s.layoutDirty.Store(true)
 		return nil
 	}
+	overlay := s.cssomOverlaySnapshot()
 	domDue := false
 	domSignature := s.styleInstalled
 	if s.loadSheetsInstalled {

@@ -60,6 +60,7 @@ type cssomRuntimeState struct {
 	documentDeps map[*dom.Document][]goja.Value
 	cached       CSSOMOverlay
 	cachedOK     bool
+	cachedSeq    uint64
 	ownerDoc     *dom.Document
 	owners       []*dom.Node
 	ownersOK     bool
@@ -124,7 +125,8 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 	}
 	state.mu.Lock()
 	revision := state.revision
-	if state.cachedOK && state.cached.Revision == revision {
+	curSheetSeq := r.domDoc.StylesheetSeq()
+	if state.cachedOK && state.cached.Revision == revision && state.cachedSeq == curSheetSeq {
 		cached := state.cached
 		state.mu.Unlock()
 		return cached
@@ -187,6 +189,7 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 	state.mu.Lock()
 	out.Revision = state.revision
 	state.cached = out
+	state.cachedSeq = curSheetSeq
 	state.cachedOK = true
 	state.mu.Unlock()
 	return out

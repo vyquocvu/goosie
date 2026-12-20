@@ -4290,6 +4290,9 @@ func (r *Runtime) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (r *Runtime) eachIFrameChild(visit func(*Runtime) bool) {
+	if len(r.iframeChildRuntimes) == 0 {
+		return
+	}
 	var walk func(*dom.Node) bool
 	walk = func(node *dom.Node) bool {
 		if node == nil {
