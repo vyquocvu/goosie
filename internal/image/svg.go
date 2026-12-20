@@ -270,6 +270,22 @@ func svgAttr(el xml.StartElement, name string) string {
 	return ""
 }
 
+func svgStyleProp(el xml.StartElement, name string) string {
+	styleAttr := svgAttr(el, "style")
+	if styleAttr != "" {
+		for _, decl := range strings.Split(styleAttr, ";") {
+			k, v, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(k), name) {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return svgAttr(el, name)
+}
+
 func rejectDegenerateViewBox(el xml.StartElement) error {
 	if vb := strings.Fields(svgAttr(el, "viewBox")); len(vb) == 4 {
 		vw, vwErr := strconv.ParseFloat(vb[2], 64)
@@ -518,7 +534,7 @@ func svgElementState(parent svgState, el xml.StartElement) svgState {
 	if v := svgAttr(el, "stroke-width"); v != "" {
 		st.strokeW = svgStrokeWidth(v)
 	}
-	if v := svgAttr(el, "fill-rule"); v != "" {
+	if v := svgStyleProp(el, "fill-rule"); v != "" {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "evenodd":
 			st.fillRule = 1
