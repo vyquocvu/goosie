@@ -887,68 +887,143 @@ func (c *svgCanvas) paintPath(st svgState, subs []pathSubpath, fill, stroke svgC
 		}
 		c.paintPoly(st, sub.pts, sub.closed && len(sub.pts) >= 3, svgColor{none: true}, stroke, sw)
 	}
-	if fill.none || len(contours) == 0 {
+	if fill.none || fill.a <= 0 || len(contours) == 0 {
 		return
 	}
-	halo := sw * st.devScale() / 2
-	var x0, y0, x1, y1 float64
-	first := true
+	type scanEdge struct {
+		yMin, yMax float64
+		x0, y0     float64
+		dxdy       float64
+		dir        int
+	}
+	type scanCross struct {
+		x   float64
+		dir int
+	}
+	ctm := st.ctm
+	totalPts := 0
 	for _, pts := range contours {
-		for _, p := range pts {
-			if first {
-				x0, y0, x1, y1 = p[0], p[1], p[0], p[1]
-				first = false
-				continue
+		totalPts += len(pts)
+	}
+	edges := make([]scanEdge, 0, totalPts)
+	minY, maxY := math.Inf(1), math.Inf(-1)
+	for _, pts := range contours {
+		n := len(pts)
+		if n < 3 {
+			continue
+		}
+		px, py := pts[n-1][0], pts[n-1][1]
+		xj := ctm[0]*px + ctm[2]*py + ctm[4]
+		yj := ctm[1]*px + ctm[3]*py + ctm[5]
+		for i := 0; i < n; i++ {
+			q := pts[i]
+			xi := ctm[0]*q[0] + ctm[2]*q[1] + ctm[4]
+			yi := ctm[1]*q[0] + ctm[3]*q[1] + ctm[5]
+			if yi != yj {
+				e := scanEdge{x0: xi, y0: yi, dxdy: (xj - xi) / (yj - yi)}
+				if yi < yj {
+					e.yMin, e.yMax, e.dir = yi, yj, 1
+				} else {
+					e.yMin, e.yMax, e.dir = yj, yi, -1
+				}
+				if e.yMax >= 0 && e.yMin <= float64(c.h) {
+					edges = append(edges, e)
+					if e.yMin < minY {
+						minY = e.yMin
+					}
+					if e.yMax > maxY {
+						maxY = e.yMax
+					}
+				}
 			}
-			if p[0] < x0 {
-				x0 = p[0]
-			}
-			if p[0] > x1 {
-				x1 = p[0]
-			}
-			if p[1] < y0 {
-				y0 = p[1]
-			}
-			if p[1] > y1 {
-				y1 = p[1]
-			}
+			xj, yj = xi, yi
 		}
 	}
-	if first {
+	if len(edges) == 0 {
 		return
 	}
-	bx0, by0, bx1, by1, ok := c.devBoxPad(st, halo, [2]float64{x0, y0}, [2]float64{x1, y1})
-	if !ok {
+	iy0 := int(math.Floor(minY))
+	iy1 := int(math.Ceil(maxY))
+	if iy0 < 0 {
+		iy0 = 0
+	}
+	if iy1 > c.h {
+		iy1 = c.h
+	}
+	if iy0 >= iy1 {
 		return
 	}
 	evenOdd := st.fillRule == 1
-	c.paintMask(st, bx0, by0, bx1, by1, func(sx, sy float64) bool {
-		inside := false
+	r, g, b, al := fill.r*fill.a, fill.g*fill.a, fill.b*fill.a, fill.a
+	opaque := al >= 1
+	r8, g8, b8 := uint8(r*255+0.5), uint8(g*255+0.5), uint8(b*255+0.5)
+	var crossings []scanCross
+	fillSpan := func(row []byte, fx0, fx1 float64) {
+		x0 := int(math.Ceil(fx0 - 0.5))
+		x1 := int(math.Ceil(fx1 - 0.5))
+		if x0 < 0 {
+			x0 = 0
+		}
+		if x1 > c.w {
+			x1 = c.w
+		}
+		if x0 >= x1 {
+			return
+		}
+		if opaque {
+			for x := x0; x < x1; x++ {
+				px := row[x*4:]
+				px[0], px[1], px[2], px[3] = r8, g8, b8, 255
+			}
+			return
+		}
+		for x := x0; x < x1; x++ {
+			svgBlend(row[x*4:], r, g, b, al)
+		}
+	}
+	for y := iy0; y < iy1; y++ {
+		sy := float64(y) + 0.5
+		crossings = crossings[:0]
+		for _, e := range edges {
+			if sy < e.yMin || sy >= e.yMax {
+				continue
+			}
+			crossings = append(crossings, scanCross{
+				x:   e.x0 + (sy-e.y0)*e.dxdy,
+				dir: e.dir,
+			})
+		}
+		if len(crossings) < 2 {
+			continue
+		}
+		for i := 1; i < len(crossings); i++ {
+			cur := crossings[i]
+			j := i - 1
+			for j >= 0 && crossings[j].x > cur.x {
+				crossings[j+1] = crossings[j]
+				j--
+			}
+			crossings[j+1] = cur
+		}
+		row := c.px.Pix[y*c.px.Stride:]
+		if evenOdd {
+			for i := 0; i+1 < len(crossings); i += 2 {
+				fillSpan(row, crossings[i].x, crossings[i+1].x)
+			}
+			continue
+		}
 		winding := 0
-		for _, pts := range contours {
-			for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
-				xi, yi := pts[i][0], pts[i][1]
-				xj, yj := pts[j][0], pts[j][1]
-				if (yi > sy) == (yj > sy) {
-					continue
-				}
-				if sx >= (xj-xi)*(sy-yi)/(yj-yi)+xi {
-					continue
-				}
-				if evenOdd {
-					inside = !inside
-				} else if yj > yi {
-					winding++
-				} else {
-					winding--
-				}
+		spanStart := 0.0
+		for _, cr := range crossings {
+			prev := winding
+			winding += cr.dir
+			if prev == 0 && winding != 0 {
+				spanStart = cr.x
+			} else if prev != 0 && winding == 0 {
+				fillSpan(row, spanStart, cr.x)
 			}
 		}
-		if !evenOdd {
-			inside = winding != 0
-		}
-		return inside
-	}, fill)
+	}
 }
 
 func svgRootState(el xml.StartElement, w, h int) svgState {
