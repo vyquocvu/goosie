@@ -1066,20 +1066,25 @@ func implicitTrack(specs []gridTrack, i int) gridTrack {
 	return specs[i%len(specs)]
 }
 
+func trackNeedsContentSize(t gridTrack) bool {
+	if t.fr > 0 {
+		return false
+	}
+	if t.content {
+		return t.max < 0 || t.min < 0
+	}
+	return t.min < 0
+}
+
 func measureAutoCols(a *Arena, items []gridItem, cols []gridTrack) []float32 {
-	frs, hasContent, hasAuto := 0, false, false
+	needed := false
 	for _, t := range cols {
-		if t.fr > 0 {
-			frs++
-		}
-		if t.content {
-			hasContent = true
-		}
-		if t.min < 0 && !t.content {
-			hasAuto = true
+		if trackNeedsContentSize(t) {
+			needed = true
+			break
 		}
 	}
-	if !hasAuto && !hasContent && frs == 0 {
+	if !needed {
 		return nil
 	}
 	out := make([]float32, len(cols))
@@ -1091,11 +1096,7 @@ func measureAutoCols(a *Arena, items []gridItem, cols []gridTrack) []float32 {
 		if p.colSpan != 1 || p.col < 0 || p.col >= len(cols) {
 			continue
 		}
-		c := &cols[p.col]
-		if c.fr > 0 || (c.min > 0 && !c.content) {
-			continue
-		}
-		if !c.content && c.min >= 0 && frs == 0 {
+		if !trackNeedsContentSize(cols[p.col]) {
 			continue
 		}
 
