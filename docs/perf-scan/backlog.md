@@ -174,3 +174,33 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - Total `alloc_space` (bản đã settle): **`16,610 MB → 9,350 MB` (-7.26 GB, -43.7%!)**.
   - `Trang_Chính` wall: **`13.31s`** (thấp nhất, `-1.10s` so với baseline `14.41s`).
   - `Việt_Nam` wall (settled): **`58.42s`**, RSS **`1,375 MB`** (`-1.03 GB` so với baseline `2,402 MB`).
+
+### PERF-016 — `resolveNode` gọi `inheritStyle` lặp lại cho từng text child của cùng một element
+- Trạng thái/severity: **fixed (local commit `394069d1`)** · Important
+- Vị trí: `internal/style/style.go`:`resolveNode`.
+- Cách sửa: cache `textStyle = inheritStyle(selfStyle)` theo từng element cha cho toàn bộ text node con trực tiếp.
+- Kết quả (`artifacts/perf-scan/after-perf016c/mem.prof`): `inheritStyle` giảm **`651.51 MB → 250.16 MB` (-61.6%)**, tổng `alloc_space` `9,283.72 MB`.
+
+### PERF-017/018 — `computePseudoStyle` clone toàn bộ `parent.Custom` map và `hasFloatIntrusions` cấp phát slice chỉ để check `len > 0`
+- Trạng thái/severity: **fixed (local commit `3f8c452b`)** · Important
+- Vị trí: `internal/style/pseudo.go`:`computePseudoStyle`; `internal/layout/inline.go`:`hasFloatIntrusions`, `hasNestedFloat`.
+- Cách sửa: chia sẻ trực tiếp `parent.Custom` khi không có declaration bắt đầu bằng `"--"`; thêm fast-path boolean zero-alloc cho check tồn tại float tại dòng 590.
+- Kết quả (`artifacts/perf-scan/after-perf017/mem.prof`): `computePseudoStyle` giảm **`455.62 MB → 189.24 MB` flat (-58.5%)**, tổng `alloc_space` `9,283.72 MB → 9,022.73 MB`, RSS `1,406,096 KB`.
+
+### PERF-019 — `collectFloatIntrusions` / `collectNestedFloats` cấp phát mới `[]floatIntrusion` mỗi lần gọi
+- Trạng thái/severity: **fixed (local commit `09164bd9`)** · Important
+- Vị trí: `internal/layout/inline.go`:`floatIntrusionPool`, `collectFloatIntrusionsInto`; `internal/layout/block.go`.
+- Cách sửa: tái sử dụng slice `[]floatIntrusion` qua `sync.Pool` (giới hạn cap `<= 4096`).
+- Kết quả (`artifacts/perf-scan/after-perf019/mem.prof`): `collectNestedFloats` (**`387.66 MB`**) biến mất khỏi top 12; tổng `alloc_space` **`9,022.73 MB → 8,452.34 MB` (-570 MB)**.
+
+### PERF-020 — `runDemands` cấp phát mới `[]runDemand` cho từng dòng trong `inlineInto`
+- Trạng thái/severity: **fixed (local commit `3891e027`)** · Important
+- Vị trí: `internal/layout/inline.go`:`demandPool`, `runDemandsInto`, `inlineInto`.
+- Cách sửa: tái sử dụng slice `[]runDemand` qua `sync.Pool` theo từng block inline.
+- Kết quả (`artifacts/perf-scan/after-perf020/mem.prof`): `runDemands` (**`233.38 MB`**) biến mất khỏi top 12; tổng `alloc_space` **`8,452.34 MB → 8,315.67 MB` (-137 MB, -50.0% so với `16,610 MB` lúc mới settle)**; `Việt_Nam` wall `59.78s`, `stderr: ""`.
+
+### PERF-021 — `RestyleAndReflow` chạy `ResolveViewport` + `ResolvePseudoElements` lần 2 ngay sau khi `flushCSSOMStyles(false)` vừa resolve xong
+- Trạng thái/severity: **fixed (local commit `ce8f9592`)** · Important
+- Vị trí: `internal/engine/engine.go`:`Session.RestyleAndReflow`.
+- Cách sửa: kiểm tra `workCounts.styleResolves` trước/sau `flushCSSOMStyles(false)`; nếu vừa resolve toàn trang thì đi thẳng sang `s.Reflow(viewportW)`.
+- Kết quả (`artifacts/perf-scan/after-perf021/mem.prof`): `Việt_Nam` wall `59.78s → 58.63s`, RSS `1,552,704 KB → 1,537,176 KB`, `computeStyle` `1,988 MB → 1,955 MB`, `computePseudoStyle` `211 MB → 192 MB`, `stderr: ""`. `Trang_Chính` wall `14.11s`, PNG `556,971 B`.
