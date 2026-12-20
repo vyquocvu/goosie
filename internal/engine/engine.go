@@ -1449,6 +1449,9 @@ func (s *Session) collectImageRefs() []imgRef {
 				seenGeneratedStyles[ps.ContentRaw] = true
 				generatedRefs = s.appendGeneratedImageRefs(generatedRefs, ps, seenGeneratedURLs)
 			}
+			if ps.BackgroundImage == "" {
+				continue
+			}
 			for _, u := range backgroundImageURLs(ps.BackgroundImageRaw, ps.BackgroundImage) {
 				s.appendImageRef(&refs, &uniq, seen, imgRef{bg: true, pseudo: key, hasPseudo: true}, u)
 			}
