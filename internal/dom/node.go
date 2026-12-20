@@ -1951,6 +1951,7 @@ type Document struct {
 	releasedPointerCapture   *Node
 	baseSeq                  atomic.Uint64
 	sheetSeq                 atomic.Uint64
+	treeSeq                  atomic.Uint64
 	FullStyleDirty           bool
 }
 
@@ -1959,6 +1960,19 @@ func (d *Document) BaseSeq() uint64 {
 		return 0
 	}
 	return d.baseSeq.Load()
+}
+
+func (d *Document) TreeSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.treeSeq.Load()
+}
+
+func (d *Document) MarkTreeDirty() {
+	if d != nil {
+		d.treeSeq.Add(1)
+	}
 }
 
 func (d *Document) StylesheetSeq() uint64 {
@@ -1984,6 +1998,7 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	if d == nil {
 		return
 	}
+	d.treeSeq.Add(1)
 	hitBase := false
 	hitSheet := parent != nil && parent.Element() && parent.Data == "style"
 	if child != nil {

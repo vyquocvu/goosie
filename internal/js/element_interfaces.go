@@ -347,6 +347,7 @@ func (r *Runtime) setupProtoChain() {
 		head := goja.StringFromUTF16(units[:offset]).String()
 		tail := goja.StringFromUTF16(units[offset:]).String()
 		node.DataContent = head
+		node.Doc.MarkTreeDirty()
 		if node.Parent != nil && node.Parent.Element() && node.Parent.Data == "style" && node.Doc != nil {
 			node.Doc.MarkStylesheetDirty()
 		}
@@ -579,6 +580,7 @@ func setCharacterDataCodeUnits(node *dom.Node, units []uint16) {
 	}
 	decoded := string(utf16.Decode(units))
 	node.DataContent = decoded
+	node.Doc.MarkTreeDirty()
 	if node.Parent != nil && node.Parent.Element() && node.Parent.Data == "style" && node.Doc != nil {
 		node.Doc.MarkStylesheetDirty()
 	}

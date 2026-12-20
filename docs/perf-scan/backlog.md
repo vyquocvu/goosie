@@ -285,3 +285,11 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
   - **`Việt_Nam` `alloc_space`**: **`6,424 MB → 5,151.61 MB`** (**-1.27 GB** thêm; tổng giảm **-69.0% / -11.46 GB** so với `16,610 MB`); `computeStyle` giảm gần 50% (`1,867 MB → 962 MB`, CPU `6.60s → 3.32s`), `layoutStyleEqual` (`168 MB`) biến mất.
   - **`Việt_Nam` RSS**: **`1,510 MB → 1,308 MB`** (**-1.10 GB / -45.7%** so với baseline `2,409 MB`).
   - Toàn bộ 11 gói test (`internal/dom`, `test/dom`, `internal/css`, `internal/style`, `test/style`, `internal/js`, `test/js`, `internal/engine`, `test/layout`, `test/wpt`, `internal/archtest`, `go vet`) đều PASS 100%.
+
+### PERF-036 — Bỏ rebuild layout trong `refreshLayoutForCSSOMRead` khi cây DOM & layout style không đổi + pre-size `Arena.Objects` theo `objCapHint`
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/dom/node.go` (`TreeSeq`, `MarkTreeDirty`); `internal/js/element_interfaces.go`; `internal/layout/arena.go` (`BuildWithGeneratedImagesHint`); `internal/engine/{engine.go,generated_image_content.go,cssom_view.go}`.
+- Kết quả (`artifacts/perf-scan/after-perf036/`):
+  - **`Trang_Chính`**: **`3.12s`** (`stderr: ""`, RSS **`435 MB`**, **-78.3% / 4.6× nhanh hơn baseline `14.41s`**).
+  - **`Việt_Nam`**: **`16.91s → 15.47s`** (`stderr: ""`, **-74.7% / 3.95× nhanh hơn `61.18s`**).
+  - **Tổng `alloc_space`**: **`5,151 MB → 5,029.51 MB`** (**-69.7% / cắt bỏ 11.58 GB** so với `16,610 MB`); `BuildWithGeneratedImagesHint` giảm `1,055 MB → 955 MB`.

@@ -339,13 +339,24 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	if !s.layoutDirty.Load() || s.Doc == nil {
 		return
 	}
+	treeSeq := s.Doc.TreeSeq()
+	layoutStyleChanged := true
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
 		styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 		s.syncTransitions(s.Styles, styles, time.Now())
+		if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudos) && s.Arena.RefreshComputedStyles(styles) {
+			layoutStyleChanged = false
+		}
 		s.Styles = styles
 		s.PseudoStyles = pseudos
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(visited))
+	} else if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil {
+		layoutStyleChanged = false
+	}
+	if !layoutStyleChanged {
+		s.layoutDirty.Store(false)
+		return
 	}
 	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
 	candidate.Metrics = newCachedMetrics(s.metrics)
@@ -356,6 +367,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
 	s.Arena = candidate
+	s.arenaTreeSeq = treeSeq
 	s.workCounts.layoutBuilds.Add(1)
 	s.layoutDirty.Store(false)
 }

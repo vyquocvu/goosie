@@ -86,6 +86,7 @@ type Session struct {
 	loadSheetsInstalled     bool
 	styleDOMSeq             uint64
 	styleDOMSeqInstalled    uint64
+	arenaTreeSeq            uint64
 	cssomStatsCache         documentStats
 	cssomInlineBudgetCache  cssBudget
 	cssomStatsSeq           uint64
@@ -1836,7 +1837,11 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
-	candidate := layout.BuildWithGeneratedImages(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages)
+	hint := 0
+	if s.Arena != nil {
+		hint = len(s.Arena.Objects)
+	}
+	candidate := layout.BuildWithGeneratedImagesHint(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages, hint)
 	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
@@ -1939,6 +1944,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	candidate.Metrics = s.metrics
 	s.Arena = candidate
+	s.arenaTreeSeq = s.Doc.TreeSeq()
 	s.layoutDirty.Store(false)
 	s.selActive = false
 	s.findMarks = nil
