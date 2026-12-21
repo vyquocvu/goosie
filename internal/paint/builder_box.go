@@ -38,6 +38,41 @@ func (b *Builder) fragmentOwnsDecorations(obj *layout.Object) bool {
 	return st == nil || st.Display == style.DisplayInline
 }
 
+func (b *Builder) fragmentShadowOwnedByInlineParent(obj *layout.Object) bool {
+	if obj.Node == nil || !obj.Node.Text() || obj.Node.Parent == nil {
+		return false
+	}
+	generator, ok := b.arena.ForNode(obj.Node.Parent.ID)
+	if !ok {
+		return false
+	}
+	genObj := b.arena.Get(generator)
+	return genObj.Style != nil && genObj.Style.Display == style.DisplayInline && len(genObj.InlineFragments) > 0
+}
+
+func (b *Builder) paintInlineBoxShadowFragments(obj *layout.Object, opacity float32) {
+	s := obj.Style
+	if s == nil || len(s.BoxShadow) == 0 {
+		return
+	}
+	for _, frag := range obj.InlineFragments {
+		rect := frag.ToDevice(b.scale)
+		if rect.Empty() {
+			continue
+		}
+		radius := corners(s, rect, b.scale)
+		b.paintBoxShadow(obj, boxPaintContext{
+			x0:      frag.X0,
+			y0:      frag.Y0,
+			x1:      frag.X1,
+			y1:      frag.Y1,
+			rect:    rect,
+			radius:  radius,
+			opacity: opacity,
+		})
+	}
+}
+
 func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32, fixedCB bool) {
 	obj := b.arena.Get(id)
 	if obj.Style != nil && (obj.Style.Display == style.DisplayNone || obj.Style.ContentVisibility == "hidden") {
@@ -186,9 +221,12 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
 		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
 	paintsInlineFragments := computed.Display != style.DisplayInline || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
+	if computed.Display == style.DisplayInline && len(obj.InlineFragments) > 0 && len(computed.BoxShadow) > 0 {
+		b.paintInlineBoxShadowFragments(obj, paint.opacity)
+	}
 	if paintsInlineFragments {
 		owns := b.fragmentOwnsDecorations(obj)
-		if owns && len(computed.BoxShadow) > 0 {
+		if owns && len(computed.BoxShadow) > 0 && !b.fragmentShadowOwnedByInlineParent(obj) {
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {

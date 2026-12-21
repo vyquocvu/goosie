@@ -844,7 +844,7 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			runObj.H = wordW
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
@@ -1276,7 +1276,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			runObj.H = run.contentH
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
