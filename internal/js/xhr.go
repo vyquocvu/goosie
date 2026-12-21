@@ -76,13 +76,161 @@ type xhrObject struct {
 	cancel         context.CancelFunc
 }
 
+func (r *Runtime) requireXHR(this goja.Value) *xhrObject {
+	x := getXHR(this)
+	if x == nil {
+		panic(r.vm.NewTypeError("Illegal invocation"))
+	}
+	return x
+}
+
 func (r *Runtime) setupXHR(client HTTPFetcher) {
 	setXHRState(r, &xhrBookkeeping{client: client, ctx: context.Background()})
 
-	ctor := func(call goja.ConstructorCall) *goja.Object {
-		return r.constructXHR(call)
+	proto := r.vm.NewObject()
+	setXHRConsts(proto)
+	_ = proto.SetSymbol(goja.SymToStringTag, "XMLHttpRequest")
+
+	_ = proto.DefineAccessorProperty("readyState",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(x.state)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("status",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(x.status)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("statusText",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(x.statusText)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("responseText",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(string(x.body))
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("responseXML",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return r.xhrResponseXML(r.requireXHR(call.This))
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("response",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return r.xhrResponse(r.requireXHR(call.This))
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("responseURL",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			if x.state == xhrUnsent {
+				return r.vm.ToValue("")
+			}
+			return r.vm.ToValue(x.url)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("timeout",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(x.timeoutMS)
+		}),
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			if len(call.Arguments) > 0 {
+				ms := call.Arguments[0].ToInteger()
+				if ms < 0 {
+					ms = 0
+				}
+				x.mu.Lock()
+				x.timeoutMS = ms
+				x.mu.Unlock()
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("withCredentials",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			_ = r.requireXHR(call.This)
+			return r.vm.ToValue(false)
+		}),
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			_ = r.requireXHR(call.This)
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("responseType",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return r.vm.ToValue(x.responseType)
+		}),
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			x := r.requireXHR(call.This)
+			if len(call.Arguments) > 0 {
+				switch call.Arguments[0].String() {
+				case "", "text", "json", "document":
+					x.mu.Lock()
+					x.responseType = call.Arguments[0].String()
+					x.mu.Unlock()
+				}
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	_ = proto.Set("open", func(call goja.FunctionCall) goja.Value { return r.xhrOpen(r.requireXHR(call.This), call) })
+	_ = proto.Set("setRequestHeader", func(call goja.FunctionCall) goja.Value { return r.xhrSetHeader(r.requireXHR(call.This), call) })
+	_ = proto.Set("send", func(call goja.FunctionCall) goja.Value { return r.xhrSend(r.requireXHR(call.This), call) })
+	_ = proto.Set("abort", func(call goja.FunctionCall) goja.Value { return r.xhrAbort(r.requireXHR(call.This)) })
+	_ = proto.Set("getResponseHeader", func(call goja.FunctionCall) goja.Value { return r.xhrGetHeader(r.requireXHR(call.This), call) })
+	_ = proto.Set("getAllResponseHeaders", func(call goja.FunctionCall) goja.Value { return r.xhrGetAllHeaders(r.requireXHR(call.This)) })
+	_ = proto.Set("overrideMimeType", func(call goja.FunctionCall) goja.Value {
+		_ = r.requireXHR(call.This)
+		return goja.Undefined()
+	})
+	_ = proto.Set("addEventListener", func(call goja.FunctionCall) goja.Value { return r.xhrAddListener(r.requireXHR(call.This), call) })
+	_ = proto.Set("removeEventListener", func(call goja.FunctionCall) goja.Value { return r.xhrRemoveListener(r.requireXHR(call.This), call) })
+	_ = proto.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value { return r.xhrDispatchEvent(r.requireXHR(call.This), call) })
+
+	initFn := func(call goja.FunctionCall) goja.Value {
+		obj, ok := call.Argument(0).(*goja.Object)
+		if !ok || obj == nil {
+			obj = r.vm.NewObject()
+			_ = obj.SetPrototype(proto)
+		}
+		return r.initXHRObject(obj)
 	}
-	ctorObj := r.vm.ToValue(ctor).(*goja.Object)
+	factoryVal, err := r.vm.RunString(`(function(init, proto) {
+		function XMLHttpRequest() {
+			if (!new.target) {
+				throw new TypeError("Failed to construct 'XMLHttpRequest': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			}
+			return init(this);
+		}
+		XMLHttpRequest.prototype = proto;
+		Object.defineProperty(proto, "constructor", { value: XMLHttpRequest, writable: true, configurable: true });
+		return XMLHttpRequest;
+	})`)
+	if err != nil {
+		return
+	}
+	factory, ok := goja.AssertFunction(factoryVal)
+	if !ok {
+		return
+	}
+	ctorVal, err := factory(goja.Undefined(), r.vm.ToValue(initFn), proto)
+	if err != nil {
+		return
+	}
+	ctorObj := ctorVal.(*goja.Object)
 	setXHRConsts(ctorObj)
 	_ = r.vm.Set("XMLHttpRequest", ctorObj)
 }
@@ -97,126 +245,33 @@ func setXHRConsts(obj *goja.Object) {
 
 func getXHR(v goja.Value) *xhrObject {
 	obj, ok := v.(*goja.Object)
-	if !ok {
+	if !ok || obj == nil {
 		return nil
 	}
-	x, ok := obj.Get("__xhr__").Export().(*xhrObject)
+	raw := obj.Get("__xhr__")
+	if raw == nil || goja.IsUndefined(raw) || goja.IsNull(raw) {
+		return nil
+	}
+	x, ok := raw.Export().(*xhrObject)
 	if !ok {
 		return nil
 	}
 	return x
 }
 
-func (r *Runtime) constructXHR(call goja.ConstructorCall) *goja.Object {
+func (r *Runtime) initXHRObject(obj *goja.Object) *goja.Object {
 	x := &xhrObject{
 		r:           r,
+		obj:         obj,
 		reqHeaders:  make(map[string]string),
 		respHeaders: make(map[string]string),
 		listeners:   make(map[string][]goja.Value),
 	}
-	obj := call.This
-	x.obj = obj
-	setXHRConsts(obj)
 	_ = obj.Set("__xhr__", x)
-
-	_ = obj.DefineAccessorProperty("readyState",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(x.state)
-		}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("status",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(x.status)
-		}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("statusText",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(x.statusText)
-		}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("responseText",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(string(x.body))
-		}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("responseXML",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value { return r.xhrResponseXML(x) }),
-		goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("response",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value { return r.xhrResponse(x) }),
-		goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("responseURL",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			if x.state == xhrUnsent {
-				return r.vm.ToValue("")
-			}
-			return r.vm.ToValue(x.url)
-		}), goja.Undefined(), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("timeout",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(x.timeoutMS)
-		}),
-		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) > 0 {
-				ms := call.Arguments[0].ToInteger()
-				if ms < 0 {
-					ms = 0
-				}
-				x.mu.Lock()
-				x.timeoutMS = ms
-				x.mu.Unlock()
-			}
-			return goja.Undefined()
-		}), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.DefineAccessorProperty("withCredentials",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			return r.vm.ToValue(false)
-		}),
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }),
-		goja.FLAG_FALSE, goja.FLAG_TRUE)
-
-	_ = obj.Set("open", func(call goja.FunctionCall) goja.Value { return r.xhrOpen(x, call) })
-	_ = obj.Set("setRequestHeader", func(call goja.FunctionCall) goja.Value { return r.xhrSetHeader(x, call) })
-	_ = obj.Set("send", func(call goja.FunctionCall) goja.Value { return r.xhrSend(x, call) })
-	_ = obj.Set("abort", func(call goja.FunctionCall) goja.Value { return r.xhrAbort(x) })
-	_ = obj.Set("getResponseHeader", func(call goja.FunctionCall) goja.Value { return r.xhrGetHeader(x, call) })
-	_ = obj.Set("getAllResponseHeaders", func(call goja.FunctionCall) goja.Value { return r.xhrGetAllHeaders(x) })
-	_ = obj.Set("overrideMimeType", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	_ = obj.Set("addEventListener", func(call goja.FunctionCall) goja.Value { return r.xhrAddListener(x, call) })
-	_ = obj.Set("removeEventListener", func(call goja.FunctionCall) goja.Value { return r.xhrRemoveListener(x, call) })
-	_ = obj.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value { return r.xhrDispatchEvent(x, call) })
-
-	_ = obj.DefineAccessorProperty("responseType",
-		r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-			x.mu.Lock()
-			defer x.mu.Unlock()
-			return r.vm.ToValue(x.responseType)
-		}),
-		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) > 0 {
-				switch call.Arguments[0].String() {
-				case "", "text", "json", "document":
-					x.mu.Lock()
-					x.responseType = call.Arguments[0].String()
-					x.mu.Unlock()
-				}
-			}
-			return goja.Undefined()
-		}), goja.FLAG_FALSE, goja.FLAG_TRUE)
-
 	upload := r.vm.NewObject()
 	_ = upload.Set("addEventListener", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
 	_ = upload.Set("removeEventListener", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
 	_ = obj.Set("upload", upload)
-
 	return obj
 }
 
