@@ -3965,6 +3965,7 @@
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderBorderDrawsFourEdgesAndInsetsTheRun",
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderBorderWithoutColourPaintsThePseudoOwnEdge",
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderBorderWithoutStylePaintsNoEdge",
+      "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderBoxExtendsIntoTheFieldPadding",
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderBoxNotPaintedWhenNotShown",
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderOpacityDimsEveryPseudoLayer",
       "test/paint/placeholder_pseudo_box_test.go:TestPlaceholderOwnDecorationUnderlineSpansTextAdvance",
