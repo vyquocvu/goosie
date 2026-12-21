@@ -629,6 +629,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	if obj.Style != nil && definiteH(a, id) < 0 {
 		if obj.Style.AspectRatio > 0 && obj.W > 0 {
 			obj.H = obj.W / obj.Style.AspectRatio
+			obj.DefiniteH = obj.H
 		} else {
 			obj.H = y
 		}

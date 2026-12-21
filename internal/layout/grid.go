@@ -60,6 +60,14 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	contentH := float32(0)
 	if definiteH(a, id) >= 0 {
 		contentH = obj.H
+	} else if container.MinHeight > 0 {
+		minCH := container.MinHeight
+		if container.BoxSizing == style.BoxSizingBorderBox {
+			minCH -= obj.BorderTop + obj.PaddingTop + obj.PaddingBottom + obj.BorderBottom
+		}
+		if minCH > 0 {
+			contentH = minCH
+		}
 	}
 
 	areaRows, areaCols, areas := parseGridAreas(container.GridTemplateAreas)
