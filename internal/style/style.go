@@ -2406,8 +2406,11 @@ func inheritStyle(parent *ComputedStyle) *ComputedStyle {
 	if parent.Display == DisplayInline {
 		return parent
 	}
-	if (parent.Display == DisplayBlock || parent.Display == DisplayListItem) && parent.Float == FloatNone && parent.Position == PositionStatic && parent.firstLineSpecified == 0 {
-		return parent
+	switch parent.Display {
+	case DisplayBlock, DisplayListItem, DisplayInlineBlock:
+		if parent.Float == FloatNone && parent.Position == PositionStatic && parent.firstLineSpecified == 0 {
+			return parent
+		}
 	}
 	cs := *parent
 	cs.Display = DisplayInline

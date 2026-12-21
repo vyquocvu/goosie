@@ -137,7 +137,8 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		if inheritedClip != nil {
 			clipCommands(b.list, start, *inheritedClip)
 		}
-		childClip = b.overflowClip(obj, childClip)
+		var overflowClipBuf frame.Rect
+		childClip = b.overflowClip(obj, childClip, &overflowClipBuf)
 	}
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
@@ -374,7 +375,7 @@ func (b *Builder) applyBoxEffects(obj *layout.Object, box boxPaintContext, comma
 	}
 }
 
-func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame.Rect {
+func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *frame.Rect {
 	computed := obj.Style
 	hasClip := computed.Overflow == style.OverflowHidden ||
 		computed.Overflow == style.OverflowScroll ||
@@ -391,10 +392,11 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame
 	x0, y0, x1, y1 := obj.ContentRect()
 	clip := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
 	if inherited == nil {
-		return &clip
+		*dst = clip
+		return dst
 	}
-	intersected := inherited.Intersection(clip)
-	return &intersected
+	*dst = inherited.Intersection(clip)
+	return dst
 }
 
 func establishesFixedContainingBlock(s *style.ComputedStyle) bool {
