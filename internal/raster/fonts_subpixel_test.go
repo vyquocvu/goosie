@@ -52,14 +52,14 @@ func TestGlyphAtlasKeysSubpixelPhasesApart(t *testing.T) {
 	}
 	g := NewGlyphAtlas(1<<20, f)
 	slot := frame.FontSlot{}
-	g.GetSubpixel(16, 'H', slot, 0)
+	g.GetSubpixel('H', 16, slot, 0)
 	first := g.Stats()
-	g.GetSubpixel(16, 'H', slot, 0)
+	g.GetSubpixel('H', 16, slot, 0)
 	second := g.Stats()
 	if second.Hits != first.Hits+1 || second.Misses != first.Misses {
 		t.Fatalf("repeat at phase 0: stats %+v after %+v, want one hit and no new miss", second, first)
 	}
-	g.GetSubpixel(16, 'H', slot, 32)
+	g.GetSubpixel('H', 16, slot, 32)
 	third := g.Stats()
 	if third.Misses != second.Misses+1 || third.Entries != second.Entries+1 {
 		t.Fatalf("phase 32: stats %+v after %+v, want one miss and one new entry", third, second)
