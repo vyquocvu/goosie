@@ -215,6 +215,7 @@ func (r *Runtime) setupIntl() {
 		canonical := r.intlCanonicalLocaleList(raw)
 		return r.intlStringArray(canonical)
 	})
+	r.installIntlExtras(intlObj)
 	_ = intlObj.SetSymbol(goja.SymToStringTag, "Intl")
 	_ = r.installGlobal("Intl", intlObj)
 }
