@@ -3164,11 +3164,23 @@ func (s *Session) runScripts() {
 	sem := make(chan struct{}, scriptWorkers)
 	var wg sync.WaitGroup
 	for i, it := range items {
-		if it.ext == "" || time.Now().After(deadline) {
+		if it.ext == "" {
 			continue
 		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			break
+		}
+		timer := time.NewTimer(rem)
+		select {
+		case sem <- struct{}{}:
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
+			goto fetchDone
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(i int, abs string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -3177,6 +3189,7 @@ func (s *Session) runScripts() {
 			}
 		}(i, it.ext)
 	}
+fetchDone:
 	wg.Wait()
 
 	for _, deferred := range []bool{false, true} {
