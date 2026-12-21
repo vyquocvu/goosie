@@ -188,6 +188,11 @@ type Arena struct {
 
 	floatSubtree map[ObjectID]bool
 	floatKids    map[ObjectID][]ObjectID
+
+	styleIndexBuilt bool
+	hasAnonymousObj bool
+	nodeObjFirst    map[dom.NodeID]ObjectID
+	nodeObjExtra    map[dom.NodeID][]ObjectID
 }
 
 type NaturalSize struct {
@@ -289,11 +294,55 @@ func (a *Arena) RefreshComputedStyles(styles map[dom.NodeID]*style.ComputedStyle
 	return true
 }
 
+func (a *Arena) ensureStyleIndex() {
+	if a.styleIndexBuilt {
+		return
+	}
+	a.styleIndexBuilt = true
+	a.nodeObjFirst = make(map[dom.NodeID]ObjectID, len(a.Objects))
+	for i := 1; i < len(a.Objects); i++ {
+		obj := &a.Objects[i]
+		if obj.flags&flagAnonymous != 0 {
+			a.hasAnonymousObj = true
+		}
+		if obj.Node == nil {
+			continue
+		}
+		id := obj.Node.ID
+		if _, exists := a.nodeObjFirst[id]; !exists {
+			a.nodeObjFirst[id] = ObjectID(i)
+		} else {
+			if a.nodeObjExtra == nil {
+				a.nodeObjExtra = make(map[dom.NodeID][]ObjectID)
+			}
+			a.nodeObjExtra[id] = append(a.nodeObjExtra[id], ObjectID(i))
+		}
+	}
+}
+
 func (a *Arena) RefreshComputedStylesForNodes(styles map[dom.NodeID]*style.ComputedStyle, nodes []dom.NodeID) bool {
 	if a == nil {
 		return false
 	}
 	if len(nodes) == 0 {
+		return true
+	}
+	if len(a.Objects) > 64 {
+		a.ensureStyleIndex()
+		if a.hasAnonymousObj {
+			return false
+		}
+		for _, id := range nodes {
+			cs := styles[id]
+			if oid, ok := a.nodeObjFirst[id]; ok {
+				a.Objects[oid].Style = cs
+			}
+			if extras := a.nodeObjExtra[id]; len(extras) > 0 {
+				for _, oid := range extras {
+					a.Objects[oid].Style = cs
+				}
+			}
+		}
 		return true
 	}
 	for i := 1; i < len(a.Objects); i++ {

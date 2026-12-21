@@ -3504,8 +3504,28 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		s.opMu.Unlock()
 		return s.Reflow(viewportW)
 	}
-	styles, pseudoStyles, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
-	s.workCounts.styleNodeVisits.Add(uint64(visited))
+	if s.PseudoStyles == nil {
+		s.PseudoStyles = make(map[style.PseudoKey]*style.ComputedStyle)
+	}
+	if delta, ok := s.styleResolver.ResolveViewportIncrementalDelta(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
+		s.workCounts.styleNodeVisits.Add(uint64(delta.Visited))
+		if delta.Visited == 0 && s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() {
+			s.opMu.Unlock()
+			return nil
+		}
+		s.syncTransitions(delta.PreviousStyles, s.Styles, time.Now())
+		layoutChanged := interactiveLayoutChanged(delta, s.Styles, s.PseudoStyles)
+		if s.Doc.TreeSeq() == s.arenaTreeSeq && !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, delta.Nodes) {
+			s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
+			s.opMu.Unlock()
+			return nil
+		}
+		s.opMu.Unlock()
+		return s.Reflow(viewportW)
+	}
+	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	pseudoStyles := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
 	s.syncTransitions(s.Styles, styles, time.Now())
 	if s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Arena.RefreshPlaceholderStyles(pseudoStyles)

@@ -257,8 +257,11 @@ func interactiveLayoutChanged(resolution style.InteractiveResolution, current ma
 			return true
 		}
 	}
+	if len(resolution.PreviousPseudo) == 0 && len(pseudos) == 0 {
+		return false
+	}
 	for _, id := range resolution.Nodes {
-		for _, pseudo := range []string{"before", "after", "first-letter", "first-line"} {
+		for _, pseudo := range [...]string{"before", "after", "first-letter", "first-line"} {
 			key := style.PseudoKey{NodeID: id, Pseudo: pseudo}
 			before, hadBefore := resolution.PreviousPseudo[key]
 			after, hasAfter := pseudos[key]

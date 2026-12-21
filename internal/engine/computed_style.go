@@ -4964,12 +4964,22 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if s.styleResolver == nil || s.Doc == nil {
 		return
 	}
-	styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
-	s.syncTransitions(s.Styles, styles, time.Now())
-	s.Styles = styles
-	s.PseudoStyles = pseudos
-	s.workCounts.styleResolves.Add(1)
-	s.workCounts.styleNodeVisits.Add(uint64(visited))
+	if s.PseudoStyles == nil {
+		s.PseudoStyles = make(map[style.PseudoKey]*style.ComputedStyle)
+	}
+	if delta, ok := s.styleResolver.ResolveViewportIncrementalDelta(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
+		s.syncTransitions(delta.PreviousStyles, s.Styles, time.Now())
+		s.workCounts.styleResolves.Add(1)
+		s.workCounts.styleNodeVisits.Add(uint64(delta.Visited))
+	} else {
+		styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+		pseudos := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+		s.syncTransitions(s.Styles, styles, time.Now())
+		s.Styles = styles
+		s.PseudoStyles = pseudos
+		s.workCounts.styleResolves.Add(1)
+		s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
+	}
 }
 
 func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {

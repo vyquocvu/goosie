@@ -342,16 +342,31 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	treeSeq := s.Doc.TreeSeq()
 	layoutStyleChanged := true
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
-		styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
-		s.syncTransitions(s.Styles, styles, time.Now())
-		if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudos) && s.Arena.RefreshComputedStyles(styles) {
-			s.Arena.RefreshPlaceholderStyles(pseudos)
-			layoutStyleChanged = false
+		if s.PseudoStyles == nil {
+			s.PseudoStyles = make(map[style.PseudoKey]*style.ComputedStyle)
 		}
-		s.Styles = styles
-		s.PseudoStyles = pseudos
-		s.workCounts.styleResolves.Add(1)
-		s.workCounts.styleNodeVisits.Add(uint64(visited))
+		if delta, ok := s.styleResolver.ResolveViewportIncrementalDelta(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
+			s.syncTransitions(delta.PreviousStyles, s.Styles, time.Now())
+			layoutChanged := interactiveLayoutChanged(delta, s.Styles, s.PseudoStyles)
+			if treeSeq == s.arenaTreeSeq && !layoutChanged && !s.hasInFlightStyles() && s.Arena != nil && s.Arena.RefreshComputedStylesForNodes(s.Styles, delta.Nodes) {
+				s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
+				layoutStyleChanged = false
+			}
+			s.workCounts.styleResolves.Add(1)
+			s.workCounts.styleNodeVisits.Add(uint64(delta.Visited))
+		} else {
+			styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+			pseudos := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+			s.syncTransitions(s.Styles, styles, time.Now())
+			if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudos) && s.Arena.RefreshComputedStyles(styles) {
+				s.Arena.RefreshPlaceholderStyles(pseudos)
+				layoutStyleChanged = false
+			}
+			s.Styles = styles
+			s.PseudoStyles = pseudos
+			s.workCounts.styleResolves.Add(1)
+			s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
+		}
 	}
 	if !layoutStyleChanged {
 		s.layoutDirty.Store(false)
