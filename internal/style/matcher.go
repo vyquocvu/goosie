@@ -8,21 +8,22 @@ import (
 )
 
 type ruleIndex struct {
-	byID             map[string][]*indexedSelector
-	byClass          map[string][]*indexedSelector
-	byTag            map[string][]*indexedSelector
-	unkeyed          []*indexedSelector
-	part             []*indexedSelector
-	slotted          []*indexedSelector
-	declCount        int
-	stamp            int
-	properties       map[string]dom.PropertyDefinition
-	selectors        []css.Selector
-	candScratch      []*indexedSelector
-	normalScratch    []cascadeEntry
-	importantScratch []cascadeEntry
-	pseudoMask       uint8
-	hasHas           bool
+	byID                 map[string][]*indexedSelector
+	byClass              map[string][]*indexedSelector
+	byTag                map[string][]*indexedSelector
+	unkeyed              []*indexedSelector
+	part                 []*indexedSelector
+	slotted              []*indexedSelector
+	declCount            int
+	stamp                int
+	properties           map[string]dom.PropertyDefinition
+	selectors            []css.Selector
+	candScratch          []*indexedSelector
+	normalScratch        []cascadeEntry
+	importantScratch     []cascadeEntry
+	pseudoMask           uint8
+	hasHas               bool
+	hasSiblingCombinator bool
 }
 
 type indexedSelector struct {
@@ -101,6 +102,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 				if e.hasHas {
 					ix.hasHas = true
 				}
+				if !ix.hasSiblingCombinator && selectorHasSiblingCombinator(sel) {
+					ix.hasSiblingCombinator = true
+				}
 				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
 				ix.insert(e)
@@ -126,6 +130,20 @@ func validWebKitRuleSelectors(rule *css.Rule) bool {
 		}
 	}
 	return true
+}
+
+func selectorHasSiblingCombinator(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		if part.Combinator == '+' || part.Combinator == '~' {
+			return true
+		}
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Pseudo != "" && strings.ContainsAny(cond.Pseudo, "+~") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func selectorHasHas(sel css.Selector) bool {

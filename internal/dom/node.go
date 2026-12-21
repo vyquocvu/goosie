@@ -2093,7 +2093,7 @@ func (n *Node) InvalidateClassCache() {
 	if n != nil {
 		n.classValid = false
 		n.classNames = nil
-		n.MarkSiblingsAndSelfStyleDirty()
+		n.MarkStyleDirty()
 	}
 }
 
@@ -2102,7 +2102,7 @@ func (n *Node) noteAttrMutation() {
 		return
 	}
 	n.classValid = false
-	n.MarkSiblingsAndSelfStyleDirty()
+	n.MarkStyleDirty()
 	if !n.Element() || n.Doc == nil {
 		return
 	}

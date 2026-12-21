@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	stateHover uint8 = 1 << iota
-	stateFocus
-	stateFocusVisible
-	stateActive
-	statePlaceholderShown
+	stateHover            = css.InteractiveHover
+	stateFocus            = css.InteractiveFocus
+	stateFocusVisible     = css.InteractiveFocusVisible
+	stateActive           = css.InteractiveActive
+	statePlaceholderShown = uint8(1 << 4)
 )
 
 type InteractiveResolution struct {
@@ -23,37 +23,6 @@ type InteractiveResolution struct {
 	Visited        int
 }
 
-type interactiveSnapshot struct {
-	hover, focus, focusVisible, active, placeholderShown bool
-}
-
-type nodeStyleInput struct {
-	typeOf      dom.NodeType
-	namespace   dom.Namespace
-	data        string
-	dataAtom    dom.Atom
-	dataContent string
-	attrStart   int
-	attrCount   int
-	parent      dom.NodeID
-	firstChild  dom.NodeID
-	lastChild   dom.NodeID
-	nextSibling dom.NodeID
-	prevSibling dom.NodeID
-	shadowFirst dom.NodeID
-	shadowLast  dom.NodeID
-	shadowMode  string
-	hasShadow   bool
-	modal       bool
-	popoverOpen bool
-	scopeRoot   bool
-}
-
-type treeInputSnapshot struct {
-	nodes      map[dom.NodeID]nodeStyleInput
-	attributes []dom.Attribute
-}
-
 func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, fonts *CustomFonts, styles map[dom.NodeID]*ComputedStyle, pseudos map[PseudoKey]*ComputedStyle) (InteractiveResolution, bool) {
 	var out InteractiveResolution
 	if r == nil || r.index == nil || doc == nil || styles == nil || pseudos == nil || !r.incrementalInteractiveSafe || !r.hasSnapshot {
@@ -61,31 +30,41 @@ func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, font
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.incrementalInteractiveSafe || !r.hasSnapshot || vp != r.snapshotViewport {
+	if !r.incrementalInteractiveSafe || !r.hasSnapshot || vp != r.snapshotViewport || r.lastDoc != doc {
+		return out, false
+	}
+	if doc.Node.StyleDirty || doc.Node.ChildStyleDirty || doc.TreeSeq() != r.snapshotTreeSeq {
+		return out, false
+	}
+	seq := css.InteractiveStateSeq()
+	if seq == r.snapshotInteractiveSeq {
+		return out, false
+	}
+	regProps := doc.RegisteredProperties()
+	if (len(r.snapshotProperties) > 0 || len(regProps) > 0) && !reflect.DeepEqual(r.snapshotProperties, regProps) {
 		return out, false
 	}
 
-	nodes, inputs, states := captureInteractiveState(doc)
-	if !sameTreeInputs(r.snapshotInputs, inputs) || !reflect.DeepEqual(r.snapshotProperties, doc.RegisteredProperties()) || len(r.snapshotStates) != len(states) {
-		return out, false
-	}
-	changed := make(map[dom.NodeID]uint8)
-	for id, before := range r.snapshotStates {
-		now, ok := states[id]
-		if !ok {
-			return out, false
-		}
+	nowStates := css.SnapshotInteractiveStates(doc)
+	changed := make(map[*dom.Node]uint8)
+	for n, before := range r.snapshotStates {
+		now := nowStates[n]
 		if before != now {
-			changed[id] = interactiveStateDelta(before, now)
+			changed[n] = before ^ now
+		}
+	}
+	for n, now := range nowStates {
+		if _, seen := r.snapshotStates[n]; !seen && now != 0 {
+			changed[n] = now
 		}
 	}
 	if len(changed) == 0 {
+		r.snapshotInteractiveSeq = seq
 		return out, false
 	}
 
 	roots := make([]*dom.Node, 0, len(changed))
-	for id, delta := range changed {
-		n := nodes[id]
+	for n, delta := range changed {
 		if n == nil || !n.Element() {
 			return out, false
 		}
@@ -101,10 +80,9 @@ func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, font
 		}
 		hasChangedAncestor := false
 		for p := n.Parent; p != nil; p = p.Parent {
-			if parentDelta, ok := changed[p.ID]; ok {
-				parentNode := nodes[p.ID]
+			if parentDelta, ok := changed[p]; ok {
 				parentMatches := false
-				for _, candidate := range r.index.candidates(parentNode) {
+				for _, candidate := range r.index.candidates(p) {
 					if selectorUsesState(candidate.sel, parentDelta) {
 						parentMatches = true
 						break
@@ -122,9 +100,10 @@ func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, font
 		}
 	}
 	if len(roots) == 0 {
-		r.snapshotInputs, r.snapshotStates = inputs, states
-		r.snapshotProperties = doc.RegisteredProperties()
+		r.snapshotStates = nowStates
+		r.snapshotInteractiveSeq = seq
 		r.snapshotViewport = vp
+		doc.FullStyleDirty = false
 		return out, true
 	}
 
@@ -150,9 +129,10 @@ func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, font
 	}
 	reResolvePseudoSubtree(roots, r.index, styles, fonts, affected, pseudos)
 	out.Visited = len(affected)
-	r.snapshotInputs, r.snapshotStates = inputs, states
-	r.snapshotProperties = doc.RegisteredProperties()
+	r.snapshotStates = nowStates
+	r.snapshotInteractiveSeq = seq
 	r.snapshotViewport = vp
+	doc.FullStyleDirty = false
 	return out, true
 }
 
@@ -160,101 +140,12 @@ func (r *Resolver) snapshotInteractiveState(doc *dom.Document, vp Viewport) {
 	if r == nil || doc == nil {
 		return
 	}
-	_, inputs, states := captureInteractiveState(doc)
-	r.snapshotInputs, r.snapshotStates = inputs, states
+	r.snapshotStates = css.SnapshotInteractiveStates(doc)
+	r.snapshotInteractiveSeq = css.InteractiveStateSeq()
+	r.snapshotTreeSeq = doc.TreeSeq()
 	r.snapshotProperties = doc.RegisteredProperties()
 	r.snapshotViewport = vp
 	r.hasSnapshot = true
-}
-
-func captureInteractiveState(doc *dom.Document) (map[dom.NodeID]*dom.Node, treeInputSnapshot, map[dom.NodeID]interactiveSnapshot) {
-	nodes := make(map[dom.NodeID]*dom.Node)
-	inputs := treeInputSnapshot{nodes: make(map[dom.NodeID]nodeStyleInput)}
-	states := make(map[dom.NodeID]interactiveSnapshot)
-	var walk func(*dom.Node)
-	walk = func(n *dom.Node) {
-		if n == nil {
-			return
-		}
-		nodes[n.ID] = n
-		input := nodeStyleInput{
-			typeOf: n.Type, namespace: n.Namespace, data: n.Data, dataAtom: n.DataAtom,
-			dataContent: n.DataContent, attrStart: len(inputs.attributes), attrCount: len(n.Attr),
-			parent: nodeID(n.Parent), firstChild: nodeID(n.FirstChild), lastChild: nodeID(n.LastChild),
-			nextSibling: nodeID(n.NextSibling), prevSibling: nodeID(n.PrevSibling),
-			modal: n.IsModal, popoverOpen: n.IsPopoverOpen, scopeRoot: n.IsScopeRoot,
-		}
-		inputs.attributes = append(inputs.attributes, n.Attr...)
-		if n.ShadowRoot != nil {
-			input.hasShadow = true
-			input.shadowFirst = nodeID(n.ShadowRoot.FirstChild)
-			input.shadowLast = nodeID(n.ShadowRoot.LastChild)
-			input.shadowMode = n.ShadowRoot.Mode
-		}
-		inputs.nodes[n.ID] = input
-		states[n.ID] = interactiveSnapshot{
-			hover: css.IsHovered(n), focus: css.IsFocused(n),
-			focusVisible: css.IsFocusVisible(n), active: css.IsActive(n),
-			placeholderShown: css.IsPlaceholderShown(n),
-		}
-		if n.ShadowRoot != nil {
-			for c := n.ShadowRoot.FirstChild; c != nil; c = c.NextSibling {
-				walk(c)
-			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(&doc.Node)
-	return nodes, inputs, states
-}
-
-func nodeID(n *dom.Node) dom.NodeID {
-	if n == nil {
-		return 0
-	}
-	return n.ID
-}
-
-func sameTreeInputs(a, b treeInputSnapshot) bool {
-	if len(a.nodes) != len(b.nodes) || len(a.attributes) != len(b.attributes) {
-		return false
-	}
-	for id, before := range a.nodes {
-		after, ok := b.nodes[id]
-		if !ok {
-			return false
-		}
-		if !sameNodeStyleInput(before, after) {
-			return false
-		}
-		for i := 0; i < before.attrCount; i++ {
-			if a.attributes[before.attrStart+i] != b.attributes[after.attrStart+i] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func sameNodeStyleInput(a, b nodeStyleInput) bool {
-	if a.typeOf != b.typeOf || a.namespace != b.namespace || a.data != b.data || a.dataAtom != b.dataAtom ||
-		a.parent != b.parent || a.firstChild != b.firstChild ||
-		a.lastChild != b.lastChild || a.nextSibling != b.nextSibling || a.prevSibling != b.prevSibling ||
-		a.shadowFirst != b.shadowFirst || a.shadowLast != b.shadowLast || a.shadowMode != b.shadowMode ||
-		a.hasShadow != b.hasShadow || a.modal != b.modal || a.popoverOpen != b.popoverOpen || a.scopeRoot != b.scopeRoot ||
-		a.attrCount != b.attrCount {
-		return false
-	}
-	if a.dataContent != b.dataContent {
-		aIsWhitespaceText := a.typeOf == dom.NodeText && strings.TrimSpace(a.dataContent) == ""
-		bIsWhitespaceText := b.typeOf == dom.NodeText && strings.TrimSpace(b.dataContent) == ""
-		if !(aIsWhitespaceText && bIsWhitespaceText) {
-			return false
-		}
-	}
-	return true
 }
 
 func collectStyleSubtree(root *dom.Node, ids map[dom.NodeID]struct{}) {
@@ -304,7 +195,7 @@ func interactiveSelectorSupport(selectors []css.Selector) (bool, uint8) {
 			continue
 		}
 		mask |= localMask
-		if len(selector.Parts) != 1 || localMask == 0 {
+		if len(selector.Parts) != 1 || localMask == 0 || localMask&statePlaceholderShown != 0 {
 			unsafe = true
 		}
 	}
@@ -326,26 +217,6 @@ func interactiveStateBit(name string) uint8 {
 	default:
 		return 0
 	}
-}
-
-func interactiveStateDelta(before, after interactiveSnapshot) uint8 {
-	var delta uint8
-	if before.hover != after.hover {
-		delta |= stateHover
-	}
-	if before.focus != after.focus {
-		delta |= stateFocus
-	}
-	if before.focusVisible != after.focusVisible {
-		delta |= stateFocusVisible
-	}
-	if before.active != after.active {
-		delta |= stateActive
-	}
-	if before.placeholderShown != after.placeholderShown {
-		delta |= statePlaceholderShown
-	}
-	return delta
 }
 
 func selectorUsesState(selector css.Selector, states uint8) bool {

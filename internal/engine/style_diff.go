@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -129,6 +131,32 @@ func (r layoutStyleRefs) empty() bool {
 		!r.MinHeightCalc.Set && !r.MaxWidthCalc.Set && !r.MaxHeightCalc.Set
 }
 
+func animationListEqual(a, b css.AnimationList) bool {
+	return slices.Equal(a.Names, b.Names) &&
+		slices.Equal(a.Durations, b.Durations) &&
+		slices.Equal(a.Timings, b.Timings) &&
+		slices.Equal(a.Delays, b.Delays) &&
+		slices.Equal(a.IterCounts, b.IterCounts) &&
+		slices.Equal(a.Directions, b.Directions) &&
+		slices.Equal(a.FillModes, b.FillModes) &&
+		slices.Equal(a.PlayStates, b.PlayStates)
+}
+
+func layoutRefsEqual(a, b layoutStyleRefs) bool {
+	return slices.Equal(a.ContentParts, b.ContentParts) &&
+		maps.Equal(a.CounterReset, b.CounterReset) &&
+		maps.Equal(a.CounterSet, b.CounterSet) &&
+		maps.Equal(a.CounterIncrement, b.CounterIncrement) &&
+		slices.Equal(a.Quotes, b.Quotes) &&
+		animationListEqual(a.Animations, b.Animations) &&
+		a.WidthCalc.Equal(b.WidthCalc) &&
+		a.HeightCalc.Equal(b.HeightCalc) &&
+		a.MinWidthCalc.Equal(b.MinWidthCalc) &&
+		a.MinHeightCalc.Equal(b.MinHeightCalc) &&
+		a.MaxWidthCalc.Equal(b.MaxWidthCalc) &&
+		a.MaxHeightCalc.Equal(b.MaxHeightCalc)
+}
+
 func layoutStyleEqual(a, b *style.ComputedStyle) bool {
 	if a == b {
 		return true
@@ -140,7 +168,7 @@ func layoutStyleEqual(a, b *style.ComputedStyle) bool {
 	if ra.empty() && rb.empty() {
 		return true
 	}
-	return reflect.DeepEqual(ra, rb)
+	return layoutRefsEqual(ra, rb)
 }
 
 func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
@@ -225,7 +253,7 @@ func sameLayoutPseudoStyles(before, after map[style.PseudoKey]*style.ComputedSty
 func interactiveLayoutChanged(resolution style.InteractiveResolution, current map[dom.NodeID]*style.ComputedStyle, pseudos map[style.PseudoKey]*style.ComputedStyle) bool {
 	for id, before := range resolution.PreviousStyles {
 		after, ok := current[id]
-		if !ok || !reflect.DeepEqual(makeLayoutStyleKey(before), makeLayoutStyleKey(after)) {
+		if !ok || !layoutStyleEqual(before, after) {
 			return true
 		}
 	}

@@ -1923,8 +1923,9 @@ type Resolver struct {
 	incrementalInteractiveSafe bool
 	hasSnapshot                bool
 	snapshotViewport           Viewport
-	snapshotInputs             treeInputSnapshot
-	snapshotStates             map[dom.NodeID]interactiveSnapshot
+	snapshotTreeSeq            uint64
+	snapshotInteractiveSeq     uint64
+	snapshotStates             map[*dom.Node]uint8
 	snapshotProperties         map[string]dom.PropertyDefinition
 	lastResultSize             int
 	hasFullResolve             bool
@@ -2049,10 +2050,19 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 			return
 		}
 		childForce := recompute
+		if !childForce && r.index.hasHas && r.index.hasSiblingCombinator {
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.StyleDirty {
+					childForce = true
+					break
+				}
+			}
+		}
 		var selfStyle, textStyle *ComputedStyle
 		if childForce && n.Element() {
 			selfStyle = result[n.ID]
 		}
+		siblingDirty := false
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			if childForce && c.Text() && selfStyle != nil {
 				if textStyle == nil {
@@ -2064,7 +2074,11 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 				visited++
 				continue
 			}
-			walk(c, childForce)
+			wasDirty := c.StyleDirty
+			walk(c, childForce || siblingDirty)
+			if r.index.hasSiblingCombinator && wasDirty && c.Element() {
+				siblingDirty = true
+			}
 		}
 	}
 	doc.Node.StyleDirty = false
@@ -5961,6 +5975,19 @@ func deferPercentFunc(v css.Value, fontSize float32, rootFontSize ...float32) (D
 		}, true
 	}
 	return DeferredLength{}, false
+}
+
+func (d DeferredLength) Equal(other DeferredLength) bool {
+	if d.Set != other.Set {
+		return false
+	}
+	if d.expr == other.expr {
+		return true
+	}
+	if d.expr == nil || other.expr == nil {
+		return false
+	}
+	return *d.expr == *other.expr
 }
 
 func (d DeferredLength) FuncHasPercent() bool {
