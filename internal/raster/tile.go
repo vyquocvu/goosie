@@ -160,11 +160,102 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	case paint.CmdImage:
 		drawImage(dst, &c, dx, dy, cmdClip)
 	case paint.CmdGradient:
-		dst.FillLinearGradient(c.Rect.Translate(dx, dy), c.Radius, c.Gradient, nil)
+		if c.Mask != nil {
+			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, &c.Gradient, nil, c.Mask, cmdClip)
+		} else {
+			dst.FillLinearGradient(c.Rect.Translate(dx, dy), c.Radius, c.Gradient, nil)
+		}
 	case paint.CmdRadialGradient:
-		dst.FillRadialGradient(c.Rect.Translate(dx, dy), c.Radius, c.RadialGradient, nil)
+		if c.Mask != nil {
+			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, nil, &c.RadialGradient, c.Mask, cmdClip)
+		} else {
+			dst.FillRadialGradient(c.Rect.Translate(dx, dy), c.Radius, c.RadialGradient, nil)
+		}
 	}
 	return nil
+}
+
+func drawMaskedGradient(out *frame.Bitmap, dst frame.Rect, radius frame.Corners, lg *frame.LinearGradient, rg *frame.RadialGradient, mask image.Image, clip frame.Rect) {
+	mb := mask.Bounds()
+	mw, mh := mb.Dx(), mb.Dy()
+	if mw <= 0 || mh <= 0 || dst.Empty() {
+		return
+	}
+	cl := dst.Intersection(clip).Intersection(out.Bounds())
+	if cl.Empty() {
+		return
+	}
+	dw, dh := dst.W(), dst.H()
+	if dw <= 0 || dh <= 0 {
+		return
+	}
+	rgba, ok := mask.(*image.RGBA)
+	if !ok {
+		tmp := image.NewRGBA(image.Rect(0, 0, mw, mh))
+		draw.Draw(tmp, tmp.Bounds(), mask, mb.Min, draw.Src)
+		rgba = tmp
+	}
+	useAlpha := false
+	for i, n := 0, len(rgba.Pix)/4; i < n && i < 2048; i++ {
+		if rgba.Pix[i*4+3] < 250 {
+			useAlpha = true
+			break
+		}
+	}
+	cw, ch := int(cl.W()), int(cl.H())
+	tmp := frame.NewBitmap(cw, ch)
+	localRect := dst.Translate(-cl.X0, -cl.Y0)
+	if lg != nil {
+		tmp.FillLinearGradient(localRect, radius, *lg, nil)
+	} else if rg != nil {
+		tmp.FillRadialGradient(localRect, radius, *rg, nil)
+	}
+	for y := int(cl.Y0); y < int(cl.Y1); y++ {
+		my := (y - int(dst.Y0)) * mh / int(dh)
+		if my < 0 {
+			my = 0
+		} else if my >= mh {
+			my = mh - 1
+		}
+		rowBase := y*out.Stride + int(cl.X0)*4
+		row := out.RGBA[rowBase : rowBase+int(cl.X1-cl.X0)*4]
+		tmpRow := tmp.RGBA[(y-int(cl.Y0))*tmp.Stride:]
+		o := 0
+		for x := int(cl.X0); x < int(cl.X1); x++ {
+			mx := (x - int(dst.X0)) * mw / int(dw)
+			if mx < 0 {
+				mx = 0
+			} else if mx >= mw {
+				mx = mw - 1
+			}
+			off := (my+mb.Min.Y)*rgba.Stride + (mx+mb.Min.X)*4
+			var ma uint32
+			if useAlpha {
+				ma = uint32(rgba.Pix[off+3])
+			} else {
+				ma = (uint32(rgba.Pix[off])*2126 + uint32(rgba.Pix[off+1])*7152 + uint32(rgba.Pix[off+2])*722) / 10000
+			}
+			if ma == 0 {
+				o += 4
+				continue
+			}
+			sp := tmpRow[o : o+4 : o+4]
+			sa := uint32(sp[3])
+			if sa == 0 {
+				o += 4
+				continue
+			}
+			src := frame.Color(uint32(sp[0])*ma/255<<24 | uint32(sp[1])*ma/255<<16 | uint32(sp[2])*ma/255<<8 | sa*ma/255)
+			dp := row[o : o+4 : o+4]
+			dstc := frame.Color(uint32(dp[0])<<24 | uint32(dp[1])<<16 | uint32(dp[2])<<8 | uint32(dp[3]))
+			outc := frame.BlendOver(dstc, src)
+			dp[0] = byte(outc >> 24)
+			dp[1] = byte(outc >> 16)
+			dp[2] = byte(outc >> 8)
+			dp[3] = byte(outc)
+			o += 4
+		}
+	}
 }
 
 func drawMaskedFill(out *frame.Bitmap, dst frame.Rect, color frame.Color, mask image.Image, clip frame.Rect) {

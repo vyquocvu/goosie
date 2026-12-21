@@ -286,6 +286,9 @@ func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip
 		b.paintText(obj, box.rect, box.opacity, clip)
 	}
 	b.paintInput(obj, box, clip)
+	if obj.Node != nil && obj.Node.Data == "textarea" {
+		b.paintPlaceholder(obj, box.opacity, clip)
+	}
 	if obj.Node != nil && obj.Node.Data == "select" {
 		b.paintSelect(obj, box.opacity, clip)
 	}

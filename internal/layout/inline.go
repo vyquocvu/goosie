@@ -1475,6 +1475,19 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 						resetLineBox(current)
 					}
 				}
+				if len(words) > 1 {
+					nlID, nlObj := a.Alloc()
+					nlObj.Node = a.allocWordNode(k.Node, "\n")
+					nlObj.Style = k.Style
+					nlObj.Parent = a.Get(nodeID).Parent
+					if lastWordID == 0 {
+						firstWordID = nlID
+					} else {
+						a.Get(lastWordID).NextSibling = nlID
+						nlObj.PrevSibling = lastWordID
+					}
+					lastWordID = nlID
+				}
 				continue
 			}
 			wordStyle := k.Style
@@ -1484,7 +1497,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				metrics = firstLineMetrics
 			}
 			wordW := metrics.measure(word, a, tabSpaces)
-			if word == " " && len(current.runs) == 0 {
+			if word == " " && len(current.runs) == 0 && shouldCollapseWhitespace(k) {
 				continue
 			}
 			lead := float32(0)

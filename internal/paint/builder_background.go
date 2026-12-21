@@ -244,6 +244,7 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 				Rect:           dst,
 				RadialGradient: rg,
 				Radius:         radius,
+				Mask:           b.resolveMaskImage(obj, dst),
 			})
 		} else {
 			fullLen := gradientLineLength(sg.Angle, t.tw, t.th)
@@ -270,6 +271,7 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 				Rect:     dst,
 				Gradient: g,
 				Radius:   radius,
+				Mask:     b.resolveMaskImage(obj, dst),
 			})
 		}
 	}
