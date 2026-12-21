@@ -46,6 +46,11 @@ func (b *Builder) resolveMaskImage(obj *layout.Object, clipRect frame.Rect) imag
 		src = b.rasterRadialMaskGradient(&s.MaskRadialGradient, tw, th)
 		isGrad = true
 	}
+	if src == nil && s.ClipPath != "" {
+		if poly := rasterClipPathPolygon(s.ClipPath, dw, dh, b.scale); poly != nil {
+			return poly
+		}
+	}
 	if src == nil {
 		return nil
 	}
@@ -345,4 +350,99 @@ func blitMaskTile(dst, src *image.RGBA, ox, oy, tw, th int) {
 			}
 		}
 	}
+}
+
+func rasterClipPathPolygon(expr string, w, h int, scale float32) *image.RGBA {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	lower := strings.ToLower(strings.TrimSpace(expr))
+	idx := strings.Index(lower, "polygon(")
+	if idx < 0 {
+		return nil
+	}
+	rest := expr[idx+len("polygon("):]
+	end := strings.LastIndex(rest, ")")
+	if end < 0 {
+		return nil
+	}
+	parts := strings.Split(rest[:end], ",")
+	type pt struct{ x, y float64 }
+	pts := make([]pt, 0, len(parts))
+	parseCoord := func(tok string, dim float64) (float64, bool) {
+		tok = strings.TrimSpace(tok)
+		if strings.HasSuffix(tok, "%") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return v * dim / 100.0, true
+		}
+		if strings.HasSuffix(tok, "px") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "px"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return v * float64(scale), true
+		}
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			return 0, false
+		}
+		return v * float64(scale), true
+	}
+	for _, raw := range parts {
+		fields := strings.Fields(strings.TrimSpace(raw))
+		if len(fields) < 2 {
+			continue
+		}
+		x, okX := parseCoord(fields[0], float64(w))
+		y, okY := parseCoord(fields[1], float64(h))
+		if okX && okY {
+			pts = append(pts, pt{x, y})
+		}
+	}
+	if len(pts) < 3 {
+		return nil
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	n := len(pts)
+	for y := 0; y < h; y++ {
+		fy := float64(y) + 0.5
+		var xs []float64
+		for i := 0; i < n; i++ {
+			a, b := pts[i], pts[(i+1)%n]
+			if (a.y <= fy && b.y > fy) || (b.y <= fy && a.y > fy) {
+				x := a.x + (fy-a.y)*(b.x-a.x)/(b.y-a.y)
+				xs = append(xs, x)
+			}
+		}
+		if len(xs) < 2 {
+			continue
+		}
+		for i := 1; i < len(xs); i++ {
+			for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+				xs[j], xs[j-1] = xs[j-1], xs[j]
+			}
+		}
+		rowOff := y * out.Stride
+		for i := 0; i+1 < len(xs); i += 2 {
+			x0 := int(math.Floor(xs[i]))
+			x1 := int(math.Ceil(xs[i+1]))
+			if x0 < 0 {
+				x0 = 0
+			}
+			if x1 > w {
+				x1 = w
+			}
+			for x := x0; x < x1; x++ {
+				p := rowOff + x*4
+				out.Pix[p] = 255
+				out.Pix[p+1] = 255
+				out.Pix[p+2] = 255
+				out.Pix[p+3] = 255
+			}
+		}
+	}
+	return out
 }

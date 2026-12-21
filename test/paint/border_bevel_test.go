@@ -129,15 +129,23 @@ func TestInlineFragmentsCarryBevelStyles(t *testing.T) {
 	}
 }
 
-func TestDashedAndDottedBordersKeepTheExistingFlatFallback(t *testing.T) {
-	for _, style := range []string{"dashed", "dotted"} {
-		cmds := ibBorders(ibDisplayList(t, `div{border:4px `+style+` rgb(200,80,40)}`, `<div></div>`, 320))
+func TestDashedAndDottedBordersCarryPatternStyles(t *testing.T) {
+	cases := []struct {
+		name string
+		want paint.BorderStyle
+	}{
+		{"dashed", paint.BorderStyleDashed},
+		{"dotted", paint.BorderStyleDotted},
+		{"double", paint.BorderStyleDouble},
+	}
+	for _, tc := range cases {
+		cmds := ibBorders(ibDisplayList(t, `div{border:4px `+tc.name+` rgb(200,80,40)}`, `<div></div>`, 320))
 		if len(cmds) != 1 {
-			t.Fatalf("%s emitted %d border commands, want one", style, len(cmds))
+			t.Fatalf("%s emitted %d border commands, want one", tc.name, len(cmds))
 		}
 		for i, side := range [4]paint.SideSpec{cmds[0].Border.Top, cmds[0].Border.Right, cmds[0].Border.Bottom, cmds[0].Border.Left} {
-			if side.Style != paint.BorderStyleSolid || side.Color != frame.RGB(200, 80, 40) {
-				t.Errorf("%s side %d changed to %+v", style, i, side)
+			if side.Style != tc.want || side.Color != frame.RGB(200, 80, 40) {
+				t.Errorf("%s side %d got %+v, want style %v", tc.name, i, side, tc.want)
 			}
 		}
 	}

@@ -385,12 +385,122 @@ func drawBorder(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame
 	}
 }
 
+func drawRoundedPatternBorder(out *frame.Bitmap, r frame.Rect, radius frame.Corners, specs [4]paint.SideSpec, widths [4]int32, colours [4]frame.Color) {
+	cl := r.Intersection(out.Bounds())
+	if cl.Empty() {
+		return
+	}
+	tmp := frame.NewBitmap(int(cl.W()), int(cl.H()))
+	localR := r.Translate(-cl.X0, -cl.Y0)
+	tmp.StrokeRounded(localR, radius, widths[0], widths[1], widths[2], widths[3],
+		colours[0], colours[1], colours[2], colours[3], nil)
+	rw, rh := r.W(), r.H()
+	for y := int(cl.Y0); y < int(cl.Y1); y++ {
+		ly := y - int(cl.Y0)
+		tmpRow := tmp.RGBA[ly*tmp.Stride:]
+		outRow := out.RGBA[y*out.Stride+int(cl.X0)*4:]
+		dyTop := int32(y) - r.Y0
+		dyBot := r.Y1 - 1 - int32(y)
+		o := 0
+		for x := int(cl.X0); x < int(cl.X1); x++ {
+			sp := tmpRow[o : o+4 : o+4]
+			if sp[3] == 0 {
+				o += 4
+				continue
+			}
+			dxLeft := int32(x) - r.X0
+			dxRight := r.X1 - 1 - int32(x)
+			sideIdx := 0
+			minD := dyTop
+			pos := dxLeft
+			if dxRight < minD {
+				minD = dxRight
+				sideIdx = 1
+				pos = rw + dyTop
+			}
+			if dyBot < minD {
+				minD = dyBot
+				sideIdx = 2
+				pos = rw + rh + dxRight
+			}
+			if dxLeft < minD {
+				sideIdx = 3
+				pos = 2*rw + rh + dyBot
+			}
+			st := specs[sideIdx].Style
+			w := widths[sideIdx]
+			if w < 1 {
+				w = 1
+			}
+			on := true
+			if st == paint.BorderStyleDashed {
+				dash := w * 3
+				period := w * 5
+				on = (pos % period) < dash
+			} else if st == paint.BorderStyleDotted {
+				period := w * 2
+				on = (pos % period) < w
+			}
+			if on {
+				src := frame.Color(uint32(sp[0])<<24 | uint32(sp[1])<<16 | uint32(sp[2])<<8 | uint32(sp[3]))
+				dp := outRow[o : o+4 : o+4]
+				dstc := frame.Color(uint32(dp[0])<<24 | uint32(dp[1])<<16 | uint32(dp[2])<<8 | uint32(dp[3]))
+				outc := frame.BlendOver(dstc, src)
+				dp[0] = byte(outc >> 24)
+				dp[1] = byte(outc >> 16)
+				dp[2] = byte(outc >> 8)
+				dp[3] = byte(outc)
+			}
+			o += 4
+		}
+	}
+}
+
 func drawRoundedBorder(out *frame.Bitmap, c *paint.DisplayCmd, r frame.Rect, widths [4]int32) {
+	specs := [4]paint.SideSpec{c.Border.Top, c.Border.Right, c.Border.Bottom, c.Border.Left}
 	colours := [4]frame.Color{}
 	hasSplit := false
-	for i, spec := range [4]paint.SideSpec{c.Border.Top, c.Border.Right, c.Border.Bottom, c.Border.Left} {
+	hasDouble := false
+	hasPattern := false
+	for i, spec := range specs {
 		colours[i] = borderEdgeColor(spec, i, c.Opacity)
 		hasSplit = hasSplit || spec.Style == paint.BorderStyleRidge || spec.Style == paint.BorderStyleGroove
+		hasDouble = hasDouble || spec.Style == paint.BorderStyleDouble
+		hasPattern = hasPattern || spec.Style == paint.BorderStyleDashed || spec.Style == paint.BorderStyleDotted
+	}
+	if hasDouble && !hasSplit {
+		outerW, innerW, insetW := [4]int32{}, [4]int32{}, [4]int32{}
+		hasInner := false
+		for i, spec := range specs {
+			w := widths[i]
+			if spec.Style == paint.BorderStyleDouble && w >= 3 {
+				band := w / 3
+				if band < 1 {
+					band = 1
+				}
+				outerW[i] = band
+				innerW[i] = band
+				insetW[i] = w - band
+				hasInner = true
+			} else {
+				outerW[i] = w
+			}
+		}
+		out.StrokeRounded(r, c.Radius, outerW[0], outerW[1], outerW[2], outerW[3],
+			colours[0], colours[1], colours[2], colours[3], nil)
+		if hasInner {
+			mid := frame.Rect4(r.X0+insetW[3], r.Y0+insetW[0], r.X1-insetW[1], r.Y1-insetW[2])
+			midRad := c.Radius.Shrunk(insetW[0], insetW[1], insetW[2], insetW[3])
+			if !mid.Empty() {
+				out.StrokeRounded(mid, midRad, innerW[0], innerW[1], innerW[2], innerW[3],
+					colours[0], colours[1], colours[2], colours[3], nil)
+			}
+		}
+		return
+	}
+	if hasPattern && !hasSplit {
+		drawRoundedPatternBorder(out, r, c.Radius, specs, widths, colours)
+		return
 	}
 	if !hasSplit {
 		out.StrokeRounded(r, c.Radius, widths[0], widths[1], widths[2], widths[3],

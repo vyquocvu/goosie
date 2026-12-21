@@ -110,6 +110,12 @@ func borderStyle(name string) BorderStyle {
 		return BorderStyleRidge
 	case "groove":
 		return BorderStyleGroove
+	case "dashed":
+		return BorderStyleDashed
+	case "dotted":
+		return BorderStyleDotted
+	case "double":
+		return BorderStyleDouble
 	default:
 		return BorderStyleSolid
 	}

@@ -43,6 +43,9 @@ const (
 	BorderStyleOutset
 	BorderStyleRidge
 	BorderStyleGroove
+	BorderStyleDashed
+	BorderStyleDotted
+	BorderStyleDouble
 )
 
 type SideSpec struct {

@@ -283,6 +283,7 @@ type ComputedStyle struct {
 	MaskRepeat               string
 	MaskSize                 string
 	MaskPosition             string
+	ClipPath                 string
 	BackgroundOriginRaw      string
 	BackgroundClipRaw        string
 	WillChange               string
@@ -5248,6 +5249,13 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.MaskRepeat = strings.ToLower(strings.TrimSpace(value))
 	case "mask-size", "-webkit-mask-size":
 		cs.MaskSize = strings.ToLower(strings.TrimSpace(value))
+	case "clip-path", "-webkit-clip-path":
+		v := strings.TrimSpace(value)
+		if strings.EqualFold(v, "none") {
+			cs.ClipPath = ""
+		} else {
+			cs.ClipPath = v
+		}
 	case "mask-position", "-webkit-mask-position":
 		cs.MaskPosition = strings.ToLower(strings.TrimSpace(value))
 	case "mask", "-webkit-mask":
