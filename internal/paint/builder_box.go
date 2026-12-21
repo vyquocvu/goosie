@@ -439,13 +439,27 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 	}
 	cmdStart := b.list.Len()
 	item := 0
+	hasStaticFloat := false
 	for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+		child := b.arena.Get(kid)
+		if child.Style != nil && child.Style.Float != style.FloatNone && child.Style.Position == style.PositionStatic {
+			hasStaticFloat = true
+			continue
+		}
 		ordinal := 0
-		if child := b.arena.Get(kid); child.Style != nil && child.Style.Display == style.DisplayListItem {
+		if child.Style != nil && child.Style.Display == style.DisplayListItem {
 			item++
 			ordinal = item
 		}
 		b.paintBox(kid, clip, ordinal, opacity, fixedCB)
+	}
+	if hasStaticFloat {
+		for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+			child := b.arena.Get(kid)
+			if child.Style != nil && child.Style.Float != style.FloatNone && child.Style.Position == style.PositionStatic {
+				b.paintBox(kid, clip, 0, opacity, fixedCB)
+			}
+		}
 	}
 	if scrollDX != 0 || scrollDY != 0 {
 		cmds := b.list.All()

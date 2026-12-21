@@ -806,6 +806,11 @@ func shiftSubtree(a *Arena, id ObjectID, dx, dy float32) {
 		obj.InlineFragments[i].X1 += dx
 		obj.InlineFragments[i].Y1 += dy
 	}
+	if byLine := a.inlineFragLines[id]; len(byLine) > 0 {
+		for line, r := range byLine {
+			byLine[line] = r.Translate(dx, dy)
+		}
+	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style != nil && k.Style.Position == style.PositionFixed {

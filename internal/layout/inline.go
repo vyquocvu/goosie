@@ -1071,6 +1071,19 @@ func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
 	return total
 }
 
+func clearInlineFragLinesSubtree(a *Arena, id ObjectID) {
+	if len(a.inlineFragLines) == 0 {
+		return
+	}
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && k.Style.Display == style.DisplayInline {
+			delete(a.inlineFragLines, kid)
+			clearInlineFragLinesSubtree(a, kid)
+		}
+	}
+}
+
 func inlineInto(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	if obj.Style != nil && obj.Style.Display == style.DisplayNone {
@@ -1085,6 +1098,7 @@ func inlineInto(a *Arena, id ObjectID) {
 	if ContentVisibilitySkipped(a, obj) {
 		return
 	}
+	clearInlineFragLinesSubtree(a, id)
 	obj.flags |= flagInlineLaidOut
 	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
