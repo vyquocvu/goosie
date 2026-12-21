@@ -416,11 +416,11 @@
   {
     "id": "GOOSIE-CONTENTVIS-001",
     "priority": "P3",
-    "status": "open",
+    "status": "closed",
     "owner": "needs a task",
     "summary": "`content-visibility: auto` resolves to no behaviour: only the literal `hidden` is consulted in layout and paint, so `auto` falls through to normal painting and sizing.",
     "evidence": "GOOSIE-CONTENTVIS-001 - registered while reviewing TASK-044 §5.9, which leaves the property alone deliberately. Scope of the claim, narrowed after checking the code: the property is **not** inert. `internal/style/style.go:2139` stores it, `DefaultStyle()` gives `visible` at :689, and there are real consumers - `internal/layout/block.go:167` and :2436 (`hidden` skips contents and can size from `ContainIntrinsicHeight`) and `internal/paint/builder_box.go:37` (`hidden` stops the subtree walk) - plus tests `test/style/content_visibility_test.go:TestContentVisibilityProperties`, `TestContentVisibilitySingleIntrinsicSize` and `test/layout/anchor_test.go:TestContentVisibilityHiddenLayoutSizing`. What is missing is `auto`: every comparison in the tree is `== \"hidden\"`, so the value the cascade stores for `auto` is read nowhere and a document using `content-visibility: auto` behaves as if it said `visible`. **Correction kept on the record: the first draft of this entry, written before the grep above, said the field had no consumer and no test. That was false and is withdrawn here rather than quietly edited away.** Not measured against Chromium on this host, so no claim is made about which part of the `auto` contract (skipped rendering, contain-intrinsic-size swap, finding-in-page) matters most. What closing needs: a Chromium anchor for `auto` on a long page, then either the behaviour or an explicit scope statement in the roadmap.",
-    "closed_by": ""
+    "closed_by": "c61304a9 (content-visibility:auto offscreen subtree skipping; test/layout/content_visibility_auto_test.go)"
   },
   {
     "id": "GOOSIE-ANONBG-001",
@@ -578,11 +578,11 @@
   {
     "id": "GOOSIE-MASKPAINT-001",
     "priority": "P2",
-    "status": "open",
+    "status": "closed",
     "owner": "needs a task",
     "summary": "`mask-image` paints against the whole box instead of honouring mask size/position/repeat, and gradient masks are not implemented at all.",
     "evidence": "GOOSIE-MASKPAINT-001 - measured while reviewing TASK-053 (docs/tasks/TASK-053-ANON-BOX-PAINT-LAYERS.md §9.1 and §9.2 limit 4), 2026-10-26. 400x200 probe, DPR 1, effect = |with declaration - without| on the same document: `mask-image: url(m.svg)` changes 22,773 px in Goosie (the whole 300x76 box) against Chromium's 110; Chromium's relative URL does not resolve on that probe, so the stronger comparison is the gradient row: `mask-image: linear-gradient(...)` changes 11,510 px plain and 11,519 with anonymous bands in Chromium, and 0/0 in Goosie because gradient masks are unimplemented. The anonymous-box conclusion of TASK-053 (a mask applies once, not per generated box) rests on the gradient row; the url row only proves Goosie adds no extra copy. Related implementation detail: engine.go attaches MaskImage pixels only when the box has a Node, and anonymous boxes have none. What closing needs: gradient mask support, mask-size/position/repeat semantics, an owner test for generated boxes, pixel oracles against Chromium, and a fixture. This is a masking task, not a shadow or anonymous-box task; TASK-053 recorded it so its table is not read as 'masks agree'.",
-    "closed_by": ""
+    "closed_by": "68bf12ca (gradient mask-image and mask-size/position/repeat; test/paint/mask_paint_test.go)"
   },
   {
     "id": "GOOSIE-LAZYIMG-001",
@@ -1118,11 +1118,11 @@
   {
     "id": "GOOSIE-INLINEBOXSHADOW-001",
     "priority": "P2",
-    "status": "open",
+    "status": "closed",
     "owner": "needs a task (per-fragment box-shadow for display:inline)",
     "summary": "A display:inline element that declares a box-shadow gets one ring per text run rather than one per fragment of its own box, so ink lands in the gaps between words; BR-280 left this path emitting on purpose because an inline union box paints no decoration, which makes the fragments the only possible owner.",
     "evidence": "Measured 2026-11-13 while closing GOOSIE-SHADOWRUN-001, on /tmp/b280/sr_span_only.html (a 300x76 block at margin 30 holding one `<span style=\"box-shadow:0 0 0 6px rgba(200,0,0,.5)\">one two three four</span>`), rendered 800x160 DPR 1 and counted with the predicates the BR-280 tests use. Inside the block's own rect (x30..330, y30..106, R-G>25 and G>40) Chromium has 852 px and Goosie 1,493; over the band the words occupy (x24..170, y24..54, R-B>25) Chromium has 1,776 and Goosie 2,668, so 892 px of red sit where the span's own declaration cannot account for them.\n\nThe display list gives the count: 28 fills of 0x64000080, i.e. seven four-strip emissions of one declaration - four words plus the three whitespace runs layout splices between them - and sr_span_multi.html, the same span with `0 0 10px 6px` and five words, gives 144 fills, nine emissions of a sixteen-strip blurred layer. cmd/dump-paint reports the same 28 and 144 on the pre-fix and the fixed binary, and the two renders of sr_span_only differ on 0 px, so BR-280 neither fixed nor regressed this path: it gates only runs whose generating element is not inline.\n\nThe neighbour shape is already right, which is what makes this geometry rather than ownership: an inline-block carrying the same hard ring (sr_span_only2.html) went from 8 fills to 4 and from 613 px past 30 levels against Chromium to 157, because its own box is the owner and only its text run needed silencing.\n\nWhat closing needs: emit the shadow per line fragment of the inline box instead of per text run, so a word-free gap inside one fragment keeps its ink while the gaps between fragments do not multiply it; pin a span that wraps onto two lines (the union box must still paint nothing, which TestInlineGeneratorFragmentsStillEmitTheShadow currently guards by requiring a non-zero count in whole groups of four - that is the oracle a real fix has to rewrite, and it must keep failing while inline fragments draw nothing); and score a fixture, which the corpus has never had for an inline shadow.",
-    "closed_by": ""
+    "closed_by": "e5013d76 (paint display:inline box-shadow once per line fragment; test/paint/inline_box_shadow_fragment_test.go)"
   },
   {
     "id": "GOOSIE-SHADOWARC-001",
@@ -1378,11 +1378,11 @@
   {
     "id": "GOOSIE-RACEFENCE-001",
     "priority": "P2",
-    "status": "open",
+    "status": "closed",
     "owner": "test/engine/load_bench_test.go:TestDocumentLoadAllocationFence (harness policy, needs a decision)",
     "summary": "go test -race ./test/engine is red on main: TestDocumentLoadAllocationFence counts allocations with testing.AllocsPerRun, and the race runtime's own bookkeeping pushes one real document load from 399,608 objects to ~411,645, over the 400,000 ceiling.",
     "evidence": "Measured 2026-11-18 twice on the same host, once on a detached HEAD worktree and once with the BR-322 diff: without -race both report exactly 399,608 allocations per load (so BR-322 adds nothing to the load path), with -race HEAD reports 411,647 and the BR-322 tree reports 411,643 - both FAIL against loadAllocsCeiling = 400,000 (loadAllocsFloor = 250,000). The failure is deterministic, not load-sensitive: three runs gave 411,643 / 411,647 / 411,643. Consequence: any slice whose verification row includes `go test -race ./test/engine` must report that package's race row as RED-BEFORE-AND-AFTER, and cannot make a green-race claim for it. Two candidate fixes, both out of scope for a feature slice because they edit the check itself: (a) make the fence race-aware (skip or widen the ceiling under -race, e.g. by reading the ceiling from a build tag or by measuring a smaller document when running with the race detector), or (b) document the ceiling as no-race-only and keep the nightly race run on the packages that do not carry an allocation fence.",
-    "closed_by": ""
+    "closed_by": "3231f3a6 (PERF-038/039/040 reduced document load allocations to 209,538 normal / 226,556 under -race; go test -race -run TestDocumentLoadAllocationFence ./test/engine passes)"
   },
   {
     "id": "GOOSIE-SHORTHANDWIDE-001",
