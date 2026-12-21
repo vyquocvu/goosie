@@ -9,6 +9,8 @@ import (
 
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
+	"strconv"
+	"strings"
 )
 
 var ErrNilDestination = errors.New("raster: nil tile destination")
@@ -143,6 +145,11 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	}
 	if ink != nil && c.Kind != paint.CmdText {
 		*ink = ink.Union(c.Rect.Translate(dx, dy).Canon())
+	}
+	if c.Filter != "" && c.Filter != "none" {
+		if funcs := parseFilterSpecs(c.Filter); len(funcs) > 0 {
+			return drawFilteredCommand(dst, &c, funcs, dx, dy, cmdClip, f, g, ink)
+		}
 	}
 	switch c.Kind {
 	case paint.CmdFill:
@@ -737,4 +744,201 @@ func opacityCoverage(opacity float32) uint8 {
 		return 0
 	}
 	return uint8(float32(opacity) * 255)
+}
+
+type filterSpec struct {
+	name string
+	arg  float64
+}
+
+func parseFilterSpecs(s string) []filterSpec {
+	var out []filterSpec
+	for len(s) > 0 {
+		s = strings.TrimSpace(s)
+		lp := strings.IndexByte(s, '(')
+		if lp <= 0 {
+			break
+		}
+		rp := strings.IndexByte(s[lp:], ')')
+		if rp < 0 {
+			break
+		}
+		name := strings.ToLower(strings.TrimSpace(s[:lp]))
+		raw := strings.ToLower(strings.TrimSpace(s[lp+1 : lp+rp]))
+		s = s[lp+rp+1:]
+		var val float64
+		var err error
+		switch {
+		case strings.HasSuffix(raw, "%"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64)
+			val /= 100.0
+		case strings.HasSuffix(raw, "deg"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "deg"), 64)
+		case strings.HasSuffix(raw, "rad"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "rad"), 64)
+			val = val * 180.0 / math.Pi
+		case strings.HasSuffix(raw, "turn"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "turn"), 64)
+			val *= 360.0
+		default:
+			val, err = strconv.ParseFloat(raw, 64)
+		}
+		if err != nil {
+			continue
+		}
+		out = append(out, filterSpec{name: name, arg: val})
+	}
+	return out
+}
+
+func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterSpec, dx, dy int32, cmdClip frame.Rect, f *Fonts, g *GlyphAtlas, ink *frame.Rect) error {
+	cr := c.Rect.Translate(dx, dy).Canon()
+	if c.Kind == paint.CmdText {
+		cr = cmdClip
+	} else {
+		cr = cr.Intersection(cmdClip)
+	}
+	cr = cr.Intersection(dst.Bounds())
+	if cr.Empty() {
+		return nil
+	}
+	tmp := frame.NewBitmap(int(cr.W()), int(cr.H()))
+	ldx, ldy := dx-cr.X0, dy-cr.Y0
+	localClip := cmdClip.Translate(-cr.X0, -cr.Y0).Intersection(tmp.Bounds())
+	var err error
+	switch c.Kind {
+	case paint.CmdFill:
+		if c.Mask != nil {
+			drawMaskedFill(tmp, c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), c.Mask, localClip)
+		} else if c.Radius.Empty() {
+			tmp.FillRect(c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), nil)
+		} else {
+			tmp.FillRounded(c.Rect.Translate(ldx, ldy), c.Radius, applyOpacity(c.Color, c.Opacity), nil)
+		}
+	case paint.CmdBorder:
+		drawBorder(tmp, c, ldx, ldy, localClip)
+	case paint.CmdText:
+		err = drawText(tmp, c, ldx, ldy, localClip, f, g, nil)
+	case paint.CmdImage:
+		drawImage(tmp, c, ldx, ldy, localClip)
+	case paint.CmdGradient:
+		if c.Mask != nil {
+			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, &c.Gradient, nil, c.Mask, localClip)
+		} else {
+			tmp.FillLinearGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.Gradient, nil)
+		}
+	case paint.CmdRadialGradient:
+		if c.Mask != nil {
+			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, nil, &c.RadialGradient, c.Mask, localClip)
+		} else {
+			tmp.FillRadialGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.RadialGradient, nil)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	applyCSSFilters(tmp, funcs)
+	w, h := int(cr.W()), int(cr.H())
+	for y := 0; y < h; y++ {
+		srcRow := tmp.RGBA[y*tmp.Stride:]
+		dstRow := dst.RGBA[(int(cr.Y0)+y)*dst.Stride+int(cr.X0)*4:]
+		for x := 0; x < w; x++ {
+			o := x * 4
+			sa := srcRow[o+3]
+			if sa == 0 {
+				continue
+			}
+			src := frame.Color(uint32(srcRow[o])<<24 | uint32(srcRow[o+1])<<16 | uint32(srcRow[o+2])<<8 | uint32(sa))
+			dstc := frame.Color(uint32(dstRow[o])<<24 | uint32(dstRow[o+1])<<16 | uint32(dstRow[o+2])<<8 | uint32(dstRow[o+3]))
+			outc := frame.BlendOver(dstc, src)
+			dstRow[o] = byte(outc >> 24)
+			dstRow[o+1] = byte(outc >> 16)
+			dstRow[o+2] = byte(outc >> 8)
+			dstRow[o+3] = byte(outc)
+		}
+	}
+	return nil
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func applyCSSFilters(bm *frame.Bitmap, funcs []filterSpec) {
+	pix := bm.RGBA
+	for i := 0; i+3 < len(pix); i += 4 {
+		a := float64(pix[i+3]) / 255.0
+		if a == 0 {
+			continue
+		}
+		r := float64(pix[i]) / 255.0 / a
+		g := float64(pix[i+1]) / 255.0 / a
+		b := float64(pix[i+2]) / 255.0 / a
+		for _, fn := range funcs {
+			v := fn.arg
+			switch fn.name {
+			case "grayscale":
+				k := clamp01(v)
+				lum := 0.2126*r + 0.7152*g + 0.0722*b
+				r = r*(1-k) + lum*k
+				g = g*(1-k) + lum*k
+				b = b*(1-k) + lum*k
+			case "sepia":
+				k := clamp01(v)
+				nr := 0.393*r + 0.769*g + 0.189*b
+				ng := 0.349*r + 0.686*g + 0.168*b
+				nb := 0.272*r + 0.534*g + 0.131*b
+				r = clamp01(r*(1-k) + nr*k)
+				g = clamp01(g*(1-k) + ng*k)
+				b = clamp01(b*(1-k) + nb*k)
+			case "brightness":
+				if v < 0 {
+					v = 0
+				}
+				r = clamp01(r * v)
+				g = clamp01(g * v)
+				b = clamp01(b * v)
+			case "contrast":
+				if v < 0 {
+					v = 0
+				}
+				r = clamp01((r-0.5)*v + 0.5)
+				g = clamp01((g-0.5)*v + 0.5)
+				b = clamp01((b-0.5)*v + 0.5)
+			case "invert":
+				k := clamp01(v)
+				r = r*(1-k) + (1-r)*k
+				g = g*(1-k) + (1-g)*k
+				b = b*(1-k) + (1-b)*k
+			case "saturate":
+				if v < 0 {
+					v = 0
+				}
+				nr := (0.213+0.787*v)*r + (0.715-0.715*v)*g + (0.072-0.072*v)*b
+				ng := (0.213-0.213*v)*r + (0.715+0.285*v)*g + (0.072-0.072*v)*b
+				nb := (0.213-0.213*v)*r + (0.715-0.715*v)*g + (0.072+0.928*v)*b
+				r, g, b = clamp01(nr), clamp01(ng), clamp01(nb)
+			case "hue-rotate":
+				rad := v * math.Pi / 180.0
+				cosA, sinA := math.Cos(rad), math.Sin(rad)
+				nr := (0.213+cosA*0.787-sinA*0.213)*r + (0.715-cosA*0.715-sinA*0.715)*g + (0.072-cosA*0.072+sinA*0.928)*b
+				ng := (0.213-cosA*0.213+sinA*0.143)*r + (0.715+cosA*0.285+sinA*0.140)*g + (0.072-cosA*0.072-sinA*0.283)*b
+				nb := (0.213-cosA*0.213-sinA*0.787)*r + (0.715-cosA*0.715+sinA*0.715)*g + (0.072+cosA*0.928+sinA*0.072)*b
+				r, g, b = clamp01(nr), clamp01(ng), clamp01(nb)
+			case "opacity":
+				a *= clamp01(v)
+			}
+		}
+		na := clamp01(a)
+		pix[i] = byte(clamp01(r)*na*255.0 + 0.5)
+		pix[i+1] = byte(clamp01(g)*na*255.0 + 0.5)
+		pix[i+2] = byte(clamp01(b)*na*255.0 + 0.5)
+		pix[i+3] = byte(na*255.0 + 0.5)
+	}
 }

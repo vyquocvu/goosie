@@ -18,8 +18,9 @@ func multicolCards(a *Arena, parent *Object, h float32) []ObjectID {
 		if st == nil || st.Display == style.DisplayNone || isWhitespaceText(k) {
 			continue
 		}
-		if k.Node == nil || !k.Node.Element() || !st.BreakInsideAvoid ||
-			st.Display != style.DisplayInlineBlock || !isPctLength(st.Width) || resolvePct(st.Width, 100) != 100 ||
+		isCard := st.BreakInsideAvoid && st.Display == style.DisplayInlineBlock && isPctLength(st.Width) && resolvePct(st.Width, 100) == 100
+		isBlock := st.Display == style.DisplayBlock
+		if k.Node == nil || !k.Node.Element() || (!isCard && !isBlock) ||
 			st.Position != style.PositionStatic || st.Float != style.FloatNone {
 			return nil
 		}
