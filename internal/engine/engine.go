@@ -1333,7 +1333,7 @@ type ModuleFetchResult struct {
 
 type ModuleFetcher func(base, url string) (ModuleFetchResult, error)
 
-const maxExternalScripts = 32
+const maxExternalScripts = 128
 
 const ScriptFetchBudget = 6 * time.Second
 

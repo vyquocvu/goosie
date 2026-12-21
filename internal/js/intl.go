@@ -69,12 +69,11 @@ func (r *Runtime) setupIntl() {
 
 	numberFormatCtor := func(call goja.ConstructorCall) *goja.Object {
 		obj := call.This
-		r.intlRequireNew(obj, "Intl.NumberFormat")
 		state := r.parseIntlNumberFormat(call.Arguments)
 		numberStates[obj] = state
 		return nil
 	}
-	numberFormatObj := r.intlNamedConstructor("NumberFormat", "Intl.NumberFormat", r.vm.ToValue(numberFormatCtor)).(*goja.Object)
+	numberFormatObj := r.intlCallableConstructor("NumberFormat", r.vm.ToValue(numberFormatCtor)).(*goja.Object)
 	numberProto := r.vm.NewObject()
 	_ = numberProto.Set("constructor", numberFormatObj)
 	numberProto.DefineAccessorProperty("format", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -114,12 +113,11 @@ func (r *Runtime) setupIntl() {
 
 	datetimeFormatCtor := func(call goja.ConstructorCall) *goja.Object {
 		obj := call.This
-		r.intlRequireNew(obj, "Intl.DateTimeFormat")
 		state := r.parseIntlDateTimeFormat(call.Arguments)
 		datetimeStates[obj] = state
 		return nil
 	}
-	datetimeFormatObj := r.intlNamedConstructor("DateTimeFormat", "Intl.DateTimeFormat", r.vm.ToValue(datetimeFormatCtor)).(*goja.Object)
+	datetimeFormatObj := r.intlCallableConstructor("DateTimeFormat", r.vm.ToValue(datetimeFormatCtor)).(*goja.Object)
 	datetimeProto := r.vm.NewObject()
 	_ = datetimeProto.Set("constructor", datetimeFormatObj)
 	datetimeProto.DefineAccessorProperty("format", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -218,6 +216,28 @@ func (r *Runtime) setupIntl() {
 	r.installIntlExtras(intlObj)
 	_ = intlObj.SetSymbol(goja.SymToStringTag, "Intl")
 	_ = r.installGlobal("Intl", intlObj)
+}
+
+func (r *Runtime) intlCallableConstructor(name string, native goja.Value) goja.Value {
+	functionCtor := r.vm.Get("Function")
+	createWrapper, ok := goja.AssertFunction(functionCtor)
+	if !ok {
+		return native
+	}
+	body := fmt.Sprintf("return function %s() { var target = new.target || %s; return Reflect.construct(native, arguments, target); }", name, name)
+	factoryValue, err := createWrapper(functionCtor, r.vm.ToValue("native"), r.vm.ToValue(body))
+	if err != nil {
+		return native
+	}
+	factory, ok := goja.AssertFunction(factoryValue)
+	if !ok {
+		return native
+	}
+	wrapped, err := factory(goja.Undefined(), native)
+	if err != nil {
+		return native
+	}
+	return wrapped
 }
 
 func (r *Runtime) intlNamedConstructor(name, display string, native goja.Value) goja.Value {

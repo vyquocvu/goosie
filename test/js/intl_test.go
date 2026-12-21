@@ -117,7 +117,7 @@ func TestIntlNumberFormatErrorsAndParts(t *testing.T) {
 		];
 		results.join('|');
 	`)
-	want := "RangeError|RangeError|RangeError|RangeError|TypeError|RangeError|RangeError|TypeError|TypeError|currency=$|integer=1|group=,|integer=234|decimal=.|fraction=56|integer=50|percentSign=%|minusSign=-|integer=1|group=,|integer=234|decimal=.|fraction=5"
+	want := "RangeError|RangeError|RangeError|RangeError|TypeError|RangeError|RangeError|none|TypeError|currency=$|integer=1|group=,|integer=234|decimal=.|fraction=56|integer=50|percentSign=%|minusSign=-|integer=1|group=,|integer=234|decimal=.|fraction=5"
 	if out != want {
 		t.Errorf("got %q want %q", out, want)
 	}
@@ -175,7 +175,7 @@ func TestIntlDateTimeFormatPartsResolvedAndErrors(t *testing.T) {
 		];
 		results.join('|');
 	`)
-	want := "month=01|literal=/|day=15|literal=/|year=2024|literal=, |hour=1|literal=:|minute=05|literal= |dayPeriod=PM|en-US|latn|UTC|gregory|numeric|2-digit|numeric|numeric|h12|2-digit|01/15/2024, 1:05 PM|true|RangeError|TypeError|TypeError|true"
+	want := "month=01|literal=/|day=15|literal=/|year=2024|literal=, |hour=1|literal=:|minute=05|literal= |dayPeriod=PM|en-US|latn|UTC|gregory|numeric|2-digit|numeric|numeric|h12|2-digit|01/15/2024, 1:05 PM|true|RangeError|none|TypeError|true"
 	if out != want {
 		t.Errorf("got %q want %q", out, want)
 	}

@@ -172,7 +172,7 @@ func TestExternalScriptCountCapped(t *testing.T) {
 		return []byte(``), nil
 	}
 	var tags strings.Builder
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 140; i++ {
 		fmt.Fprintf(&tags, `<script src="/s%d.js"></script>`, i)
 	}
 	html := `<html><body>` + tags.String() + `</body></html>`
@@ -183,8 +183,8 @@ func TestExternalScriptCountCapped(t *testing.T) {
 	}
 	defer sess.Close()
 
-	if got := atomic.LoadInt64(&fetched); got != 32 {
-		t.Fatalf("fetched %d scripts, want capped 32", got)
+	if got := atomic.LoadInt64(&fetched); got != 128 {
+		t.Fatalf("fetched %d scripts, want capped 128", got)
 	}
 }
 
