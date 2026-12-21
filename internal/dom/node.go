@@ -41,54 +41,51 @@ type Attribute struct {
 }
 
 type Node struct {
-	ID           NodeID
-	Type         NodeType
-	Namespace    Namespace
-	NamespaceURI string
-	Prefix       string
-
-	Data     string
-	DataAtom Atom
-	Attr     []Attribute
-
-	DataContent string
-	DataUTF16   []uint16
-	DoctypeName string
-	PublicID    string
-	SystemID    string
-
-	Parent      *Node
-	FirstChild  *Node
-	LastChild   *Node
-	NextSibling *Node
-	PrevSibling *Node
-
-	ShadowRoot           *ShadowRoot
-	TemplateContentNode  *Node
-	TemplateHost         *Node
-	FormOwner            *Node
-	SVGScriptReady       bool
-	ScriptAlreadyStarted bool
-
-	IsModal     bool
-	ReturnValue string
-
-	IsPopoverOpen bool
-	PickerOpen    bool
-
-	IsScopeRoot bool
-
+	Attr                          []Attribute
+	DataUTF16                     []uint16
+	classNames                    []string
+	NamespaceURI                  string
+	Prefix                        string
+	Data                          string
+	DataContent                   string
+	DoctypeName                   string
+	PublicID                      string
+	SystemID                      string
+	ReturnValue                   string
+	InputValue                    string
+	InputValueType                string
+	InputUserEditValue            string
+	OutputDefaultValueOverride    string
+	CustomValidityMessage         string
+	Parent                        *Node
+	FirstChild                    *Node
+	LastChild                     *Node
+	NextSibling                   *Node
+	PrevSibling                   *Node
+	ShadowRoot                    *ShadowRoot
+	TemplateContentNode           *Node
+	TemplateHost                  *Node
+	FormOwner                     *Node
+	CustomStates                  map[string]bool
+	Doc                           *Document
+	InputFileCount                int
+	ID                            NodeID
+	DataAtom                      Atom
+	Type                          NodeType
+	Namespace                     Namespace
+	SVGScriptReady                bool
+	ScriptAlreadyStarted          bool
+	IsModal                       bool
+	IsPopoverOpen                 bool
+	PickerOpen                    bool
+	IsScopeRoot                   bool
 	FormAssociatedCustomElement   bool
 	CustomElementValid            bool
 	CustomElementUndefined        bool
-	CustomStates                  map[string]bool
 	ValueChangedByUser            bool
-	InputValue                    string
-	InputValueType                string
 	InputValueMultiple            bool
 	InputValueInitialized         bool
 	InputValueDirty               bool
-	InputUserEditValue            string
 	InputUserEditValueActive      bool
 	InputBadInput                 bool
 	InputCheckedness              bool
@@ -99,24 +96,17 @@ type Node struct {
 	OptionSelectednessInitialized bool
 	OptionSelectednessDirty       bool
 	SelectNoSelection             bool
-	OutputDefaultValueOverride    string
 	OutputDefaultValueOverrideSet bool
-	CustomValidityMessage         string
 	UserInteracted                bool
-	InputFileCount                int
 	PatternMismatch               bool
 	TypeMismatch                  bool
 	RangeUnderflow                bool
 	RangeOverflow                 bool
 	StepMismatch                  bool
 	RangeLimited                  bool
-
-	Doc *Document
-
-	classValid      bool
-	classNames      []string
-	StyleDirty      bool
-	ChildStyleDirty bool
+	classValid                    bool
+	StyleDirty                    bool
+	ChildStyleDirty               bool
 }
 
 type ShadowRoot struct {
