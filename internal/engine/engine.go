@@ -85,7 +85,7 @@ type Session struct {
 	styleInstalled          styleInstall
 	loadSheetsInstalled     bool
 	styleDOMSeq             uint64
-	styleDOMSeqInstalled    uint64
+	styleDOMSeqInstalled    atomic.Uint64
 	arenaTreeSeq            uint64
 	cssomStatsCache         documentStats
 	cssomInlineBudgetCache  cssBudget

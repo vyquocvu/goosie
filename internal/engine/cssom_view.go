@@ -351,8 +351,6 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		s.PseudoStyles = pseudos
 		s.workCounts.styleResolves.Add(1)
 		s.workCounts.styleNodeVisits.Add(uint64(visited))
-	} else if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil {
-		layoutStyleChanged = false
 	}
 	if !layoutStyleChanged {
 		s.layoutDirty.Store(false)

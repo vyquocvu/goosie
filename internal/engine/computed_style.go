@@ -4991,6 +4991,15 @@ func (s *Session) cssomMutationChanged() {
 	}
 	s.styleDirty.Store(true)
 	s.layoutDirty.Store(true)
+	if s.jsRT == nil {
+		return
+	}
+	cssomChanged := s.cssomOverlay != nil || s.jsRT.CSSOMRevision() != s.cssomRevision
+	sheetDOMChanged := s.loadSheetsInstalled && s.Doc != nil && s.Doc.StylesheetSeq() != s.styleDOMSeqInstalled.Load()
+	if !cssomChanged && !sheetDOMChanged {
+		return
+	}
+	_ = s.flushCSSOMStyles(true)
 }
 
 func (s *Session) flushCSSOMStyles(relayout bool) error {
@@ -5002,7 +5011,7 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 			return nil
 		}
 		s.opMu.Lock()
-		unchanged := s.Doc.StylesheetSeq() == s.styleDOMSeqInstalled && s.styleInstalled.dom != "" && s.mediaOptions() == s.styleInstalled.media
+		unchanged := s.Doc.StylesheetSeq() == s.styleDOMSeqInstalled.Load() && s.styleInstalled.dom != "" && s.mediaOptions() == s.styleInstalled.media
 		s.opMu.Unlock()
 		if unchanged {
 			return nil
@@ -5019,9 +5028,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s.loadSheetsInstalled {
 		domSeq := s.Doc.StylesheetSeq()
 		domSig := s.styleInstalled.dom
-		if domSeq != s.styleDOMSeqInstalled || domSig == "" {
+		if domSeq != s.styleDOMSeqInstalled.Load() || domSig == "" {
 			domSig = stylesheetDOMSignature(s.Doc)
-			s.styleDOMSeqInstalled = domSeq
+			s.styleDOMSeqInstalled.Store(domSeq)
 		}
 		domSignature = styleInstall{dom: domSig, media: s.mediaOptions()}
 		domDue = domSignature != s.styleInstalled
