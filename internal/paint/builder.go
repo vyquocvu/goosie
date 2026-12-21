@@ -21,6 +21,24 @@ type Builder struct {
 	groupHeadStack []int32
 	zBase          string
 	firstLineBands map[layout.ObjectID]firstLineBand
+	glyphSlab      []GlyphRun
+	glyphSlabIdx   int
+}
+
+func (b *Builder) allocGlyphs(n int) []GlyphRun {
+	if n <= 0 {
+		return nil
+	}
+	if n > 4096 {
+		return make([]GlyphRun, n)
+	}
+	if b.glyphSlabIdx+n > len(b.glyphSlab) {
+		b.glyphSlab = make([]GlyphRun, 4096)
+		b.glyphSlabIdx = 0
+	}
+	start := b.glyphSlabIdx
+	b.glyphSlabIdx += n
+	return b.glyphSlab[start:b.glyphSlabIdx:b.glyphSlabIdx]
 }
 
 type focusState struct {

@@ -54,8 +54,8 @@ func BenchmarkDocumentLoad(b *testing.B) {
 }
 
 const (
-	loadAllocsFloor   = 120_000
-	loadAllocsCeiling = 220_000
+	loadAllocsFloor   = 35_000
+	loadAllocsCeiling = 120_000
 )
 
 func TestDocumentLoadAllocationFence(t *testing.T) {

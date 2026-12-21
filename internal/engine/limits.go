@@ -396,6 +396,7 @@ type walkEntry struct {
 
 type walkScratch struct {
 	seen       map[*dom.Node]struct{}
+	seenPtrs   []*dom.Node
 	stack      []walkEntry
 	idCount    map[string]int
 	classCount map[string]int
@@ -410,6 +411,7 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 	var stats documentStats
 	var stack []walkEntry
 	var seen map[*dom.Node]struct{}
+	var seenPtrs []*dom.Node
 	if sc != nil {
 		if sc.idCount == nil {
 			sc.idCount = make(map[string]int, 64)
@@ -426,21 +428,20 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 		} else {
 			clear(sc.tagCount)
 		}
-		if sc.seen == nil {
-			sc.seen = make(map[*dom.Node]struct{}, 256)
-		} else {
+		if sc.seen != nil {
 			clear(sc.seen)
 		}
+		clear(sc.seenPtrs)
 		stats.idCount = sc.idCount
 		stats.classCount = sc.classCount
 		stats.tagCount = sc.tagCount
 		seen = sc.seen
+		seenPtrs = sc.seenPtrs
 		stack = sc.stack[:0]
 	} else {
 		stats.idCount = make(map[string]int, 64)
 		stats.classCount = make(map[string]int, 64)
 		stats.tagCount = make(map[string]int, 32)
-		seen = make(map[*dom.Node]struct{}, 256)
 		stack = make([]walkEntry, 0, 64)
 	}
 	if doc == nil {
@@ -450,10 +451,45 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if _, dup := seen[e.n]; dup {
-			return stats, fmt.Errorf("document node cycle")
+		id := int(e.n.ID)
+		if id >= 0 && id < 65536 {
+			if id >= len(seenPtrs) {
+				newCap := len(seenPtrs) * 2
+				if newCap < 256 {
+					newCap = 256
+				}
+				for newCap <= id {
+					newCap *= 2
+				}
+				if newCap > 65536 {
+					newCap = 65536
+				}
+				next := make([]*dom.Node, newCap)
+				copy(next, seenPtrs)
+				seenPtrs = next
+			}
+			if cur := seenPtrs[id]; cur == e.n {
+				return stats, fmt.Errorf("document node cycle")
+			} else if cur == nil {
+				seenPtrs[id] = e.n
+			} else {
+				if seen == nil {
+					seen = make(map[*dom.Node]struct{}, 64)
+				}
+				if _, dup := seen[e.n]; dup {
+					return stats, fmt.Errorf("document node cycle")
+				}
+				seen[e.n] = struct{}{}
+			}
+		} else {
+			if seen == nil {
+				seen = make(map[*dom.Node]struct{}, 64)
+			}
+			if _, dup := seen[e.n]; dup {
+				return stats, fmt.Errorf("document node cycle")
+			}
+			seen[e.n] = struct{}{}
 		}
-		seen[e.n] = struct{}{}
 		stats.nodes++
 		if stats.nodes > MaxDocumentNodes {
 			return stats, fmt.Errorf("HTML node limit exceeded (%d)", MaxDocumentNodes)
@@ -499,6 +535,8 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 	}
 	if sc != nil {
 		sc.stack = stack[:0]
+		sc.seen = seen
+		sc.seenPtrs = seenPtrs
 	}
 	return stats, nil
 }

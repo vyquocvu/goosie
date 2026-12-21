@@ -3121,15 +3121,35 @@ func intrinsicTextExtent(a *Arena, k *Object, vertical bool) float32 {
 			text = collapseWhitespace(text)
 		}
 	}
+	slot := k.Style.FontSlot()
+	fontSize := k.Style.FontSize
+	letterSpacing := k.Style.LetterSpacing
+	wordSpacing := k.Style.WordSpacing
+	if strings.IndexByte(text, '\n') < 0 {
+		w := measureWord(text, fontSize, a.Metrics, slot, letterSpacing)
+		if text == " " {
+			w += wordSpacing
+		}
+		return w
+	}
 	best := float32(0)
-	for _, part := range strings.Split(text, "\n") {
-		w := measureWord(part, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+	for rem := text; ; {
+		part := rem
+		idx := strings.IndexByte(rem, '\n')
+		if idx >= 0 {
+			part = rem[:idx]
+		}
+		w := measureWord(part, fontSize, a.Metrics, slot, letterSpacing)
 		if part == " " {
-			w += k.Style.WordSpacing
+			w += wordSpacing
 		}
 		if w > best {
 			best = w
 		}
+		if idx < 0 {
+			break
+		}
+		rem = rem[idx+1:]
 	}
 	return best
 }

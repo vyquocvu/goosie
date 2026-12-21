@@ -2587,12 +2587,37 @@ func isSpaceWord(s string) bool {
 }
 
 func collapseWhitespace(s string) string {
-	var out strings.Builder
+	clean := true
 	prevSpace := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			clean = false
+			break
+		}
+		if c == ' ' {
+			if prevSpace {
+				clean = false
+				break
+			}
+			prevSpace = true
+		} else if c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			clean = false
+			break
+		} else {
+			prevSpace = false
+		}
+	}
+	if clean {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	prevSpace = false
 	for _, r := range s {
 		if isBreakSpace(r) {
 			if !prevSpace {
-				out.WriteRune(' ')
+				out.WriteByte(' ')
 				prevSpace = true
 			}
 		} else {

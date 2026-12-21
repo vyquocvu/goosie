@@ -130,62 +130,106 @@ func (b *Builder) appendRunOrdered(text string, rect frame.Rect, s *style.Comput
 	b.appendRunGlyphs(text, rect, s, color, opacity, order, levels, true)
 }
 
+func isASCIIText(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte, decorate bool) {
 	fontSize := int32(s.FontSize*b.scale + 0.5)
-	if fontSize <= 0 {
-		return
-	}
-	runes := []rune(text)
-	if len(runes) == 0 {
+	if fontSize <= 0 || len(text) == 0 {
 		return
 	}
 	slot := s.FontSlot()
 	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
-	if glyphs, ok := b.verticalGlyphs(runes, rect, s, slot, fontSize, letterSpacing, wordSpacing, order, levels); ok {
-		b.list.Append(DisplayCmd{
-			Kind: CmdText,
-			Rect: rect,
-			Text: TextRun{
-				Glyphs: glyphs,
-				Color:  color,
-			},
-			Opacity: opacity,
-		})
-		return
-	}
-	glyphs := make([]GlyphRun, 0, len(runes))
-	if b.metrics != nil {
-		pen := int32(0)
-		for k := range runes {
-			logical := logicalRune(order, k)
-			r := runes[logical]
-			drawRune := mirrorRune(r, bidiLevel(levels, k))
-			x := rect.X0 + pen>>6
-			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot})
-			pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
-			if k < len(runes)-1 {
-				pen += letterSpacing * 64
+	var glyphs []GlyphRun
+	if len(order) == 0 && len(levels) == 0 && (s.WritingMode == "" || s.WritingMode == "horizontal-tb") && isASCIIText(text) {
+		n := len(text)
+		glyphs = b.allocGlyphs(n)
+		if b.metrics != nil {
+			pen := int32(0)
+			for k := 0; k < n; k++ {
+				r := rune(text[k])
+				x := rect.X0 + pen>>6
+				glyphs[k] = GlyphRun{Rune: r, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
+				pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+				if k < n-1 {
+					pen += letterSpacing * 64
+				}
+				if r == ' ' {
+					pen += wordSpacing * 64
+				}
 			}
-			if r == ' ' {
-				pen += wordSpacing * 64
+		} else {
+			x := rect.X0
+			advance := fontSize / 2
+			for k := 0; k < n; k++ {
+				r := rune(text[k])
+				glyphs[k] = GlyphRun{Rune: r, X: x, Y: baseline, Size: fontSize, Slot: slot}
+				x += advance
+				if k < n-1 {
+					x += letterSpacing
+				}
+				if r == ' ' {
+					x += wordSpacing
+				}
 			}
 		}
 	} else {
-		x := rect.X0
-		advance := fontSize / 2
-		for k := range runes {
-			logical := logicalRune(order, k)
-			r := runes[logical]
-			drawRune := mirrorRune(r, bidiLevel(levels, k))
-			glyphs = append(glyphs, GlyphRun{Rune: drawRune, X: x, Y: baseline, Size: fontSize, Slot: slot})
-			x += advance
-			if k < len(runes)-1 {
-				x += letterSpacing
+		runes := []rune(text)
+		if len(runes) == 0 {
+			return
+		}
+		if vglyphs, ok := b.verticalGlyphs(runes, rect, s, slot, fontSize, letterSpacing, wordSpacing, order, levels); ok {
+			b.list.Append(DisplayCmd{
+				Kind: CmdText,
+				Rect: rect,
+				Text: TextRun{
+					Glyphs: vglyphs,
+					Color:  color,
+				},
+				Opacity: opacity,
+			})
+			return
+		}
+		glyphs = b.allocGlyphs(len(runes))
+		if b.metrics != nil {
+			pen := int32(0)
+			for k := range runes {
+				logical := logicalRune(order, k)
+				r := runes[logical]
+				drawRune := mirrorRune(r, bidiLevel(levels, k))
+				x := rect.X0 + pen>>6
+				glyphs[k] = GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
+				pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+				if k < len(runes)-1 {
+					pen += letterSpacing * 64
+				}
+				if r == ' ' {
+					pen += wordSpacing * 64
+				}
 			}
-			if r == ' ' {
-				x += wordSpacing
+		} else {
+			x := rect.X0
+			advance := fontSize / 2
+			for k := range runes {
+				logical := logicalRune(order, k)
+				r := runes[logical]
+				drawRune := mirrorRune(r, bidiLevel(levels, k))
+				glyphs[k] = GlyphRun{Rune: drawRune, X: x, Y: baseline, Size: fontSize, Slot: slot}
+				x += advance
+				if k < len(runes)-1 {
+					x += letterSpacing
+				}
+				if r == ' ' {
+					x += wordSpacing
+				}
 			}
 		}
 	}

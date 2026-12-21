@@ -232,6 +232,12 @@ func newArenaWithCap(objCap, nodeCap int) *Arena {
 
 func (a *Arena) Alloc() (ObjectID, *Object) {
 	id := ObjectID(len(a.Objects))
+	if int(id) < cap(a.Objects) {
+		a.Objects = a.Objects[:id+1]
+		o := &a.Objects[id]
+		o.DefiniteH = -1
+		return id, o
+	}
 	a.Objects = append(a.Objects, Object{DefiniteH: -1})
 	return id, &a.Objects[id]
 }
