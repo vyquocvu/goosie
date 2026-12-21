@@ -1,7 +1,6 @@
 package style
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -9,17 +8,21 @@ import (
 )
 
 type ruleIndex struct {
-	byID        map[string][]*indexedSelector
-	byClass     map[string][]*indexedSelector
-	byTag       map[string][]*indexedSelector
-	unkeyed     []*indexedSelector
-	part        []*indexedSelector
-	slotted     []*indexedSelector
-	declCount   int
-	stamp       int
-	properties  map[string]dom.PropertyDefinition
-	selectors   []css.Selector
-	candScratch []*indexedSelector
+	byID             map[string][]*indexedSelector
+	byClass          map[string][]*indexedSelector
+	byTag            map[string][]*indexedSelector
+	unkeyed          []*indexedSelector
+	part             []*indexedSelector
+	slotted          []*indexedSelector
+	declCount        int
+	stamp            int
+	properties       map[string]dom.PropertyDefinition
+	selectors        []css.Selector
+	candScratch      []*indexedSelector
+	normalScratch    []cascadeEntry
+	importantScratch []cascadeEntry
+	pseudoMask       uint8
+	hasHas           bool
 }
 
 type indexedSelector struct {
@@ -30,6 +33,9 @@ type indexedSelector struct {
 	a, b, c    int
 	rank       int
 	mark       int
+	pseudoMask uint8
+	hasPart    bool
+	hasHas     bool
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -87,8 +93,15 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					origin:     origin,
 					layerOrder: layerOrder,
 					a:          a, b: b, c: c,
-					rank: ix.declCount,
+					rank:       ix.declCount,
+					pseudoMask: selectorPseudoMask(sel),
+					hasPart:    selectorHasPart(sel),
+					hasHas:     selectorHasHas(sel),
 				}
+				if e.hasHas {
+					ix.hasHas = true
+				}
+				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
 				ix.insert(e)
 				if selectorHasPart(e.sel) {
@@ -113,6 +126,17 @@ func validWebKitRuleSelectors(rule *css.Rule) bool {
 		}
 	}
 	return true
+}
+
+func selectorHasHas(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Value == "has" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func selectorHasPart(sel css.Selector) bool {
@@ -206,17 +230,7 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	collect(ix.byTag[n.Data])
 	collect(ix.unkeyed)
 	collect(ix.part)
-	switch len(out) {
-	case 0, 1:
-	case 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16:
-		for i := 1; i < len(out); i++ {
-			for j := i; j > 0 && out[j].rank < out[j-1].rank; j-- {
-				out[j], out[j-1] = out[j-1], out[j]
-			}
-		}
-	default:
-		sort.Slice(out, func(i, j int) bool { return out[i].rank < out[j].rank })
-	}
+
 	ix.candScratch = out
 	return out
 }

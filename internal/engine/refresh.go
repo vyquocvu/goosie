@@ -43,9 +43,18 @@ func (s *Session) applyImplicitPopoverAnchors(a *layout.Arena) {
 
 func (s *Session) refreshFullLocked(authorCSS []string, viewportW float32) {
 	s.recordViewportWidth(viewportW)
-	var sheets []*css.Stylesheet
+	mediaOpts := s.mediaOptions()
+	sheets := make([]*css.Stylesheet, 0, len(authorCSS))
 	for _, src := range authorCSS {
-		sheets = append(sheets, css.ParseWithOptions(src, s.mediaOptions()))
+		if cached, ok := s.cssText.lookupParsed(src, mediaOpts); ok {
+			cp := *cached
+			sheets = append(sheets, &cp)
+			continue
+		}
+		parsed := css.ParseWithOptions(src, mediaOpts)
+		s.cssText.storeParsed(src, mediaOpts, parsed)
+		cp := *parsed
+		sheets = append(sheets, &cp)
 	}
 	s.sheets = sheets
 	s.styleResolver = style.NewResolver(sheets)

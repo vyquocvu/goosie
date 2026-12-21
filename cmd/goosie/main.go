@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/pprof"
 	"sort"
 	"strings"
 	"sync"
@@ -762,7 +763,26 @@ func exitCodeFor(err error) int {
 
 func main() {
 	runtime.LockOSThread()
-	if err := run(os.Args[1:]); err != nil {
+	var cpuFile *os.File
+	if p := os.Getenv("GOOSIE_CPUPROFILE"); p != "" {
+		if f, err := os.Create(p); err == nil {
+			cpuFile = f
+			_ = pprof.StartCPUProfile(f)
+		}
+	}
+	err := run(os.Args[1:])
+	if cpuFile != nil {
+		pprof.StopCPUProfile()
+		_ = cpuFile.Close()
+	}
+	if p := os.Getenv("GOOSIE_MEMPROFILE"); p != "" {
+		if f, merr := os.Create(p); merr == nil {
+			runtime.GC()
+			_ = pprof.WriteHeapProfile(f)
+			_ = f.Close()
+		}
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, programErrorLine(err))
 		os.Exit(exitCodeFor(err))
 	}

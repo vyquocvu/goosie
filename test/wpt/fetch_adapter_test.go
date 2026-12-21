@@ -97,7 +97,7 @@ func TestWPTFetchAdapterMapsConfiguredOriginAlias(t *testing.T) {
 	port := local.Port()
 	base := "http://wpt.localhost:" + port
 	target := "http://cross-origin.wpt-other.localhost:" + port + "/resource"
-	adapter := wptFetchAdapter{ctx: context.Background(), client: server.Client(), baseURL: base}
+	adapter := wptFetchAdapter{ctx: context.Background(), client: wptHTTPClient(), baseURL: base}
 	response, err := adapter.Fetch(context.Background(), target, http.MethodGet, nil, nil)
 	if err != nil {
 		t.Fatalf("Fetch configured WPT alias: %v", err)

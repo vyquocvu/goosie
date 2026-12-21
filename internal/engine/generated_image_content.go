@@ -46,5 +46,9 @@ func (s *Session) appendGeneratedImageRefs(refs []imgRef, ps *style.ComputedStyl
 func (s *Session) buildLayoutWithGeneratedImages(styles map[dom.NodeID]*style.ComputedStyle) *layout.Arena {
 	s.imgMu.Lock()
 	defer s.imgMu.Unlock()
-	return layout.BuildWithGeneratedImages(s.Doc, styles, s.PseudoStyles, s.generatedImages)
+	hint := 0
+	if s.Arena != nil {
+		hint = len(s.Arena.Objects)
+	}
+	return layout.BuildWithGeneratedImagesHint(s.Doc, styles, s.PseudoStyles, s.generatedImages, hint)
 }

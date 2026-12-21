@@ -536,7 +536,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				lead := float32(0)
 				avail := contentW
 				if startsNewFC(a, k) && !blockifiedInline && !isFlowFloat(k.Style) && !isOutOfFlow(k.Style) {
-					if intrs := collectFloatIntrusions(a, id); len(intrs) > 0 {
+					intrBuf := borrowFloatIntrusions()
+					intrs := collectFloatIntrusionsInto(a, id, *intrBuf)
+					*intrBuf = intrs
+					if len(intrs) > 0 {
 						bc := breakCtx{contentW: contentW, x0: contentX, in: intrs}
 						h := k.BorderH()
 						if h <= 0 {
@@ -546,6 +549,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							lead, avail = l, av
 						}
 					}
+					releaseFloatIntrusions(intrBuf)
 				}
 				k.X = contentX + lead + k.MarginLeft + centerBlockChildLead(obj, k, avail)
 				k.Y = contentY + y + topMargin.value()
@@ -1035,12 +1039,12 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 		return false
 	}
 	s := obj.Style
-	depending := func(val float32, calc interface{ FuncHasPercent() bool }, set bool) bool {
-		return isPctLength(val) || set && calc.FuncHasPercent()
+	depending := func(val float32, calc style.DeferredLength) bool {
+		return isPctLength(val) || calc.FuncHasPercent()
 	}
-	if depending(s.Height, s.HeightCalc.Expr, s.HeightCalc.Set) ||
-		depending(s.MinHeight, s.MinHeightCalc.Expr, s.MinHeightCalc.Set) ||
-		depending(s.MaxHeight, s.MaxHeightCalc.Expr, s.MaxHeightCalc.Set) ||
+	if depending(s.Height, s.HeightCalc) ||
+		depending(s.MinHeight, s.MinHeightCalc) ||
+		depending(s.MaxHeight, s.MaxHeightCalc) ||
 		s.MarginTop == style.MarginAuto || s.MarginBottom == style.MarginAuto {
 		return true
 	}
@@ -3446,6 +3450,10 @@ func clearInlineLaidOut(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	obj.flags &^= flagInlineLaidOut
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && ((k.Node != nil && k.Node.Text()) || k.Style.Display == style.DisplayInline) {
+			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+		}
 		clearInlineLaidOut(a, kid)
 	}
 }

@@ -174,7 +174,7 @@ func TestCoverageResolver(t *testing.T) {
 		t.Errorf("FaceForRune('✔') returned face without glyph: HasGlyph == false")
 	}
 
-	faceEmoji, okEmoji := f.FaceForRune(16, '😀', slot)
+	faceEmoji, okEmoji := f.FaceForRune(16, '\U0010FFFD', slot)
 	if okEmoji || faceEmoji != nil {
 		t.Errorf("FaceForRune('😀') = (%v, %v), want (nil, false) indicating missing", faceEmoji, okEmoji)
 	}
@@ -192,7 +192,7 @@ func TestCoverageResolverPortable(t *testing.T) {
 		t.Errorf("embedded fallback failed to cover '→'")
 	}
 
-	faceMissing, okMissing := f.FaceForRune(16, '😀', slot)
+	faceMissing, okMissing := f.FaceForRune(16, '\U0010FFFD', slot)
 	if okMissing || faceMissing != nil {
 		t.Errorf("FaceForRune('😀') = (%v, %v), want (nil, false)", faceMissing, okMissing)
 	}
@@ -206,7 +206,7 @@ func TestTofuVisibleAndAdvanceNonZero(t *testing.T) {
 	const size = int32(16)
 	slot := frame.FontSlot{Family: frame.FontTimes}
 
-	g := f.Glyph(size, '😀', slot)
+	g := f.Glyph(size, '\U0010FFFD', slot)
 	if !g.Ok {
 		t.Fatalf("Glyph('😀').Ok = false, want true for tofu")
 	}
@@ -557,7 +557,7 @@ func TestLazyFallbackHostFonts(t *testing.T) {
 	}
 
 	f.ResetMissingCount()
-	tofuAdv := f.GlyphAdvance(16, '😀', slot)
+	tofuAdv := f.GlyphAdvance(16, '\U0010FFFD', slot)
 	if tofuAdv <= 0 {
 		t.Fatalf("tofu GlyphAdvance('😀') = %d, want > 0", tofuAdv)
 	}
@@ -677,7 +677,7 @@ func TestMissingCandidateWithCoverageDoesNotRetainFace(t *testing.T) {
 	}
 	slot := frame.FontSlot{Family: frame.FontArial}
 
-	f.Glyph(16, '😀', slot)
+	f.Glyph(16, '\U0010FFFD', slot)
 
 	if got := f.FallbackFontsCount(); got != 0 {
 		t.Fatalf("FallbackFontsCount after missing emoji = %d, want 0 (unhelpful faces must not be retained)", got)
@@ -690,7 +690,7 @@ func TestMissingCandidateWithCoverageDoesNotRetainFace(t *testing.T) {
 		t.Fatalf("FallbackFilesRead after first miss = 0, want > 0")
 	}
 
-	missingRunes := []rune("😁😂😃😄😅😆😉😊😋")
+	missingRunes := []rune{'\U0010FFF0', '\U0010FFF1', '\U0010FFF2', '\U0010FFF3', '\U0010FFF4', '\U0010FFF5', '\U0010FFF6', '\U0010FFF7', '\U0010FFF8'}
 	for _, r := range missingRunes {
 		f.Glyph(16, r, slot)
 	}

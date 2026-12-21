@@ -18,6 +18,19 @@ import (
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
+func (s *Session) staticScrollSnapType(n *dom.Node) (string, bool) {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return "", false
+	}
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return "", false
+	}
+	return scrollSnapTypeValue(cs), true
+}
+
 func (s *Session) staticComputedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil || n.Doc != s.Doc {
 		return nil
@@ -4951,12 +4964,12 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if s.styleResolver == nil || s.Doc == nil {
 		return
 	}
-	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
+	styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 	s.syncTransitions(s.Styles, styles, time.Now())
 	s.Styles = styles
+	s.PseudoStyles = pseudos
 	s.workCounts.styleResolves.Add(1)
-	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
-	s.PseudoStyles = s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.workCounts.styleNodeVisits.Add(uint64(visited))
 }
 
 func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {
@@ -4973,26 +4986,38 @@ func (s *Session) cssomOverlaySnapshot() js.CSSOMOverlay {
 }
 
 func (s *Session) cssomMutationChanged() {
-	_ = s.flushCSSOMStyles(true)
+	if s == nil {
+		return
+	}
+	s.styleDirty.Store(true)
+	s.layoutDirty.Store(true)
 }
 
 func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s == nil || s.jsRT == nil || s.Doc == nil {
 		return nil
 	}
-	if s.cssomOverlay == nil && s.jsRT != nil && !s.loadSheetsInstalled && s.jsRT.CSSOMRevision() == s.cssomRevision {
-		return nil
+	if s.cssomOverlay == nil && s.jsRT != nil && s.jsRT.CSSOMRevision() == s.cssomRevision {
+		if !s.loadSheetsInstalled {
+			return nil
+		}
+		s.opMu.Lock()
+		unchanged := s.Doc.StylesheetSeq() == s.styleDOMSeqInstalled && s.styleInstalled.dom != "" && s.mediaOptions() == s.styleInstalled.media
+		s.opMu.Unlock()
+		if unchanged {
+			return nil
+		}
 	}
-	overlay := s.cssomOverlaySnapshot()
 	if !s.opMu.TryLock() {
 		s.styleDirty.Store(true)
 		s.layoutDirty.Store(true)
 		return nil
 	}
+	overlay := s.cssomOverlaySnapshot()
 	domDue := false
 	domSignature := s.styleInstalled
 	if s.loadSheetsInstalled {
-		domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+		domSeq := s.Doc.StylesheetSeq()
 		domSig := s.styleInstalled.dom
 		if domSeq != s.styleDOMSeqInstalled || domSig == "" {
 			domSig = stylesheetDOMSignature(s.Doc)
@@ -5007,6 +5032,10 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	}
 	sheets, err := s.collectCSSOMSheets(overlay)
 	if err != nil {
+		s.cssomRevision = overlay.Revision
+		if s.loadSheetsInstalled {
+			s.styleInstalled = domSignature
+		}
 		s.opMu.Unlock()
 		s.recordScriptError(err)
 		return err
@@ -6052,19 +6081,34 @@ func (s *Session) admitCSSOMText(text string) error {
 }
 
 func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet, error) {
-	budget := &cssBudget{}
-	stats, err := walkDocument(s.Doc, func(n *dom.Node) error {
-		for _, attribute := range n.Attr {
-			if strings.EqualFold(attribute.Name, "style") {
-				if err := budget.check(attribute.Value, true); err != nil {
-					return err
+	domSeq := atomic.LoadUint64(&s.styleDOMSeq)
+	var budget *cssBudget
+	var stats documentStats
+	if s.cssomStatsOK && s.cssomStatsDoc == s.Doc && s.cssomStatsSeq == domSeq {
+		copied := s.cssomInlineBudgetCache
+		budget = &copied
+		stats = s.cssomStatsCache
+	} else {
+		budget = &cssBudget{}
+		var err error
+		stats, err = walkDocumentWithScratch(s.Doc, &s.cssomWalkScratch, func(n *dom.Node) error {
+			for _, attribute := range n.Attr {
+				if strings.EqualFold(attribute.Name, "style") {
+					if err := budget.check(attribute.Value, true); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		s.cssomStatsCache = stats
+		s.cssomInlineBudgetCache = *budget
+		s.cssomStatsSeq = domSeq
+		s.cssomStatsDoc = s.Doc
+		s.cssomStatsOK = true
 	}
 	all := make([]cssSource, 0, len(s.authorCSS)+len(overlay.Sheets)+8)
 	for _, source := range s.authorCSS {
@@ -6100,31 +6144,52 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 					continue
 				}
 			}
-			text = absolutizeCSSURLs(text, abs)
-			text = expandCSSImports(linker, abs, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+			rawText := text
+			if cached, ok := s.cssText.lookupExpanded(rawText, abs); ok {
+				text = cached
+			} else {
+				text = absolutizeCSSURLs(rawText, abs)
+				text = expandCSSImports(linker, abs, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+				s.cssText.storeExpanded(rawText, abs, text)
+			}
 			all = append(all, cssSource{text: text, remote: true})
 			continue
 		}
-		text := absolutizeCSSURLs(sheet.Text, base)
-		text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+		text := sheet.Text
+		if cached, ok := s.cssText.lookupExpanded(sheet.Text, base); ok {
+			text = cached
+		} else {
+			text = absolutizeCSSURLs(sheet.Text, base)
+			text = expandCSSImports(linker, base, text, seen, s.sub, s.cssText, 1, s.reportMixed)
+			s.cssText.storeExpanded(sheet.Text, base, text)
+		}
 		all = append(all, cssSource{text: text})
 	}
-	return parseCSSOMSources(all, stats, budget, s.mediaOptions())
+	return parseCSSOMSources(all, stats, budget, s.mediaOptions(), s.cssText)
 }
 
-func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions) ([]*css.Stylesheet, error) {
+func parseCSSOMSources(all []cssSource, stats documentStats, budget *cssBudget, mediaOpts css.MediaOptions, cache *cssTextCache) ([]*css.Stylesheet, error) {
 	sheets := make([]*css.Stylesheet, 0, len(all))
 	work := int64(0)
 	declarations := 0
 	for _, source := range all {
-		if err := budget.check(source.text, false); err != nil {
+		if err := budget.checkCached(source.text, false, cache); err != nil {
 			if source.remote {
 				continue
 			}
 			return nil, err
 		}
-		sheet := css.ParseWithOptions(source.text, mediaOpts)
-		kept := sheet.Rules[:0]
+		var sheet *css.Stylesheet
+		if cached, ok := cache.lookupParsed(source.text, mediaOpts); ok {
+			cp := *cached
+			sheet = &cp
+		} else {
+			parsed := css.ParseWithOptions(source.text, mediaOpts)
+			cache.storeParsed(source.text, mediaOpts, parsed)
+			cp := *parsed
+			sheet = &cp
+		}
+		kept := make([]css.Rule, 0, len(sheet.Rules))
 		reject := false
 		for _, rule := range sheet.Rules {
 			if reject {
@@ -6195,7 +6260,7 @@ func (s *Session) appendAdoptedSheets(sheets []*css.Stylesheet, overlay js.CSSOM
 	if err != nil {
 		return nil, err
 	}
-	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions())
+	extra, err := parseCSSOMSources(adopted, stats, &cssBudget{}, s.mediaOptions(), s.cssText)
 	if err != nil {
 		return nil, err
 	}

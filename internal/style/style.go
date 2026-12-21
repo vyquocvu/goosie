@@ -633,7 +633,13 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	return &s
 }
 
+var defaultStyleTemplate = defaultStyleInit()
+
 func DefaultStyle() ComputedStyle {
+	return defaultStyleTemplate
+}
+
+func defaultStyleInit() ComputedStyle {
 	return ComputedStyle{
 		Display:                DisplayInline,
 		Position:               PositionStatic,
@@ -1018,7 +1024,7 @@ func inViewport(d css.Declaration, vp Viewport) css.Declaration {
 		d.Parsed = css.Value{Type: css.ValueLength, Num: float64(v.ToLengthWithContext(0, vp.W, vp.H)), Unit: "px"}
 		return d
 	}
-	if strings.IndexAny(d.Value, "0123456789") < 0 {
+	if strings.IndexAny(d.Value, "vV") < 0 || strings.IndexAny(d.Value, "0123456789") < 0 {
 		return d
 	}
 	text, ok := css.ResolveViewportUnits(d.Value, vp.W, vp.H)
@@ -1044,9 +1050,11 @@ func inContainerUnits(d css.Declaration, cqW, cqH float32) css.Declaration {
 			px := v.ToLengthWithContainerContext(16, 16, cqW, cqH, cqW, cqH)
 			d.Parsed = css.Value{Type: css.ValueLength, Num: float64(px), Unit: "px"}
 			return d
+		default:
+			return d
 		}
 	}
-	if strings.IndexAny(d.Value, "0123456789") < 0 {
+	if strings.IndexAny(d.Value, "cC") < 0 || strings.IndexAny(d.Value, "0123456789") < 0 {
 		return d
 	}
 	text, ok := css.ResolveContainerUnits(d.Value, cqW, cqH)
@@ -1912,6 +1920,12 @@ type Resolver struct {
 	snapshotInputs             treeInputSnapshot
 	snapshotStates             map[dom.NodeID]interactiveSnapshot
 	snapshotProperties         map[string]dom.PropertyDefinition
+	lastResultSize             int
+	hasFullResolve             bool
+	lastDoc                    *dom.Document
+	lastViewport               Viewport
+	lastFonts                  *CustomFonts
+	lastTargetID               string
 }
 
 func NewResolver(sheets []*css.Stylesheet) *Resolver {
@@ -1930,15 +1944,133 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.index.loadDocumentProperties(doc)
-	result := make(map[dom.NodeID]*ComputedStyle)
+	result := make(map[dom.NodeID]*ComputedStyle, r.lastResultSize)
 	six := css.NewSiblingIndex()
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
 		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
+	r.lastResultSize = len(result)
+	r.hasFullResolve = true
+	r.lastDoc = doc
+	r.lastViewport = vp
+	r.lastFonts = fonts
+	r.lastTargetID = doc.TargetID
+	doc.FullStyleDirty = false
+	doc.Node.ClearStyleDirty()
 	if r.incrementalInteractiveSafe {
 		r.snapshotInteractiveState(doc, vp)
 	}
 	return result
+}
+
+func nodeHasHasCandidate(index *ruleIndex, n *dom.Node) bool {
+	if !index.hasHas || n == nil || !n.Element() {
+		return false
+	}
+	for _, c := range index.candidates(n) {
+		if c.hasHas {
+			return true
+		}
+	}
+	return false
+}
+
+func deleteNodePseudos(pseudos map[PseudoKey]*ComputedStyle, id dom.NodeID) {
+	if len(pseudos) == 0 {
+		return
+	}
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "before"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "after"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-letter"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-line"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "placeholder"})
+}
+
+func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fonts *CustomFonts, prevStyles map[dom.NodeID]*ComputedStyle, prevPseudos map[PseudoKey]*ComputedStyle) (map[dom.NodeID]*ComputedStyle, map[PseudoKey]*ComputedStyle, int, bool) {
+	if r == nil || r.index == nil || doc == nil {
+		return nil, nil, 0, false
+	}
+	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
+		styles := r.ResolveViewport(doc, vp, fonts)
+		pseudos := r.ResolvePseudoElements(doc, styles, fonts)
+		return styles, pseudos, len(styles), false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !doc.Node.StyleDirty && !doc.Node.ChildStyleDirty {
+		return prevStyles, prevPseudos, 0, true
+	}
+	result := make(map[dom.NodeID]*ComputedStyle, len(prevStyles)+32)
+	for k, v := range prevStyles {
+		result[k] = v
+	}
+	pseudos := make(map[PseudoKey]*ComputedStyle, len(prevPseudos)+8)
+	for k, v := range prevPseudos {
+		pseudos[k] = v
+	}
+	six := css.NewSiblingIndex()
+	visited := 0
+	var walk func(n *dom.Node, force bool)
+	walk = func(n *dom.Node, force bool) {
+		if n == nil {
+			return
+		}
+		if !force && !n.StyleDirty && !n.ChildStyleDirty {
+			return
+		}
+		recompute := force || n.StyleDirty || nodeHasHasCandidate(r.index, n)
+		if recompute {
+			visited++
+			if n.Element() {
+				parentStyle := findParentStyle(n, result)
+				cs := computeStyle(n, r.index, nil, parentStyle, vp, fonts, six, result)
+				result[n.ID] = cs
+				deleteNodePseudos(pseudos, n.ID)
+				if r.index.pseudoMask != 0 {
+					cands := r.index.candidates(n)
+					resolveGeneratedPseudoStyles(n, cands, generatedPseudoMask(cands), cs, fonts, six, pseudos)
+				}
+			} else if n.Text() {
+				if parentStyle := findParentStyle(n, result); parentStyle != nil {
+					result[n.ID] = inheritStyle(parentStyle)
+				}
+			}
+		}
+		n.StyleDirty = false
+		n.ChildStyleDirty = false
+		if n.ShadowRoot != nil {
+			resolveNode(n, r.index, nil, result, vp, fonts, six)
+			return
+		}
+		childForce := recompute
+		var selfStyle, textStyle *ComputedStyle
+		if childForce && n.Element() {
+			selfStyle = result[n.ID]
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if childForce && c.Text() && selfStyle != nil {
+				if textStyle == nil {
+					textStyle = inheritStyle(selfStyle)
+				}
+				result[c.ID] = textStyle
+				c.StyleDirty = false
+				c.ChildStyleDirty = false
+				visited++
+				continue
+			}
+			walk(c, childForce)
+		}
+	}
+	doc.Node.StyleDirty = false
+	doc.Node.ChildStyleDirty = false
+	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
+		walk(c, false)
+	}
+	r.lastResultSize = len(result)
+	if r.incrementalInteractiveSafe {
+		r.snapshotInteractiveState(doc, vp)
+	}
+	return result, pseudos, visited, true
 }
 
 func (r *Resolver) ResolvePseudoElements(doc *dom.Document, elementStyles map[dom.NodeID]*ComputedStyle, fonts *CustomFonts) map[PseudoKey]*ComputedStyle {
@@ -2011,7 +2143,18 @@ func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, resu
 		}
 		return
 	}
+	var selfStyle, textStyle *ComputedStyle
+	if n.Element() {
+		selfStyle = result[n.ID]
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Text() && selfStyle != nil {
+			if textStyle == nil {
+				textStyle = inheritStyle(selfStyle)
+			}
+			result[c.ID] = textStyle
+			continue
+		}
 		resolveNode(c, index, nil, result, vp, fonts, six)
 	}
 }
@@ -2188,6 +2331,10 @@ func sortCascade(entries []cascadeEntry) {
 	})
 }
 
+func capSlice(s []cascadeEntry) int {
+	return cap(s)
+}
+
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
 	cs := DefaultStyle()
 	if parent != nil {
@@ -2254,7 +2401,7 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 			}
 		} else {
 			matchedSelector := cand.sel.MatchesIndexed(n, six)
-			if !matchedSelector && selectorHasPart(cand.sel) {
+			if !matchedSelector && cand.hasPart {
 				for host := n.Parent; host != nil; host = host.Parent {
 					if host.ShadowRoot != nil && isShadowDescendant(host, n) && cand.sel.MatchesPart(host, n) {
 						matchedSelector = true
@@ -2286,10 +2433,16 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 	hintDecls := presentationalHints(n, vp.W)
 
 	if cap := ruleDecls - ruleImportant + len(inlineDecls) + len(hintDecls); cap > 0 {
-		normal = make([]cascadeEntry, 0, cap)
+		normal = index.normalScratch[:0]
+		if cap > capSlice(normal) {
+			normal = make([]cascadeEntry, 0, cap)
+		}
 	}
 	if cap := ruleImportant + len(inlineDecls); cap > 0 {
-		important = make([]cascadeEntry, 0, cap)
+		important = index.importantScratch[:0]
+		if cap > capSlice(important) {
+			important = make([]cascadeEntry, 0, cap)
+		}
 	}
 
 	cqW, cqH := findNearestContainerDimensions(n, result, vp)
@@ -2369,6 +2522,12 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 		if againstOwnFont(e.decl.Property) {
 			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
 		}
+	}
+	if normal != nil {
+		index.normalScratch = normal[:0]
+	}
+	if important != nil {
+		index.importantScratch = important[:0]
 	}
 
 	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" && !declaresTextAlign(normal, important) {
@@ -5767,10 +5926,14 @@ func againstOwnFont(prop string) bool {
 	return false
 }
 
+type deferredLengthExpr struct {
+	fn, str    string
+	em, rem    float32
+	hasPercent bool
+}
+
 type DeferredLength struct {
-	Expr css.Value
-	Em   float32
-	Rem  float32
+	expr *deferredLengthExpr
 	Set  bool
 }
 
@@ -5780,16 +5943,23 @@ func deferPercentFunc(v css.Value, fontSize float32, rootFontSize ...float32) (D
 		if len(rootFontSize) > 0 && rootFontSize[0] > 0 {
 			rem = rootFontSize[0]
 		}
-		return DeferredLength{Expr: v, Em: fontSize, Rem: rem, Set: true}, true
+		return DeferredLength{
+			expr: &deferredLengthExpr{fn: v.Func, str: v.Str, em: fontSize, rem: rem, hasPercent: true},
+			Set:  true,
+		}, true
 	}
 	return DeferredLength{}, false
 }
 
+func (d DeferredLength) FuncHasPercent() bool {
+	return d.Set && d.expr != nil && d.expr.hasPercent
+}
+
 func (d DeferredLength) Resolve(base, vw, vh float32) (float32, bool) {
-	if !d.Set {
+	if !d.Set || d.expr == nil {
 		return 0, false
 	}
-	return css.EvalFuncWithBaseAndRem(d.Expr.Func, d.Expr.Str, d.Em, d.Rem, vw, vh, base)
+	return css.EvalFuncWithBaseAndRem(d.expr.fn, d.expr.str, d.expr.em, d.expr.rem, vw, vh, base)
 }
 
 func resolveMaxLength(v css.Value, fontSize float32, rootFontSize ...float32) float32 {

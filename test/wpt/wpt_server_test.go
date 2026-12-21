@@ -27,7 +27,7 @@ func TestServerMapsLegacyWebIDLParserResource(t *testing.T) {
 	}
 	defer server.Stop()
 
-	response, err := http.Get(server.URL() + "/resources/WebIDLParser.js")
+	response, err := wptHTTPClient().Get(server.URL() + "/resources/WebIDLParser.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestServerExpandsGetParametersInSubTests(t *testing.T) {
 	}
 	defer server.Stop()
 
-	response, err := http.Get(server.URL() + "/forms/submit.sub.html?action=target%2Fpage.html%3Fx%3D1%26y%3D2&content=%3Cscript%3Ebad%3C%2Fscript%3E")
+	response, err := wptHTTPClient().Get(server.URL() + "/forms/submit.sub.html?action=target%2Fpage.html%3Fx%3D1%26y%3D2&content=%3Cscript%3Ebad%3C%2Fscript%3E")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestServerExpandsHostAndPortInSubTests(t *testing.T) {
 	}
 	defer server.Stop()
 
-	response, err := http.Get(server.URL() + "/domparsing/host.sub.html")
+	response, err := wptHTTPClient().Get(server.URL() + "/domparsing/host.sub.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestServerKeepsWPTRemoteOriginCrossOriginButReachable(t *testing.T) {
 	}
 	defer server.Stop()
 
-	response, err := http.Get(server.URL() + "/common/get-host-info.sub.js")
+	response, err := wptHTTPClient().Get(server.URL() + "/common/get-host-info.sub.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestServerDispatcherQueuesCrossContextMessages(t *testing.T) {
 	defer server.Stop()
 
 	const endpoint = "/common/dispatcher/dispatcher.py?uuid=dispatcher-regression"
-	client := &http.Client{}
+	client := wptHTTPClient()
 	request := func(method, body string) *http.Response {
 		t.Helper()
 		req, err := http.NewRequest(method, server.URL()+endpoint, strings.NewReader(body))
@@ -210,7 +210,7 @@ func TestServerEchoesWPTRequestBodies(t *testing.T) {
 			t.Fatal(err)
 		}
 		request.Header.Set("Content-Type", "multipart/form-data; boundary=test-boundary")
-		response, err := http.DefaultClient.Do(request)
+		response, err := wptHTTPClient().Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +241,7 @@ func TestServerFormEchoReturnsHexadecimalBodyBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "text/plain")
-	response, err := http.DefaultClient.Do(request)
+	response, err := wptHTTPClient().Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

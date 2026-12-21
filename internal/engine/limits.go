@@ -130,6 +130,67 @@ func TileCacheBudget(r frame.Rect) (tiles int, bytes int64, err error) {
 
 type cssBudget struct{ bytes, tokens, rules, selectors, declarations int }
 
+type cssBudgetKey struct {
+	src    string
+	inline bool
+}
+
+type cssBudgetResult struct {
+	delta cssBudget
+	err   error
+}
+
+func (b *cssBudget) checkCached(src string, inline bool, cache *cssTextCache) error {
+	if cache == nil {
+		return b.check(src, inline)
+	}
+	if res, ok := cache.lookupBudget(src, inline); ok {
+		if res.err != nil {
+			return res.err
+		}
+		if res.delta.bytes > MaxCSSBytes-b.bytes {
+			return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
+		}
+		if res.delta.rules > MaxCSSRules-b.rules {
+			return fmt.Errorf("CSS rule limit exceeded (%d)", MaxCSSRules)
+		}
+		if res.delta.declarations > MaxCSSDeclarations-b.declarations {
+			return fmt.Errorf("CSS declaration limit exceeded (%d)", MaxCSSDeclarations)
+		}
+		if res.delta.tokens > MaxCSSTokens-b.tokens {
+			return fmt.Errorf("CSS token limit exceeded (%d)", MaxCSSTokens)
+		}
+		b.bytes += res.delta.bytes
+		b.rules += res.delta.rules
+		b.declarations += res.delta.declarations
+		b.tokens += res.delta.tokens
+		return nil
+	}
+	var single cssBudget
+	err := single.check(src, inline)
+	cache.storeBudget(src, inline, cssBudgetResult{delta: single, err: err})
+	if err != nil {
+		return err
+	}
+	if single.bytes > MaxCSSBytes-b.bytes {
+		return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
+	}
+	if single.rules > MaxCSSRules-b.rules {
+		return fmt.Errorf("CSS rule limit exceeded (%d)", MaxCSSRules)
+	}
+	if single.declarations > MaxCSSDeclarations-b.declarations {
+		return fmt.Errorf("CSS declaration limit exceeded (%d)", MaxCSSDeclarations)
+	}
+	if single.tokens > MaxCSSTokens-b.tokens {
+		return fmt.Errorf("CSS token limit exceeded (%d)", MaxCSSTokens)
+	}
+	b.bytes += single.bytes
+	b.rules += single.rules
+	b.declarations += single.declarations
+	b.tokens += single.tokens
+	return nil
+}
+
 func (b *cssBudget) check(src string, inline bool) error {
 	if len(src) > MaxCSSBytes-b.bytes {
 		return fmt.Errorf("CSS byte limit exceeded (%d)", MaxCSSBytes)
@@ -328,28 +389,71 @@ type documentStats struct {
 	tagCount               map[string]int
 }
 
+type walkEntry struct {
+	n     *dom.Node
+	depth int
+}
+
+type walkScratch struct {
+	seen       map[*dom.Node]struct{}
+	stack      []walkEntry
+	idCount    map[string]int
+	classCount map[string]int
+	tagCount   map[string]int
+}
+
 func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
+	return walkDocumentWithScratch(doc, nil, visit)
+}
+
+func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom.Node) error) (documentStats, error) {
 	var stats documentStats
-	stats.idCount = make(map[string]int, 64)
-	stats.classCount = make(map[string]int, 64)
-	stats.tagCount = make(map[string]int, 32)
+	var stack []walkEntry
+	var seen map[*dom.Node]struct{}
+	if sc != nil {
+		if sc.idCount == nil {
+			sc.idCount = make(map[string]int, 64)
+		} else {
+			clear(sc.idCount)
+		}
+		if sc.classCount == nil {
+			sc.classCount = make(map[string]int, 64)
+		} else {
+			clear(sc.classCount)
+		}
+		if sc.tagCount == nil {
+			sc.tagCount = make(map[string]int, 32)
+		} else {
+			clear(sc.tagCount)
+		}
+		if sc.seen == nil {
+			sc.seen = make(map[*dom.Node]struct{}, 256)
+		} else {
+			clear(sc.seen)
+		}
+		stats.idCount = sc.idCount
+		stats.classCount = sc.classCount
+		stats.tagCount = sc.tagCount
+		seen = sc.seen
+		stack = sc.stack[:0]
+	} else {
+		stats.idCount = make(map[string]int, 64)
+		stats.classCount = make(map[string]int, 64)
+		stats.tagCount = make(map[string]int, 32)
+		seen = make(map[*dom.Node]struct{}, 256)
+		stack = make([]walkEntry, 0, 64)
+	}
 	if doc == nil {
 		return stats, fmt.Errorf("missing document")
 	}
-	type entry struct {
-		n     *dom.Node
-		depth int
-	}
-	stack := make([]entry, 0, 64)
-	stack = append(stack, entry{&doc.Node, 0})
-	seen := make(map[*dom.Node]bool, 256)
+	stack = append(stack, walkEntry{&doc.Node, 0})
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if seen[e.n] {
+		if _, dup := seen[e.n]; dup {
 			return stats, fmt.Errorf("document node cycle")
 		}
-		seen[e.n] = true
+		seen[e.n] = struct{}{}
 		stats.nodes++
 		if stats.nodes > MaxDocumentNodes {
 			return stats, fmt.Errorf("HTML node limit exceeded (%d)", MaxDocumentNodes)
@@ -389,9 +493,12 @@ func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats
 			}
 		}
 		for c := e.n.LastChild; c != nil; c = c.PrevSibling {
-			stack = append(stack, entry{c, e.depth + 1})
+			stack = append(stack, walkEntry{c, e.depth + 1})
 		}
 		stats.siblings = max(stats.siblings, siblings)
+	}
+	if sc != nil {
+		sc.stack = stack[:0]
 	}
 	return stats, nil
 }
@@ -436,10 +543,14 @@ func validateArenaMode(a *layout.Arena, prePositioning bool) error {
 	if len(a.Objects) > MaxLayoutObjects {
 		return fmt.Errorf("layout object limit exceeded (%d)", MaxLayoutObjects)
 	}
+	var prevStyle *style.ComputedStyle
 	for i := 1; i < len(a.Objects); i++ {
 		o := &a.Objects[i]
-		if err := validateStyle(o.Style); err != nil {
-			return fmt.Errorf("object %d: %w", i, err)
+		if o.Style != prevStyle {
+			if err := validateStyle(o.Style); err != nil {
+				return fmt.Errorf("object %d: %w", i, err)
+			}
+			prevStyle = o.Style
 		}
 		if prePositioning && o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
 			continue
@@ -538,9 +649,97 @@ type cssSource struct {
 	remote bool
 }
 
+type cssExpandKey struct {
+	text string
+	base string
+}
+
+type cssParseKey struct {
+	text  string
+	media css.MediaOptions
+}
+
 type cssTextCache struct {
-	mu    sync.Mutex
-	texts map[string]string
+	mu       sync.Mutex
+	texts    map[string]string
+	expanded map[cssExpandKey]string
+	parsed   map[cssParseKey]*css.Stylesheet
+	budgets  map[cssBudgetKey]cssBudgetResult
+}
+
+func (c *cssTextCache) lookupBudget(src string, inline bool) (cssBudgetResult, bool) {
+	if c == nil {
+		return cssBudgetResult{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	res, ok := c.budgets[cssBudgetKey{src: src, inline: inline}]
+	return res, ok
+}
+
+func (c *cssTextCache) storeBudget(src string, inline bool, res cssBudgetResult) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.budgets == nil {
+		c.budgets = make(map[cssBudgetKey]cssBudgetResult)
+	}
+	if len(c.budgets) >= 512 {
+		return
+	}
+	c.budgets[cssBudgetKey{src: src, inline: inline}] = res
+}
+
+func (c *cssTextCache) lookupExpanded(text, base string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out, ok := c.expanded[cssExpandKey{text: text, base: base}]
+	return out, ok
+}
+
+func (c *cssTextCache) storeExpanded(text, base, out string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expanded == nil {
+		c.expanded = make(map[cssExpandKey]string)
+	}
+	if len(c.expanded) >= 256 {
+		return
+	}
+	c.expanded[cssExpandKey{text: text, base: base}] = out
+}
+
+func (c *cssTextCache) lookupParsed(text string, media css.MediaOptions) (*css.Stylesheet, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sheet, ok := c.parsed[cssParseKey{text: text, media: media}]
+	return sheet, ok
+}
+
+func (c *cssTextCache) storeParsed(text string, media css.MediaOptions, sheet *css.Stylesheet) {
+	if c == nil || sheet == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.parsed == nil {
+		c.parsed = make(map[cssParseKey]*css.Stylesheet)
+	}
+	if len(c.parsed) >= 256 {
+		return
+	}
+	c.parsed[cssParseKey{text: text, media: media}] = sheet
 }
 
 func (c *cssTextCache) lookup(url string) (string, bool) {

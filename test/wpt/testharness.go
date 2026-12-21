@@ -202,7 +202,8 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 	}
 	testURL := wptDocumentURL(transportTestURL, dt.Path)
 	client := &http.Client{
-		Timeout: time.Duration(r.cfg.Timeout) * time.Second,
+		Transport: wptLocalhostTransport(),
+		Timeout:   time.Duration(r.cfg.Timeout) * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 || !sameOrigin(req.URL, baseURL) {
 				return fmt.Errorf("WPT resource redirect left the local test origin")

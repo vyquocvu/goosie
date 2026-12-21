@@ -150,6 +150,11 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if !parent.Element() || styleFn == nil {
 			continue
 		}
+		sx := r.ElementScrollOffset(parent, "scrollLeft")
+		sy := r.ElementScrollOffset(parent, "scrollTop")
+		if sx == 0 && sy == 0 {
+			continue
+		}
 		style := styleFn(parent)
 		if style == nil {
 			continue
@@ -160,8 +165,8 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if !isScrollContainer {
 			continue
 		}
-		dx += r.ElementScrollOffset(parent, "scrollLeft")
-		dy += r.ElementScrollOffset(parent, "scrollTop")
+		dx += sx
+		dy += sy
 	}
 	return dx, dy
 }
@@ -178,15 +183,13 @@ func (r *Runtime) clientRectFromNodeInfo(node *dom.Node, info LayoutBoxInfo) [4]
 	if node == nil {
 		return rect
 	}
-	if styleFn := r.computedStyleProvider(); styleFn != nil {
-		if style := styleFn(node); style != nil && style["position"] == "fixed" {
-			r.scrollMu.Lock()
-			x, y := r.windowScrollX, r.windowScrollY
-			r.scrollMu.Unlock()
-			rect[0] += x
-			rect[1] += y
-			return rect
-		}
+	if info.FixedPosition {
+		r.scrollMu.Lock()
+		x, y := r.windowScrollX, r.windowScrollY
+		r.scrollMu.Unlock()
+		rect[0] += x
+		rect[1] += y
+		return rect
 	}
 	adjX, adjY := r.ancestorScrollOffset(node)
 	rect[0] -= adjX
@@ -908,8 +911,12 @@ func (r *Runtime) documentScrollingElementNode() *dom.Node {
 }
 
 func scrollSnapAxes(style map[string]string) (axisX, axisY bool, strictness string) {
+	return scrollSnapAxesFromValue(style["scroll-snap-type"])
+}
+
+func scrollSnapAxesFromValue(raw string) (axisX, axisY bool, strictness string) {
 	var sawX, sawY, sawBoth, sawNone bool
-	for _, field := range strings.Fields(strings.ToLower(style["scroll-snap-type"])) {
+	for _, field := range strings.Fields(strings.ToLower(raw)) {
 		switch field {
 		case "x", "inline":
 			sawX = true
@@ -1295,7 +1302,7 @@ func (r *Runtime) collectInitialSnapScrollers() []*dom.Node {
 	scroller := r.documentScrollingElementNode()
 	seen := make(map[*dom.Node]bool)
 	if scroller != nil {
-		if _, _, strictness := scrollSnapAxes(r.snapComputedValues(scroller)); strictness != "" {
+		if _, _, strictness := scrollSnapAxesFromValue(r.snapTypeForNode(scroller)); strictness != "" {
 			docNode := &r.domDoc.Node
 			out = append(out, docNode)
 			seen[docNode] = true
@@ -1305,7 +1312,7 @@ func (r *Runtime) collectInitialSnapScrollers() []*dom.Node {
 	walk = func(parent *dom.Node) {
 		for child := parent.FirstChild; child != nil; child = child.NextSibling {
 			if child.Element() && child != scroller && !seen[child] {
-				if _, _, strictness := scrollSnapAxes(r.snapComputedValues(child)); strictness != "" {
+				if _, _, strictness := scrollSnapAxesFromValue(r.snapTypeForNode(child)); strictness != "" {
 					out = append(out, child)
 					seen[child] = true
 				}

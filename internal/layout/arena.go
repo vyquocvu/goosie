@@ -187,6 +187,7 @@ type Arena struct {
 	inlineFragLines map[ObjectID]map[int]frame.RectF
 
 	floatSubtree map[ObjectID]bool
+	floatKids    map[ObjectID][]ObjectID
 }
 
 type NaturalSize struct {
@@ -315,6 +316,10 @@ func Build(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudo
 }
 
 func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image) *Arena {
+	return BuildWithGeneratedImagesHint(doc, styles, pseudoStyles, images, 0)
+}
+
+func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image, objCapHint int) *Arena {
 	a := NewArena()
 	a.generatedImages = images
 	defer func() { a.generatedImages, a.generatedParts = nil, nil }()
@@ -322,11 +327,16 @@ func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.Co
 		a.QuirksMode = doc.QuirksMode
 		if n := countLayoutNodes(&doc.Node); n > 0 {
 			nodeNeed := n + 2*len(pseudoStyles) + 2
-			reserve := 4 * n
-			if reserve > arenaPreallocLimit {
-				reserve = arenaPreallocLimit
+			var need int
+			if objCapHint > n {
+				need = objCapHint + objCapHint/16 + 64
+			} else {
+				reserve := 4 * n
+				if reserve > arenaPreallocLimit {
+					reserve = arenaPreallocLimit
+				}
+				need = reserve + 2*len(pseudoStyles) + 2
 			}
-			need := reserve + 2*len(pseudoStyles) + 2
 			if need > cap(a.Objects) {
 				objs := make([]Object, len(a.Objects), need)
 				copy(objs, a.Objects)

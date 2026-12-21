@@ -272,7 +272,7 @@ func (b *Builder) paintSVGPath(obj *layout.Object, m svgMapping, fill, stroke fr
 	}
 
 	if fill.A() > 0 {
-		b.paintSVGFilledPath(segments, fill, opacity)
+		b.paintSVGFilledPath(segments, fill, opacity, svgNodeEvenOdd(obj))
 	}
 	if stroke.A() > 0 && strokeW > 0 {
 		b.paintSVGStrokedPath(segments, stroke, strokeW, opacity)
@@ -483,14 +483,135 @@ func (b *Builder) paintSVGStrokedPolygon(points [][2]float32, color frame.Color,
 	}
 }
 
-func (b *Builder) paintSVGFilledPath(segments [][]float32, color frame.Color, opacity float32) {
+func svgNodeEvenOdd(obj *layout.Object) bool {
+	if obj == nil {
+		return false
+	}
+	for cur := obj.Node; cur != nil; cur = cur.Parent {
+		if !cur.Element() {
+			continue
+		}
+		if rule := strings.ToLower(strings.TrimSpace(cur.GetAttribute("fill-rule"))); rule != "" {
+			return rule == "evenodd"
+		}
+		if cur.Data == "svg" {
+			break
+		}
+	}
+	return false
+}
+
+type svgCrossing struct {
+	x   float32
+	dir int
+}
+
+func (b *Builder) paintSVGFilledPath(segments [][]float32, color frame.Color, opacity float32, evenOdd bool) {
+	contours := make([][][2]float32, 0, len(segments))
+	minX, minY := float32(0), float32(0)
+	maxX, maxY := float32(0), float32(0)
+	haveBounds := false
 	for _, seg := range segments {
+		if len(seg) < 6 {
+			continue
+		}
 		points := make([][2]float32, 0, len(seg)/2)
 		for i := 0; i+1 < len(seg); i += 2 {
-			points = append(points, [2]float32{seg[i], seg[i+1]})
+			x, y := seg[i], seg[i+1]
+			points = append(points, [2]float32{x, y})
+			if !haveBounds {
+				minX, maxX, minY, maxY = x, x, y, y
+				haveBounds = true
+			} else {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
 		}
 		if len(points) >= 3 {
-			b.paintSVGFilledPolygon(points, color, opacity)
+			contours = append(contours, points)
+		}
+	}
+	if !haveBounds || len(contours) == 0 {
+		return
+	}
+	_ = minX
+	_ = maxX
+	var crossings []svgCrossing
+	for y := int32(math.Floor(float64(minY))); y <= int32(math.Ceil(float64(maxY))); y++ {
+		sy := float32(y) + 0.5
+		crossings = crossings[:0]
+		for _, pts := range contours {
+			n := len(pts)
+			for i := 0; i < n; i++ {
+				j := (i + 1) % n
+				xi, yi := pts[i][0], pts[i][1]
+				xj, yj := pts[j][0], pts[j][1]
+				if (yi <= sy && yj > sy) || (yj <= sy && yi > sy) {
+					t := (sy - yi) / (yj - yi)
+					dir := -1
+					if yj > yi {
+						dir = 1
+					}
+					crossings = append(crossings, svgCrossing{x: xi + t*(xj-xi), dir: dir})
+				}
+			}
+		}
+		if len(crossings) < 2 {
+			continue
+		}
+		for i := 1; i < len(crossings); i++ {
+			c := crossings[i]
+			j := i - 1
+			for j >= 0 && crossings[j].x > c.x {
+				crossings[j+1] = crossings[j]
+				j--
+			}
+			crossings[j+1] = c
+		}
+		if evenOdd {
+			for i := 0; i+1 < len(crossings); i += 2 {
+				x0 := int32(math.Round(float64(crossings[i].x)))
+				x1 := int32(math.Round(float64(crossings[i+1].x)))
+				if x1 > x0 {
+					b.list.Append(DisplayCmd{
+						Kind:    CmdFill,
+						Rect:    frame.Rect4(x0, y, x1, y+1),
+						Color:   color,
+						Opacity: opacity,
+					})
+				}
+			}
+			continue
+		}
+		winding := 0
+		spanStart := float32(0)
+		for _, c := range crossings {
+			prev := winding
+			winding += c.dir
+			if prev == 0 && winding != 0 {
+				spanStart = c.x
+			} else if prev != 0 && winding == 0 {
+				x0 := int32(math.Round(float64(spanStart)))
+				x1 := int32(math.Round(float64(c.x)))
+				if x1 > x0 {
+					b.list.Append(DisplayCmd{
+						Kind:    CmdFill,
+						Rect:    frame.Rect4(x0, y, x1, y+1),
+						Color:   color,
+						Opacity: opacity,
+					})
+				}
+			}
 		}
 	}
 }
@@ -717,20 +838,22 @@ func parseSVGPath(d string) [][]float32 {
 			cur = p2
 			haveSub = true
 		case 'A', 'a':
-			var v [7]float32
-			for k := range v {
-				n, ok := p.number()
-				if !ok {
-					return out
-				}
-				v[k] = n
+			rx, ok1 := p.number()
+			ry, ok2 := p.number()
+			rot, ok3 := p.number()
+			large, ok4 := p.flag()
+			sweep, ok5 := p.flag()
+			x, ok6 := p.number()
+			y, ok7 := p.number()
+			if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
+				return out
 			}
-			end := [2]float32{v[5], v[6]}
+			end := [2]float32{x, y}
 			if cmd == 'a' {
 				end[0] += cur[0]
 				end[1] += cur[1]
 			}
-			for _, q := range flattenSVGArc(cur, v[0], v[1], v[2], v[3] != 0, v[4] != 0, end) {
+			for _, q := range flattenSVGArc(cur, rx, ry, rot, large, sweep, end) {
 				add(q)
 			}
 			haveC, haveQ = false, false
@@ -759,6 +882,22 @@ type svgPathScanner struct {
 }
 
 func (p *svgPathScanner) eof() bool { return p.i >= len(p.d) }
+
+func (p *svgPathScanner) flag() (bool, bool) {
+	p.skipSep()
+	if p.eof() {
+		return false, false
+	}
+	switch p.d[p.i] {
+	case '0':
+		p.i++
+		return false, true
+	case '1':
+		p.i++
+		return true, true
+	}
+	return false, false
+}
 
 func (p *svgPathScanner) skipSep() {
 	for p.i < len(p.d) {
@@ -874,7 +1013,8 @@ func flattenSVGArc(p0 [2]float32, rx, ry, rot float32, large, sweep bool, p1 [2]
 	cx := math.Cos(phi)*cxp - math.Sin(phi)*cyp + (x0+x1)/2
 	cy := math.Sin(phi)*cxp + math.Cos(phi)*cyp + (y0+y1)/2
 	angle := func(px, py float64) float64 {
-		return math.Atan2((py-cyp)/ryf, (px-cxp)/rxf)
+		ox, oy := px-cx, py-cy
+		return math.Atan2((-math.Sin(phi)*ox+math.Cos(phi)*oy)/ryf, (math.Cos(phi)*ox+math.Sin(phi)*oy)/rxf)
 	}
 	t1 := angle(x0, y0)
 	dth := angle(x1, y1) - t1

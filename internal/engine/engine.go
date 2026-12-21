@@ -2,10 +2,8 @@ package engine
 
 import (
 	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	stdimage "image"
 	"math"
 	"mime"
@@ -88,6 +86,13 @@ type Session struct {
 	loadSheetsInstalled     bool
 	styleDOMSeq             uint64
 	styleDOMSeqInstalled    uint64
+	arenaTreeSeq            uint64
+	cssomStatsCache         documentStats
+	cssomInlineBudgetCache  cssBudget
+	cssomStatsSeq           uint64
+	cssomStatsDoc           *dom.Document
+	cssomStatsOK            bool
+	cssomWalkScratch        walkScratch
 
 	imgMu sync.Mutex
 
@@ -629,41 +634,61 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	return s, nil
 }
 
+func fnv64aWriteString(h uint64, s string) uint64 {
+	const prime64 = 1099511628211
+	l := uint64(len(s))
+	for i := 0; i < 8; i++ {
+		h ^= uint64(byte(l >> (i * 8)))
+		h *= prime64
+	}
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime64
+	}
+	return h
+}
+
 func stylesheetDOMSignature(doc *dom.Document) string {
 	if doc == nil {
 		return ""
 	}
-	h := fnv.New64a()
-	var buf [8]byte
-	writeField := func(value string) {
-		binary.LittleEndian.PutUint64(buf[:], uint64(len(value)))
-		_, _ = h.Write(buf[:])
-		_, _ = h.Write([]byte(value))
-	}
-	doc.Node.Walk(func(node *dom.Node) bool {
-		if !node.Element() {
-			return true
-		}
-		switch node.Data {
-		case "style":
-			writeField("style")
-			writeField(node.GetAttribute("type"))
-			writeField(node.GetAttribute("media"))
-			writeField(node.TextContent())
-		case "link":
-			writeField("link")
-			writeField(node.GetAttribute("rel"))
-			writeField(node.GetAttribute("href"))
-			writeField(node.GetAttribute("media"))
-			if node.HasAttribute("disabled") {
-				writeField("disabled")
-			} else {
-				writeField("")
+	h := uint64(14695981039346656037)
+	for cur := doc.Node.FirstChild; cur != nil; {
+		if cur.Element() {
+			switch cur.Data {
+			case "style":
+				h = fnv64aWriteString(h, "style")
+				h = fnv64aWriteString(h, cur.GetAttribute("type"))
+				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				h = fnv64aWriteString(h, cur.TextContent())
+			case "link":
+				h = fnv64aWriteString(h, "link")
+				h = fnv64aWriteString(h, cur.GetAttribute("rel"))
+				h = fnv64aWriteString(h, cur.GetAttribute("href"))
+				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				if cur.HasAttribute("disabled") {
+					h = fnv64aWriteString(h, "disabled")
+				} else {
+					h = fnv64aWriteString(h, "")
+				}
 			}
 		}
-		return true
-	})
-	return strconv.FormatUint(h.Sum64(), 16)
+		if cur.FirstChild != nil {
+			cur = cur.FirstChild
+			continue
+		}
+		for cur != nil && cur != &doc.Node {
+			if cur.NextSibling != nil {
+				cur = cur.NextSibling
+				break
+			}
+			cur = cur.Parent
+		}
+		if cur == &doc.Node {
+			break
+		}
+	}
+	return strconv.FormatUint(h, 16)
 }
 
 type styleInstall struct {
@@ -745,6 +770,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
 		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
+		s.jsRT.SetScrollSnapTypeProvider(s.staticScrollSnapType)
 		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })
 		s.jsRT.SetPseudoStyleProvider(s.pseudoStyleValues)
 		s.jsRT.SetLinkedCSSProvider(s.StyleSheetText)
@@ -1811,7 +1837,11 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	s.updateImgSourceSizesLocked()
 	s.workCounts.layoutBuilds.Add(1)
-	candidate := layout.BuildWithGeneratedImages(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages)
+	hint := 0
+	if s.Arena != nil {
+		hint = len(s.Arena.Objects)
+	}
+	candidate := layout.BuildWithGeneratedImagesHint(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages, hint)
 	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
@@ -1914,6 +1944,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	}
 	candidate.Metrics = s.metrics
 	s.Arena = candidate
+	s.arenaTreeSeq = s.Doc.TreeSeq()
 	s.layoutDirty.Store(false)
 	s.selActive = false
 	s.findMarks = nil
@@ -3414,7 +3445,12 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		}
 	}
 	s.restyleDeferredAt = time.Time{}
+	wasFocusPending := s.focusStylePending
 	s.focusStylePending = false
+	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
+		s.jsRT.ApplyInitialScrollSnaps()
+		return true
+	}
 	restyleStart := time.Now()
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {
@@ -3444,7 +3480,12 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	if s == nil {
 		return nil
 	}
+	beforeResolves := s.workCounts.styleResolves.Load()
 	_ = s.flushCSSOMStyles(false)
+	if s.workCounts.styleResolves.Load() != beforeResolves {
+		s.clearDetachedFocus()
+		return s.Reflow(viewportW)
+	}
 	s.clearDetachedFocus()
 	s.opMu.Lock()
 	s.workCounts.styleResolves.Add(1)
@@ -3462,9 +3503,8 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		s.opMu.Unlock()
 		return s.Reflow(viewportW)
 	}
-	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
-	pseudoStyles := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
-	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
+	styles, pseudoStyles, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
+	s.workCounts.styleNodeVisits.Add(uint64(visited))
 	s.syncTransitions(s.Styles, styles, time.Now())
 	if !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Styles = styles

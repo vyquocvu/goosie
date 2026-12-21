@@ -51,15 +51,34 @@ for url in $URLS; do
 	timelog="$OUT/page$i.time.log"
 	start=$(date +%s)
 	set +e
-	/usr/bin/time -l -o "$timelog" $WRAP "$BIN" -backend headless \
-		-width "$WIDTH" -height "$HEIGHT" -dpr "$DPR" \
-		-screenshot -out "$png" -url "$url" >"$OUT/page$i.stdout.log" 2>"$OUT/page$i.stderr.log"
-	rc=$?
+	if [ "$(uname -s)" = "Darwin" ] && [ -x /usr/bin/time ]; then
+		/usr/bin/time -l -o "$timelog" $WRAP "$BIN" -backend headless \
+			-width "$WIDTH" -height "$HEIGHT" -dpr "$DPR" \
+			-screenshot -out "$png" -url "$url" >"$OUT/page$i.stdout.log" 2>"$OUT/page$i.stderr.log"
+		rc=$?
+		maxrss=$(grep 'maximum resident set size' "$timelog" 2>/dev/null | awk '{print $1}' || echo 0)
+	else
+		python3 - "$BIN" "$WIDTH" "$HEIGHT" "$DPR" "$png" "$url" "$TIMEOUT_S" "$OUT/page$i.stdout.log" "$OUT/page$i.stderr.log" "$timelog" << 'PYEOF'
+import resource, subprocess, sys
+bin_p, w, h, dpr, png, url, timeout_s, so_p, se_p, tl_p = sys.argv[1:]
+with open(so_p, "wb") as so, open(se_p, "wb") as se:
+    try:
+        p = subprocess.run([bin_p, "-backend", "headless", "-width", w, "-height", h, "-dpr", dpr, "-screenshot", "-out", png, "-url", url], stdout=so, stderr=se, timeout=int(timeout_s))
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        rc = 124
+r = resource.getrusage(resource.RUSAGE_CHILDREN)
+with open(tl_p, "w") as tl:
+    tl.write(f"max_rss_bytes={r.ru_maxrss * 1024}\nuser_s={r.ru_utime:.3f}\nsys_s={r.ru_stime:.3f}\n")
+sys.exit(rc)
+PYEOF
+		rc=$?
+		maxrss=$(grep '^max_rss_bytes=' "$timelog" 2>/dev/null | cut -d= -f2 || echo 0)
+	fi
 	set -e
 	end=$(date +%s)
 	png_bytes=0
-	[ -f "$png" ] && png_bytes=$(stat -f %z "$png" 2>/dev/null || stat -c %s "$png")
-	maxrss=$(grep 'maximum resident set size' "$timelog" 2>/dev/null | awk '{print $1}' || echo 0)
+	[ -f "$png" ] && png_bytes=$(stat -c %s "$png" 2>/dev/null || stat -f %z "$png")
 	printf '{"page":%s,"url":"%s","exit":%s,"wall_s":%s,"png_bytes":%s,"max_rss_bytes_bsd":%s}\n' \
 		"$i" "$url" "$rc" "$((end - start))" "$png_bytes" "${maxrss:-0}" | tee -a "$OUT/results.jsonl"
 done
