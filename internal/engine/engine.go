@@ -3163,6 +3163,9 @@ func (s *Session) runScripts() {
 	const scriptWorkers = 8
 	sem := make(chan struct{}, scriptWorkers)
 	var wg sync.WaitGroup
+	var fetchMu sync.Mutex
+	fetchClosed := false
+	fetchedTexts := make([]string, len(items))
 	for i, it := range items {
 		if it.ext == "" {
 			continue
@@ -3185,12 +3188,40 @@ func (s *Session) runScripts() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			if data, err := s.scriptFetch(s.scriptBase, abs); err == nil && len(data) > 0 {
-				items[i].text = string(data)
+				fetchMu.Lock()
+				if !fetchClosed {
+					fetchedTexts[i] = string(data)
+				}
+				fetchMu.Unlock()
 			}
 		}(i, it.ext)
 	}
 fetchDone:
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	rem := time.Until(deadline)
+	if rem < 0 {
+		rem = 0
+	}
+	waitTimer := time.NewTimer(rem)
+	select {
+	case <-done:
+		if !waitTimer.Stop() {
+			<-waitTimer.C
+		}
+	case <-waitTimer.C:
+	}
+	fetchMu.Lock()
+	fetchClosed = true
+	for i := range items {
+		if fetchedTexts[i] != "" {
+			items[i].text = fetchedTexts[i]
+		}
+	}
+	fetchMu.Unlock()
 
 	for _, deferred := range []bool{false, true} {
 		for _, it := range items {
