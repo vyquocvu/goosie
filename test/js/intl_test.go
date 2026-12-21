@@ -230,7 +230,7 @@ func TestIntlListFormatAndGlobals(t *testing.T) {
 		];
 		results.join('|');
 	`)
-	want := "a, b, and c|a and b|a||a or b|a, b, or c|a, b, c|x and y|element=a|literal=, |element=b|literal=, and |element=c|en-US|conjunction|standard|true|object|function|function|function|true|undefined|undefined|undefined"
+	want := "a, b, and c|a and b|a||a or b|a, b, or c|a, b, c|x and y|element=a|literal=, |element=b|literal=, and |element=c|en-US|conjunction|standard|true|object|function|function|function|true|function|function|undefined"
 	if out != want {
 		t.Errorf("got %q want %q", out, want)
 	}
