@@ -1953,6 +1953,14 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	r.index.loadDocumentProperties(doc)
 	result := make(map[dom.NodeID]*ComputedStyle, r.lastResultSize)
 	six := css.NewSiblingIndex()
+	r.index.styleSlab = nil
+	r.index.styleSlabIdx = 0
+	r.index.useStyleSlab = true
+	defer func() {
+		r.index.useStyleSlab = false
+		r.index.styleSlab = nil
+		r.index.styleSlabIdx = 0
+	}()
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
 		resolveNode(c, r.index, nil, result, vp, fonts, six)
 	}
@@ -2492,11 +2500,11 @@ func capSlice(s []cascadeEntry) int {
 }
 
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
-	cs := DefaultStyle()
+	cs := index.allocStyle()
 	if parent != nil {
-		inheritFromParent(&cs, parent)
+		inheritFromParent(cs, parent)
 	}
-	cs.inheritedFont = readFontGroup(&cs)
+	cs.inheritedFont = readFontGroup(cs)
 
 	parentFontSize := float32(16)
 	if parent != nil {
@@ -2656,27 +2664,27 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 	cs.isDark = usedColorScheme(cs.ColorScheme, vp.DarkMode) == "dark"
 	vars := expanderFor(cs.Custom, normal, important, index.properties)
 	if winner, ok := winningDeclValue("writing-mode", normal, important); ok {
-		preResolveWritingMode(&cs, parent, winner, vars)
+		preResolveWritingMode(cs, parent, winner, vars)
 	}
 	for _, e := range normal {
-		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
 	}
 	for _, e := range important {
-		applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
+		applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
 	}
 	if len(startingMatched) > 0 {
 		cs.Starting = resolveStartingStyle(startingMatched, vp, fonts, parentFontSize, vars)
 	}
 
-	resetSizeSlots(&cs)
+	resetSizeSlots(cs)
 	for _, e := range normal {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
 	for _, e := range important {
 		if againstOwnFont(e.decl.Property) {
-			applyCascadeEntry(&cs, parent, e, parentFontSize, vars, fonts)
+			applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
 	if normal != nil {
@@ -2724,15 +2732,15 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 		cs.LineHeight = cs.LineHeightEm * cs.FontSize
 	}
 
-	resolveCurrentColor(&cs, matched, inlineDecls, hintDecls)
-	resolveBorderColors(&cs, parent, normal, important, vars)
-	resolveShadowColors(&cs, parent, normal, important)
-	resolveCustomFont(&cs, fonts)
+	resolveCurrentColor(cs, matched, inlineDecls, hintDecls)
+	resolveBorderColors(cs, parent, normal, important, vars)
+	resolveShadowColors(cs, parent, normal, important)
+	resolveCustomFont(cs, fonts)
 	if parent == nil {
 		cs.rootFontSize = cs.FontSize
 	}
 
-	return &cs
+	return cs
 }
 
 func declaresTextAlign(normal, important []cascadeEntry) bool {

@@ -222,15 +222,24 @@ func (a *Arena) Alloc() (ObjectID, *Object) {
 
 func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
 	if a.wordNodeIdx >= len(a.wordNodeCur) {
-		slab := make([]dom.Node, 256)
+		slabSize := 256
+		if len(a.wordNodeSlabs) >= 2 {
+			slabSize = 1024
+		}
+		slab := make([]dom.Node, slabSize)
 		a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
 		a.wordNodeCur = slab
 		a.wordNodeIdx = 0
 	}
 	dst := &a.wordNodeCur[a.wordNodeIdx]
 	a.wordNodeIdx++
-	*dst = *src
-	dst.DataContent = word
+	*dst = dom.Node{
+		ID:          src.ID,
+		Type:        src.Type,
+		DataContent: word,
+		Parent:      src.Parent,
+		Doc:         src.Doc,
+	}
 	return dst
 }
 

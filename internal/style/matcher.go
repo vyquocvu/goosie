@@ -24,6 +24,24 @@ type ruleIndex struct {
 	pseudoMask           uint8
 	hasHas               bool
 	hasSiblingCombinator bool
+	useStyleSlab         bool
+	styleSlab            []ComputedStyle
+	styleSlabIdx         int
+}
+
+func (ix *ruleIndex) allocStyle() *ComputedStyle {
+	if ix != nil && ix.useStyleSlab {
+		if ix.styleSlabIdx >= len(ix.styleSlab) {
+			ix.styleSlab = make([]ComputedStyle, 64)
+			ix.styleSlabIdx = 0
+		}
+		cs := &ix.styleSlab[ix.styleSlabIdx]
+		ix.styleSlabIdx++
+		*cs = DefaultStyle()
+		return cs
+	}
+	cs := DefaultStyle()
+	return &cs
 }
 
 type indexedSelector struct {
