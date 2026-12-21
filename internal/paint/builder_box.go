@@ -122,13 +122,16 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		effective *= groupOpacity
 	}
 	var box boxPaintContext
+	cvAutoSkipped := obj.Style != nil && obj.Style.ContentVisibility == "auto" && layout.ContentVisibilitySkipped(b.arena, obj)
 	hasBox := obj.Style != nil
 	if hasBox {
 		box = b.paintContextFor(obj, effective)
 		start := b.list.Len()
 		if !box.hidden && !visibilityHidden {
 			b.paintBoxDecoration(obj, box, ordinal)
-			b.paintBoxContents(obj, box, inheritedClip)
+			if !cvAutoSkipped {
+				b.paintBoxContents(obj, box, inheritedClip)
+			}
 		}
 		b.applyBoxEffects(obj, box, start)
 		if inheritedClip != nil {
@@ -139,7 +142,9 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
 	}
-	b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
+	if !cvAutoSkipped {
+		b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
+	}
 	if recordThis {
 		b.groupHeadStack = b.groupHeadStack[:len(b.groupHeadStack)-1]
 		b.list.AddGroup(groupOpacity, b.list.Len()-commandStart)

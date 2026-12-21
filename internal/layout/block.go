@@ -229,7 +229,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		rowTop = 0
 		rowCursor = 0
 	}
-	if obj.Style != nil && obj.Style.ContentVisibility == "hidden" {
+	if ContentVisibilitySkipped(a, obj) {
 		if obj.Style.Width < 0 && obj.Style.ContainIntrinsicWidth > 0 {
 			obj.W = obj.Style.ContainIntrinsicWidth
 		}
@@ -4149,7 +4149,7 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 			obj.H = heightVal
 		}
 		obj.DefiniteH = obj.H
-	} else if s.ContentVisibility == "hidden" && s.ContainIntrinsicHeight > 0 {
+	} else if ContentVisibilitySkipped(a, obj) && s.ContainIntrinsicHeight > 0 {
 		obj.H = s.ContainIntrinsicHeight
 	} else if s.AspectRatio > 0 && obj.W > 0 {
 		obj.H = obj.W / s.AspectRatio
@@ -4776,4 +4776,23 @@ func clearanceFloor(s *style.ComputedStyle, floatBottomL, floatBottomR float32) 
 	default:
 		return 0
 	}
+}
+
+func ContentVisibilitySkipped(a *Arena, obj *Object) bool {
+	if obj == nil || obj.Style == nil {
+		return false
+	}
+	if obj.Style.ContentVisibility == "hidden" {
+		return true
+	}
+	if obj.Style.ContentVisibility != "auto" || a == nil || a.ViewportH <= 0 {
+		return false
+	}
+	margin := a.ViewportH * 0.5
+	top := obj.Y
+	bottom := obj.Y + obj.BorderH()
+	if obj.Style.Height < 0 && obj.Style.ContainIntrinsicHeight > 0 && bottom == top {
+		bottom = top + obj.Style.ContainIntrinsicHeight
+	}
+	return top > a.ViewportH+margin || bottom < -margin
 }
