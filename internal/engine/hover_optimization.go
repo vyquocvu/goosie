@@ -45,6 +45,7 @@ func (s *Session) RestyleForHover() error {
 
 		if !layoutChanged && !s.hasInFlightStyles() {
 			if s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
+				s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
 				s.styleDirty.Store(false)
 				s.layoutDirty.Store(false)
 				return nil

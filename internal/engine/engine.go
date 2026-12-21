@@ -3497,6 +3497,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		s.syncTransitions(incremental.PreviousStyles, s.Styles, time.Now())
 		layoutChanged := interactiveLayoutChanged(incremental, s.Styles, s.PseudoStyles)
 		if !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
+			s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
 			s.opMu.Unlock()
 			return nil
 		}
@@ -3507,6 +3508,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	s.workCounts.styleNodeVisits.Add(uint64(visited))
 	s.syncTransitions(s.Styles, styles, time.Now())
 	if s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
+		s.Arena.RefreshPlaceholderStyles(pseudoStyles)
 		s.Styles = styles
 		s.PseudoStyles = pseudoStyles
 		s.opMu.Unlock()

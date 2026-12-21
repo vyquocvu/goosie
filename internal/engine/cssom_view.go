@@ -345,6 +345,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		styles, pseudos, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 		s.syncTransitions(s.Styles, styles, time.Now())
 		if treeSeq == s.arenaTreeSeq && !s.hasInFlightStyles() && s.Arena != nil && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudos) && s.Arena.RefreshComputedStyles(styles) {
+			s.Arena.RefreshPlaceholderStyles(pseudos)
 			layoutStyleChanged = false
 		}
 		s.Styles = styles

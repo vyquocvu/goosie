@@ -244,6 +244,27 @@ func (a *Arena) anonNodeID(id ObjectID) uint32 {
 
 func (a *Arena) FCCount(k FCKind) uint64 { return a.PassCounts[k] }
 
+func (a *Arena) RefreshPlaceholderStyles(pseudoStyles map[style.PseudoKey]*style.ComputedStyle) {
+	if a == nil {
+		return
+	}
+	if len(pseudoStyles) == 0 {
+		a.PlaceholderStyles = nil
+		return
+	}
+	var updated map[dom.NodeID]*style.ComputedStyle
+	for key, cs := range pseudoStyles {
+		if key.Pseudo != "placeholder" || cs == nil {
+			continue
+		}
+		if updated == nil {
+			updated = make(map[dom.NodeID]*style.ComputedStyle)
+		}
+		updated[key.NodeID] = cs
+	}
+	a.PlaceholderStyles = updated
+}
+
 func (a *Arena) RefreshComputedStyles(styles map[dom.NodeID]*style.ComputedStyle) bool {
 	if a == nil {
 		return false
