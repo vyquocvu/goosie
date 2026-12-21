@@ -3506,7 +3506,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	styles, pseudoStyles, visited, _ := s.styleResolver.ResolveViewportIncremental(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
 	s.workCounts.styleNodeVisits.Add(uint64(visited))
 	s.syncTransitions(s.Styles, styles, time.Now())
-	if !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
+	if s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Styles = styles
 		s.PseudoStyles = pseudoStyles
 		s.opMu.Unlock()
