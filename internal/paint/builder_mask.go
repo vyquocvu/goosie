@@ -37,18 +37,20 @@ func (b *Builder) resolveMaskImage(obj *layout.Object, clipRect frame.Rect) imag
 			src = m
 		}
 	}
-	if src == nil && !s.MaskGradient.Empty() {
-		tw, th := resolveMaskTileSize(s.MaskSize, dw, dh, dw, dh, b.scale)
-		src = b.rasterLinearMaskGradient(&s.MaskGradient, tw, th)
-		isGrad = true
-	} else if src == nil && !s.MaskRadialGradient.Empty() {
-		tw, th := resolveMaskTileSize(s.MaskSize, dw, dh, dw, dh, b.scale)
-		src = b.rasterRadialMaskGradient(&s.MaskRadialGradient, tw, th)
-		isGrad = true
-	}
-	if src == nil && s.ClipPath != "" {
-		if poly := rasterClipPathPolygon(s.ClipPath, dw, dh, b.scale); poly != nil {
-			return poly
+	if src == nil && s.Rare != nil {
+		if !s.Rare.MaskGradient.Empty() {
+			tw, th := resolveMaskTileSize(s.MaskSize, dw, dh, dw, dh, b.scale)
+			src = b.rasterLinearMaskGradient(&s.Rare.MaskGradient, tw, th)
+			isGrad = true
+		} else if !s.Rare.MaskRadialGradient.Empty() {
+			tw, th := resolveMaskTileSize(s.MaskSize, dw, dh, dw, dh, b.scale)
+			src = b.rasterRadialMaskGradient(&s.Rare.MaskRadialGradient, tw, th)
+			isGrad = true
+		}
+		if src == nil && s.Rare.ClipPath != "" {
+			if poly := rasterClipPathPolygon(s.Rare.ClipPath, dw, dh, b.scale); poly != nil {
+				return poly
+			}
 		}
 	}
 	if src == nil {

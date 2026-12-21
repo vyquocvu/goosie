@@ -87,7 +87,11 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
 	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
-		values["font-stretch"] = canonicalFontWidthComputed(cs.FontStretch)
+		fs := ""
+		if cs.Rare != nil {
+			fs = cs.Rare.FontStretch
+		}
+		values["font-stretch"] = canonicalFontWidthComputed(fs)
 	}
 	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
 		values["position"] = "absolute"
@@ -150,6 +154,10 @@ func (s *Session) withinDisplayNone(n *dom.Node) bool {
 }
 
 func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) map[string]string {
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
 	if cs == nil {
 		return nil
 	}
@@ -170,8 +178,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("overflow", overflowKeyword(cs.Overflow))
 	put("overflow-x", overflowKeyword(cs.OverflowX))
 	put("overflow-y", overflowKeyword(cs.OverflowY))
-	put("touch-action", defaultKeyword(cs.TouchAction, "auto"))
-	put("scroll-behavior", defaultKeyword(cs.ScrollBehavior, "auto"))
+	put("touch-action", defaultKeyword(rare.TouchAction, "auto"))
+	put("scroll-behavior", defaultKeyword(rare.ScrollBehavior, "auto"))
 	put("scroll-snap-type", scrollSnapTypeValue(cs))
 	put("scroll-snap-align", defaultKeyword(cs.ScrollSnapAlign, "none"))
 	put("scroll-snap-stop", defaultKeyword(cs.ScrollSnapStop, "normal"))
@@ -208,8 +216,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	if cs.FontStyle != style.FontStyleNormal {
 		fontParts = append(fontParts, computedFontStyle(cs))
 	}
-	if cs.FontVariant != "" && !strings.EqualFold(cs.FontVariant, "normal") {
-		fontParts = append(fontParts, cs.FontVariant)
+	if rare.FontVariant != "" && !strings.EqualFold(rare.FontVariant, "normal") {
+		fontParts = append(fontParts, rare.FontVariant)
 	}
 	if cs.FontWeight > 0 && cs.FontWeight != style.WeightNormal {
 		fontParts = append(fontParts, formatCSSNumber(float64(cs.FontWeight)))
@@ -323,10 +331,10 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		pct  bool
 		calc string
 	}{
-		{"top", cs.HasTop, cs.Top, cs.TopPct, cs.TopCalc},
-		{"right", cs.HasRight, cs.Right, cs.RightPct, cs.RightCalc},
-		{"bottom", cs.HasBottom, cs.Bottom, cs.BottomPct, cs.BottomCalc},
-		{"left", cs.HasLeft, cs.Left, cs.LeftPct, cs.LeftCalc},
+		{"top", cs.HasTop, cs.Top, cs.TopPct, rare.TopCalc},
+		{"right", cs.HasRight, cs.Right, cs.RightPct, rare.RightCalc},
+		{"bottom", cs.HasBottom, cs.Bottom, cs.BottomPct, rare.BottomCalc},
+		{"left", cs.HasLeft, cs.Left, cs.LeftPct, rare.LeftCalc},
 	} {
 		if !inset.has {
 			put(inset.name, "auto")
@@ -344,16 +352,16 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	inlineStart, inlineEnd := cs.HasLeft, cs.HasRight
 	inlineStartPct, inlineEndPct := cs.LeftPct, cs.RightPct
-	inlineStartCalc, inlineEndCalc := cs.LeftCalc, cs.RightCalc
+	inlineStartCalc, inlineEndCalc := rare.LeftCalc, rare.RightCalc
 	inlineStartV, inlineEndV := cs.Left, cs.Right
 	if cs.Direction == "rtl" {
 		inlineStart, inlineEnd = cs.HasRight, cs.HasLeft
 		inlineStartPct, inlineEndPct = cs.RightPct, cs.LeftPct
-		inlineStartCalc, inlineEndCalc = cs.RightCalc, cs.LeftCalc
+		inlineStartCalc, inlineEndCalc = rare.RightCalc, rare.LeftCalc
 		inlineStartV, inlineEndV = cs.Right, cs.Left
 	}
-	put("inset-block-start", insetComputedValue(cs.HasTop, cs.TopPct, cs.TopCalc, cs.Top))
-	put("inset-block-end", insetComputedValue(cs.HasBottom, cs.BottomPct, cs.BottomCalc, cs.Bottom))
+	put("inset-block-start", insetComputedValue(cs.HasTop, cs.TopPct, rare.TopCalc, cs.Top))
+	put("inset-block-end", insetComputedValue(cs.HasBottom, cs.BottomPct, rare.BottomCalc, cs.Bottom))
 	put("inset-inline-start", insetComputedValue(inlineStart, inlineStartPct, inlineStartCalc, inlineStartV))
 	put("inset-inline-end", insetComputedValue(inlineEnd, inlineEndPct, inlineEndCalc, inlineEndV))
 	put("align-content", axisKeywordValue(cs.AlignContent, "normal"))
@@ -399,7 +407,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 			listType = "disc"
 		}
 	}
-	listPosition := cs.ListStylePosition
+	listPosition := rare.ListStylePosition
 	if listPosition == "" {
 		listPosition = "outside"
 	}
@@ -435,8 +443,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("background-position-x", backgroundPositionAxisValue(cs, 0))
 	put("background-position-y", backgroundPositionAxisValue(cs, 1))
 	put("background-size", backgroundSizeValue(cs))
-	put("background-origin", backgroundBoxList(cs.BackgroundOriginRaw, bgBoxKeyword(cs.BackgroundOrigin), false))
-	put("background-clip", backgroundBoxList(cs.BackgroundClipRaw, bgBoxKeyword(cs.BackgroundClip), true))
+	put("background-origin", backgroundBoxList(rare.BackgroundOriginRaw, bgBoxKeyword(cs.BackgroundOrigin), false))
+	put("background-clip", backgroundBoxList(rare.BackgroundClipRaw, bgBoxKeyword(cs.BackgroundClip), true))
 	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
 		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
 
@@ -494,33 +502,33 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("content", content)
 	put("will-change", defaultKeyword(cs.WillChange, "auto"))
-	put("counter-reset", counterRawValue(cs.CounterResetRaw, 0, cs.CounterReset))
-	put("counter-set", counterRawValue(cs.CounterSetRaw, 0, cs.CounterSet))
-	put("counter-increment", counterRawValue(cs.CounterIncrementRaw, 1, cs.CounterIncrement))
+	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
+	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
+	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
 
-	put("font-variant-caps", fontInitial(cs.FontVariantCaps, "normal"))
-	put("font-variant-ligatures", fontInitial(cs.FontVariantLigatures, "normal"))
-	put("font-variant-east-asian", fontInitial(cs.FontVariantEastAsian, "normal"))
-	put("font-variant-alternates", fontInitial(cs.FontVariantAlternates, "normal"))
-	put("font-variant-position", fontInitial(cs.FontVariantPosition, "normal"))
-	put("font-variant-emoji", fontInitial(cs.FontVariantEmoji, "normal"))
+	put("font-variant-caps", fontInitial(rare.FontVariantCaps, "normal"))
+	put("font-variant-ligatures", fontInitial(rare.FontVariantLigatures, "normal"))
+	put("font-variant-east-asian", fontInitial(rare.FontVariantEastAsian, "normal"))
+	put("font-variant-alternates", fontInitial(rare.FontVariantAlternates, "normal"))
+	put("font-variant-position", fontInitial(rare.FontVariantPosition, "normal"))
+	put("font-variant-emoji", fontInitial(rare.FontVariantEmoji, "normal"))
 	put("font-variant-numeric", fontInitial(cs.FontVariantNumeric, "normal"))
 	put("font-variant", fontVariantValue(cs))
-	put("font-feature-settings", fontSettingsValue(cs.FontFeatureSettings, false))
-	put("font-variation-settings", fontSettingsValue(cs.FontVariationSettings, true))
-	put("font-kerning", fontInitial(cs.FontKerning, "auto"))
-	put("font-optical-sizing", fontInitial(cs.FontOpticalSizing, "auto"))
-	put("font-size-adjust", fontInitial(cs.FontSizeAdjust, "none"))
-	put("font-synthesis", fontInitial(cs.FontSynthesis, "weight style small-caps position"))
-	put("font-synthesis-weight", fontInitial(cs.FontSynthesisWeight, "auto"))
-	put("font-synthesis-style", fontInitial(cs.FontSynthesisStyle, "auto"))
-	put("font-synthesis-small-caps", fontInitial(cs.FontSynthesisSmallCaps, "auto"))
-	put("font-synthesis-position", fontInitial(cs.FontSynthesisPosition, "auto"))
-	put("font-width", canonicalFontWidthComputed(cs.FontWidth))
+	put("font-feature-settings", fontSettingsValue(rare.FontFeatureSettings, false))
+	put("font-variation-settings", fontSettingsValue(rare.FontVariationSettings, true))
+	put("font-kerning", fontInitial(rare.FontKerning, "auto"))
+	put("font-optical-sizing", fontInitial(rare.FontOpticalSizing, "auto"))
+	put("font-size-adjust", fontInitial(rare.FontSizeAdjust, "none"))
+	put("font-synthesis", fontInitial(rare.FontSynthesis, "weight style small-caps position"))
+	put("font-synthesis-weight", fontInitial(rare.FontSynthesisWeight, "auto"))
+	put("font-synthesis-style", fontInitial(rare.FontSynthesisStyle, "auto"))
+	put("font-synthesis-small-caps", fontInitial(rare.FontSynthesisSmallCaps, "auto"))
+	put("font-synthesis-position", fontInitial(rare.FontSynthesisPosition, "auto"))
+	put("font-width", canonicalFontWidthComputed(rare.FontWidth))
 	_ = cs.FontStretchSpecified
 	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
-	put("math-style", defaultKeyword(cs.MathStyle, "normal"))
-	put("font-language-override", canonicalLanguageOverride(fontInitial(cs.FontLanguageOverride, "normal")))
+	put("math-style", defaultKeyword(rare.MathStyle, "normal"))
+	put("font-language-override", canonicalLanguageOverride(fontInitial(rare.FontLanguageOverride, "normal")))
 
 	for name, value := range cs.Custom {
 		put(name, value)
@@ -966,8 +974,12 @@ func canonicalBackgroundImageURLs(value string) string {
 }
 
 func backgroundRepeatValue(cs *style.ComputedStyle) string {
-	if cs.BackgroundRepeatRaw != "" {
-		return canonicalBackgroundRepeat(cs.BackgroundRepeatRaw)
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
+	if rare.BackgroundRepeatRaw != "" {
+		return canonicalBackgroundRepeat(rare.BackgroundRepeatRaw)
 	}
 	x := bgRepeatKeyword(cs.BackgroundRepeat)
 	y := bgRepeatKeyword(cs.BackgroundRepeatY)
@@ -3168,12 +3180,16 @@ func canonicalBackgroundPositionComputed(value string, fontSize float32) string 
 }
 
 func backgroundPositionAxisValue(cs *style.ComputedStyle, axis int) string {
-	raw := cs.BackgroundPositionXRaw
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
+	raw := rare.BackgroundPositionXRaw
 	if axis == 1 {
-		raw = cs.BackgroundPositionYRaw
+		raw = rare.BackgroundPositionYRaw
 	}
 	if strings.TrimSpace(raw) == "" {
-		raw = derivePositionAxis(cs.BackgroundPositionRaw, axis)
+		raw = derivePositionAxis(rare.BackgroundPositionRaw, axis)
 	}
 	if strings.TrimSpace(raw) == "" {
 		return "0%"
@@ -4568,8 +4584,12 @@ func borderRadiusShorthand(cs *style.ComputedStyle) string {
 }
 
 func backgroundPositionValue(cs *style.ComputedStyle) string {
-	if cs.BackgroundPositionRaw != "" {
-		return canonicalBackgroundPositionComputed(cs.BackgroundPositionRaw, cs.FontSize)
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
+	if rare.BackgroundPositionRaw != "" {
+		return canonicalBackgroundPositionComputed(rare.BackgroundPositionRaw, cs.FontSize)
 	}
 	xSet := cs.BgPosXPct || cs.BackgroundPosX != 0 || cs.BackgroundPosXMode != style.BgPosStart
 	ySet := cs.BgPosYPct || cs.BackgroundPosY != 0 || cs.BackgroundPosYMode != style.BgPosStart
@@ -4595,8 +4615,12 @@ func backgroundPositionValue(cs *style.ComputedStyle) string {
 }
 
 func backgroundSizeValue(cs *style.ComputedStyle) string {
-	if cs.BackgroundSizeRaw != "" {
-		return canonicalBackgroundSize(cs.BackgroundSizeRaw, cs.FontSize)
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
+	if rare.BackgroundSizeRaw != "" {
+		return canonicalBackgroundSize(rare.BackgroundSizeRaw, cs.FontSize)
 	}
 	if cs.BgSizeW == 0 && cs.BgSizeH == 0 {
 		return "auto"
@@ -4725,11 +4749,15 @@ func counterValue(counters map[string]int) string {
 }
 
 func fontVariantValue(cs *style.ComputedStyle) string {
-	if cs.FontVariant != "" && cs.FontVariant != "normal" {
-		return cs.FontVariant
+	var rare style.RareStyle
+	if cs != nil && cs.Rare != nil {
+		rare = *cs.Rare
+	}
+	if rare.FontVariant != "" && rare.FontVariant != "normal" {
+		return rare.FontVariant
 	}
 	tokens := make([]string, 0, 4)
-	for _, value := range []string{cs.FontVariantLigatures, cs.FontVariantCaps, cs.FontVariantNumeric, cs.FontVariantEastAsian, cs.FontVariantAlternates, cs.FontVariantPosition, cs.FontVariantEmoji} {
+	for _, value := range []string{rare.FontVariantLigatures, rare.FontVariantCaps, cs.FontVariantNumeric, rare.FontVariantEastAsian, rare.FontVariantAlternates, rare.FontVariantPosition, rare.FontVariantEmoji} {
 		value = strings.TrimSpace(value)
 		if value != "" && value != "normal" {
 			tokens = append(tokens, value)

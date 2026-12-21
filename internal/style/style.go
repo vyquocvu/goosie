@@ -220,15 +220,74 @@ type StartingStyle struct {
 	Values     map[string]string
 }
 
+type RareStyle struct {
+	MaskRadialGradient     RadialGradient
+	MaskGradient           Gradient
+	ClipPath               string
+	TopCalc                string
+	RightCalc              string
+	BottomCalc             string
+	LeftCalc               string
+	BackgroundOriginRaw    string
+	BackgroundClipRaw      string
+	BackgroundSizeRaw      string
+	BackgroundPositionRaw  string
+	BackgroundPositionXRaw string
+	BackgroundPositionYRaw string
+	BackgroundRepeatRaw    string
+	ListStylePosition      string
+	FlexBasisRaw           string
+	CounterResetRaw        string
+	CounterSetRaw          string
+	CounterIncrementRaw    string
+	ScrollBehavior         string
+	TouchAction            string
+	FontVariant            string
+	FontVariantCaps        string
+	FontVariantLigatures   string
+	FontVariantEastAsian   string
+	FontVariantAlternates  string
+	FontVariantPosition    string
+	FontVariantEmoji       string
+	FontFeatureSettings    string
+	FontVariationSettings  string
+	FontKerning            string
+	FontOpticalSizing      string
+	FontSizeAdjust         string
+	FontSynthesis          string
+	FontSynthesisWeight    string
+	FontSynthesisStyle     string
+	FontSynthesisSmallCaps string
+	FontSynthesisPosition  string
+	FontStretch            string
+	FontWidth              string
+	FontLanguageOverride   string
+	MathStyle              string
+}
+
+func (s *ComputedStyle) ensureRare() *RareStyle {
+	if s.Rare == nil {
+		s.Rare = &RareStyle{}
+	}
+	return s.Rare
+}
+
+func (s *ComputedStyle) cloneRare() {
+	if s.Rare != nil {
+		r := *s.Rare
+		s.Rare = &r
+	}
+}
+
 type ComputedStyle struct {
+	Rare                     *RareStyle
+	FlexBasisRaw             string
 	Animations               css.AnimationList
 	BorderImage              css.BorderImage
 	BackgroundRadialGradient RadialGradient
-	MaskRadialGradient       RadialGradient
 	AnimationTiming          css.TimingFunc
 	inheritedFont            fontGroup
 	BackgroundGradient       Gradient
-	MaskGradient             Gradient
 	ContentParts             []ContentPart
 	BoxShadow                []css.BoxShadow
 	TextShadow               []css.TextShadow
@@ -273,10 +332,6 @@ type ComputedStyle struct {
 	BorderBottomStyle        string
 	BorderLeftStyle          string
 	OutlineStyle             string
-	TopCalc                  string
-	RightCalc                string
-	BottomCalc               string
-	LeftCalc                 string
 	ColorRaw                 string
 	BackgroundColorRaw       string
 	BackgroundImage          string
@@ -284,9 +339,6 @@ type ComputedStyle struct {
 	MaskRepeat               string
 	MaskSize                 string
 	MaskPosition             string
-	ClipPath                 string
-	BackgroundOriginRaw      string
-	BackgroundClipRaw        string
 	WillChange               string
 	FontFamilyRaw            string
 	CustomFamily             string
@@ -296,41 +348,13 @@ type ComputedStyle struct {
 	TextTransform            string
 	VerticalAlign            string
 	ListStyleTypeRaw         string
-	ListStylePosition        string
 	ListStyleImage           string
 	BackgroundAttachment     string
 	BackgroundImageRaw       string
-	BackgroundSizeRaw        string
-	BackgroundPositionRaw    string
-	BackgroundPositionXRaw   string
-	BackgroundPositionYRaw   string
-	BackgroundRepeatRaw      string
-	FontVariant              string
-	FontVariantCaps          string
-	FontVariantLigatures     string
-	FontVariantEastAsian     string
-	FontVariantAlternates    string
-	FontVariantPosition      string
-	FontVariantEmoji         string
-	FontFeatureSettings      string
-	FontVariationSettings    string
-	FontKerning              string
-	FontOpticalSizing        string
-	FontSizeAdjust           string
-	FontSynthesis            string
-	FontSynthesisWeight      string
-	FontSynthesisStyle       string
-	FontSynthesisSmallCaps   string
-	FontSynthesisPosition    string
-	FontStretch              string
-	FontWidth                string
-	FontLanguageOverride     string
-	MathStyle                string
 	JustifyContent           string
 	JustifySelf              string
 	AlignItems               string
 	AlignSelf                string
-	FlexBasisRaw             string
 	ObjectFit                string
 	GridTemplateColumns      string
 	GridTemplateRows         string
@@ -349,14 +373,10 @@ type ComputedStyle struct {
 	Overlay                  string
 	Content                  string
 	ContentRaw               string
-	CounterResetRaw          string
-	CounterSetRaw            string
-	CounterIncrementRaw      string
 	AnimationName            string
 	AnimationPlayState       string
 	ContainerType            string
 	ContainerName            string
-	ScrollBehavior           string
 	ScrollSnapType           string
 	ScrollSnapStrictness     string
 	ScrollSnapAlign          string
@@ -365,7 +385,6 @@ type ComputedStyle struct {
 	UserSelect               string
 	OverscrollBehaviorX      string
 	OverscrollBehaviorY      string
-	TouchAction              string
 	WordBreak                string
 	OverflowWrap             string
 	Hyphens                  string
@@ -553,8 +572,11 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	s.BorderRadius = [4][2]float32{}
 	s.BorderRadiusPct = [4][2]bool{}
 	s.MaskImage = ""
-	s.MaskGradient = Gradient{}
-	s.MaskRadialGradient = RadialGradient{}
+	if s.Rare != nil {
+		s.cloneRare()
+		s.Rare.MaskGradient = Gradient{}
+		s.Rare.MaskRadialGradient = RadialGradient{}
+	}
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
@@ -602,8 +624,11 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.BackgroundColor = css.Color{}
 	s.BackgroundImage = ""
 	s.MaskImage = ""
-	s.MaskGradient = Gradient{}
-	s.MaskRadialGradient = RadialGradient{}
+	if s.Rare != nil {
+		s.cloneRare()
+		s.Rare.MaskGradient = Gradient{}
+		s.Rare.MaskRadialGradient = RadialGradient{}
+	}
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
@@ -679,7 +704,6 @@ func defaultStyleInit() ComputedStyle {
 		Quotes:                 []string{"“", "”", "‘", "’"},
 		AccentColor:            css.Color{},
 		AspectRatio:            0,
-		ScrollBehavior:         "auto",
 		ScrollSnapType:         "none",
 		ScrollSnapStrictness:   "proximity",
 		ScrollSnapAlign:        "none",
@@ -689,7 +713,6 @@ func defaultStyleInit() ComputedStyle {
 		CaretColor:             css.Color{},
 		OverscrollBehaviorX:    "auto",
 		OverscrollBehaviorY:    "auto",
-		TouchAction:            "auto",
 		WordBreak:              "normal",
 		OverflowWrap:           "normal",
 		Hyphens:                "manual",
@@ -698,7 +721,6 @@ func defaultStyleInit() ComputedStyle {
 		ColumnGapNormal:        true,
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
-		MathStyle:              "normal",
 	}
 }
 
@@ -4024,9 +4046,6 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
 	cs.FontFamilyRaw = parent.FontFamilyRaw
-	cs.CounterResetRaw = parent.CounterResetRaw
-	cs.CounterSetRaw = parent.CounterSetRaw
-	cs.CounterIncrementRaw = parent.CounterIncrementRaw
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
@@ -4055,29 +4074,35 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.BorderSpacingV = parent.BorderSpacingV
 	cs.ListStyleType = parent.ListStyleType
 	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
-	cs.ListStylePosition = parent.ListStylePosition
 	cs.ListStyleImage = parent.ListStyleImage
-	cs.FontVariant = parent.FontVariant
-	cs.FontVariantCaps = parent.FontVariantCaps
-	cs.FontVariantLigatures = parent.FontVariantLigatures
-	cs.FontVariantEastAsian = parent.FontVariantEastAsian
-	cs.FontVariantAlternates = parent.FontVariantAlternates
-	cs.FontVariantPosition = parent.FontVariantPosition
-	cs.FontVariantEmoji = parent.FontVariantEmoji
-	cs.FontFeatureSettings = parent.FontFeatureSettings
-	cs.FontVariationSettings = parent.FontVariationSettings
-	cs.FontKerning = parent.FontKerning
-	cs.FontOpticalSizing = parent.FontOpticalSizing
-	cs.FontSizeAdjust = parent.FontSizeAdjust
-	cs.FontSynthesis = parent.FontSynthesis
-	cs.FontSynthesisWeight = parent.FontSynthesisWeight
-	cs.FontSynthesisStyle = parent.FontSynthesisStyle
-	cs.FontSynthesisSmallCaps = parent.FontSynthesisSmallCaps
-	cs.FontSynthesisPosition = parent.FontSynthesisPosition
-	cs.FontStretch = parent.FontStretch
-	cs.FontWidth = parent.FontWidth
-	cs.FontLanguageOverride = parent.FontLanguageOverride
-	cs.MathStyle = parent.MathStyle
+	if pr := parent.Rare; pr != nil {
+		cr := cs.ensureRare()
+		cr.CounterResetRaw = pr.CounterResetRaw
+		cr.CounterSetRaw = pr.CounterSetRaw
+		cr.CounterIncrementRaw = pr.CounterIncrementRaw
+		cr.ListStylePosition = pr.ListStylePosition
+		cr.FontVariant = pr.FontVariant
+		cr.FontVariantCaps = pr.FontVariantCaps
+		cr.FontVariantLigatures = pr.FontVariantLigatures
+		cr.FontVariantEastAsian = pr.FontVariantEastAsian
+		cr.FontVariantAlternates = pr.FontVariantAlternates
+		cr.FontVariantPosition = pr.FontVariantPosition
+		cr.FontVariantEmoji = pr.FontVariantEmoji
+		cr.FontFeatureSettings = pr.FontFeatureSettings
+		cr.FontVariationSettings = pr.FontVariationSettings
+		cr.FontKerning = pr.FontKerning
+		cr.FontOpticalSizing = pr.FontOpticalSizing
+		cr.FontSizeAdjust = pr.FontSizeAdjust
+		cr.FontSynthesis = pr.FontSynthesis
+		cr.FontSynthesisWeight = pr.FontSynthesisWeight
+		cr.FontSynthesisStyle = pr.FontSynthesisStyle
+		cr.FontSynthesisSmallCaps = pr.FontSynthesisSmallCaps
+		cr.FontSynthesisPosition = pr.FontSynthesisPosition
+		cr.FontStretch = pr.FontStretch
+		cr.FontWidth = pr.FontWidth
+		cr.FontLanguageOverride = pr.FontLanguageOverride
+		cr.MathStyle = pr.MathStyle
+	}
 	cs.ColorScheme = parent.ColorScheme
 	if len(parent.Quotes) > 0 {
 		cs.Quotes = parent.Quotes
@@ -4411,6 +4436,18 @@ func computedStyleEqual(a, b *ComputedStyle) bool {
 	right.Custom = nil
 	left.Starting = nil
 	right.Starting = nil
+	var lr, rr RareStyle
+	if left.Rare != nil {
+		lr = *left.Rare
+		left.Rare = nil
+	}
+	if right.Rare != nil {
+		rr = *right.Rare
+		right.Rare = nil
+	}
+	if !reflect.DeepEqual(lr, rr) {
+		return false
+	}
 	return reflect.DeepEqual(left, right)
 }
 
@@ -4579,7 +4616,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "scroll-behavior":
 		switch strings.TrimSpace(strings.ToLower(value)) {
 		case "auto", "smooth":
-			cs.ScrollBehavior = strings.TrimSpace(strings.ToLower(value))
+			cs.ensureRare().ScrollBehavior = strings.TrimSpace(strings.ToLower(value))
 		}
 	case "scroll-snap-type":
 		fields := strings.Fields(strings.ToLower(value))
@@ -4721,13 +4758,13 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "counter-reset":
 		cs.CounterReset = ParseCounterDecls(value, 0)
-		cs.CounterResetRaw = strings.TrimSpace(value)
+		cs.ensureRare().CounterResetRaw = strings.TrimSpace(value)
 	case "counter-set":
 		cs.CounterSet = ParseCounterDecls(value, 0)
-		cs.CounterSetRaw = strings.TrimSpace(value)
+		cs.ensureRare().CounterSetRaw = strings.TrimSpace(value)
 	case "counter-increment":
 		cs.CounterIncrement = ParseCounterDecls(value, 1)
-		cs.CounterIncrementRaw = strings.TrimSpace(value)
+		cs.ensureRare().CounterIncrementRaw = strings.TrimSpace(value)
 	case "contain":
 		cs.Contain = strings.ToLower(strings.TrimSpace(value))
 	case "opacity":
@@ -5214,9 +5251,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.HasTop = lengthSpecified(parsed)
 			cs.TopPct = parsed.Type == css.ValuePercentage
 			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
-				cs.TopCalc = strings.TrimSpace(value)
+				cs.ensureRare().TopCalc = strings.TrimSpace(value)
 			} else {
-				cs.TopCalc = ""
+				if cs.Rare != nil {
+					cs.Rare.TopCalc = ""
+				}
 			}
 		}
 	case "right":
@@ -5228,9 +5267,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.HasRight = lengthSpecified(parsed)
 			cs.RightPct = parsed.Type == css.ValuePercentage
 			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
-				cs.RightCalc = strings.TrimSpace(value)
+				cs.ensureRare().RightCalc = strings.TrimSpace(value)
 			} else {
-				cs.RightCalc = ""
+				if cs.Rare != nil {
+					cs.Rare.RightCalc = ""
+				}
 			}
 		}
 	case "bottom":
@@ -5242,9 +5283,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.HasBottom = lengthSpecified(parsed)
 			cs.BottomPct = parsed.Type == css.ValuePercentage
 			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
-				cs.BottomCalc = strings.TrimSpace(value)
+				cs.ensureRare().BottomCalc = strings.TrimSpace(value)
 			} else {
-				cs.BottomCalc = ""
+				if cs.Rare != nil {
+					cs.Rare.BottomCalc = ""
+				}
 			}
 		}
 	case "left":
@@ -5256,9 +5299,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.HasLeft = lengthSpecified(parsed)
 			cs.LeftPct = parsed.Type == css.ValuePercentage
 			if parsed.Type == css.ValueFunc && parsed.FuncHasPercent() {
-				cs.LeftCalc = strings.TrimSpace(value)
+				cs.ensureRare().LeftCalc = strings.TrimSpace(value)
 			} else {
-				cs.LeftCalc = ""
+				if cs.Rare != nil {
+					cs.Rare.LeftCalc = ""
+				}
 			}
 		}
 	case "inset":
@@ -5336,24 +5381,24 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasTop = lengthSpecified(parsed)
 		cs.TopPct = parsed.Type == css.ValuePercentage
-		cs.TopCalc = insetCalcString(parsed, value)
+		cs.ensureRare().TopCalc = insetCalcString(parsed, value)
 	case "inset-block-end":
 		cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		cs.HasBottom = lengthSpecified(parsed)
 		cs.BottomPct = parsed.Type == css.ValuePercentage
-		cs.BottomCalc = insetCalcString(parsed, value)
+		cs.ensureRare().BottomCalc = insetCalcString(parsed, value)
 	case "inset-inline-start":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 		if cs.Direction == "rtl" {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
 			cs.RightPct = parsed.Type == css.ValuePercentage
-			cs.RightCalc = insetCalcString(parsed, value)
+			cs.ensureRare().RightCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
 			cs.LeftPct = parsed.Type == css.ValuePercentage
-			cs.LeftCalc = insetCalcString(parsed, value)
+			cs.ensureRare().LeftCalc = insetCalcString(parsed, value)
 		}
 	case "inset-inline-end":
 		val := resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -5361,16 +5406,16 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.Left = val
 			cs.HasLeft = lengthSpecified(parsed)
 			cs.LeftPct = parsed.Type == css.ValuePercentage
-			cs.LeftCalc = insetCalcString(parsed, value)
+			cs.ensureRare().LeftCalc = insetCalcString(parsed, value)
 		} else {
 			cs.Right = val
 			cs.HasRight = lengthSpecified(parsed)
 			cs.RightPct = parsed.Type == css.ValuePercentage
-			cs.RightCalc = insetCalcString(parsed, value)
+			cs.ensureRare().RightCalc = insetCalcString(parsed, value)
 		}
 
 	case "math-style":
-		cs.MathStyle = strings.ToLower(strings.TrimSpace(value))
+		cs.ensureRare().MathStyle = strings.ToLower(strings.TrimSpace(value))
 
 	case "color-scheme":
 		cs.ColorScheme = strings.ToLower(strings.TrimSpace(value))
@@ -5408,12 +5453,24 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundColorRaw = ""
 		cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
 	case "background":
-		cs.BackgroundPositionXRaw = ""
-		cs.BackgroundPositionYRaw = ""
-		cs.BackgroundPositionRaw = ""
-		cs.BackgroundSizeRaw = ""
-		cs.BackgroundOriginRaw = ""
-		cs.BackgroundClipRaw = ""
+		if cs.Rare != nil {
+			cs.Rare.BackgroundPositionXRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundPositionYRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundPositionRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundSizeRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundOriginRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundClipRaw = ""
+		}
 		cs.BackgroundOrigin = BgBoxPadding
 		cs.BackgroundClip = BgBoxBorder
 		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
@@ -5431,8 +5488,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundImage = extractBackgroundURL(value)
 		cs.BackgroundImageRaw = strings.TrimSpace(value)
 	case "mask-image", "-webkit-mask-image":
-		cs.MaskGradient = parseGradient(value)
-		cs.MaskRadialGradient = parseRadialGradient(value)
+		cs.ensureRare().MaskGradient = parseGradient(value)
+		cs.ensureRare().MaskRadialGradient = parseRadialGradient(value)
 		cs.MaskImage = extractBackgroundURL(value)
 	case "mask-repeat", "-webkit-mask-repeat":
 		cs.MaskRepeat = strings.ToLower(strings.TrimSpace(value))
@@ -5441,46 +5498,52 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "clip-path", "-webkit-clip-path":
 		v := strings.TrimSpace(value)
 		if strings.EqualFold(v, "none") {
-			cs.ClipPath = ""
+			if cs.Rare != nil {
+				cs.Rare.ClipPath = ""
+			}
 		} else {
-			cs.ClipPath = v
+			cs.ensureRare().ClipPath = v
 		}
 	case "mask-position", "-webkit-mask-position":
 		cs.MaskPosition = strings.ToLower(strings.TrimSpace(value))
 	case "mask", "-webkit-mask":
 		v := strings.TrimSpace(value)
-		cs.MaskGradient = parseGradient(v)
-		cs.MaskRadialGradient = parseRadialGradient(v)
+		cs.ensureRare().MaskGradient = parseGradient(v)
+		cs.ensureRare().MaskRadialGradient = parseRadialGradient(v)
 		if u := extractBackgroundURL(v); u != "" {
 			cs.MaskImage = u
-		} else if !cs.MaskGradient.Empty() || !cs.MaskRadialGradient.Empty() {
+		} else if !cs.ensureRare().MaskGradient.Empty() || !cs.ensureRare().MaskRadialGradient.Empty() {
 			cs.MaskImage = ""
 		}
 	case "background-repeat":
 		cs.BackgroundRepeat, cs.BackgroundRepeatY = parseBackgroundRepeat(value)
-		cs.BackgroundRepeatRaw = strings.ToLower(strings.TrimSpace(value))
+		cs.ensureRare().BackgroundRepeatRaw = strings.ToLower(strings.TrimSpace(value))
 	case "background-attachment":
 		cs.BackgroundAttachment = strings.ToLower(strings.TrimSpace(value))
 	case "background-origin":
 		cs.BackgroundOrigin = parseBackgroundBox(value, false)
-		cs.BackgroundOriginRaw = strings.TrimSpace(value)
+		cs.ensureRare().BackgroundOriginRaw = strings.TrimSpace(value)
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
-		cs.BackgroundClipRaw = strings.TrimSpace(value)
+		cs.ensureRare().BackgroundClipRaw = strings.TrimSpace(value)
 	case "will-change":
 		cs.WillChange = strings.TrimSpace(value)
 	case "background-size":
 		parseBackgroundSize(cs, value)
-		cs.BackgroundSizeRaw = strings.TrimSpace(value)
+		cs.ensureRare().BackgroundSizeRaw = strings.TrimSpace(value)
 	case "background-position":
 		parseBackgroundPosition(cs, value)
-		cs.BackgroundPositionRaw = strings.TrimSpace(value)
-		cs.BackgroundPositionXRaw = ""
-		cs.BackgroundPositionYRaw = ""
+		cs.ensureRare().BackgroundPositionRaw = strings.TrimSpace(value)
+		if cs.Rare != nil {
+			cs.Rare.BackgroundPositionXRaw = ""
+		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundPositionYRaw = ""
+		}
 	case "background-position-x":
-		cs.BackgroundPositionXRaw = strings.TrimSpace(value)
+		cs.ensureRare().BackgroundPositionXRaw = strings.TrimSpace(value)
 	case "background-position-y":
-		cs.BackgroundPositionYRaw = strings.TrimSpace(value)
+		cs.ensureRare().BackgroundPositionYRaw = strings.TrimSpace(value)
 
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
@@ -5650,7 +5713,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			}
 		}
 		if valid {
-			cs.TouchAction = strings.Join(tokens, " ")
+			cs.ensureRare().TouchAction = strings.Join(tokens, " ")
 		}
 
 	case "overscroll-behavior":
@@ -5762,46 +5825,46 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 		switch prop {
 		case "font-variant-caps":
-			cs.FontVariantCaps = strings.ToLower(v)
+			cs.ensureRare().FontVariantCaps = strings.ToLower(v)
 		case "font-variant-ligatures":
-			cs.FontVariantLigatures = strings.ToLower(v)
+			cs.ensureRare().FontVariantLigatures = strings.ToLower(v)
 		case "font-variant-east-asian":
-			cs.FontVariantEastAsian = strings.ToLower(v)
+			cs.ensureRare().FontVariantEastAsian = strings.ToLower(v)
 		case "font-variant-alternates":
-			cs.FontVariantAlternates = strings.ToLower(v)
+			cs.ensureRare().FontVariantAlternates = strings.ToLower(v)
 		case "font-variant-position":
-			cs.FontVariantPosition = strings.ToLower(v)
+			cs.ensureRare().FontVariantPosition = strings.ToLower(v)
 		case "font-variant-emoji":
-			cs.FontVariantEmoji = strings.ToLower(v)
+			cs.ensureRare().FontVariantEmoji = strings.ToLower(v)
 		case "font-feature-settings":
-			cs.FontFeatureSettings = v
+			cs.ensureRare().FontFeatureSettings = v
 		case "font-variation-settings":
-			cs.FontVariationSettings = v
+			cs.ensureRare().FontVariationSettings = v
 		case "font-kerning":
-			cs.FontKerning = strings.ToLower(v)
+			cs.ensureRare().FontKerning = strings.ToLower(v)
 		case "font-optical-sizing":
-			cs.FontOpticalSizing = strings.ToLower(v)
+			cs.ensureRare().FontOpticalSizing = strings.ToLower(v)
 		case "font-size-adjust":
-			cs.FontSizeAdjust = v
+			cs.ensureRare().FontSizeAdjust = v
 		case "font-synthesis":
-			cs.FontSynthesis = strings.ToLower(v)
+			cs.ensureRare().FontSynthesis = strings.ToLower(v)
 		case "font-synthesis-weight":
-			cs.FontSynthesisWeight = strings.ToLower(v)
+			cs.ensureRare().FontSynthesisWeight = strings.ToLower(v)
 		case "font-synthesis-style":
-			cs.FontSynthesisStyle = strings.ToLower(v)
+			cs.ensureRare().FontSynthesisStyle = strings.ToLower(v)
 		case "font-synthesis-small-caps":
-			cs.FontSynthesisSmallCaps = strings.ToLower(v)
+			cs.ensureRare().FontSynthesisSmallCaps = strings.ToLower(v)
 		case "font-synthesis-position":
-			cs.FontSynthesisPosition = strings.ToLower(v)
+			cs.ensureRare().FontSynthesisPosition = strings.ToLower(v)
 		case "font-stretch":
-			cs.FontStretch = strings.ToLower(v)
-			cs.FontWidth = strings.ToLower(v)
+			cs.ensureRare().FontStretch = strings.ToLower(v)
+			cs.ensureRare().FontWidth = strings.ToLower(v)
 			cs.FontStretchSpecified = true
 		case "font-width":
-			cs.FontWidth = strings.ToLower(v)
-			cs.FontStretch = strings.ToLower(v)
+			cs.ensureRare().FontWidth = strings.ToLower(v)
+			cs.ensureRare().FontStretch = strings.ToLower(v)
 		case "font-language-override":
-			cs.FontLanguageOverride = v
+			cs.ensureRare().FontLanguageOverride = v
 		}
 	case "font-variant":
 		parseFontVariantShorthand(cs, value)
@@ -5816,9 +5879,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "list-style-position":
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v == "inside" || v == "outside" {
-			cs.ListStylePosition = v
+			cs.ensureRare().ListStylePosition = v
 		} else if v == "initial" || v == "unset" {
-			cs.ListStylePosition = "outside"
+			cs.ensureRare().ListStylePosition = "outside"
 		}
 	case "list-style-image":
 		cs.ListStyleImage = strings.TrimSpace(value)
@@ -7375,7 +7438,7 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 			if len(size) > 0 {
 				joined := strings.Join(size, " ")
 				parseBackgroundSize(cs, joined)
-				cs.BackgroundSizeRaw = joined
+				cs.ensureRare().BackgroundSizeRaw = joined
 			}
 			continue
 		}
@@ -7402,22 +7465,22 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 	if len(pos) > 0 {
 		joined := strings.Join(pos, " ")
 		parseBackgroundPosition(cs, joined)
-		cs.BackgroundPositionRaw = joined
+		cs.ensureRare().BackgroundPositionRaw = joined
 	}
 	switch len(boxes) {
 	case 1:
-		cs.BackgroundOriginRaw = boxes[0]
-		cs.BackgroundClipRaw = boxes[0]
+		cs.ensureRare().BackgroundOriginRaw = boxes[0]
+		cs.ensureRare().BackgroundClipRaw = boxes[0]
 	case 2:
 		if boxes[0] == "text" || boxes[0] == "border-area" || boxes[1] == "text" || boxes[1] == "border-area" {
 			sorted := append([]string(nil), boxes...)
 			if sorted[0] > sorted[1] {
 				sorted[0], sorted[1] = sorted[1], sorted[0]
 			}
-			cs.BackgroundClipRaw = strings.Join(sorted, " ")
+			cs.ensureRare().BackgroundClipRaw = strings.Join(sorted, " ")
 		} else {
-			cs.BackgroundOriginRaw = boxes[0]
-			cs.BackgroundClipRaw = boxes[1]
+			cs.ensureRare().BackgroundOriginRaw = boxes[0]
+			cs.ensureRare().BackgroundClipRaw = boxes[1]
 		}
 	}
 }
@@ -8522,7 +8585,7 @@ func fontLonghandInitial(prop string) string {
 }
 
 func parseFontVariantShorthand(cs *ComputedStyle, value string) {
-	cs.FontVariant = strings.ToLower(strings.TrimSpace(value))
+	cs.ensureRare().FontVariant = strings.ToLower(strings.TrimSpace(value))
 	caps := map[string]bool{"small-caps": true, "all-small-caps": true, "petite-caps": true, "all-petite-caps": true, "unicase": true, "titling-caps": true}
 	ligatures := map[string]bool{"none": true, "common-ligatures": true, "no-common-ligatures": true, "discretionary-ligatures": true, "no-discretionary-ligatures": true, "historical-ligatures": true, "no-historical-ligatures": true, "contextual": true, "no-contextual": true}
 	eastAsian := map[string]bool{"jis78": true, "jis83": true, "jis90": true, "jis04": true, "simplified": true, "traditional": true, "full-width": true, "proportional-width": true, "ruby": true}
@@ -8531,20 +8594,20 @@ func parseFontVariantShorthand(cs *ComputedStyle, value string) {
 	for _, token := range splitTopLevelSpace(strings.ToLower(strings.TrimSpace(value))) {
 		switch {
 		case caps[token]:
-			cs.FontVariantCaps = token
+			cs.ensureRare().FontVariantCaps = token
 		case ligatures[token]:
-			cs.FontVariantLigatures = token
+			cs.ensureRare().FontVariantLigatures = token
 		case eastAsian[token]:
-			cs.FontVariantEastAsian = token
+			cs.ensureRare().FontVariantEastAsian = token
 		case position[token]:
-			cs.FontVariantPosition = token
+			cs.ensureRare().FontVariantPosition = token
 		case emoji[token]:
-			cs.FontVariantEmoji = token
+			cs.ensureRare().FontVariantEmoji = token
 		case strings.HasPrefix(token, "historical-forms"), strings.HasPrefix(token, "styleset("),
 			strings.HasPrefix(token, "stylistic("), strings.HasPrefix(token, "character-variant("),
 			strings.HasPrefix(token, "swash("), strings.HasPrefix(token, "ornaments("),
 			strings.HasPrefix(token, "annotation("):
-			cs.FontVariantAlternates = token
+			cs.ensureRare().FontVariantAlternates = token
 		default:
 			if strings.HasPrefix(token, "lining-nums") || strings.HasPrefix(token, "oldstyle-nums") ||
 				strings.HasPrefix(token, "proportional-nums") || strings.HasPrefix(token, "tabular-nums") ||
@@ -8593,7 +8656,7 @@ func parseListStyleShorthand(cs *ComputedStyle, value string) {
 	cs.ListStyleTypeRaw = typeRaw
 	cs.ListStyleType = parseListStyleType(typeLower)
 	cs.ListStyleImage = imageRaw
-	cs.ListStylePosition = position
+	cs.ensureRare().ListStylePosition = position
 }
 
 func validAlignKeyword(value string) bool {
@@ -8620,6 +8683,10 @@ func copyCounterMap(dst *ComputedStyle, src map[string]int, target *map[string]i
 }
 
 func copyProperty(cs, src *ComputedStyle, prop string) {
+	var srcRare RareStyle
+	if src.Rare != nil {
+		srcRare = *src.Rare
+	}
 	if cs == nil || src == nil {
 		return
 	}
@@ -8687,7 +8754,11 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "overflow-y":
 		cs.OverflowY = src.OverflowY
 	case "scroll-behavior":
-		cs.ScrollBehavior = src.ScrollBehavior
+		if src.Rare != nil {
+			cs.ensureRare().ScrollBehavior = src.Rare.ScrollBehavior
+		} else if cs.Rare != nil {
+			cs.Rare.ScrollBehavior = ""
+		}
 	case "text-decoration":
 		cs.TextDecoration, cs.TextDecorationStyle = src.TextDecoration, src.TextDecorationStyle
 		cs.TextDecorationColor, cs.TextDecorationThickness = src.TextDecorationColor, src.TextDecorationThickness
@@ -8707,10 +8778,22 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 			cs.BackgroundImageRaw = src.BackgroundImageRaw
 			cs.BackgroundRepeat = src.BackgroundRepeat
 			cs.BackgroundRepeatY = src.BackgroundRepeatY
-			cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+			if src.Rare != nil {
+				cs.ensureRare().BackgroundRepeatRaw = src.Rare.BackgroundRepeatRaw
+			} else if cs.Rare != nil {
+				cs.Rare.BackgroundRepeatRaw = ""
+			}
 			cs.BackgroundAttachment = src.BackgroundAttachment
-			cs.BackgroundSizeRaw = src.BackgroundSizeRaw
-			cs.BackgroundPositionRaw = src.BackgroundPositionRaw
+			if src.Rare != nil {
+				cs.ensureRare().BackgroundSizeRaw = src.Rare.BackgroundSizeRaw
+			} else if cs.Rare != nil {
+				cs.Rare.BackgroundSizeRaw = ""
+			}
+			if src.Rare != nil {
+				cs.ensureRare().BackgroundPositionRaw = src.Rare.BackgroundPositionRaw
+			} else if cs.Rare != nil {
+				cs.Rare.BackgroundPositionRaw = ""
+			}
 			cs.BackgroundOrigin = src.BackgroundOrigin
 			cs.BackgroundClip = src.BackgroundClip
 		}
@@ -8722,26 +8805,54 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "background-repeat":
 		cs.BackgroundRepeat = src.BackgroundRepeat
 		cs.BackgroundRepeatY = src.BackgroundRepeatY
-		cs.BackgroundRepeatRaw = src.BackgroundRepeatRaw
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundRepeatRaw = src.Rare.BackgroundRepeatRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundRepeatRaw = ""
+		}
 	case "background-attachment":
 		cs.BackgroundAttachment = src.BackgroundAttachment
 	case "background-size":
-		cs.BackgroundSizeRaw = src.BackgroundSizeRaw
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundSizeRaw = src.Rare.BackgroundSizeRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundSizeRaw = ""
+		}
 		cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
 		cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
 	case "background-position", "background-position-x", "background-position-y":
-		cs.BackgroundPositionRaw = src.BackgroundPositionRaw
-		cs.BackgroundPositionXRaw = src.BackgroundPositionXRaw
-		cs.BackgroundPositionYRaw = src.BackgroundPositionYRaw
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundPositionRaw = src.Rare.BackgroundPositionRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundPositionRaw = ""
+		}
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundPositionXRaw = src.Rare.BackgroundPositionXRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundPositionXRaw = ""
+		}
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundPositionYRaw = src.Rare.BackgroundPositionYRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundPositionYRaw = ""
+		}
 		cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
 		cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
 		cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
 	case "background-origin":
 		cs.BackgroundOrigin = src.BackgroundOrigin
-		cs.BackgroundOriginRaw = src.BackgroundOriginRaw
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundOriginRaw = src.Rare.BackgroundOriginRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundOriginRaw = ""
+		}
 	case "background-clip":
 		cs.BackgroundClip = src.BackgroundClip
-		cs.BackgroundClipRaw = src.BackgroundClipRaw
+		if src.Rare != nil {
+			cs.ensureRare().BackgroundClipRaw = src.Rare.BackgroundClipRaw
+		} else if cs.Rare != nil {
+			cs.Rare.BackgroundClipRaw = ""
+		}
 	case "align-content":
 		cs.AlignContent = src.AlignContent
 	case "align-items":
@@ -8805,7 +8916,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.HasBottom, cs.Bottom = src.HasBottom, src.Bottom
 		cs.HasLeft, cs.Left = src.HasLeft, src.Left
 		cs.TopPct, cs.RightPct, cs.BottomPct, cs.LeftPct = src.TopPct, src.RightPct, src.BottomPct, src.LeftPct
-		cs.TopCalc, cs.RightCalc, cs.BottomCalc, cs.LeftCalc = src.TopCalc, src.RightCalc, src.BottomCalc, src.LeftCalc
+		cs.ensureRare().TopCalc, cs.ensureRare().RightCalc, cs.ensureRare().BottomCalc, cs.ensureRare().LeftCalc = srcRare.TopCalc, srcRare.RightCalc, srcRare.BottomCalc, srcRare.LeftCalc
 	case "z-index":
 		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
 	case "border-width":
@@ -8875,22 +8986,38 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.TableLayout = src.TableLayout
 	case "counter-reset":
 		copyCounterMap(cs, src.CounterReset, &cs.CounterReset)
-		cs.CounterResetRaw = src.CounterResetRaw
+		if src.Rare != nil {
+			cs.ensureRare().CounterResetRaw = src.Rare.CounterResetRaw
+		} else if cs.Rare != nil {
+			cs.Rare.CounterResetRaw = ""
+		}
 	case "counter-set":
 		copyCounterMap(cs, src.CounterSet, &cs.CounterSet)
-		cs.CounterSetRaw = src.CounterSetRaw
+		if src.Rare != nil {
+			cs.ensureRare().CounterSetRaw = src.Rare.CounterSetRaw
+		} else if cs.Rare != nil {
+			cs.Rare.CounterSetRaw = ""
+		}
 	case "counter-increment":
 		copyCounterMap(cs, src.CounterIncrement, &cs.CounterIncrement)
-		cs.CounterIncrementRaw = src.CounterIncrementRaw
+		if src.Rare != nil {
+			cs.ensureRare().CounterIncrementRaw = src.Rare.CounterIncrementRaw
+		} else if cs.Rare != nil {
+			cs.Rare.CounterIncrementRaw = ""
+		}
 	case "list-style-type":
 		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
 	case "list-style-position":
-		cs.ListStylePosition = src.ListStylePosition
+		if src.Rare != nil {
+			cs.ensureRare().ListStylePosition = src.Rare.ListStylePosition
+		} else if cs.Rare != nil {
+			cs.Rare.ListStylePosition = ""
+		}
 	case "list-style-image":
 		cs.ListStyleImage = src.ListStyleImage
 	case "list-style":
 		cs.ListStyleType, cs.ListStyleTypeRaw = src.ListStyleType, src.ListStyleTypeRaw
-		cs.ListStylePosition, cs.ListStyleImage = src.ListStylePosition, src.ListStyleImage
+		cs.ensureRare().ListStylePosition, cs.ListStyleImage = srcRare.ListStylePosition, src.ListStyleImage
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = src.FontFamily, src.CustomFamily
 		cs.FontFamilyRaw = src.FontFamilyRaw
@@ -8904,52 +9031,128 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "line-height":
 		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = src.LineHeight, src.LineHeightRatio, src.LineHeightEm
 	case "font-variant":
-		cs.FontVariant = src.FontVariant
-		cs.FontVariantCaps, cs.FontVariantLigatures = src.FontVariantCaps, src.FontVariantLigatures
-		cs.FontVariantEastAsian, cs.FontVariantAlternates = src.FontVariantEastAsian, src.FontVariantAlternates
-		cs.FontVariantPosition, cs.FontVariantEmoji = src.FontVariantPosition, src.FontVariantEmoji
+		if src.Rare != nil {
+			cs.ensureRare().FontVariant = src.Rare.FontVariant
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariant = ""
+		}
+		cs.ensureRare().FontVariantCaps, cs.ensureRare().FontVariantLigatures = srcRare.FontVariantCaps, srcRare.FontVariantLigatures
+		cs.ensureRare().FontVariantEastAsian, cs.ensureRare().FontVariantAlternates = srcRare.FontVariantEastAsian, srcRare.FontVariantAlternates
+		cs.ensureRare().FontVariantPosition, cs.ensureRare().FontVariantEmoji = srcRare.FontVariantPosition, srcRare.FontVariantEmoji
 		cs.FontVariantNumeric = src.FontVariantNumeric
 	case "font-variant-caps":
-		cs.FontVariantCaps = src.FontVariantCaps
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantCaps = src.Rare.FontVariantCaps
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantCaps = ""
+		}
 	case "font-variant-ligatures":
-		cs.FontVariantLigatures = src.FontVariantLigatures
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantLigatures = src.Rare.FontVariantLigatures
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantLigatures = ""
+		}
 	case "font-variant-east-asian":
-		cs.FontVariantEastAsian = src.FontVariantEastAsian
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantEastAsian = src.Rare.FontVariantEastAsian
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantEastAsian = ""
+		}
 	case "font-variant-alternates":
-		cs.FontVariantAlternates = src.FontVariantAlternates
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantAlternates = src.Rare.FontVariantAlternates
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantAlternates = ""
+		}
 	case "font-variant-position":
-		cs.FontVariantPosition = src.FontVariantPosition
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantPosition = src.Rare.FontVariantPosition
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantPosition = ""
+		}
 	case "font-variant-emoji":
-		cs.FontVariantEmoji = src.FontVariantEmoji
+		if src.Rare != nil {
+			cs.ensureRare().FontVariantEmoji = src.Rare.FontVariantEmoji
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariantEmoji = ""
+		}
 	case "font-variant-numeric":
 		cs.FontVariantNumeric = src.FontVariantNumeric
 	case "font-feature-settings":
-		cs.FontFeatureSettings = src.FontFeatureSettings
+		if src.Rare != nil {
+			cs.ensureRare().FontFeatureSettings = src.Rare.FontFeatureSettings
+		} else if cs.Rare != nil {
+			cs.Rare.FontFeatureSettings = ""
+		}
 	case "font-variation-settings":
-		cs.FontVariationSettings = src.FontVariationSettings
+		if src.Rare != nil {
+			cs.ensureRare().FontVariationSettings = src.Rare.FontVariationSettings
+		} else if cs.Rare != nil {
+			cs.Rare.FontVariationSettings = ""
+		}
 	case "font-kerning":
-		cs.FontKerning = src.FontKerning
+		if src.Rare != nil {
+			cs.ensureRare().FontKerning = src.Rare.FontKerning
+		} else if cs.Rare != nil {
+			cs.Rare.FontKerning = ""
+		}
 	case "font-optical-sizing":
-		cs.FontOpticalSizing = src.FontOpticalSizing
+		if src.Rare != nil {
+			cs.ensureRare().FontOpticalSizing = src.Rare.FontOpticalSizing
+		} else if cs.Rare != nil {
+			cs.Rare.FontOpticalSizing = ""
+		}
 	case "font-size-adjust":
-		cs.FontSizeAdjust = src.FontSizeAdjust
+		if src.Rare != nil {
+			cs.ensureRare().FontSizeAdjust = src.Rare.FontSizeAdjust
+		} else if cs.Rare != nil {
+			cs.Rare.FontSizeAdjust = ""
+		}
 	case "font-synthesis":
-		cs.FontSynthesis = src.FontSynthesis
+		if src.Rare != nil {
+			cs.ensureRare().FontSynthesis = src.Rare.FontSynthesis
+		} else if cs.Rare != nil {
+			cs.Rare.FontSynthesis = ""
+		}
 	case "font-synthesis-weight":
-		cs.FontSynthesisWeight = src.FontSynthesisWeight
+		if src.Rare != nil {
+			cs.ensureRare().FontSynthesisWeight = src.Rare.FontSynthesisWeight
+		} else if cs.Rare != nil {
+			cs.Rare.FontSynthesisWeight = ""
+		}
 	case "font-synthesis-style":
-		cs.FontSynthesisStyle = src.FontSynthesisStyle
+		if src.Rare != nil {
+			cs.ensureRare().FontSynthesisStyle = src.Rare.FontSynthesisStyle
+		} else if cs.Rare != nil {
+			cs.Rare.FontSynthesisStyle = ""
+		}
 	case "font-synthesis-small-caps":
-		cs.FontSynthesisSmallCaps = src.FontSynthesisSmallCaps
+		if src.Rare != nil {
+			cs.ensureRare().FontSynthesisSmallCaps = src.Rare.FontSynthesisSmallCaps
+		} else if cs.Rare != nil {
+			cs.Rare.FontSynthesisSmallCaps = ""
+		}
 	case "font-synthesis-position":
-		cs.FontSynthesisPosition = src.FontSynthesisPosition
+		if src.Rare != nil {
+			cs.ensureRare().FontSynthesisPosition = src.Rare.FontSynthesisPosition
+		} else if cs.Rare != nil {
+			cs.Rare.FontSynthesisPosition = ""
+		}
 	case "font-stretch", "font-width":
-		cs.FontStretch, cs.FontWidth = src.FontStretch, src.FontWidth
+		cs.ensureRare().FontStretch, cs.ensureRare().FontWidth = srcRare.FontStretch, srcRare.FontWidth
 		cs.FontStretchSpecified = src.FontStretchSpecified
 	case "font-language-override":
-		cs.FontLanguageOverride = src.FontLanguageOverride
+		if src.Rare != nil {
+			cs.ensureRare().FontLanguageOverride = src.Rare.FontLanguageOverride
+		} else if cs.Rare != nil {
+			cs.Rare.FontLanguageOverride = ""
+		}
 	case "math-style":
-		cs.MathStyle = src.MathStyle
+		if src.Rare != nil {
+			cs.ensureRare().MathStyle = src.Rare.MathStyle
+		} else if cs.Rare != nil {
+			cs.Rare.MathStyle = ""
+		}
 	case "width", "height", "inline-size", "block-size",
 		"min-width", "min-height", "min-inline-size", "min-block-size",
 		"max-width", "max-height", "max-inline-size", "max-block-size":
