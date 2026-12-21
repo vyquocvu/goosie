@@ -205,12 +205,28 @@ type NaturalSize struct {
 }
 
 func NewArena() *Arena {
-	a := &Arena{
-		Objects: make([]Object, 1, 64),
-		byNode:  make(map[dom.NodeID]ObjectID),
-		byKey:   make(map[BoxKey]ObjectID),
+	return newArenaWithCap(64, 0)
+}
+
+func newArenaWithCap(objCap, nodeCap int) *Arena {
+	if objCap < 2 {
+		objCap = 64
 	}
-	a.Objects = append(a.Objects, Object{DefiniteH: -1})
+	var byNode map[dom.NodeID]ObjectID
+	var byKey map[BoxKey]ObjectID
+	if nodeCap > 0 {
+		byNode = make(map[dom.NodeID]ObjectID, nodeCap)
+		byKey = make(map[BoxKey]ObjectID, nodeCap)
+	} else {
+		byNode = make(map[dom.NodeID]ObjectID)
+		byKey = make(map[BoxKey]ObjectID)
+	}
+	a := &Arena{
+		Objects: make([]Object, 2, objCap),
+		byNode:  byNode,
+		byKey:   byKey,
+	}
+	a.Objects[1].DefiniteH = -1
 	return a
 }
 
@@ -417,37 +433,30 @@ func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.Co
 }
 
 func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image, objCapHint int) *Arena {
-	a := NewArena()
+	objCap := 64
+	nodeNeed := 0
+	if doc != nil {
+		if n := countLayoutNodes(&doc.Node); n > 0 {
+			nodeNeed = n + 2*len(pseudoStyles) + 2
+			if objCapHint > n {
+				objCap = objCapHint + objCapHint/16 + 64
+			} else {
+				reserve := 3*n + n/2
+				if reserve > arenaPreallocLimit {
+					reserve = arenaPreallocLimit
+				}
+				objCap = reserve + 2*len(pseudoStyles) + 2
+			}
+			if objCap < 64 {
+				objCap = 64
+			}
+		}
+	}
+	a := newArenaWithCap(objCap, nodeNeed)
 	a.generatedImages = images
 	defer func() { a.generatedImages, a.generatedParts = nil, nil }()
 	if doc != nil {
 		a.QuirksMode = doc.QuirksMode
-		if n := countLayoutNodes(&doc.Node); n > 0 {
-			nodeNeed := n + 2*len(pseudoStyles) + 2
-			var need int
-			if objCapHint > n {
-				need = objCapHint + objCapHint/16 + 64
-			} else {
-				reserve := 4 * n
-				if reserve > arenaPreallocLimit {
-					reserve = arenaPreallocLimit
-				}
-				need = reserve + 2*len(pseudoStyles) + 2
-			}
-			if need > cap(a.Objects) {
-				objs := make([]Object, len(a.Objects), need)
-				copy(objs, a.Objects)
-				a.Objects = objs
-			}
-			if nodeNeed > 0 {
-				byNode := make(map[dom.NodeID]ObjectID, nodeNeed)
-				for k, v := range a.byNode {
-					byNode[k] = v
-				}
-				a.byNode = byNode
-				a.byKey = make(map[BoxKey]ObjectID, nodeNeed)
-			}
-		}
 	}
 	a.Objects[rootID].Node = &doc.Node
 	a.setKey(rootID, NewBoxKey(uint32(doc.Node.ID), BoxKindBlock, 0))

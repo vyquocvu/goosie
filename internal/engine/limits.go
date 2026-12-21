@@ -503,26 +503,26 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 	return stats, nil
 }
 
-func safeGeometry(values ...float32) bool {
-	for _, v := range values {
-		if v != v || v > MaxGeometry || v < -MaxGeometry {
-			return false
-		}
-	}
-	return true
+func safeF32(v float32) bool {
+	return v >= -MaxGeometry && v <= MaxGeometry
 }
 
 func validateStyle(s *style.ComputedStyle) error {
 	if s == nil {
 		return nil
 	}
-	if s.FontSize != s.FontSize || s.FontSize < 0 || s.FontSize > MaxFontSize {
+	if !(s.FontSize >= 0 && s.FontSize <= MaxFontSize) {
 		return fmt.Errorf("font size must be finite and in [0, %d] CSS pixels", MaxFontSize)
 	}
-	if !safeGeometry(s.Width, s.Height, s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight,
-		s.MarginTop, s.MarginRight, s.MarginBottom, s.MarginLeft, s.PaddingTop, s.PaddingRight, s.PaddingBottom, s.PaddingLeft,
-		s.BorderTopWidth, s.BorderRightWidth, s.BorderBottomWidth, s.BorderLeftWidth, s.Top, s.Right, s.Bottom, s.Left,
-		s.LineHeight, s.TextIndent, s.WordSpacing, s.LetterSpacing, s.FlexGrow, s.FlexShrink, s.FlexBasis, s.RowGap, s.ColumnGap, s.Opacity) {
+	if !safeF32(s.Width) || !safeF32(s.Height) || !safeF32(s.MinWidth) || !safeF32(s.MinHeight) ||
+		!safeF32(s.MaxWidth) || !safeF32(s.MaxHeight) ||
+		!safeF32(s.MarginTop) || !safeF32(s.MarginRight) || !safeF32(s.MarginBottom) || !safeF32(s.MarginLeft) ||
+		!safeF32(s.PaddingTop) || !safeF32(s.PaddingRight) || !safeF32(s.PaddingBottom) || !safeF32(s.PaddingLeft) ||
+		!safeF32(s.BorderTopWidth) || !safeF32(s.BorderRightWidth) || !safeF32(s.BorderBottomWidth) || !safeF32(s.BorderLeftWidth) ||
+		!safeF32(s.Top) || !safeF32(s.Right) || !safeF32(s.Bottom) || !safeF32(s.Left) ||
+		!safeF32(s.LineHeight) || !safeF32(s.TextIndent) || !safeF32(s.WordSpacing) || !safeF32(s.LetterSpacing) ||
+		!safeF32(s.FlexGrow) || !safeF32(s.FlexShrink) || !safeF32(s.FlexBasis) ||
+		!safeF32(s.RowGap) || !safeF32(s.ColumnGap) || !safeF32(s.Opacity) {
 		return fmt.Errorf("computed style geometry must be finite with absolute value <= %d CSS pixels", MaxGeometry)
 	}
 	return nil
@@ -543,21 +543,30 @@ func validateArenaMode(a *layout.Arena, prePositioning bool) error {
 	if len(a.Objects) > MaxLayoutObjects {
 		return fmt.Errorf("layout object limit exceeded (%d)", MaxLayoutObjects)
 	}
-	var prevStyle *style.ComputedStyle
+	var seenStyles [4]*style.ComputedStyle
+	seenIdx := 0
 	for i := 1; i < len(a.Objects); i++ {
 		o := &a.Objects[i]
-		if o.Style != prevStyle {
-			if err := validateStyle(o.Style); err != nil {
+		st := o.Style
+		if st != nil && st != seenStyles[0] && st != seenStyles[1] && st != seenStyles[2] && st != seenStyles[3] {
+			if err := validateStyle(st); err != nil {
 				return fmt.Errorf("object %d: %w", i, err)
 			}
-			prevStyle = o.Style
+			seenStyles[seenIdx&3] = st
+			seenIdx++
 		}
-		if prePositioning && o.Style != nil && (o.Style.Position == style.PositionAbsolute || o.Style.Position == style.PositionFixed) {
+		if prePositioning && st != nil && (st.Position == style.PositionAbsolute || st.Position == style.PositionFixed) {
 			continue
 		}
-		if !safeGeometry(o.X, o.Y, o.W, o.H, o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft,
-			o.PaddingTop, o.PaddingRight, o.PaddingBottom, o.PaddingLeft, o.BorderTop, o.BorderRight, o.BorderBottom, o.BorderLeft, o.Baseline, o.LastBaseline) ||
-			!safeGeometry(o.ContentRect()) || !safeGeometry(o.BorderRect()) {
+		cx0, cy0, cx1, cy1 := o.ContentRect()
+		bx0, by0, bx1, by1 := o.BorderRect()
+		if !safeF32(o.X) || !safeF32(o.Y) || !safeF32(o.W) || !safeF32(o.H) ||
+			!safeF32(o.MarginTop) || !safeF32(o.MarginRight) || !safeF32(o.MarginBottom) || !safeF32(o.MarginLeft) ||
+			!safeF32(o.PaddingTop) || !safeF32(o.PaddingRight) || !safeF32(o.PaddingBottom) || !safeF32(o.PaddingLeft) ||
+			!safeF32(o.BorderTop) || !safeF32(o.BorderRight) || !safeF32(o.BorderBottom) || !safeF32(o.BorderLeft) ||
+			!safeF32(o.Baseline) || !safeF32(o.LastBaseline) ||
+			!safeF32(cx0) || !safeF32(cy0) || !safeF32(cx1) || !safeF32(cy1) ||
+			!safeF32(bx0) || !safeF32(by0) || !safeF32(bx1) || !safeF32(by1) {
 			tag := ""
 			if o.Node != nil {
 				tag = o.Node.Data

@@ -13,6 +13,7 @@ type List struct {
 	bounds  frame.Rect
 	pending []pendingGroup
 	zPath   string
+	hasZ    bool
 }
 
 type Group struct {
@@ -41,14 +42,24 @@ func (l *List) Reset() {
 	l.cmds = l.cmds[:0]
 	l.bounds = frame.Rect{}
 	l.pending = l.pending[:0]
+	l.hasZ = false
 }
 
 func (l *List) Append(c DisplayCmd) {
-	c.Seq = int32(len(l.cmds))
+	n := len(l.cmds)
+	c.Seq = int32(n)
 	c.ZKey = l.zPath
-	l.cmds = append(l.cmds, c)
+	if c.Z != 0 || c.ZKey != "" {
+		l.hasZ = true
+	}
+	if n < cap(l.cmds) {
+		l.cmds = l.cmds[:n+1]
+		l.cmds[n] = c
+	} else {
+		l.cmds = append(l.cmds, c)
+	}
 	if b, ok := c.Bounds(); ok {
-		if len(l.cmds) == 1 || l.bounds.Empty() {
+		if n == 0 || l.bounds.Empty() {
 			l.bounds = b
 		} else {
 			l.bounds = l.bounds.Union(b)
@@ -77,6 +88,9 @@ func (l *List) All() []DisplayCmd { return l.cmds }
 func (l *List) Bounds() frame.Rect { return l.bounds }
 
 func (l *List) SortStable() {
+	if !l.hasZ || len(l.cmds) < 2 {
+		return
+	}
 	slices.SortStableFunc(l.cmds, func(a, b DisplayCmd) int {
 		if a.ZKey != "" || b.ZKey != "" {
 			switch {
@@ -114,6 +128,7 @@ func (l *List) Build(version uint64) *LayerDL {
 	l.cmds = nil
 	l.bounds = frame.Rect{}
 	l.pending = l.pending[:0]
+	l.hasZ = false
 	return dl
 }
 

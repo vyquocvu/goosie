@@ -1943,6 +1943,8 @@ type Document struct {
 	sheetSeq                 atomic.Uint64
 	treeSeq                  atomic.Uint64
 	FullStyleDirty           bool
+	nodeSlab                 []Node
+	nodeSlabIdx              int
 }
 
 func (d *Document) BaseSeq() uint64 {
@@ -2219,62 +2221,88 @@ func (d *Document) AllocateNodeID() NodeID {
 	return d.allocID()
 }
 
+func (d *Document) allocNode() *Node {
+	if d.nodeSlabIdx >= len(d.nodeSlab) {
+		slabSize := 32
+		if d.nextID >= 256 {
+			slabSize = 256
+		} else if d.nextID >= 64 {
+			slabSize = 128
+		}
+		d.nodeSlab = make([]Node, slabSize)
+		d.nodeSlabIdx = 0
+	}
+	n := &d.nodeSlab[d.nodeSlabIdx]
+	d.nodeSlabIdx++
+	return n
+}
+
 func (d *Document) NewElement(tagName string) *Node {
 	name := tagName
 	if !d.IsXML {
 		name = asciiLower(tagName)
 	}
-	n := &Node{
-		ID:       d.allocID(),
-		Type:     NodeElement,
-		Data:     name,
-		DataAtom: Lookup(name),
-		Doc:      d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeElement
+	n.Data = name
+	n.DataAtom = Lookup(name)
+	n.Doc = d
 	return n
 }
 
 func (d *Document) NewText(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeText,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeText
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewCDATASection(data string) *Node {
-	return &Node{ID: d.allocID(), Type: NodeCDATASection, DataContent: data, Doc: d}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeCDATASection
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewProcessingInstruction(target, data string) *Node {
-	return &Node{ID: d.allocID(), Type: NodeProcessingInstruction, Data: target, DataContent: data, Doc: d}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeProcessingInstruction
+	n.Data = target
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewDocumentFragment() *Node {
-	return &Node{
-		ID:   d.allocID(),
-		Type: NodeDocumentFragment,
-		Doc:  d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeDocumentFragment
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewComment(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeComment,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeComment
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewDoctype(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeDoctype,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeDoctype
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) ElementsByClassName(class string) []*Node {
