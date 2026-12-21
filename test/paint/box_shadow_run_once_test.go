@@ -2,6 +2,7 @@ package paint_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -100,12 +101,21 @@ func TestInlineBlockDoesNotDuplicateItsOwnShadow(t *testing.T) {
 
 // qc:BR-280
 func TestPseudoElementKeepsItsOwnShadow(t *testing.T) {
+	fonts, lh := ibFontMetrics(t)
+	wPre := int32(math.Ceil(float64(ibTextWidth(fonts, "pre"))))
 	css := `.page{width:300px;margin:20px;box-shadow:0 0 0 6px rgba(200,0,0,0.5)}` +
 		`.page::before{content:"pre";box-shadow:0 0 0 4px rgba(200,0,0,0.5)}`
 	got := srShadowFills(t, css, `<div class="page">one two</div>`)
+	y1 := 20 + lh
 	want := []string{
-		"(14,14,326,20)", "(14,38,326,44)", "(14,20,20,38)", "(320,20,326,38)",
-		"(16,16,45,20)", "(16,38,45,42)", "(16,20,20,38)", "(41,20,45,38)",
+		"(14,14,326,20)",
+		fmt.Sprintf("(14,%d,326,%d)", y1, y1+6),
+		fmt.Sprintf("(14,20,20,%d)", y1),
+		fmt.Sprintf("(320,20,326,%d)", y1),
+		fmt.Sprintf("(16,16,%d,20)", 24+wPre),
+		fmt.Sprintf("(16,%d,%d,%d)", y1, 24+wPre, y1+4),
+		fmt.Sprintf("(16,20,20,%d)", y1),
+		fmt.Sprintf("(%d,20,%d,%d)", 20+wPre, 24+wPre, y1),
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("shadow fills = %v, want the block's ring then the ::before's own ring %v", got, want)
