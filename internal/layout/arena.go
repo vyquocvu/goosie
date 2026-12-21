@@ -193,6 +193,10 @@ type Arena struct {
 	hasAnonymousObj bool
 	nodeObjFirst    map[dom.NodeID]ObjectID
 	nodeObjExtra    map[dom.NodeID][]ObjectID
+
+	wordNodeSlabs [][]dom.Node
+	wordNodeCur   []dom.Node
+	wordNodeIdx   int
 }
 
 type NaturalSize struct {
@@ -214,6 +218,20 @@ func (a *Arena) Alloc() (ObjectID, *Object) {
 	id := ObjectID(len(a.Objects))
 	a.Objects = append(a.Objects, Object{DefiniteH: -1})
 	return id, &a.Objects[id]
+}
+
+func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
+	if a.wordNodeIdx >= len(a.wordNodeCur) {
+		slab := make([]dom.Node, 256)
+		a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
+		a.wordNodeCur = slab
+		a.wordNodeIdx = 0
+	}
+	dst := &a.wordNodeCur[a.wordNodeIdx]
+	a.wordNodeIdx++
+	*dst = *src
+	dst.DataContent = word
+	return dst
 }
 
 func (a *Arena) Get(id ObjectID) *Object {
@@ -418,6 +436,7 @@ func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*styl
 					byNode[k] = v
 				}
 				a.byNode = byNode
+				a.byKey = make(map[BoxKey]ObjectID, nodeNeed)
 			}
 		}
 	}

@@ -66,6 +66,50 @@ func releaseFloatIntrusions(sp *[]floatIntrusion) {
 	}
 }
 
+var textRunPool = sync.Pool{
+	New: func() any {
+		s := make([]textRun, 0, 64)
+		return &s
+	},
+}
+
+func borrowTextRuns() *[]textRun {
+	sp := textRunPool.Get().(*[]textRun)
+	*sp = (*sp)[:0]
+	return sp
+}
+
+func returnTextRuns(sp *[]textRun) {
+	s := (*sp)[:cap(*sp)]
+	clear(s)
+	if cap(*sp) <= 256 {
+		*sp = (*sp)[:0]
+		textRunPool.Put(sp)
+	}
+}
+
+func resetLineBox(current *lineBox) {
+	runs := current.runs
+	n := len(runs)
+	var next []textRun
+	if cap(runs) > n {
+		next = runs[n:n:cap(runs)]
+	}
+	*current = lineBox{runs: next}
+}
+
+func commitLineBox(lines *[]lineBox, current *lineBox) {
+	n := len(current.runs)
+	prev := current.runs
+	current.runs = prev[:n:n]
+	*lines = append(*lines, *current)
+	var next []textRun
+	if cap(prev) > n {
+		next = prev[n:n:cap(prev)]
+	}
+	*current = lineBox{runs: next}
+}
+
 func collectFloatIntrusionsInto(a *Arena, id ObjectID, out []floatIntrusion) []floatIntrusion {
 	out = out[:0]
 	prev := ObjectID(0)
@@ -1084,7 +1128,9 @@ func inlineInto(a *Arena, id ObjectID) {
 	}
 	bc.startLine(obj.Y+obj.PaddingTop+obj.BorderTop, strut)
 	var lines []lineBox
-	var current lineBox
+	runPoolBuf := borrowTextRuns()
+	defer returnTextRuns(runPoolBuf)
+	current := lineBox{runs: (*runPoolBuf)[:0:cap(*runPoolBuf)]}
 	edges := &inlineEdges{}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -1106,10 +1152,12 @@ func inlineInto(a *Arena, id ObjectID) {
 			if len(current.runs) > 0 {
 				trimTrailingSpaces(a, &current)
 				if len(current.runs) > 0 {
-					lines = append(lines, current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(&lines, &current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(&current)
 				}
-				current = lineBox{}
 				bc.startLine(bc.yTop, strut)
 			}
 			if blockifiesChildren(a.Get(kid).Style) {
@@ -1123,8 +1171,9 @@ func inlineInto(a *Arena, id ObjectID) {
 			if len(current.runs) > 0 {
 				trimTrailingSpaces(a, &current)
 				if len(current.runs) > 0 {
-					lines = append(lines, current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(&lines, &current)
+					bc.nextLine(h)
 				}
 			} else {
 				s := k.Style
@@ -1143,7 +1192,7 @@ func inlineInto(a *Arena, id ObjectID) {
 				lines = append(lines, lineBox{h: h, emptyH: h})
 				bc.nextLine(h)
 			}
-			current = lineBox{}
+			resetLineBox(&current)
 			bc.startLine(bc.yTop, strut)
 			continue
 		}
@@ -1419,10 +1468,12 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				if current.w > 0 || len(current.runs) > 0 {
 					trimTrailingSpaces(a, current)
 					if len(current.runs) > 0 {
-						*lines = append(*lines, *current)
-						bc.nextLine(current.h)
+						h := current.h
+						commitLineBox(lines, current)
+						bc.nextLine(h)
+					} else {
+						resetLineBox(current)
 					}
-					*current = lineBox{}
 				}
 				continue
 			}
@@ -1448,10 +1499,12 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				}
 				trimTrailingSpaces(a, current)
 				if len(current.runs) > 0 {
-					*lines = append(*lines, *current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(lines, current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(current)
 				}
-				*current = lineBox{}
 				bc.firstLineOpen = false
 				measureFirstLine = false
 				wordStyle = k.Style
@@ -1471,11 +1524,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 			} else {
 				var wordObj *Object
 				wordID, wordObj = a.Alloc()
-				nodeCopy := *k.Node
-				nodeCopy.DataContent = word
-				wordObj.Node = &nodeCopy
+				wordNode := a.allocWordNode(k.Node, word)
+				wordObj.Node = wordNode
 				if a.wordSeq < ^uint16(0) {
-					a.setKey(wordID, NewBoxKey(uint32(nodeCopy.ID), BoxKindWord, a.wordSeq))
+					a.setKey(wordID, NewBoxKey(uint32(wordNode.ID), BoxKindWord, a.wordSeq))
 					a.wordSeq++
 				}
 				wordObj.Style = wordStyle
@@ -1539,10 +1591,12 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				edges.right = 0
 				trimTrailingSpaces(a, current)
 				if len(current.runs) > 0 {
-					*lines = append(*lines, *current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(lines, current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(current)
 				}
-				*current = lineBox{}
 				bc.firstLineOpen = false
 				k = a.Get(nodeID)
 			}
