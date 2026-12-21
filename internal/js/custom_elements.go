@@ -1931,6 +1931,7 @@ func (r *Runtime) upgradeElement(n *dom.Node, def *customElementDefinition, sync
 	parserCheckpointModified := parserCreated && !reflect.DeepEqual(n.Attr, constructorAttributes)
 	if parserCheckpointModified {
 		n.Attr = append(n.Attr[:0], constructorAttributes...)
+		n.InvalidateClassCache()
 		n.Doc.MarkQueryDirty()
 	}
 	if (synchronous && (n.Doc != ownerDocument || attributesModified || n.FirstChild != nil || n.Parent != nil)) || parserCheckpointModified {

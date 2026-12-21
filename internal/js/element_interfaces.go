@@ -347,6 +347,10 @@ func (r *Runtime) setupProtoChain() {
 		head := goja.StringFromUTF16(units[:offset]).String()
 		tail := goja.StringFromUTF16(units[offset:]).String()
 		node.DataContent = head
+		node.Doc.MarkTreeDirty()
+		if node.Parent != nil && node.Parent.Element() && node.Parent.Data == "style" && node.Doc != nil {
+			node.Doc.MarkStylesheetDirty()
+		}
 		newNode := node.Doc.NewText(tail)
 		if node.Parent != nil {
 			node.Parent.InsertBefore(newNode, node.NextSibling)
@@ -576,6 +580,10 @@ func setCharacterDataCodeUnits(node *dom.Node, units []uint16) {
 	}
 	decoded := string(utf16.Decode(units))
 	node.DataContent = decoded
+	node.Doc.MarkTreeDirty()
+	if node.Parent != nil && node.Parent.Element() && node.Parent.Data == "style" && node.Doc != nil {
+		node.Doc.MarkStylesheetDirty()
+	}
 	node.SyncTextareaValueFromTextMutation()
 	if unitsEqual(utf16.Encode([]rune(decoded)), units) {
 		node.DataUTF16 = nil
@@ -2028,7 +2036,7 @@ func (r *Runtime) documentURLForNode(node *dom.Node) *url.URL {
 }
 
 func (r *Runtime) documentBaseURLForNode(node *dom.Node) *url.URL {
-	if node == nil || node.Doc == nil {
+	if node == nil || node.Doc == nil || node.Doc == r.domDoc {
 		return r.documentBaseURL()
 	}
 	owner, frame := r.browsingContextForDocument(node.Doc)
@@ -2048,7 +2056,31 @@ func (r *Runtime) documentBaseURLForNode(node *dom.Node) *url.URL {
 }
 
 func (r *Runtime) documentBaseURL() *url.URL {
-	return baseURLForDocument(r.domDoc, r.documentURL())
+	doc := r.domDoc
+	docURL := r.documentURL()
+	if doc == nil || docURL == nil {
+		return docURL
+	}
+	key := docURL.String()
+	baseSeq := doc.BaseSeq()
+	r.mu.Lock()
+	if r.baseURLCacheOK && r.baseURLCacheDoc == doc && r.baseURLCacheKey == key && r.baseURLCacheMut == baseSeq {
+		cached := r.baseURLCache
+		r.mu.Unlock()
+		return cached
+	}
+	r.mu.Unlock()
+	resolved := baseURLForDocument(doc, docURL)
+	r.mu.Lock()
+	if r.domDoc == doc && doc.BaseSeq() == baseSeq {
+		r.baseURLCache = resolved
+		r.baseURLCacheDoc = doc
+		r.baseURLCacheKey = key
+		r.baseURLCacheMut = baseSeq
+		r.baseURLCacheOK = true
+	}
+	r.mu.Unlock()
+	return resolved
 }
 
 func baseURLForDocument(doc *dom.Document, documentURL *url.URL) *url.URL {
@@ -2056,13 +2088,26 @@ func baseURLForDocument(doc *dom.Document, documentURL *url.URL) *url.URL {
 		return documentURL
 	}
 	var baseHref string
-	doc.Node.Walk(func(node *dom.Node) bool {
-		if node.Element() && node.Namespace == dom.NSHTML && node.Data == "base" && node.HasAttribute("href") {
-			baseHref = node.GetAttribute("href")
-			return false
+	for cur := doc.Node.FirstChild; cur != nil; {
+		if cur.Element() && cur.Namespace == dom.NSHTML && cur.Data == "base" && cur.HasAttribute("href") {
+			baseHref = cur.GetAttribute("href")
+			break
 		}
-		return true
-	})
+		if cur.FirstChild != nil {
+			cur = cur.FirstChild
+			continue
+		}
+		for cur != nil && cur != &doc.Node {
+			if cur.NextSibling != nil {
+				cur = cur.NextSibling
+				break
+			}
+			cur = cur.Parent
+		}
+		if cur == &doc.Node {
+			break
+		}
+	}
 	if baseHref == "" {
 		return documentURL
 	}

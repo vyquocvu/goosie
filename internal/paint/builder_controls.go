@@ -342,6 +342,9 @@ func (b *Builder) paintControlValue(obj *layout.Object, opacity float32, clip *f
 	}
 	b.paintControlSelectionHighlight(obj, rect, s, opacity)
 	ink := frame.RGB(0, 0, 0)
+	if s.Color.A > 0 {
+		ink = convertColor(s.Color)
+	}
 	if controlDisabled(obj) {
 		ink = frame.RGB(84, 84, 84)
 	}
@@ -879,6 +882,9 @@ func (b *Builder) paintSelect(obj *layout.Object, opacity float32, clip *frame.R
 	unit := controlUnit(b.scale)
 	disabled := controlDisabled(obj)
 	ink := frame.RGB(0, 0, 0)
+	if s.Color.A > 0 {
+		ink = convertColor(s.Color)
+	}
 	if disabled {
 		if controlBackgroundIsWhite(s) {
 			b.appendControlInteriorFill(obj, frame.RGB(251, 251, 251), opacity, clip)
@@ -927,7 +933,7 @@ func controlText(obj *layout.Object) string {
 	if obj.Node == nil {
 		return ""
 	}
-	if obj.Node.Data == "input" {
+	if obj.Node.Data == "input" || (obj.Node.Data == "textarea" && obj.Node.InputValueInitialized) {
 		return obj.Node.InputControlValue()
 	}
 	for c := obj.Node.FirstChild; c != nil; c = c.NextSibling {

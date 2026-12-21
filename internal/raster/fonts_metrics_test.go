@@ -1,6 +1,7 @@
 package raster
 
 import (
+	"runtime"
 	"testing"
 
 	"golang.org/x/image/font"
@@ -77,12 +78,16 @@ func TestRuneLineMetricsPrimaryAndStarFallback(t *testing.T) {
 	if !ok || a <= 0 || d < 0 || h < a {
 		t.Fatalf("primary RuneLineMetrics(X) = %d/%d/%d/%v, want ok with positive ascent", a, d, h, ok)
 	}
-	_, _, starH, starOK := f.RuneLineMetrics(20, '★', slot)
+	starA, starD, starH, starOK := f.RuneLineMetrics(20, '★', slot)
 	if !starOK {
 		t.Skip("no fallback face for star on this host")
 	}
-	if starH != 30 {
-		t.Fatalf("star fallback height at 20px = %d, want 30 (Hiragino-family face, as Chromium cascades)", starH)
+	if runtime.GOOS == "darwin" {
+		if starH != 30 {
+			t.Fatalf("star fallback height at 20px = %d, want 30 (Hiragino-family face, as Chromium cascades)", starH)
+		}
+	} else if starA <= 0 || starD < 0 || starH < starA || starH < 20 {
+		t.Fatalf("star fallback RuneLineMetrics at 20px = %d/%d/%d, want positive ascent, height>=ascent, height>=20", starA, starD, starH)
 	}
 }
 

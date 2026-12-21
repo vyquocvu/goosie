@@ -21,13 +21,17 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 	if !stacked {
 		return
 	}
-	anonStyle := style.AnonymousBlockStyle(obj.Style)
-	var run []ObjectID
+	var anonStyle *style.ComputedStyle
+	var runBuf [8]ObjectID
+	run := runBuf[:0]
 	flush := func() {
 		if len(run) > 0 && runGeneratesContent(a, run) {
+			if anonStyle == nil {
+				anonStyle = a.allocAnonBlockStyle(obj.Style)
+			}
 			spliceAnonymousBlock(a, id, run, anonStyle)
 		}
-		run = nil
+		run = runBuf[:0]
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -45,13 +49,17 @@ func wrapTextRuns(a *Arena, id ObjectID) {
 	if obj.flags&flagAnonymous != 0 {
 		return
 	}
-	anonStyle := style.AnonymousBlockStyle(obj.Style)
-	var run []ObjectID
+	var anonStyle *style.ComputedStyle
+	var runBuf [8]ObjectID
+	run := runBuf[:0]
 	flush := func() {
 		if len(run) > 0 && runGeneratesContent(a, run) {
+			if anonStyle == nil {
+				anonStyle = a.allocAnonBlockStyle(obj.Style)
+			}
 			spliceAnonymousBlock(a, id, run, anonStyle)
 		}
-		run = nil
+		run = runBuf[:0]
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)

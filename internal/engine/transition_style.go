@@ -25,7 +25,7 @@ func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedS
 	}
 	for id, oldCS := range previous {
 		newCS, ok := next[id]
-		if !ok || oldCS == nil || newCS == nil {
+		if !ok || oldCS == newCS || oldCS == nil || newCS == nil {
 			continue
 		}
 		for _, property := range transitionableProperties {

@@ -124,3 +124,41 @@ func TestResolverFallsBackForComplexInteractionSelectorsAndDOMChanges(t *testing
 		t.Fatal("DOM mutation must use full-document fallback even alongside hover change")
 	}
 }
+
+func TestResolverIncrementalMutationSkipsUnrelatedSiblingsUnlessSiblingCombinatorPresent(t *testing.T) {
+	viewport := Viewport{W: 800, H: 600}
+
+	doc := domtest.Parse(`<html><body><div id="a" class="row">a</div><div id="b" class="row">b</div><div id="c" class="row">c</div></body></html>`)
+	resolver := NewResolver([]*css.Stylesheet{css.Parse(`.row { color: black } .row.active { color: red }`)})
+	styles := resolver.ResolveViewport(doc, viewport, nil)
+	pseudos := resolver.ResolvePseudoElements(doc, styles, nil)
+
+	doc.ElementByID("a").SetAttribute("class", "row active")
+	styles, pseudos, visited, ok := resolver.ResolveViewportIncremental(doc, viewport, nil, styles, pseudos)
+	if !ok {
+		t.Fatal("expected incremental style resolution")
+	}
+	if visited != 2 {
+		t.Fatalf("visited = %d, want 2 (mutated element and its text child)", visited)
+	}
+	if got := styles[doc.ElementByID("a").ID].Color; got.R != 255 || got.G != 0 || got.B != 0 {
+		t.Fatalf("mutated row color = %+v, want red", got)
+	}
+
+	sibDoc := domtest.Parse(`<html><body><div id="a" class="row">a</div><div id="b" class="row">b</div><div id="c" class="row">c</div></body></html>`)
+	sibResolver := NewResolver([]*css.Stylesheet{css.Parse(`.row { color: black } .row.active + .row { color: green } .row.active ~ .row { background-color: blue }`)})
+	sibStyles := sibResolver.ResolveViewport(sibDoc, viewport, nil)
+	sibPseudos := sibResolver.ResolvePseudoElements(sibDoc, sibStyles, nil)
+
+	sibDoc.ElementByID("a").SetAttribute("class", "row active")
+	sibStyles, _, _, ok = sibResolver.ResolveViewportIncremental(sibDoc, viewport, nil, sibStyles, sibPseudos)
+	if !ok {
+		t.Fatal("expected incremental style resolution with sibling combinator")
+	}
+	if got := sibStyles[sibDoc.ElementByID("b").ID].Color; got.G != 128 || got.R != 0 || got.B != 0 {
+		t.Fatalf("adjacent sibling color = %+v, want green", got)
+	}
+	if got := sibStyles[sibDoc.ElementByID("c").ID].BackgroundColor; got.B != 255 || got.R != 0 || got.G != 0 {
+		t.Fatalf("general sibling background = %+v, want blue", got)
+	}
+}

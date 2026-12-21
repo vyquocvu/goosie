@@ -229,7 +229,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		rowTop = 0
 		rowCursor = 0
 	}
-	if obj.Style != nil && obj.Style.ContentVisibility == "hidden" {
+	if ContentVisibilitySkipped(a, obj) {
 		if obj.Style.Width < 0 && obj.Style.ContainIntrinsicWidth > 0 {
 			obj.W = obj.Style.ContainIntrinsicWidth
 		}
@@ -536,7 +536,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				lead := float32(0)
 				avail := contentW
 				if startsNewFC(a, k) && !blockifiedInline && !isFlowFloat(k.Style) && !isOutOfFlow(k.Style) {
-					if intrs := collectFloatIntrusions(a, id); len(intrs) > 0 {
+					intrBuf := borrowFloatIntrusions()
+					intrs := collectFloatIntrusionsInto(a, id, *intrBuf)
+					*intrBuf = intrs
+					if len(intrs) > 0 {
 						bc := breakCtx{contentW: contentW, x0: contentX, in: intrs}
 						h := k.BorderH()
 						if h <= 0 {
@@ -546,6 +549,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							lead, avail = l, av
 						}
 					}
+					releaseFloatIntrusions(intrBuf)
 				}
 				k.X = contentX + lead + k.MarginLeft + centerBlockChildLead(obj, k, avail)
 				k.Y = contentY + y + topMargin.value()
@@ -625,6 +629,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	if obj.Style != nil && definiteH(a, id) < 0 {
 		if obj.Style.AspectRatio > 0 && obj.W > 0 {
 			obj.H = obj.W / obj.Style.AspectRatio
+			obj.DefiniteH = obj.H
 		} else {
 			obj.H = y
 		}
@@ -1035,12 +1040,12 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 		return false
 	}
 	s := obj.Style
-	depending := func(val float32, calc interface{ FuncHasPercent() bool }, set bool) bool {
-		return isPctLength(val) || set && calc.FuncHasPercent()
+	depending := func(val float32, calc style.DeferredLength) bool {
+		return isPctLength(val) || calc.FuncHasPercent()
 	}
-	if depending(s.Height, s.HeightCalc.Expr, s.HeightCalc.Set) ||
-		depending(s.MinHeight, s.MinHeightCalc.Expr, s.MinHeightCalc.Set) ||
-		depending(s.MaxHeight, s.MaxHeightCalc.Expr, s.MaxHeightCalc.Set) ||
+	if depending(s.Height, s.HeightCalc) ||
+		depending(s.MinHeight, s.MinHeightCalc) ||
+		depending(s.MaxHeight, s.MaxHeightCalc) ||
 		s.MarginTop == style.MarginAuto || s.MarginBottom == style.MarginAuto {
 		return true
 	}
@@ -3116,15 +3121,35 @@ func intrinsicTextExtent(a *Arena, k *Object, vertical bool) float32 {
 			text = collapseWhitespace(text)
 		}
 	}
+	slot := k.Style.FontSlot()
+	fontSize := k.Style.FontSize
+	letterSpacing := k.Style.LetterSpacing
+	wordSpacing := k.Style.WordSpacing
+	if strings.IndexByte(text, '\n') < 0 {
+		w := measureWord(text, fontSize, a.Metrics, slot, letterSpacing)
+		if text == " " {
+			w += wordSpacing
+		}
+		return w
+	}
 	best := float32(0)
-	for _, part := range strings.Split(text, "\n") {
-		w := measureWord(part, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+	for rem := text; ; {
+		part := rem
+		idx := strings.IndexByte(rem, '\n')
+		if idx >= 0 {
+			part = rem[:idx]
+		}
+		w := measureWord(part, fontSize, a.Metrics, slot, letterSpacing)
 		if part == " " {
-			w += k.Style.WordSpacing
+			w += wordSpacing
 		}
 		if w > best {
 			best = w
 		}
+		if idx < 0 {
+			break
+		}
+		rem = rem[idx+1:]
 	}
 	return best
 }
@@ -3446,6 +3471,10 @@ func clearInlineLaidOut(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	obj.flags &^= flagInlineLaidOut
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && ((k.Node != nil && k.Node.Text()) || k.Style.Display == style.DisplayInline) {
+			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+		}
 		clearInlineLaidOut(a, kid)
 	}
 }
@@ -4141,7 +4170,7 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 			obj.H = heightVal
 		}
 		obj.DefiniteH = obj.H
-	} else if s.ContentVisibility == "hidden" && s.ContainIntrinsicHeight > 0 {
+	} else if ContentVisibilitySkipped(a, obj) && s.ContainIntrinsicHeight > 0 {
 		obj.H = s.ContainIntrinsicHeight
 	} else if s.AspectRatio > 0 && obj.W > 0 {
 		obj.H = obj.W / s.AspectRatio
@@ -4269,7 +4298,7 @@ func atomicInlineLevel(s *style.ComputedStyle) bool {
 }
 
 func isBlock(obj *Object) bool {
-	if obj.Style == nil {
+	if obj.Style == nil || (obj.Node != nil && obj.Node.Text() && obj.flags&flagAnonymous == 0 && obj.Style.Float == style.FloatNone && obj.Style.Position == style.PositionStatic) {
 		return false
 	}
 	switch obj.Style.Display {
@@ -4768,4 +4797,23 @@ func clearanceFloor(s *style.ComputedStyle, floatBottomL, floatBottomR float32) 
 	default:
 		return 0
 	}
+}
+
+func ContentVisibilitySkipped(a *Arena, obj *Object) bool {
+	if obj == nil || obj.Style == nil {
+		return false
+	}
+	if obj.Style.ContentVisibility == "hidden" {
+		return true
+	}
+	if obj.Style.ContentVisibility != "auto" || a == nil || a.ViewportH <= 0 {
+		return false
+	}
+	margin := a.ViewportH * 0.5
+	top := obj.Y
+	bottom := obj.Y + obj.BorderH()
+	if obj.Style.Height < 0 && obj.Style.ContainIntrinsicHeight > 0 && bottom == top {
+		bottom = top + obj.Style.ContainIntrinsicHeight
+	}
+	return top > a.ViewportH+margin || bottom < -margin
 }

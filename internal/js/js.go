@@ -551,6 +551,12 @@ type Runtime struct {
 
 	computedStyle              ComputedStyleFunc
 	staticComputedStyle        ComputedStyleFunc
+	scrollSnapType             ScrollSnapTypeFunc
+	baseURLCache               *url.URL
+	baseURLCacheDoc            *dom.Document
+	baseURLCacheKey            string
+	baseURLCacheMut            uint64
+	baseURLCacheOK             bool
 	computedStyleAuthoritative ComputedStyleAuthoritativeFunc
 	pseudoStyle                PseudoStyleFunc
 	linkedCSS                  LinkedCSSFunc
@@ -743,6 +749,7 @@ func New(opts Options) (*Runtime, error) {
 	r.setupResponse()
 	r.setupFormData()
 	r.setupAbortController()
+	r.setupWeakRef()
 	r.setupDateLegacyAliases()
 	r.setupCrypto()
 	r.setupPerformance()
@@ -2632,6 +2639,7 @@ func (r *Runtime) setupDOM() {
 		} else {
 			node.RemoveAttribute("open")
 			node.IsModal = false
+			node.MarkStyleDirty()
 		}
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3070,6 +3078,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		r.saveDialogFocus(node)
 		node.SetAttribute("open", "")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		r.focusDialogInitialTarget(node, false)
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3086,6 +3095,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		r.saveDialogFocus(node)
 		node.SetAttribute("open", "")
 		node.IsModal = true
+		node.MarkStyleDirty()
 		r.focusDialogInitialTarget(node, true)
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3101,6 +3111,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		}
 		node.RemoveAttribute("open")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		if wasOpenWithFocus {
 			r.RestoreDialogFocus(node)
 		}
@@ -3124,6 +3135,7 @@ func (r *Runtime) defineDialogElement(obj *goja.Object, node *dom.Node) {
 		}
 		node.RemoveAttribute("open")
 		node.IsModal = false
+		node.MarkStyleDirty()
 		if wasOpenWithFocus {
 			r.RestoreDialogFocus(node)
 		}
@@ -4283,6 +4295,9 @@ func (r *Runtime) PendingLoadTimerDelay() (time.Duration, bool) {
 }
 
 func (r *Runtime) eachIFrameChild(visit func(*Runtime) bool) {
+	if len(r.iframeChildRuntimes) == 0 {
+		return
+	}
 	var walk func(*dom.Node) bool
 	walk = func(node *dom.Node) bool {
 		if node == nil {

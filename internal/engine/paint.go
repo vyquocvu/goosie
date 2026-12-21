@@ -32,11 +32,13 @@ func (s *Session) PaintChecked(scale float32) (*paint.List, error) {
 
 func (s *Session) Paint(scale float32) *paint.List {
 	s.workCounts.displayListBuilds.Add(1)
-	n := 0
+	capHint := 0
 	if s.Arena != nil {
-		n = len(s.Arena.Objects)
+		if n := len(s.Arena.Objects); n > 0 {
+			capHint = n*4/5 + 32
+		}
 	}
-	list := paint.NewList(n)
+	list := paint.NewList(capHint)
 	b := paint.NewBuilder(list, s.Arena, scale, s.metrics)
 	if s.jsRT != nil {
 		b.SetRootScroll(s.jsRT.WindowScrollX(), s.jsRT.WindowScrollY())

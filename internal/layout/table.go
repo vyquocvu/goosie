@@ -762,7 +762,7 @@ func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, fixed []boo
 			switch k.Style.Display {
 			case style.DisplayTableColumn:
 				w := cellSpecifiedWidth(a, k.Style, containingW)
-				if k.Style.WidthCalc.Set && k.Style.WidthCalc.Expr.FuncHasPercent() {
+				if k.Style.WidthCalc.FuncHasPercent() {
 					w = -1
 				}
 				if w < 0 {

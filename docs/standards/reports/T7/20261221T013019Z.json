@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "tier": "T7",
+  "state": "provisional",
+  "commit": "4ae6d9f114916968799891ea0895a3766133f43b",
+  "head": "b459c73d957328de50caa050b8fdfcb45333f19a",
+  "dirty": false,
+  "metadata_dirty": false,
+  "started": "2026-12-21T01:30:19Z",
+  "finished": "2026-12-21T01:30:25Z",
+  "environment": {
+    "go": "go version go1.26.11 linux/amd64",
+    "os": "Linux ace 6.12.117+ #1 SMP Wed Nov 18 14:59:03 UTC 2026 x86_64 GNU/Linux",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {},
+  "skipped_external": [
+    "T7-G5"
+  ],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T7-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 2.776,
+      "log": "artifacts/standards/T7/20261221T013019Z/T7-G1.log",
+      "log_sha256": "515954b571c0bb4842a783dc99e0ed8c3256ef3951ca114697030fa15abdaef1"
+    },
+    {
+      "id": "T7-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 0.718,
+      "log": "artifacts/standards/T7/20261221T013019Z/T7-G2.log",
+      "log_sha256": "4b458d976977b57ab5fe81635eeff2a2eba89d878032d9b1982576d77a6bc3ab"
+    },
+    {
+      "id": "T7-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 0.818,
+      "log": "artifacts/standards/T7/20261221T013019Z/T7-G3.log",
+      "log_sha256": "206aad3e95c962f0cb0f24c93815e8cba6b29c2a3e39762f3ea52c7f93cc4d48"
+    },
+    {
+      "id": "T7-G4",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 1.83,
+      "log": "artifacts/standards/T7/20261221T013019Z/T7-G4.log",
+      "log_sha256": "2c092c9e91343c6cd09b5cc2cfc671246220b7dde8fdef72f52f7cd30c9b24d4"
+    }
+  ]
+}

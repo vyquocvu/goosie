@@ -306,10 +306,6 @@ func (s *Session) runModuleScripts(runtime *js.Runtime, root *dom.Node, baseURL 
 
 func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL string) {
 	nonce := strings.TrimSpace(n.GetAttribute("nonce"))
-	if !linker.scriptAllowed(baseURL, nonce) {
-		s.recordScriptError(errors.New("module script blocked by Content-Security-Policy"))
-		return
-	}
 	src := scriptSrc(n)
 	if src == "" {
 		if !linker.runtime.AllowsInlineScriptWithNonce(nonce) {
@@ -334,6 +330,10 @@ func (s *Session) runModuleScriptNode(linker *moduleLinker, n *dom.Node, baseURL
 	}
 	if !ok {
 		s.recordScriptError(fmt.Errorf("cannot resolve module script %q", src))
+		return
+	}
+	if !linker.scriptAllowed(abs, nonce) {
+		s.recordScriptError(errors.New("module script blocked by Content-Security-Policy"))
 		return
 	}
 	record, err := linker.loadURL(baseURL, abs, 1, nonce, false)

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type NodeType uint8
@@ -40,54 +41,51 @@ type Attribute struct {
 }
 
 type Node struct {
-	ID           NodeID
-	Type         NodeType
-	Namespace    Namespace
-	NamespaceURI string
-	Prefix       string
-
-	Data     string
-	DataAtom Atom
-	Attr     []Attribute
-
-	DataContent string
-	DataUTF16   []uint16
-	DoctypeName string
-	PublicID    string
-	SystemID    string
-
-	Parent      *Node
-	FirstChild  *Node
-	LastChild   *Node
-	NextSibling *Node
-	PrevSibling *Node
-
-	ShadowRoot           *ShadowRoot
-	TemplateContentNode  *Node
-	TemplateHost         *Node
-	FormOwner            *Node
-	SVGScriptReady       bool
-	ScriptAlreadyStarted bool
-
-	IsModal     bool
-	ReturnValue string
-
-	IsPopoverOpen bool
-	PickerOpen    bool
-
-	IsScopeRoot bool
-
+	Attr                          []Attribute
+	DataUTF16                     []uint16
+	classNames                    []string
+	NamespaceURI                  string
+	Prefix                        string
+	Data                          string
+	DataContent                   string
+	DoctypeName                   string
+	PublicID                      string
+	SystemID                      string
+	ReturnValue                   string
+	InputValue                    string
+	InputValueType                string
+	InputUserEditValue            string
+	OutputDefaultValueOverride    string
+	CustomValidityMessage         string
+	Parent                        *Node
+	FirstChild                    *Node
+	LastChild                     *Node
+	NextSibling                   *Node
+	PrevSibling                   *Node
+	ShadowRoot                    *ShadowRoot
+	TemplateContentNode           *Node
+	TemplateHost                  *Node
+	FormOwner                     *Node
+	CustomStates                  map[string]bool
+	Doc                           *Document
+	InputFileCount                int
+	ID                            NodeID
+	DataAtom                      Atom
+	Type                          NodeType
+	Namespace                     Namespace
+	SVGScriptReady                bool
+	ScriptAlreadyStarted          bool
+	IsModal                       bool
+	IsPopoverOpen                 bool
+	PickerOpen                    bool
+	IsScopeRoot                   bool
 	FormAssociatedCustomElement   bool
 	CustomElementValid            bool
 	CustomElementUndefined        bool
-	CustomStates                  map[string]bool
 	ValueChangedByUser            bool
-	InputValue                    string
-	InputValueType                string
 	InputValueMultiple            bool
 	InputValueInitialized         bool
 	InputValueDirty               bool
-	InputUserEditValue            string
 	InputUserEditValueActive      bool
 	InputBadInput                 bool
 	InputCheckedness              bool
@@ -98,26 +96,17 @@ type Node struct {
 	OptionSelectednessInitialized bool
 	OptionSelectednessDirty       bool
 	SelectNoSelection             bool
-	OutputDefaultValueOverride    string
 	OutputDefaultValueOverrideSet bool
-	CustomValidityMessage         string
 	UserInteracted                bool
-	InputFileCount                int
 	PatternMismatch               bool
 	TypeMismatch                  bool
 	RangeUnderflow                bool
 	RangeOverflow                 bool
 	StepMismatch                  bool
 	RangeLimited                  bool
-
-	Doc *Document
-
-	classCache *classCacheEntry
-}
-
-type classCacheEntry struct {
-	value string
-	names []string
+	classValid                    bool
+	StyleDirty                    bool
+	ChildStyleDirty               bool
 }
 
 type ShadowRoot struct {
@@ -204,6 +193,7 @@ func (n *Node) InputChecked() bool {
 }
 
 func (n *Node) SetInputChecked(checked, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || n.Data != "input" {
 		return
 	}
@@ -245,6 +235,7 @@ func (n *Node) OptionSelected() bool {
 }
 
 func (n *Node) SetOptionSelected(selected, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || n.Data != "option" {
 		return
 	}
@@ -780,6 +771,7 @@ func parseTextareaPositiveAttribute(attribute string, fallback, ceiling int) int
 }
 
 func (n *Node) SetInputControlValue(value string, dirty bool) {
+	n.MarkStyleDirty()
 	if n == nil || (n.Data != "input" && n.Data != "textarea") ||
 		(n.Data == "input" && !InputValueMode(n.GetAttribute("type"))) {
 		return
@@ -1059,9 +1051,12 @@ func (n *Node) AppendChild(c *Node) {
 	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, c)
 	}
+	c.MarkSiblingsAndSelfStyleDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
+		oldDoc.noteSubtreeMutation(nil, c)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1084,6 +1079,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Data == "select" {
 		owner = c
 	}
+	prevSib, nextSib := c.PrevSibling, c.NextSibling
 	if c.PrevSibling != nil {
 		c.PrevSibling.NextSibling = c.NextSibling
 	} else {
@@ -1100,8 +1096,23 @@ func (n *Node) RemoveChild(c *Node) {
 	if c.Element() && c.Data == "dialog" {
 		c.IsModal = false
 	}
+	for p := prevSib; p != nil; p = p.PrevSibling {
+		if p.Element() {
+			p.MarkStyleDirty()
+			break
+		}
+	}
+	for nx := nextSib; nx != nil; nx = nx.NextSibling {
+		if nx.Element() {
+			nx.MarkStyleDirty()
+		}
+	}
+	if prevSib == nil && nextSib == nil && n.Element() {
+		n.MarkStyleDirty()
+	}
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, c)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1139,9 +1150,12 @@ func (n *Node) InsertBefore(newChild, refChild *Node) {
 	refChild.PrevSibling = newChild
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
+		n.Doc.noteSubtreeMutation(n, newChild)
 	}
+	newChild.MarkSiblingsAndSelfStyleDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
+		oldDoc.noteSubtreeMutation(nil, newChild)
 	}
 	if n.Data == "textarea" && !n.InputValueDirty {
 		n.SyncInputControlValueFromAttribute()
@@ -1230,20 +1244,32 @@ func (n *Node) IsConnected() bool {
 	if n == nil {
 		return false
 	}
-	seen := make(map[*Node]struct{})
-	for cur := n; cur != nil; cur = cur.Parent {
-		if cur.Type == NodeDocument {
+	slow := n
+	fast := n
+	for fast != nil {
+		if fast.Type == NodeDocument {
 			return true
 		}
-		if _, exists := seen[cur]; exists {
+		fast = fast.Parent
+		if fast == nil {
 			return false
 		}
-		seen[cur] = struct{}{}
+		if fast.Type == NodeDocument {
+			return true
+		}
+		fast = fast.Parent
+		slow = slow.Parent
+		if fast == slow {
+			return false
+		}
 	}
 	return false
 }
 
 func (sr *ShadowRoot) AppendChild(c *Node) {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if c.Parent != nil {
 		c.Parent.RemoveChild(c)
 	}
@@ -1271,6 +1297,9 @@ func (sr *ShadowRoot) AppendChild(c *Node) {
 }
 
 func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if sr == nil || c == nil || c == ref {
 		return
 	}
@@ -1310,6 +1339,9 @@ func (sr *ShadowRoot) InsertBefore(c, ref *Node) {
 }
 
 func (sr *ShadowRoot) RemoveChild(c *Node) bool {
+	if sr != nil && sr.Host != nil && sr.Host.Doc != nil {
+		sr.Host.Doc.FullStyleDirty = true
+	}
 	if sr == nil || c == nil || sr.Host == nil || c.Parent != sr.Host {
 		return false
 	}
@@ -1348,6 +1380,9 @@ func (n *Node) lowercasesAttributeNames() bool {
 }
 
 func (n *Node) GetAttribute(name string) string {
+	if len(n.Attr) == 0 {
+		return ""
+	}
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1360,6 +1395,9 @@ func (n *Node) GetAttribute(name string) string {
 }
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {
+	if len(n.Attr) == 0 {
+		return "", false
+	}
 	for _, a := range n.Attr {
 		if a.NamespaceURI != namespaceURI {
 			continue
@@ -1383,6 +1421,7 @@ func isQueryAttr(name string) bool {
 }
 
 func (n *Node) SetAttributeNSNull(name, value string) {
+	n.noteAttrMutation()
 	switch strings.ToLower(name) {
 	case "value", "checked", "selected", "type", "pattern", "multiple", "min", "max", "step":
 		n.SetAttribute(name, value)
@@ -1411,6 +1450,7 @@ func (n *Node) SetAttributeNSNull(name, value string) {
 }
 
 func (n *Node) SetAttributeQualified(name, value string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1432,6 +1472,7 @@ func (n *Node) SetAttributeQualified(name, value string) {
 }
 
 func (n *Node) SetAttribute(name, value string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1495,6 +1536,7 @@ func (n *Node) SetAttribute(name, value string) {
 }
 
 func (n *Node) SetAttributeNS(namespaceURI, qualifiedName, value string) bool {
+	n.noteAttrMutation()
 	if namespaceURI == "" {
 		before, had := "", false
 		for _, a := range n.Attr {
@@ -1586,6 +1628,7 @@ func attributeLocalName(qualifiedName string) string {
 }
 
 func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
+	n.noteAttrMutation()
 	for i := range n.Attr {
 		if n.Attr[i].NamespaceURI != namespaceURI {
 			continue
@@ -1624,6 +1667,9 @@ func (n *Node) RemoveAttributeNS(namespaceURI, localName string) bool {
 }
 
 func (n *Node) HasAttribute(name string) bool {
+	if len(n.Attr) == 0 {
+		return false
+	}
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1636,6 +1682,7 @@ func (n *Node) HasAttribute(name string) bool {
 }
 
 func (n *Node) RemoveAttribute(name string) {
+	n.noteAttrMutation()
 	if n.lowercasesAttributeNames() {
 		name = asciiLower(name)
 	}
@@ -1789,15 +1836,29 @@ func ClassNamesMatch(have, want []string) bool {
 }
 
 func (n *Node) ClassList() []string {
-	value := n.GetAttribute("class")
-	if value == "" {
+	if n.classValid {
+		return n.classNames
+	}
+	if len(n.Attr) == 0 {
+		n.classNames = nil
+		n.classValid = true
 		return nil
 	}
-	if e := n.classCache; e != nil && e.value == value {
-		return e.names
+	value := ""
+	for _, a := range n.Attr {
+		if a.Name == "class" {
+			value = a.Value
+			break
+		}
+	}
+	if value == "" {
+		n.classNames = nil
+		n.classValid = true
+		return nil
 	}
 	names := SplitClassNames(value)
-	n.classCache = &classCacheEntry{value: value, names: names}
+	n.classNames = names
+	n.classValid = true
 	return names
 }
 
@@ -1878,6 +1939,171 @@ type Document struct {
 	pendingPointerCapture    *Node
 	activePointerCapture     *Node
 	releasedPointerCapture   *Node
+	baseSeq                  atomic.Uint64
+	sheetSeq                 atomic.Uint64
+	treeSeq                  atomic.Uint64
+	FullStyleDirty           bool
+	nodeSlab                 []Node
+	nodeSlabIdx              int
+}
+
+func (d *Document) BaseSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.baseSeq.Load()
+}
+
+func (d *Document) TreeSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.treeSeq.Load()
+}
+
+func (d *Document) MarkTreeDirty() {
+	if d != nil {
+		d.treeSeq.Add(1)
+	}
+}
+
+func (d *Document) StylesheetSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.sheetSeq.Load()
+}
+
+func (d *Document) MarkBaseDirty() {
+	if d != nil {
+		d.baseSeq.Add(1)
+	}
+}
+
+func (d *Document) MarkStylesheetDirty() {
+	if d != nil {
+		d.sheetSeq.Add(1)
+	}
+}
+
+func (d *Document) noteSubtreeMutation(parent, child *Node) {
+	if d == nil {
+		return
+	}
+	d.treeSeq.Add(1)
+	hitBase := false
+	hitSheet := parent != nil && parent.Element() && parent.Data == "style"
+	if child != nil {
+		for cur := child; cur != nil; {
+			if cur.Element() {
+				switch cur.Data {
+				case "base":
+					hitBase = true
+				case "style", "link":
+					hitSheet = true
+				}
+				if hitBase && hitSheet {
+					break
+				}
+			}
+			if cur.FirstChild != nil {
+				cur = cur.FirstChild
+				continue
+			}
+			for cur != nil && cur != child {
+				if cur.NextSibling != nil {
+					cur = cur.NextSibling
+					break
+				}
+				cur = cur.Parent
+			}
+			if cur == child {
+				break
+			}
+		}
+	}
+	if hitBase {
+		d.baseSeq.Add(1)
+	}
+	if hitSheet {
+		d.sheetSeq.Add(1)
+	}
+}
+
+func (n *Node) MarkStyleDirty() {
+	if n == nil {
+		return
+	}
+	if n.Doc != nil && (n == &n.Doc.Node || n.Data == "html" || n.Data == "head" || n.Data == "body") {
+		n.Doc.FullStyleDirty = true
+		return
+	}
+	n.StyleDirty = true
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.ChildStyleDirty {
+			break
+		}
+		p.ChildStyleDirty = true
+	}
+}
+
+func (n *Node) MarkSiblingsAndSelfStyleDirty() {
+	if n == nil {
+		return
+	}
+	n.MarkStyleDirty()
+	if n.Parent == nil {
+		return
+	}
+	for prev := n.PrevSibling; prev != nil; prev = prev.PrevSibling {
+		if prev.Element() {
+			prev.MarkStyleDirty()
+			break
+		}
+	}
+	for next := n.NextSibling; next != nil; next = next.NextSibling {
+		if next.Element() {
+			next.MarkStyleDirty()
+		}
+	}
+}
+
+func (n *Node) ClearStyleDirty() {
+	if n == nil || (!n.StyleDirty && !n.ChildStyleDirty) {
+		return
+	}
+	n.StyleDirty = false
+	n.ChildStyleDirty = false
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.StyleDirty || c.ChildStyleDirty {
+			c.ClearStyleDirty()
+		}
+	}
+}
+
+func (n *Node) InvalidateClassCache() {
+	if n != nil {
+		n.classValid = false
+		n.classNames = nil
+		n.MarkStyleDirty()
+	}
+}
+
+func (n *Node) noteAttrMutation() {
+	if n == nil {
+		return
+	}
+	n.classValid = false
+	n.MarkStyleDirty()
+	if !n.Element() || n.Doc == nil {
+		return
+	}
+	switch n.Data {
+	case "base":
+		n.Doc.baseSeq.Add(1)
+	case "style", "link":
+		n.Doc.sheetSeq.Add(1)
+	}
 }
 
 func (d *Document) RegisterBeforeNodeRemovalCallback(callback func(parent, child *Node)) func() {
@@ -1995,62 +2221,88 @@ func (d *Document) AllocateNodeID() NodeID {
 	return d.allocID()
 }
 
+func (d *Document) allocNode() *Node {
+	if d.nodeSlabIdx >= len(d.nodeSlab) {
+		slabSize := 32
+		if d.nextID >= 256 {
+			slabSize = 256
+		} else if d.nextID >= 64 {
+			slabSize = 128
+		}
+		d.nodeSlab = make([]Node, slabSize)
+		d.nodeSlabIdx = 0
+	}
+	n := &d.nodeSlab[d.nodeSlabIdx]
+	d.nodeSlabIdx++
+	return n
+}
+
 func (d *Document) NewElement(tagName string) *Node {
 	name := tagName
 	if !d.IsXML {
 		name = asciiLower(tagName)
 	}
-	n := &Node{
-		ID:       d.allocID(),
-		Type:     NodeElement,
-		Data:     name,
-		DataAtom: Lookup(name),
-		Doc:      d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeElement
+	n.Data = name
+	n.DataAtom = Lookup(name)
+	n.Doc = d
 	return n
 }
 
 func (d *Document) NewText(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeText,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeText
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewCDATASection(data string) *Node {
-	return &Node{ID: d.allocID(), Type: NodeCDATASection, DataContent: data, Doc: d}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeCDATASection
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewProcessingInstruction(target, data string) *Node {
-	return &Node{ID: d.allocID(), Type: NodeProcessingInstruction, Data: target, DataContent: data, Doc: d}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeProcessingInstruction
+	n.Data = target
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewDocumentFragment() *Node {
-	return &Node{
-		ID:   d.allocID(),
-		Type: NodeDocumentFragment,
-		Doc:  d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeDocumentFragment
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewComment(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeComment,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeComment
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) NewDoctype(data string) *Node {
-	return &Node{
-		ID:          d.allocID(),
-		Type:        NodeDoctype,
-		DataContent: data,
-		Doc:         d,
-	}
+	n := d.allocNode()
+	n.ID = d.allocID()
+	n.Type = NodeDoctype
+	n.DataContent = data
+	n.Doc = d
+	return n
 }
 
 func (d *Document) ElementsByClassName(class string) []*Node {

@@ -1,7 +1,6 @@
 package style
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -9,17 +8,64 @@ import (
 )
 
 type ruleIndex struct {
-	byID        map[string][]*indexedSelector
-	byClass     map[string][]*indexedSelector
-	byTag       map[string][]*indexedSelector
-	unkeyed     []*indexedSelector
-	part        []*indexedSelector
-	slotted     []*indexedSelector
-	declCount   int
-	stamp       int
-	properties  map[string]dom.PropertyDefinition
-	selectors   []css.Selector
-	candScratch []*indexedSelector
+	byID                 map[string][]*indexedSelector
+	byClass              map[string][]*indexedSelector
+	byTag                map[string][]*indexedSelector
+	unkeyed              []*indexedSelector
+	part                 []*indexedSelector
+	slotted              []*indexedSelector
+	declCount            int
+	selectorCount        int
+	stamp                int
+	seenStamp            []int
+	properties           map[string]dom.PropertyDefinition
+	selectors            []css.Selector
+	candScratch          []*indexedSelector
+	normalScratch        []cascadeEntry
+	importantScratch     []cascadeEntry
+	pseudoMask           uint8
+	hasHas               bool
+	hasSiblingCombinator bool
+	hasScope             bool
+	useStyleSlab         bool
+	styleSlab            []ComputedStyle
+	styleSlabIdx         int
+}
+
+func (ix *ruleIndex) workerClone() *ruleIndex {
+	return &ruleIndex{
+		byID:                 ix.byID,
+		byClass:              ix.byClass,
+		byTag:                ix.byTag,
+		unkeyed:              ix.unkeyed,
+		part:                 ix.part,
+		slotted:              ix.slotted,
+		declCount:            ix.declCount,
+		selectorCount:        ix.selectorCount,
+		seenStamp:            make([]int, ix.selectorCount),
+		properties:           ix.properties,
+		selectors:            ix.selectors,
+		pseudoMask:           ix.pseudoMask,
+		hasHas:               ix.hasHas,
+		hasSiblingCombinator: ix.hasSiblingCombinator,
+		hasScope:             ix.hasScope,
+		useStyleSlab:         true,
+	}
+}
+
+func (ix *ruleIndex) allocStyle() *ComputedStyle {
+	if ix != nil && ix.useStyleSlab {
+		if ix.styleSlabIdx >= len(ix.styleSlab) {
+			ix.styleSlab = make([]ComputedStyle, 64)
+			ix.styleSlabIdx = 0
+		}
+		cs := &ix.styleSlab[ix.styleSlabIdx]
+		ix.styleSlabIdx++
+		*cs = DefaultStyle()
+		return cs
+	}
+	cs := DefaultStyle()
+	return &cs
 }
 
 type indexedSelector struct {
@@ -29,7 +75,10 @@ type indexedSelector struct {
 	layerOrder int
 	a, b, c    int
 	rank       int
-	mark       int
+	slot       int
+	pseudoMask uint8
+	hasPart    bool
+	hasHas     bool
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -78,17 +127,33 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					layerOrder = layerSeq
 				}
 			}
+			if rule.ScopeRoot != "" || rule.ScopeLimit != "" {
+				ix.hasScope = true
+			}
 			for _, sel := range rule.Selectors {
 				ix.selectors = append(ix.selectors, sel)
 				a, b, c := sel.Specificity()
+				slot := ix.selectorCount
+				ix.selectorCount++
 				e := &indexedSelector{
 					rule:       rule,
 					sel:        sel,
 					origin:     origin,
 					layerOrder: layerOrder,
 					a:          a, b: b, c: c,
-					rank: ix.declCount,
+					rank:       ix.declCount,
+					slot:       slot,
+					pseudoMask: selectorPseudoMask(sel),
+					hasPart:    selectorHasPart(sel),
+					hasHas:     selectorHasHas(sel),
 				}
+				if e.hasHas {
+					ix.hasHas = true
+				}
+				if !ix.hasSiblingCombinator && selectorHasSiblingCombinator(sel) {
+					ix.hasSiblingCombinator = true
+				}
+				ix.pseudoMask |= e.pseudoMask
 				ix.declCount += len(rule.Declarations)
 				ix.insert(e)
 				if selectorHasPart(e.sel) {
@@ -113,6 +178,31 @@ func validWebKitRuleSelectors(rule *css.Rule) bool {
 		}
 	}
 	return true
+}
+
+func selectorHasSiblingCombinator(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		if part.Combinator == '+' || part.Combinator == '~' {
+			return true
+		}
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Pseudo != "" && strings.ContainsAny(cond.Pseudo, "+~") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectorHasHas(sel css.Selector) bool {
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Value == "has" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func selectorHasPart(sel css.Selector) bool {
@@ -179,15 +269,19 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 }
 
 func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
+	if len(ix.seenStamp) < ix.selectorCount {
+		ix.seenStamp = make([]int, ix.selectorCount)
+	}
 	ix.stamp++
 	stamp := ix.stamp
+	seen := ix.seenStamp
 	out := ix.candScratch[:0]
 	collect := func(list []*indexedSelector) {
 		for _, e := range list {
-			if e.mark == stamp {
+			if seen[e.slot] == stamp {
 				continue
 			}
-			e.mark = stamp
+			seen[e.slot] = stamp
 			out = append(out, e)
 		}
 	}
@@ -206,17 +300,7 @@ func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
 	collect(ix.byTag[n.Data])
 	collect(ix.unkeyed)
 	collect(ix.part)
-	switch len(out) {
-	case 0, 1:
-	case 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16:
-		for i := 1; i < len(out); i++ {
-			for j := i; j > 0 && out[j].rank < out[j-1].rank; j-- {
-				out[j], out[j-1] = out[j-1], out[j]
-			}
-		}
-	default:
-		sort.Slice(out, func(i, j int) bool { return out[i].rank < out[j].rank })
-	}
+
 	ix.candScratch = out
 	return out
 }

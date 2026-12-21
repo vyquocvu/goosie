@@ -8,6 +8,13 @@ import (
 	"github.com/vyquocvu/goosie/internal/dom"
 )
 
+const (
+	InteractiveHover uint8 = 1 << iota
+	InteractiveFocus
+	InteractiveFocusVisible
+	InteractiveActive
+)
+
 var (
 	hoverState sync.Map
 
@@ -18,14 +25,63 @@ var (
 	keyboardByDoc     sync.Map
 
 	activeState sync.Map
+
+	interactiveStateSeq atomic.Uint64
 )
 
 func init() {
 	keyboardModality.Store(true)
 }
 
+func InteractiveStateSeq() uint64 {
+	return interactiveStateSeq.Load()
+}
+
+func SnapshotInteractiveStates(doc *dom.Document) map[*dom.Node]uint8 {
+	var out map[*dom.Node]uint8
+	record := func(n *dom.Node, bit uint8) {
+		if n == nil || (doc != nil && n.Doc != doc) {
+			return
+		}
+		if out == nil {
+			out = make(map[*dom.Node]uint8, 4)
+		}
+		out[n] |= bit
+	}
+	hoverState.Range(func(key, value interface{}) bool {
+		if b, ok := value.(bool); ok && b {
+			if n, ok := key.(*dom.Node); ok {
+				record(n, InteractiveHover)
+			}
+		}
+		return true
+	})
+	focusState.Range(func(key, value interface{}) bool {
+		if b, ok := value.(bool); ok && b {
+			if n, ok := key.(*dom.Node); ok && n.IsConnected() {
+				bit := InteractiveFocus
+				if IsFocusVisible(n) {
+					bit |= InteractiveFocusVisible
+				}
+				record(n, bit)
+			}
+		}
+		return true
+	})
+	activeState.Range(func(key, value interface{}) bool {
+		if b, ok := value.(bool); ok && b {
+			if n, ok := key.(*dom.Node); ok {
+				record(n, InteractiveActive)
+			}
+		}
+		return true
+	})
+	return out
+}
+
 func SetKeyboardModality(modality bool) {
 	keyboardModality.Store(modality)
+	interactiveStateSeq.Add(1)
 }
 
 func SetKeyboardModalityFor(doc *dom.Document, modality bool) {
@@ -33,6 +89,7 @@ func SetKeyboardModalityFor(doc *dom.Document, modality bool) {
 		return
 	}
 	keyboardByDoc.Store(doc, modality)
+	interactiveStateSeq.Add(1)
 }
 
 func IsKeyboardModality() bool {
@@ -40,6 +97,9 @@ func IsKeyboardModality() bool {
 }
 
 func SetHover(n *dom.Node, hovered bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -48,6 +108,7 @@ func SetHover(n *dom.Node, hovered bool) {
 	} else {
 		hoverState.Delete(n)
 	}
+	interactiveStateSeq.Add(1)
 }
 
 func IsHovered(n *dom.Node) bool {
@@ -59,6 +120,9 @@ func IsHovered(n *dom.Node) bool {
 }
 
 func SetFocus(n *dom.Node, focused bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -68,6 +132,7 @@ func SetFocus(n *dom.Node, focused bool) {
 		focusState.Delete(n)
 		focusVisibleState.Delete(n)
 	}
+	interactiveStateSeq.Add(1)
 }
 
 func IsFocused(n *dom.Node) bool {
@@ -79,6 +144,9 @@ func IsFocused(n *dom.Node) bool {
 }
 
 func SetFocusVisible(n *dom.Node, visible bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -87,6 +155,7 @@ func SetFocusVisible(n *dom.Node, visible bool) {
 	} else {
 		focusVisibleState.Delete(n)
 	}
+	interactiveStateSeq.Add(1)
 }
 
 func IsFocusVisible(n *dom.Node) bool {
@@ -124,6 +193,9 @@ func IsFocusVisible(n *dom.Node) bool {
 }
 
 func SetActive(n *dom.Node, active bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
 	if n == nil {
 		return
 	}
@@ -132,6 +204,7 @@ func SetActive(n *dom.Node, active bool) {
 	} else {
 		activeState.Delete(n)
 	}
+	interactiveStateSeq.Add(1)
 }
 
 func IsActive(n *dom.Node) bool {
@@ -159,4 +232,5 @@ func ClearInteractiveState() {
 		activeState.Delete(key)
 		return true
 	})
+	interactiveStateSeq.Add(1)
 }

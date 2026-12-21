@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,7 +266,7 @@ func TestWPTServer(t *testing.T) {
 	if srv.Port() == 0 {
 		t.Fatal("server port is 0")
 	}
-	response, err := http.Get(url + "/test.html")
+	response, err := wptHTTPClient().Get(url + "/test.html")
 	if err != nil {
 		t.Fatalf("GET test file: %v", err)
 	}
@@ -285,7 +284,7 @@ func TestWPTServer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "encoded.html.headers"), []byte("Content-Type: text/html; charset=windows-1252\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	encodedResponse, err := http.Get(url + "/encoded.html")
+	encodedResponse, err := wptHTTPClient().Get(url + "/encoded.html")
 	if err != nil {
 		t.Fatalf("GET encoded test file: %v", err)
 	}

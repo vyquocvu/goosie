@@ -33,6 +33,7 @@ func abKindCount(cmds []paint.DisplayCmd, k paint.CmdKind) int {
 
 // qc:BR-201
 func TestAnonymousBlockGradientIsEmittedOncePerElement(t *testing.T) {
+	fonts, lh := ibFontMetrics(t)
 	linear := `background-image:linear-gradient(rgb(10,120,20),rgb(10,120,20))`
 	radial := `background-image:radial-gradient(rgb(10,120,20),rgb(10,120,20))`
 	magenta := `background-image:linear-gradient(rgb(200,0,200),rgb(200,0,200))`
@@ -61,12 +62,12 @@ func TestAnonymousBlockGradientIsEmittedOncePerElement(t *testing.T) {
 		{
 			name: "two nested declaring elements",
 			body: `<div style="width:300px;height:96px;` + linear + `">one two<div style="height:20px;` + magenta + `">inner</div>three four</div>`,
-			want: []string{"(0,0,300,96)", "(0,18,300,38)"},
+			want: []string{"(0,0,300,96)", fmt.Sprintf("(0,%d,300,%d)", lh, lh+20)},
 		},
 		{
 			name: "inline fragment inside a block with anonymous children",
 			body: `<div style="width:300px;height:76px;` + linear + `">one <span style="` + magenta + `">two</span><div style="height:20px"></div>three four</div>`,
-			want: []string{"(0,0,300,76)", "(27,0,52,18)"},
+			want: []string{"(0,0,300,76)", ibRunRect(ibTextWidth(fonts, "one "), ibTextWidth(fonts, "two"), 0, lh)},
 		},
 		{
 			name: "colour and gradient in one shorthand",

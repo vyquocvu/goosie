@@ -38,6 +38,41 @@ func (b *Builder) fragmentOwnsDecorations(obj *layout.Object) bool {
 	return st == nil || st.Display == style.DisplayInline
 }
 
+func (b *Builder) fragmentShadowOwnedByInlineParent(obj *layout.Object) bool {
+	if obj.Node == nil || !obj.Node.Text() || obj.Node.Parent == nil {
+		return false
+	}
+	generator, ok := b.arena.ForNode(obj.Node.Parent.ID)
+	if !ok {
+		return false
+	}
+	genObj := b.arena.Get(generator)
+	return genObj.Style != nil && genObj.Style.Display == style.DisplayInline && len(genObj.InlineFragments) > 0
+}
+
+func (b *Builder) paintInlineBoxShadowFragments(obj *layout.Object, opacity float32) {
+	s := obj.Style
+	if s == nil || len(s.BoxShadow) == 0 {
+		return
+	}
+	for _, frag := range obj.InlineFragments {
+		rect := frag.ToDevice(b.scale)
+		if rect.Empty() {
+			continue
+		}
+		radius := corners(s, rect, b.scale)
+		b.paintBoxShadow(obj, boxPaintContext{
+			x0:      frag.X0,
+			y0:      frag.Y0,
+			x1:      frag.X1,
+			y1:      frag.Y1,
+			rect:    rect,
+			radius:  radius,
+			opacity: opacity,
+		})
+	}
+}
+
 func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordinal int, inheritedOpacity float32, fixedCB bool) {
 	obj := b.arena.Get(id)
 	if obj.Style != nil && (obj.Style.Display == style.DisplayNone || obj.Style.ContentVisibility == "hidden") {
@@ -87,24 +122,30 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		effective *= groupOpacity
 	}
 	var box boxPaintContext
+	cvAutoSkipped := obj.Style != nil && obj.Style.ContentVisibility == "auto" && layout.ContentVisibilitySkipped(b.arena, obj)
 	hasBox := obj.Style != nil
 	if hasBox {
 		box = b.paintContextFor(obj, effective)
 		start := b.list.Len()
 		if !box.hidden && !visibilityHidden {
 			b.paintBoxDecoration(obj, box, ordinal)
-			b.paintBoxContents(obj, box, inheritedClip)
+			if !cvAutoSkipped {
+				b.paintBoxContents(obj, box, inheritedClip)
+			}
 		}
 		b.applyBoxEffects(obj, box, start)
 		if inheritedClip != nil {
 			clipCommands(b.list, start, *inheritedClip)
 		}
-		childClip = b.overflowClip(obj, childClip)
+		var overflowClipBuf frame.Rect
+		childClip = b.overflowClip(obj, childClip, &overflowClipBuf)
 	}
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
 	}
-	b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
+	if !cvAutoSkipped {
+		b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
+	}
 	if recordThis {
 		b.groupHeadStack = b.groupHeadStack[:len(b.groupHeadStack)-1]
 		b.list.AddGroup(groupOpacity, b.list.Len()-commandStart)
@@ -186,9 +227,12 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
 		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
 	paintsInlineFragments := computed.Display != style.DisplayInline || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
+	if computed.Display == style.DisplayInline && len(obj.InlineFragments) > 0 && len(computed.BoxShadow) > 0 {
+		b.paintInlineBoxShadowFragments(obj, paint.opacity)
+	}
 	if paintsInlineFragments {
 		owns := b.fragmentOwnsDecorations(obj)
-		if owns && len(computed.BoxShadow) > 0 {
+		if owns && len(computed.BoxShadow) > 0 && !b.fragmentShadowOwnedByInlineParent(obj) {
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {
@@ -242,6 +286,9 @@ func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip
 		b.paintText(obj, box.rect, box.opacity, clip)
 	}
 	b.paintInput(obj, box, clip)
+	if obj.Node != nil && obj.Node.Data == "textarea" {
+		b.paintPlaceholder(obj, box.opacity, clip)
+	}
 	if obj.Node != nil && obj.Node.Data == "select" {
 		b.paintSelect(obj, box.opacity, clip)
 	}
@@ -331,7 +378,7 @@ func (b *Builder) applyBoxEffects(obj *layout.Object, box boxPaintContext, comma
 	}
 }
 
-func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame.Rect {
+func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *frame.Rect {
 	computed := obj.Style
 	hasClip := computed.Overflow == style.OverflowHidden ||
 		computed.Overflow == style.OverflowScroll ||
@@ -348,10 +395,11 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited *frame.Rect) *frame
 	x0, y0, x1, y1 := obj.ContentRect()
 	clip := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
 	if inherited == nil {
-		return &clip
+		*dst = clip
+		return dst
 	}
-	intersected := inherited.Intersection(clip)
-	return &intersected
+	*dst = inherited.Intersection(clip)
+	return dst
 }
 
 func establishesFixedContainingBlock(s *style.ComputedStyle) bool {
@@ -391,13 +439,27 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 	}
 	cmdStart := b.list.Len()
 	item := 0
+	hasStaticFloat := false
 	for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+		child := b.arena.Get(kid)
+		if child.Style != nil && child.Style.Float != style.FloatNone && child.Style.Position == style.PositionStatic {
+			hasStaticFloat = true
+			continue
+		}
 		ordinal := 0
-		if child := b.arena.Get(kid); child.Style != nil && child.Style.Display == style.DisplayListItem {
+		if child.Style != nil && child.Style.Display == style.DisplayListItem {
 			item++
 			ordinal = item
 		}
 		b.paintBox(kid, clip, ordinal, opacity, fixedCB)
+	}
+	if hasStaticFloat {
+		for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+			child := b.arena.Get(kid)
+			if child.Style != nil && child.Style.Float != style.FloatNone && child.Style.Position == style.PositionStatic {
+				b.paintBox(kid, clip, 0, opacity, fixedCB)
+			}
+		}
 	}
 	if scrollDX != 0 || scrollDY != 0 {
 		cmds := b.list.All()

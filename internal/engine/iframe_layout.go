@@ -307,6 +307,7 @@ func (s *Session) iframeLayoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	}
 	info := js.LayoutBoxInfo{
 		Positioned:    positioned,
+		FixedPosition: computed != nil && computed.Position == style.PositionFixed,
 		PaintOrder:    paintOrder,
 		X:             float64(bx0),
 		Y:             float64(by0),

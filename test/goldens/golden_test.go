@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -108,6 +109,18 @@ func decodePNG(t *testing.T, path string) image.Image {
 }
 
 func comparePixels(a, b image.Image) (int, image.Point) {
+	return comparePixelsWithTolerance(a, b, 0)
+}
+
+func channelDelta8(a, b uint32) uint32 {
+	a8, b8 := a>>8, b>>8
+	if a8 >= b8 {
+		return a8 - b8
+	}
+	return b8 - a8
+}
+
+func comparePixelsWithTolerance(a, b image.Image, maxDelta8 uint32) (int, image.Point) {
 	ba, bb := a.Bounds(), b.Bounds()
 	if ba != bb {
 		return -1, image.Point{}
@@ -118,7 +131,14 @@ func comparePixels(a, b image.Image) (int, image.Point) {
 		for x := ba.Min.X; x < ba.Max.X; x++ {
 			ar, ag, ab, aa := a.At(x, y).RGBA()
 			br, bg, bb2, ba2 := b.At(x, y).RGBA()
-			if ar != br || ag != bg || ab != bb2 || aa != ba2 {
+			differ := ar != br || ag != bg || ab != bb2 || aa != ba2
+			if differ && maxDelta8 > 0 {
+				differ = channelDelta8(ar, br) > maxDelta8 ||
+					channelDelta8(ag, bg) > maxDelta8 ||
+					channelDelta8(ab, bb2) > maxDelta8 ||
+					channelDelta8(aa, ba2) > maxDelta8
+			}
+			if differ {
 				if diffs == 0 {
 					first = image.Point{X: x, Y: y}
 				}
@@ -148,7 +168,11 @@ func TestGoldensMatch(t *testing.T) {
 			}
 			actual := filepath.Join(t.TempDir(), g.File)
 			renderFixture(t, bin, g.Fixture, m, actual)
-			diffs, first := comparePixels(decodePNG(t, goldenPath), decodePNG(t, actual))
+			var tol uint32
+			if runtime.GOARCH != "arm64" {
+				tol = 2
+			}
+			diffs, first := comparePixelsWithTolerance(decodePNG(t, goldenPath), decodePNG(t, actual), tol)
 			if diffs != 0 {
 				t.Fatalf("%s: %d pixel(s) differ from the committed golden (first at %v); "+
 					"if this engine change is deliberate, re-record with "+

@@ -393,8 +393,33 @@ func (r *Runtime) newStyleSheetList(doc *dom.Document) goja.Value {
 	return obj
 }
 
+func (r *Runtime) cachedStyleSheetOwners(doc *dom.Document) []*dom.Node {
+	if doc == nil {
+		return nil
+	}
+	if doc == r.domDoc {
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			if state.ownersOK && state.ownerDoc == doc {
+				owners := state.owners
+				state.mu.Unlock()
+				return owners
+			}
+			state.mu.Unlock()
+			owners := styleSheetOwners(doc)
+			state.mu.Lock()
+			state.ownerDoc = doc
+			state.owners = owners
+			state.ownersOK = true
+			state.mu.Unlock()
+			return owners
+		}
+	}
+	return styleSheetOwners(doc)
+}
+
 func (r *Runtime) newStyleSheetCollection(doc *dom.Document) goja.Value {
-	owners := func() []*dom.Node { return styleSheetOwners(doc) }
+	owners := func() []*dom.Node { return r.cachedStyleSheetOwners(doc) }
 	target := r.vm.NewObject()
 	_ = target.SetPrototype(r.cssomCollectionProto("StyleSheetList"))
 	return r.cssomCollection(r.vm.ToValue(r.vm.NewProxy(target, &goja.ProxyTrapConfig{
@@ -510,7 +535,28 @@ func (r *Runtime) ownerStyleSheet(node *dom.Node) goja.Value {
 	if node == nil || node.Doc == nil {
 		return goja.Null()
 	}
-	for _, owner := range styleSheetOwners(node.Doc) {
+	var owners []*dom.Node
+	if node.Doc == r.domDoc {
+		if state := r.cssomState(); state != nil {
+			state.mu.Lock()
+			if state.ownersOK && state.ownerDoc == r.domDoc {
+				owners = append([]*dom.Node(nil), state.owners...)
+			}
+			state.mu.Unlock()
+			if owners == nil {
+				owners = styleSheetOwners(node.Doc)
+				state.mu.Lock()
+				state.ownerDoc = r.domDoc
+				state.owners = append([]*dom.Node(nil), owners...)
+				state.ownersOK = true
+				state.mu.Unlock()
+			}
+		}
+	}
+	if owners == nil {
+		owners = styleSheetOwners(node.Doc)
+	}
+	for _, owner := range owners {
 		if owner == node {
 			return r.wrapCSSStyleSheet(node)
 		}

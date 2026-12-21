@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -45,12 +46,76 @@ func noWrapStyle(s *style.ComputedStyle) bool {
 	return s.TextWrap == "nowrap"
 }
 
-func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
-	var out []floatIntrusion
+var floatIntrusionPool = sync.Pool{
+	New: func() any {
+		s := make([]floatIntrusion, 0, 32)
+		return &s
+	},
+}
+
+func borrowFloatIntrusions() *[]floatIntrusion {
+	sp := floatIntrusionPool.Get().(*[]floatIntrusion)
+	*sp = (*sp)[:0]
+	return sp
+}
+
+func releaseFloatIntrusions(sp *[]floatIntrusion) {
+	if cap(*sp) <= 4096 {
+		*sp = (*sp)[:0]
+		floatIntrusionPool.Put(sp)
+	}
+}
+
+var textRunPool = sync.Pool{
+	New: func() any {
+		s := make([]textRun, 0, 64)
+		return &s
+	},
+}
+
+func borrowTextRuns() *[]textRun {
+	sp := textRunPool.Get().(*[]textRun)
+	*sp = (*sp)[:0]
+	return sp
+}
+
+func returnTextRuns(sp *[]textRun) {
+	s := (*sp)[:cap(*sp)]
+	clear(s)
+	if cap(*sp) <= 256 {
+		*sp = (*sp)[:0]
+		textRunPool.Put(sp)
+	}
+}
+
+func resetLineBox(current *lineBox) {
+	runs := current.runs
+	n := len(runs)
+	var next []textRun
+	if cap(runs) > n {
+		next = runs[n:n:cap(runs)]
+	}
+	*current = lineBox{runs: next}
+}
+
+func commitLineBox(lines *[]lineBox, current *lineBox) {
+	n := len(current.runs)
+	prev := current.runs
+	current.runs = prev[:n:n]
+	*lines = append(*lines, *current)
+	var next []textRun
+	if cap(prev) > n {
+		next = prev[n:n:cap(prev)]
+	}
+	*current = lineBox{runs: next}
+}
+
+func collectFloatIntrusionsInto(a *Arena, id ObjectID, out []floatIntrusion) []floatIntrusion {
+	out = out[:0]
 	prev := ObjectID(0)
 	for c := id; c != 0; {
 		co := a.Get(c)
-		for kid := co.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		for _, kid := range a.floatChildren(c) {
 			if kid == prev {
 				continue
 			}
@@ -60,11 +125,14 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 			}
 			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
 				if fi, ok := floatIntrusionFor(a, kid); ok {
+					if out == nil {
+						out = make([]floatIntrusion, 0, 16)
+					}
 					out = append(out, fi)
 				}
 				continue
 			}
-			if prev != 0 && a.subtreeHasFloat(kid) && !startsNewFC(a, k) {
+			if prev != 0 && !startsNewFC(a, k) {
 				collectNestedFloats(a, kid, &out)
 			}
 		}
@@ -75,6 +143,84 @@ func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
 		c = co.Parent
 	}
 	return out
+}
+
+func collectFloatIntrusions(a *Arena, id ObjectID) []floatIntrusion {
+	return collectFloatIntrusionsInto(a, id, nil)
+}
+
+func hasNestedFloat(a *Arena, id ObjectID) bool {
+	for _, kid := range a.floatChildren(id) {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || k.flags&flagOutOfFlow != 0 {
+			continue
+		}
+		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+			if _, ok := floatIntrusionFor(a, kid); ok {
+				return true
+			}
+			continue
+		}
+		if startsNewFC(a, k) {
+			continue
+		}
+		if hasNestedFloat(a, kid) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFloatIntrusions(a *Arena, id ObjectID) bool {
+	prev := ObjectID(0)
+	for c := id; c != 0; {
+		co := a.Get(c)
+		for _, kid := range a.floatChildren(c) {
+			if kid == prev {
+				continue
+			}
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
+				if _, ok := floatIntrusionFor(a, kid); ok {
+					return true
+				}
+				continue
+			}
+			if prev != 0 && !startsNewFC(a, k) && hasNestedFloat(a, kid) {
+				return true
+			}
+		}
+		if startsNewFC(a, co) {
+			break
+		}
+		prev = c
+		c = co.Parent
+	}
+	return false
+}
+
+func (a *Arena) floatChildren(id ObjectID) []ObjectID {
+	if kids, ok := a.floatKids[id]; ok {
+		return kids
+	}
+	var kids []ObjectID
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone {
+			continue
+		}
+		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight || a.subtreeHasFloat(kid) {
+			kids = append(kids, kid)
+		}
+	}
+	if a.floatKids == nil {
+		a.floatKids = make(map[ObjectID][]ObjectID)
+	}
+	a.floatKids[id] = kids
+	return kids
 }
 
 func (a *Arena) subtreeHasFloat(id ObjectID) bool {
@@ -100,19 +246,18 @@ func (a *Arena) subtreeHasFloat(id ObjectID) bool {
 }
 
 func collectNestedFloats(a *Arena, id ObjectID, out *[]floatIntrusion) {
-	obj := a.Get(id)
-	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+	for _, kid := range a.floatChildren(id) {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone || k.flags&flagOutOfFlow != 0 {
 			continue
 		}
 		if k.Style.Float == style.FloatLeft || k.Style.Float == style.FloatRight {
 			if fi, ok := floatIntrusionFor(a, kid); ok {
+				if *out == nil {
+					*out = make([]floatIntrusion, 0, 16)
+				}
 				*out = append(*out, fi)
 			}
-			continue
-		}
-		if !a.subtreeHasFloat(kid) {
 			continue
 		}
 		if startsNewFC(a, k) {
@@ -564,7 +709,7 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 	if isReplacedElement(obj) {
 		return false
 	}
-	if len(collectFloatIntrusions(a, id)) > 0 {
+	if hasFloatIntrusions(a, id) {
 		return false
 	}
 	ok := true
@@ -719,6 +864,9 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			wordW := measureWord(run.text, run.size, a.Metrics, run.slot, letterSpacing)
 			if run.text == " " && runObj.Style != nil {
 				wordW += runObj.Style.WordSpacing
+				if wordW < 0 {
+					wordW = 0
+				}
 			}
 			d := demandForRun(demands, line.runs, run.obj)
 			offInStrip := fr.atomicTop(d.box) + d.half
@@ -740,7 +888,7 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			runObj.H = wordW
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
@@ -923,6 +1071,19 @@ func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
 	return total
 }
 
+func clearInlineFragLinesSubtree(a *Arena, id ObjectID) {
+	if len(a.inlineFragLines) == 0 {
+		return
+	}
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && k.Style.Display == style.DisplayInline {
+			delete(a.inlineFragLines, kid)
+			clearInlineFragLinesSubtree(a, kid)
+		}
+	}
+}
+
 func inlineInto(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	if obj.Style != nil && obj.Style.Display == style.DisplayNone {
@@ -934,9 +1095,10 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.flags&flagOutOfFlow != 0 {
 		return
 	}
-	if obj.Style != nil && obj.Style.ContentVisibility == "hidden" {
+	if ContentVisibilitySkipped(a, obj) {
 		return
 	}
+	clearInlineFragLinesSubtree(a, id)
 	obj.flags |= flagInlineLaidOut
 	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
@@ -964,11 +1126,15 @@ func inlineInto(a *Arena, id ObjectID) {
 			inlineCap = float32(1 << 20)
 		}
 	}
+	intrBuf := borrowFloatIntrusions()
+	intrs := collectFloatIntrusionsInto(a, id, *intrBuf)
+	*intrBuf = intrs
+	defer releaseFloatIntrusions(intrBuf)
 	bc := &breakCtx{
 		contentW:      inlineCap,
 		x0:            obj.X + obj.PaddingLeft + obj.BorderLeft,
 		strut:         strut,
-		in:            collectFloatIntrusions(a, id),
+		in:            intrs,
 		nowrap:        noWrapStyle(obj.Style),
 		vertical:      vertical,
 		firstLine:     firstLine,
@@ -976,7 +1142,9 @@ func inlineInto(a *Arena, id ObjectID) {
 	}
 	bc.startLine(obj.Y+obj.PaddingTop+obj.BorderTop, strut)
 	var lines []lineBox
-	var current lineBox
+	runPoolBuf := borrowTextRuns()
+	defer returnTextRuns(runPoolBuf)
+	current := lineBox{runs: (*runPoolBuf)[:0:cap(*runPoolBuf)]}
 	edges := &inlineEdges{}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -998,10 +1166,12 @@ func inlineInto(a *Arena, id ObjectID) {
 			if len(current.runs) > 0 {
 				trimTrailingSpaces(a, &current)
 				if len(current.runs) > 0 {
-					lines = append(lines, current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(&lines, &current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(&current)
 				}
-				current = lineBox{}
 				bc.startLine(bc.yTop, strut)
 			}
 			if blockifiesChildren(a.Get(kid).Style) {
@@ -1015,8 +1185,9 @@ func inlineInto(a *Arena, id ObjectID) {
 			if len(current.runs) > 0 {
 				trimTrailingSpaces(a, &current)
 				if len(current.runs) > 0 {
-					lines = append(lines, current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(&lines, &current)
+					bc.nextLine(h)
 				}
 			} else {
 				s := k.Style
@@ -1035,7 +1206,7 @@ func inlineInto(a *Arena, id ObjectID) {
 				lines = append(lines, lineBox{h: h, emptyH: h})
 				bc.nextLine(h)
 			}
-			current = lineBox{}
+			resetLineBox(&current)
 			bc.startLine(bc.yTop, strut)
 			continue
 		}
@@ -1075,12 +1246,22 @@ func inlineInto(a *Arena, id ObjectID) {
 	lastLineTop := float32(-1)
 	contentW = obj.W
 	justifyExtra := float32(0)
+	demandPoolPtr := demandPool.Get().(*[]runDemand)
+	defer func() {
+		if cap(*demandPoolPtr) <= 4096 {
+			*demandPoolPtr = (*demandPoolPtr)[:0]
+			demandPool.Put(demandPoolPtr)
+		}
+	}()
+	demandBuf := (*demandPoolPtr)[:0]
 	for li, line := range lines {
 		if vertical {
 			break
 		}
 		lastLineTop = y
-		demands := runDemands(a, line.runs, sm)
+		demandBuf = runDemandsInto(a, line.runs, sm, demandBuf)
+		*demandPoolPtr = demandBuf
+		demands := demandBuf
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
 		if li == 0 {
@@ -1141,6 +1322,9 @@ func inlineInto(a *Arena, id ObjectID) {
 			wordW := measureWord(run.text, run.size, a.Metrics, run.slot, letterSpacing)
 			if run.text == " " && runObj.Style != nil {
 				wordW += runObj.Style.WordSpacing
+				if wordW < 0 {
+					wordW = 0
+				}
 			}
 			if runObj.X == 0 && runObj.Y == 0 {
 				runObj.X = x + run.lead
@@ -1155,7 +1339,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			runObj.H = run.contentH
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
@@ -1298,10 +1482,25 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				if current.w > 0 || len(current.runs) > 0 {
 					trimTrailingSpaces(a, current)
 					if len(current.runs) > 0 {
-						*lines = append(*lines, *current)
-						bc.nextLine(current.h)
+						h := current.h
+						commitLineBox(lines, current)
+						bc.nextLine(h)
+					} else {
+						resetLineBox(current)
 					}
-					*current = lineBox{}
+				}
+				if len(words) > 1 {
+					nlID, nlObj := a.Alloc()
+					nlObj.Node = a.allocWordNode(k.Node, "\n")
+					nlObj.Style = k.Style
+					nlObj.Parent = a.Get(nodeID).Parent
+					if lastWordID == 0 {
+						firstWordID = nlID
+					} else {
+						a.Get(lastWordID).NextSibling = nlID
+						nlObj.PrevSibling = lastWordID
+					}
+					lastWordID = nlID
 				}
 				continue
 			}
@@ -1312,7 +1511,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				metrics = firstLineMetrics
 			}
 			wordW := metrics.measure(word, a, tabSpaces)
-			if word == " " && len(current.runs) == 0 {
+			if word == " " && len(current.runs) == 0 && shouldCollapseWhitespace(k) {
 				continue
 			}
 			lead := float32(0)
@@ -1327,10 +1526,12 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				}
 				trimTrailingSpaces(a, current)
 				if len(current.runs) > 0 {
-					*lines = append(*lines, *current)
-					bc.nextLine(current.h)
+					h := current.h
+					commitLineBox(lines, current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(current)
 				}
-				*current = lineBox{}
 				bc.firstLineOpen = false
 				measureFirstLine = false
 				wordStyle = k.Style
@@ -1341,23 +1542,31 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 					edges.left, edges.right = 0, 0
 				}
 			}
-			wordID, wordObj := a.Alloc()
-			nodeCopy := *k.Node
-			nodeCopy.DataContent = word
-			wordObj.Node = &nodeCopy
-			if a.wordSeq < ^uint16(0) {
-				a.setKey(wordID, NewBoxKey(uint32(nodeCopy.ID), BoxKindWord, a.wordSeq))
-				a.wordSeq++
-			}
-			wordObj.Style = wordStyle
-			wordObj.Parent = a.Get(nodeID).Parent
-			if lastWordID == 0 {
-				firstWordID = wordID
+			wordID := nodeID
+			if len(words) == 1 && k.Node.DataContent == word {
+				k.Style = wordStyle
+				k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+				k.Baseline = 0
+				k.flags &^= flagInlineLaidOut | flagHasBaseline | flagHasLastBaseline
 			} else {
-				a.Get(lastWordID).NextSibling = wordID
-				wordObj.PrevSibling = lastWordID
+				var wordObj *Object
+				wordID, wordObj = a.Alloc()
+				wordNode := a.allocWordNode(k.Node, word)
+				wordObj.Node = wordNode
+				if a.wordSeq < ^uint16(0) {
+					a.setKey(wordID, NewBoxKey(uint32(wordNode.ID), BoxKindWord, a.wordSeq))
+					a.wordSeq++
+				}
+				wordObj.Style = wordStyle
+				wordObj.Parent = a.Get(nodeID).Parent
+				if lastWordID == 0 {
+					firstWordID = wordID
+				} else {
+					a.Get(lastWordID).NextSibling = wordID
+					wordObj.PrevSibling = lastWordID
+				}
+				lastWordID = wordID
 			}
-			lastWordID = wordID
 			current.runs = append(current.runs, textRun{
 				text:     word,
 				size:     metrics.size,
@@ -1399,6 +1608,27 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 	}
 	k = a.Get(nodeID)
 	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display == style.DisplayInline
+	if inlineEdgesHere && !bc.nowrap && noWrapStyle(k.Style) && current.w > 0 && len(current.runs) > 0 {
+		parentNoWrap := k.Parent != 0 && noWrapStyle(a.Get(k.Parent).Style)
+		if !parentNoWrap {
+			w := maxContentW(a, nodeID, true) + k.MarginLeft + k.PaddingLeft + k.BorderLeft + k.MarginRight + k.PaddingRight + k.BorderRight
+			extra := edges.left + edges.right
+			if current.w+extra+w > bc.avail {
+				current.w += edges.right
+				edges.right = 0
+				trimTrailingSpaces(a, current)
+				if len(current.runs) > 0 {
+					h := current.h
+					commitLineBox(lines, current)
+					bc.nextLine(h)
+				} else {
+					resetLineBox(current)
+				}
+				bc.firstLineOpen = false
+				k = a.Get(nodeID)
+			}
+		}
+	}
 	if inlineEdgesHere {
 		edges.left += k.MarginLeft + k.PaddingLeft + k.BorderLeft
 	}
@@ -1470,8 +1700,15 @@ func (m textRunMetrics) measure(word string, a *Arena, tabSpaces int) float32 {
 	width := measureWord(word, m.size, a.Metrics, m.slot, m.letterSpacing)
 	if word == " " {
 		width += m.wordSpacing
+		if width < 0 {
+			width = 0
+		}
 	} else if word == "\t" {
-		width = float32(tabSpaces) * (measureWord(" ", m.size, a.Metrics, m.slot, m.letterSpacing) + m.wordSpacing)
+		spaceW := measureWord(" ", m.size, a.Metrics, m.slot, m.letterSpacing) + m.wordSpacing
+		if spaceW < 0 {
+			spaceW = 0
+		}
+		width = float32(tabSpaces) * spaceW
 	}
 	return width
 }
@@ -1818,15 +2055,33 @@ func demandOfRun(a *Arena, r textRun, sm strutMetrics) runDemand {
 	return d
 }
 
+var demandPool = sync.Pool{
+	New: func() any {
+		s := make([]runDemand, 0, 32)
+		return &s
+	},
+}
+
+func runDemandsInto(a *Arena, runs []textRun, sm strutMetrics, buf []runDemand) []runDemand {
+	if len(runs) == 0 {
+		return buf[:0]
+	}
+	if cap(buf) < len(runs) {
+		buf = make([]runDemand, len(runs))
+	} else {
+		buf = buf[:len(runs)]
+	}
+	for i, r := range runs {
+		buf[i] = demandOfRun(a, r, sm)
+	}
+	return buf
+}
+
 func runDemands(a *Arena, runs []textRun, sm strutMetrics) []runDemand {
 	if len(runs) == 0 {
 		return nil
 	}
-	ds := make([]runDemand, len(runs))
-	for i, r := range runs {
-		ds[i] = demandOfRun(a, r, sm)
-	}
-	return ds
+	return runDemandsInto(a, runs, sm, nil)
 }
 
 func demandForRun(ds []runDemand, runs []textRun, id ObjectID) runDemand {
@@ -2332,12 +2587,37 @@ func isSpaceWord(s string) bool {
 }
 
 func collapseWhitespace(s string) string {
-	var out strings.Builder
+	clean := true
 	prevSpace := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			clean = false
+			break
+		}
+		if c == ' ' {
+			if prevSpace {
+				clean = false
+				break
+			}
+			prevSpace = true
+		} else if c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			clean = false
+			break
+		} else {
+			prevSpace = false
+		}
+	}
+	if clean {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	prevSpace = false
 	for _, r := range s {
 		if isBreakSpace(r) {
 			if !prevSpace {
-				out.WriteRune(' ')
+				out.WriteByte(' ')
 				prevSpace = true
 			}
 		} else {

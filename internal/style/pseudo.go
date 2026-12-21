@@ -46,28 +46,40 @@ const (
 	generatedPlaceholder
 )
 
+func generatedPseudoBit(pseudo string) uint8 {
+	switch pseudo {
+	case "before":
+		return generatedBefore
+	case "after":
+		return generatedAfter
+	case "first-letter":
+		return generatedFirstLetter
+	case "first-line":
+		return generatedFirstLine
+	case "placeholder":
+		return generatedPlaceholder
+	default:
+		return 0
+	}
+}
+
+func selectorPseudoMask(sel css.Selector) uint8 {
+	var mask uint8
+	for _, part := range sel.Parts {
+		for _, cond := range part.Conditions {
+			if cond.Type != css.CondPseudoElement {
+				continue
+			}
+			mask |= generatedPseudoBit(cond.Value)
+		}
+	}
+	return mask
+}
+
 func generatedPseudoMask(candidates []*indexedSelector) uint8 {
 	var mask uint8
 	for _, entry := range candidates {
-		for _, part := range entry.sel.Parts {
-			for _, cond := range part.Conditions {
-				if cond.Type != css.CondPseudoElement {
-					continue
-				}
-				switch cond.Value {
-				case "before":
-					mask |= generatedBefore
-				case "after":
-					mask |= generatedAfter
-				case "first-letter":
-					mask |= generatedFirstLetter
-				case "first-line":
-					mask |= generatedFirstLine
-				case "placeholder":
-					mask |= generatedPlaceholder
-				}
-			}
-		}
+		mask |= entry.pseudoMask
 	}
 	return mask
 }
@@ -78,10 +90,11 @@ func resolveGeneratedPseudoStyles(n *dom.Node, candidates []*indexedSelector, ma
 	}
 	names := [...]string{"before", "after", "first-letter", "first-line", "placeholder"}
 	for i, pseudo := range names {
-		if mask&(1<<i) == 0 {
+		bit := uint8(1 << i)
+		if mask&bit == 0 {
 			continue
 		}
-		cs := computePseudoStyle(n, pseudo, candidates, parent, fonts, six)
+		cs := computePseudoStyle(n, pseudo, bit, candidates, parent, fonts, six)
 		if cs != nil {
 			storePseudoStyle(result, n.ID, pseudo, cs)
 		}
@@ -94,6 +107,9 @@ func ResolvePseudoElements(doc *dom.Document, sheets []*css.Stylesheet, elementS
 
 func resolvePseudoElements(doc *dom.Document, index *ruleIndex, elementStyles map[dom.NodeID]*ComputedStyle, fonts *CustomFonts) map[PseudoKey]*ComputedStyle {
 	result := make(map[PseudoKey]*ComputedStyle)
+	if index == nil || index.pseudoMask == 0 {
+		return result
+	}
 	six := css.NewSiblingIndex()
 
 	var walk func(n *dom.Node)
@@ -179,9 +195,12 @@ func entryValues(entries []cascadeEntry) []string {
 	return values
 }
 
-func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex) *ComputedStyle {
+func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex) *ComputedStyle {
 	var entries []cascadeEntry
 	for _, entry := range candidates {
+		if bit != 0 && entry.pseudoMask&bit == 0 {
+			continue
+		}
 		if !entry.sel.MatchesPseudoElementIndexed(n, pseudo, six) {
 			continue
 		}
@@ -201,9 +220,20 @@ func computePseudoStyle(n *dom.Node, pseudo string, candidates []*indexedSelecto
 	inheritFromParent(&cs, parent)
 	cs.inheritedFont = readFontGroup(&cs)
 	if len(parent.Custom) > 0 {
-		cs.Custom = make(map[string]string, len(parent.Custom))
-		for name, value := range parent.Custom {
-			cs.Custom[name] = value
+		hasCustom := false
+		for _, e := range entries {
+			if strings.HasPrefix(e.decl.Property, "--") {
+				hasCustom = true
+				break
+			}
+		}
+		if hasCustom {
+			cs.Custom = make(map[string]string, len(parent.Custom))
+			for name, value := range parent.Custom {
+				cs.Custom[name] = value
+			}
+		} else {
+			cs.Custom = parent.Custom
 		}
 	}
 
@@ -303,7 +333,7 @@ func (r *Resolver) PseudoStyleForRead(n *dom.Node, pseudo string, elementStyles 
 	if parent == nil {
 		return nil, false
 	}
-	cs := computePseudoStyle(n, pseudo, r.index.candidates(n), parent, fonts, css.NewSiblingIndex())
+	cs := computePseudoStyle(n, pseudo, generatedPseudoBit(pseudo), r.index.candidates(n), parent, fonts, css.NewSiblingIndex())
 	if cs == nil {
 		defaulted := DefaultStyle()
 		inheritFromParent(&defaulted, parent)

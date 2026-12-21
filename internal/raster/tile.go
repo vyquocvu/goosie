@@ -9,6 +9,9 @@ import (
 
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
+	"strconv"
+	"strings"
+	"sync"
 )
 
 var ErrNilDestination = errors.New("raster: nil tile destination")
@@ -144,6 +147,11 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	if ink != nil && c.Kind != paint.CmdText {
 		*ink = ink.Union(c.Rect.Translate(dx, dy).Canon())
 	}
+	if c.Filter != "" && c.Filter != "none" {
+		if funcs := parseFilterSpecs(c.Filter); len(funcs) > 0 {
+			return drawFilteredCommand(dst, &c, funcs, dx, dy, cmdClip, f, g, ink)
+		}
+	}
 	switch c.Kind {
 	case paint.CmdFill:
 		if c.Mask != nil {
@@ -160,11 +168,103 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	case paint.CmdImage:
 		drawImage(dst, &c, dx, dy, cmdClip)
 	case paint.CmdGradient:
-		dst.FillLinearGradient(c.Rect.Translate(dx, dy), c.Radius, c.Gradient, nil)
+		if c.Mask != nil {
+			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, &c.Gradient, nil, c.Mask, cmdClip)
+		} else {
+			dst.FillLinearGradient(c.Rect.Translate(dx, dy), c.Radius, c.Gradient, nil)
+		}
 	case paint.CmdRadialGradient:
-		dst.FillRadialGradient(c.Rect.Translate(dx, dy), c.Radius, c.RadialGradient, nil)
+		if c.Mask != nil {
+			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, nil, &c.RadialGradient, c.Mask, cmdClip)
+		} else {
+			dst.FillRadialGradient(c.Rect.Translate(dx, dy), c.Radius, c.RadialGradient, nil)
+		}
 	}
 	return nil
+}
+
+func drawMaskedGradient(out *frame.Bitmap, dst frame.Rect, radius frame.Corners, lg *frame.LinearGradient, rg *frame.RadialGradient, mask image.Image, clip frame.Rect) {
+	mb := mask.Bounds()
+	mw, mh := mb.Dx(), mb.Dy()
+	if mw <= 0 || mh <= 0 || dst.Empty() {
+		return
+	}
+	cl := dst.Intersection(clip).Intersection(out.Bounds())
+	if cl.Empty() {
+		return
+	}
+	dw, dh := dst.W(), dst.H()
+	if dw <= 0 || dh <= 0 {
+		return
+	}
+	rgba, ok := mask.(*image.RGBA)
+	if !ok {
+		tmp := image.NewRGBA(image.Rect(0, 0, mw, mh))
+		draw.Draw(tmp, tmp.Bounds(), mask, mb.Min, draw.Src)
+		rgba = tmp
+	}
+	useAlpha := false
+	for i, n := 0, len(rgba.Pix)/4; i < n && i < 2048; i++ {
+		if rgba.Pix[i*4+3] < 250 {
+			useAlpha = true
+			break
+		}
+	}
+	cw, ch := int(cl.W()), int(cl.H())
+	tmp := borrowScratchBitmap(cw, ch)
+	defer releaseScratchBitmap(tmp)
+	localRect := dst.Translate(-cl.X0, -cl.Y0)
+	if lg != nil {
+		tmp.FillLinearGradient(localRect, radius, *lg, nil)
+	} else if rg != nil {
+		tmp.FillRadialGradient(localRect, radius, *rg, nil)
+	}
+	for y := int(cl.Y0); y < int(cl.Y1); y++ {
+		my := (y - int(dst.Y0)) * mh / int(dh)
+		if my < 0 {
+			my = 0
+		} else if my >= mh {
+			my = mh - 1
+		}
+		rowBase := y*out.Stride + int(cl.X0)*4
+		row := out.RGBA[rowBase : rowBase+int(cl.X1-cl.X0)*4]
+		tmpRow := tmp.RGBA[(y-int(cl.Y0))*tmp.Stride:]
+		o := 0
+		for x := int(cl.X0); x < int(cl.X1); x++ {
+			mx := (x - int(dst.X0)) * mw / int(dw)
+			if mx < 0 {
+				mx = 0
+			} else if mx >= mw {
+				mx = mw - 1
+			}
+			off := (my+mb.Min.Y)*rgba.Stride + (mx+mb.Min.X)*4
+			var ma uint32
+			if useAlpha {
+				ma = uint32(rgba.Pix[off+3])
+			} else {
+				ma = (uint32(rgba.Pix[off])*2126 + uint32(rgba.Pix[off+1])*7152 + uint32(rgba.Pix[off+2])*722) / 10000
+			}
+			if ma == 0 {
+				o += 4
+				continue
+			}
+			sp := tmpRow[o : o+4 : o+4]
+			sa := uint32(sp[3])
+			if sa == 0 {
+				o += 4
+				continue
+			}
+			src := frame.Color(uint32(sp[0])*ma/255<<24 | uint32(sp[1])*ma/255<<16 | uint32(sp[2])*ma/255<<8 | sa*ma/255)
+			dp := row[o : o+4 : o+4]
+			dstc := frame.Color(uint32(dp[0])<<24 | uint32(dp[1])<<16 | uint32(dp[2])<<8 | uint32(dp[3]))
+			outc := frame.BlendOver(dstc, src)
+			dp[0] = byte(outc >> 24)
+			dp[1] = byte(outc >> 16)
+			dp[2] = byte(outc >> 8)
+			dp[3] = byte(outc)
+			o += 4
+		}
+	}
 }
 
 func drawMaskedFill(out *frame.Bitmap, dst frame.Rect, color frame.Color, mask image.Image, clip frame.Rect) {
@@ -294,12 +394,123 @@ func drawBorder(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame
 	}
 }
 
+func drawRoundedPatternBorder(out *frame.Bitmap, r frame.Rect, radius frame.Corners, specs [4]paint.SideSpec, widths [4]int32, colours [4]frame.Color) {
+	cl := r.Intersection(out.Bounds())
+	if cl.Empty() {
+		return
+	}
+	tmp := borrowScratchBitmap(int(cl.W()), int(cl.H()))
+	defer releaseScratchBitmap(tmp)
+	localR := r.Translate(-cl.X0, -cl.Y0)
+	tmp.StrokeRounded(localR, radius, widths[0], widths[1], widths[2], widths[3],
+		colours[0], colours[1], colours[2], colours[3], nil)
+	rw, rh := r.W(), r.H()
+	for y := int(cl.Y0); y < int(cl.Y1); y++ {
+		ly := y - int(cl.Y0)
+		tmpRow := tmp.RGBA[ly*tmp.Stride:]
+		outRow := out.RGBA[y*out.Stride+int(cl.X0)*4:]
+		dyTop := int32(y) - r.Y0
+		dyBot := r.Y1 - 1 - int32(y)
+		o := 0
+		for x := int(cl.X0); x < int(cl.X1); x++ {
+			sp := tmpRow[o : o+4 : o+4]
+			if sp[3] == 0 {
+				o += 4
+				continue
+			}
+			dxLeft := int32(x) - r.X0
+			dxRight := r.X1 - 1 - int32(x)
+			sideIdx := 0
+			minD := dyTop
+			pos := dxLeft
+			if dxRight < minD {
+				minD = dxRight
+				sideIdx = 1
+				pos = rw + dyTop
+			}
+			if dyBot < minD {
+				minD = dyBot
+				sideIdx = 2
+				pos = rw + rh + dxRight
+			}
+			if dxLeft < minD {
+				sideIdx = 3
+				pos = 2*rw + rh + dyBot
+			}
+			st := specs[sideIdx].Style
+			w := widths[sideIdx]
+			if w < 1 {
+				w = 1
+			}
+			on := true
+			if st == paint.BorderStyleDashed {
+				dash := w * 3
+				period := w * 5
+				on = (pos % period) < dash
+			} else if st == paint.BorderStyleDotted {
+				period := w * 2
+				on = (pos % period) < w
+			}
+			if on {
+				src := frame.Color(uint32(sp[0])<<24 | uint32(sp[1])<<16 | uint32(sp[2])<<8 | uint32(sp[3]))
+				dp := outRow[o : o+4 : o+4]
+				dstc := frame.Color(uint32(dp[0])<<24 | uint32(dp[1])<<16 | uint32(dp[2])<<8 | uint32(dp[3]))
+				outc := frame.BlendOver(dstc, src)
+				dp[0] = byte(outc >> 24)
+				dp[1] = byte(outc >> 16)
+				dp[2] = byte(outc >> 8)
+				dp[3] = byte(outc)
+			}
+			o += 4
+		}
+	}
+}
+
 func drawRoundedBorder(out *frame.Bitmap, c *paint.DisplayCmd, r frame.Rect, widths [4]int32) {
+	specs := [4]paint.SideSpec{c.Border.Top, c.Border.Right, c.Border.Bottom, c.Border.Left}
 	colours := [4]frame.Color{}
 	hasSplit := false
-	for i, spec := range [4]paint.SideSpec{c.Border.Top, c.Border.Right, c.Border.Bottom, c.Border.Left} {
+	hasDouble := false
+	hasPattern := false
+	for i, spec := range specs {
 		colours[i] = borderEdgeColor(spec, i, c.Opacity)
 		hasSplit = hasSplit || spec.Style == paint.BorderStyleRidge || spec.Style == paint.BorderStyleGroove
+		hasDouble = hasDouble || spec.Style == paint.BorderStyleDouble
+		hasPattern = hasPattern || spec.Style == paint.BorderStyleDashed || spec.Style == paint.BorderStyleDotted
+	}
+	if hasDouble && !hasSplit {
+		outerW, innerW, insetW := [4]int32{}, [4]int32{}, [4]int32{}
+		hasInner := false
+		for i, spec := range specs {
+			w := widths[i]
+			if spec.Style == paint.BorderStyleDouble && w >= 3 {
+				band := w / 3
+				if band < 1 {
+					band = 1
+				}
+				outerW[i] = band
+				innerW[i] = band
+				insetW[i] = w - band
+				hasInner = true
+			} else {
+				outerW[i] = w
+			}
+		}
+		out.StrokeRounded(r, c.Radius, outerW[0], outerW[1], outerW[2], outerW[3],
+			colours[0], colours[1], colours[2], colours[3], nil)
+		if hasInner {
+			mid := frame.Rect4(r.X0+insetW[3], r.Y0+insetW[0], r.X1-insetW[1], r.Y1-insetW[2])
+			midRad := c.Radius.Shrunk(insetW[0], insetW[1], insetW[2], insetW[3])
+			if !mid.Empty() {
+				out.StrokeRounded(mid, midRad, innerW[0], innerW[1], innerW[2], innerW[3],
+					colours[0], colours[1], colours[2], colours[3], nil)
+			}
+		}
+		return
+	}
+	if hasPattern && !hasSplit {
+		drawRoundedPatternBorder(out, r, c.Radius, specs, widths, colours)
+		return
 	}
 	if !hasSplit {
 		out.StrokeRounded(r, c.Radius, widths[0], widths[1], widths[2], widths[3],
@@ -536,4 +747,232 @@ func opacityCoverage(opacity float32) uint8 {
 		return 0
 	}
 	return uint8(float32(opacity) * 255)
+}
+
+type filterSpec struct {
+	name string
+	arg  float64
+}
+
+func parseFilterSpecs(s string) []filterSpec {
+	var out []filterSpec
+	for len(s) > 0 {
+		s = strings.TrimSpace(s)
+		lp := strings.IndexByte(s, '(')
+		if lp <= 0 {
+			break
+		}
+		rp := strings.IndexByte(s[lp:], ')')
+		if rp < 0 {
+			break
+		}
+		name := strings.ToLower(strings.TrimSpace(s[:lp]))
+		raw := strings.ToLower(strings.TrimSpace(s[lp+1 : lp+rp]))
+		s = s[lp+rp+1:]
+		var val float64
+		var err error
+		switch {
+		case strings.HasSuffix(raw, "%"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64)
+			val /= 100.0
+		case strings.HasSuffix(raw, "deg"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "deg"), 64)
+		case strings.HasSuffix(raw, "rad"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "rad"), 64)
+			val = val * 180.0 / math.Pi
+		case strings.HasSuffix(raw, "turn"):
+			val, err = strconv.ParseFloat(strings.TrimSuffix(raw, "turn"), 64)
+			val *= 360.0
+		default:
+			val, err = strconv.ParseFloat(raw, 64)
+		}
+		if err != nil {
+			continue
+		}
+		out = append(out, filterSpec{name: name, arg: val})
+	}
+	return out
+}
+
+var scratchBitmapPool = sync.Pool{
+	New: func() any {
+		return &frame.Bitmap{}
+	},
+}
+
+func borrowScratchBitmap(w, h int) *frame.Bitmap {
+	bm := scratchBitmapPool.Get().(*frame.Bitmap)
+	need := w * h * 4
+	if cap(bm.RGBA) < need {
+		bm.RGBA = make([]byte, need)
+	} else {
+		bm.RGBA = bm.RGBA[:need]
+		clear(bm.RGBA)
+	}
+	bm.W = w
+	bm.H = h
+	bm.Stride = w * 4
+	return bm
+}
+
+func releaseScratchBitmap(bm *frame.Bitmap) {
+	if bm == nil {
+		return
+	}
+	if cap(bm.RGBA) <= 1024*1024*4 {
+		scratchBitmapPool.Put(bm)
+	}
+}
+
+func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterSpec, dx, dy int32, cmdClip frame.Rect, f *Fonts, g *GlyphAtlas, ink *frame.Rect) error {
+	cr := c.Rect.Translate(dx, dy).Canon()
+	if c.Kind == paint.CmdText {
+		cr = cmdClip
+	} else {
+		cr = cr.Intersection(cmdClip)
+	}
+	cr = cr.Intersection(dst.Bounds())
+	if cr.Empty() {
+		return nil
+	}
+	tmp := borrowScratchBitmap(int(cr.W()), int(cr.H()))
+	defer releaseScratchBitmap(tmp)
+	ldx, ldy := dx-cr.X0, dy-cr.Y0
+	localClip := cmdClip.Translate(-cr.X0, -cr.Y0).Intersection(tmp.Bounds())
+	var err error
+	switch c.Kind {
+	case paint.CmdFill:
+		if c.Mask != nil {
+			drawMaskedFill(tmp, c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), c.Mask, localClip)
+		} else if c.Radius.Empty() {
+			tmp.FillRect(c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), nil)
+		} else {
+			tmp.FillRounded(c.Rect.Translate(ldx, ldy), c.Radius, applyOpacity(c.Color, c.Opacity), nil)
+		}
+	case paint.CmdBorder:
+		drawBorder(tmp, c, ldx, ldy, localClip)
+	case paint.CmdText:
+		err = drawText(tmp, c, ldx, ldy, localClip, f, g, nil)
+	case paint.CmdImage:
+		drawImage(tmp, c, ldx, ldy, localClip)
+	case paint.CmdGradient:
+		if c.Mask != nil {
+			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, &c.Gradient, nil, c.Mask, localClip)
+		} else {
+			tmp.FillLinearGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.Gradient, nil)
+		}
+	case paint.CmdRadialGradient:
+		if c.Mask != nil {
+			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, nil, &c.RadialGradient, c.Mask, localClip)
+		} else {
+			tmp.FillRadialGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.RadialGradient, nil)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	applyCSSFilters(tmp, funcs)
+	w, h := int(cr.W()), int(cr.H())
+	for y := 0; y < h; y++ {
+		srcRow := tmp.RGBA[y*tmp.Stride:]
+		dstRow := dst.RGBA[(int(cr.Y0)+y)*dst.Stride+int(cr.X0)*4:]
+		for x := 0; x < w; x++ {
+			o := x * 4
+			sa := srcRow[o+3]
+			if sa == 0 {
+				continue
+			}
+			src := frame.Color(uint32(srcRow[o])<<24 | uint32(srcRow[o+1])<<16 | uint32(srcRow[o+2])<<8 | uint32(sa))
+			dstc := frame.Color(uint32(dstRow[o])<<24 | uint32(dstRow[o+1])<<16 | uint32(dstRow[o+2])<<8 | uint32(dstRow[o+3]))
+			outc := frame.BlendOver(dstc, src)
+			dstRow[o] = byte(outc >> 24)
+			dstRow[o+1] = byte(outc >> 16)
+			dstRow[o+2] = byte(outc >> 8)
+			dstRow[o+3] = byte(outc)
+		}
+	}
+	return nil
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func applyCSSFilters(bm *frame.Bitmap, funcs []filterSpec) {
+	pix := bm.RGBA
+	for i := 0; i+3 < len(pix); i += 4 {
+		a := float64(pix[i+3]) / 255.0
+		if a == 0 {
+			continue
+		}
+		r := float64(pix[i]) / 255.0 / a
+		g := float64(pix[i+1]) / 255.0 / a
+		b := float64(pix[i+2]) / 255.0 / a
+		for _, fn := range funcs {
+			v := fn.arg
+			switch fn.name {
+			case "grayscale":
+				k := clamp01(v)
+				lum := 0.2126*r + 0.7152*g + 0.0722*b
+				r = r*(1-k) + lum*k
+				g = g*(1-k) + lum*k
+				b = b*(1-k) + lum*k
+			case "sepia":
+				k := clamp01(v)
+				nr := 0.393*r + 0.769*g + 0.189*b
+				ng := 0.349*r + 0.686*g + 0.168*b
+				nb := 0.272*r + 0.534*g + 0.131*b
+				r = clamp01(r*(1-k) + nr*k)
+				g = clamp01(g*(1-k) + ng*k)
+				b = clamp01(b*(1-k) + nb*k)
+			case "brightness":
+				if v < 0 {
+					v = 0
+				}
+				r = clamp01(r * v)
+				g = clamp01(g * v)
+				b = clamp01(b * v)
+			case "contrast":
+				if v < 0 {
+					v = 0
+				}
+				r = clamp01((r-0.5)*v + 0.5)
+				g = clamp01((g-0.5)*v + 0.5)
+				b = clamp01((b-0.5)*v + 0.5)
+			case "invert":
+				k := clamp01(v)
+				r = r*(1-k) + (1-r)*k
+				g = g*(1-k) + (1-g)*k
+				b = b*(1-k) + (1-b)*k
+			case "saturate":
+				if v < 0 {
+					v = 0
+				}
+				nr := (0.213+0.787*v)*r + (0.715-0.715*v)*g + (0.072-0.072*v)*b
+				ng := (0.213-0.213*v)*r + (0.715+0.285*v)*g + (0.072-0.072*v)*b
+				nb := (0.213-0.213*v)*r + (0.715-0.715*v)*g + (0.072+0.928*v)*b
+				r, g, b = clamp01(nr), clamp01(ng), clamp01(nb)
+			case "hue-rotate":
+				rad := v * math.Pi / 180.0
+				cosA, sinA := math.Cos(rad), math.Sin(rad)
+				nr := (0.213+cosA*0.787-sinA*0.213)*r + (0.715-cosA*0.715-sinA*0.715)*g + (0.072-cosA*0.072+sinA*0.928)*b
+				ng := (0.213-cosA*0.213+sinA*0.143)*r + (0.715+cosA*0.285+sinA*0.140)*g + (0.072-cosA*0.072-sinA*0.283)*b
+				nb := (0.213-cosA*0.213-sinA*0.787)*r + (0.715-cosA*0.715+sinA*0.715)*g + (0.072+cosA*0.928+sinA*0.072)*b
+				r, g, b = clamp01(nr), clamp01(ng), clamp01(nb)
+			case "opacity":
+				a *= clamp01(v)
+			}
+		}
+		na := clamp01(a)
+		pix[i] = byte(clamp01(r)*na*255.0 + 0.5)
+		pix[i+1] = byte(clamp01(g)*na*255.0 + 0.5)
+		pix[i+2] = byte(clamp01(b)*na*255.0 + 0.5)
+		pix[i+3] = byte(na*255.0 + 0.5)
+	}
 }

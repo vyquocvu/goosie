@@ -2,6 +2,7 @@ package paint_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -10,6 +11,50 @@ import (
 	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/raster"
 )
+
+func ibFontMetrics(t *testing.T) (*raster.Fonts, int32) {
+	t.Helper()
+	fonts, err := raster.NewFonts()
+	if err != nil {
+		t.Fatalf("raster.NewFonts: %v", err)
+	}
+	_, _, lh := fonts.LineMetrics(16, frame.FontSlot{Family: frame.FontTimes})
+	return fonts, lh
+}
+
+func ibTextWidth(fonts *raster.Fonts, s string) float32 {
+	slot := frame.FontSlot{Family: frame.FontTimes}
+	var sum int64
+	for _, r := range s {
+		sum += int64(fonts.GlyphAdvanceFixed(16, r, slot))
+	}
+	return float32(sum) / 64
+}
+
+func ibRunRect(x, w float32, y0, y1 int32) string {
+	return fmt.Sprintf("(%d,%d,%d,%d)", int32(math.Floor(float64(x))), y0, int32(math.Ceil(float64(x+w))), y1)
+}
+
+func ibWrappedRunRects(fonts *raster.Fonts, lh int32, maxW float32, tokens []string) []string {
+	var out []string
+	var lastTok string
+	var x float32
+	var line int32
+	for _, tok := range tokens {
+		w := ibTextWidth(fonts, tok)
+		if x > 0 && x+w > maxW {
+			if lastTok == " " && len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			line++
+			x = 0
+		}
+		out = append(out, ibRunRect(x, w, line*lh, (line+1)*lh))
+		x += w
+		lastTok = tok
+	}
+	return out
+}
 
 func ibDisplayList(t *testing.T, css, body string, viewportW int) []paint.DisplayCmd {
 	t.Helper()
@@ -49,6 +94,8 @@ type ibFill struct {
 
 // qc:BR-198
 func TestBlockBackgroundIsEmittedOnceNotPerTextRun(t *testing.T) {
+	fonts, lh := ibFontMetrics(t)
+	cellW := int32(math.Ceil(float64(ibTextWidth(fonts, "cell text here"))))
 	for _, tc := range []struct {
 		name      string
 		css       string
@@ -65,48 +112,48 @@ func TestBlockBackgroundIsEmittedOnceNotPerTextRun(t *testing.T) {
 		{
 			name: "block with an auto height",
 			body: `<div style="width:300px;background:rgb(10,120,20)">one two three four</div>`,
-			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,300,18)"}}},
+			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,300,%d)", lh)}}},
 		},
 		{
 			name: "raw text beside a block sibling",
 			body: `<div style="width:300px;background:rgb(10,120,20)">one two<div style="background:rgb(20,20,120)">block child</div>tail three</div>`,
 			want: []ibFill{
-				{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,300,54)"}},
-				{what: "sibling", r: 20, g: 20, b: 120, wantRects: []string{"(0,18,300,36)"}},
+				{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,300,%d)", 3*lh)}},
+				{what: "sibling", r: 20, g: 20, b: 120, wantRects: []string{fmt.Sprintf("(0,%d,300,%d)", lh, 2*lh)}},
 			},
 		},
 		{
 			name: "inline fragment inside a block",
 			body: `<div style="width:300px;background:rgb(10,120,20)">one <span style="background:rgb(200,0,200)">two</span> three four</div>`,
 			want: []ibFill{
-				{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,300,18)"}},
-				{what: "span", r: 200, g: 0, b: 200, wantRects: []string{"(27,0,52,18)"}},
+				{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,300,%d)", lh)}},
+				{what: "span", r: 200, g: 0, b: 200, wantRects: []string{ibRunRect(ibTextWidth(fonts, "one "), ibTextWidth(fonts, "two"), 0, lh)}},
 			},
 		},
 		{
 			name: "block that wraps onto two lines",
 			body: `<div style="width:120px;background:rgb(10,120,20)">one two three four five six</div>`,
-			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,120,36)"}}},
+			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,120,%d)", 2*lh)}}},
 		},
 		{
 			name: "table cell",
 			body: `<table><tbody><tr><td style="background:rgb(10,120,20)">cell text here</td></tr></tbody></table>`,
-			want: []ibFill{{what: "cell", r: 10, g: 120, b: 20, wantRects: []string{"(2,2,87,22)"}}},
+			want: []ibFill{{what: "cell", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(2,2,%d,%d)", 4+cellW, 4+lh)}}},
 		},
 		{
 			name: "list item",
 			body: `<ul style="margin:0;padding:0"><li style="background:rgb(10,120,20)">item one two</li></ul>`,
-			want: []ibFill{{what: "item", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,800,18)"}}},
+			want: []ibFill{{what: "item", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,800,%d)", lh)}}},
 		},
 		{
 			name: "inline-block",
 			body: `<div style="display:inline-block;width:300px;background:rgb(10,120,20)">one two three</div>`,
-			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,300,18)"}}},
+			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,300,%d)", lh)}}},
 		},
 		{
 			name: "paragraph",
 			body: `<p style="background:rgb(10,120,20);margin:0">one two three four</p>`,
-			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{"(0,0,800,18)"}}},
+			want: []ibFill{{what: "block", r: 10, g: 120, b: 20, wantRects: []string{fmt.Sprintf("(0,0,800,%d)", lh)}}},
 		},
 		{
 			name: "gradient background",
@@ -155,6 +202,10 @@ func TestBlockBackgroundIsEmittedOnceNotPerTextRun(t *testing.T) {
 
 // qc:BR-198
 func TestInlineFragmentsStillCarryTheirOwnBackground(t *testing.T) {
+	fonts, lh := ibFontMetrics(t)
+	wAA := ibTextWidth(fonts, "aa")
+	wSp := ibTextWidth(fonts, " ")
+	wBB := ibTextWidth(fonts, "bb")
 	for _, tc := range []struct {
 		name string
 		css  string
@@ -166,27 +217,24 @@ func TestInlineFragmentsStillCarryTheirOwnBackground(t *testing.T) {
 			name: "span wrapping onto two lines",
 			body: `<p style="margin:0;width:120px"><span style="background:rgb(200,0,200)">aaa bbb ccc ddd eee fff</span></p>`,
 			w:    120,
-			want: []string{
-				"(0,0,22,18)", "(21,0,26,18)", "(25,0,50,18)", "(49,0,54,18)", "(53,0,75,18)", "(74,0,79,18)", "(78,0,103,18)",
-				"(0,18,22,36)", "(21,18,26,36)", "(25,18,42,36)",
-			},
+			want: ibWrappedRunRects(fonts, lh, 120, []string{"aaa", " ", "bbb", " ", "ccc", " ", "ddd", " ", "eee", " ", "fff"}),
 		},
 		{
 			name: "span inside a block",
 			body: `<div style="width:300px;background:rgb(10,120,20)">one <span style="background:rgb(200,0,200)">two</span> three four</div>`,
-			want: []string{"(27,0,52,18)"},
+			want: []string{ibRunRect(ibTextWidth(fonts, "one "), ibTextWidth(fonts, "two"), 0, lh)},
 		},
 		{
 			name: "generated ::before content",
 			css:  `p::before{content:"aa bb";background:rgb(200,0,200)}`,
 			body: `<p style="margin:0">x</p>`,
-			want: []string{"(0,0,15,18)", "(14,0,19,18)", "(18,0,35,18)"},
+			want: []string{ibRunRect(0, wAA, 0, lh), ibRunRect(wAA, wSp, 0, lh), ibRunRect(wAA+wSp, wBB, 0, lh)},
 		},
 		{
 			name: "generated ::first-letter",
 			css:  `p::first-letter{background:rgb(200,0,200)}`,
 			body: `<p style="margin:0">abc def</p>`,
-			want: []string{"(0,0,8,18)"},
+			want: []string{ibRunRect(0, ibTextWidth(fonts, "a"), 0, lh)},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

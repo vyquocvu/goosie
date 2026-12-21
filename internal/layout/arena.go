@@ -187,6 +187,30 @@ type Arena struct {
 	inlineFragLines map[ObjectID]map[int]frame.RectF
 
 	floatSubtree map[ObjectID]bool
+	floatKids    map[ObjectID][]ObjectID
+
+	styleIndexBuilt bool
+	hasAnonymousObj bool
+	nodeObjFirst    map[dom.NodeID]ObjectID
+	nodeObjExtra    map[dom.NodeID][]ObjectID
+
+	wordNodeSlabs [][]dom.Node
+	wordNodeCur   []dom.Node
+	wordNodeIdx   int
+
+	anonStyleSlab []style.ComputedStyle
+	anonStyleIdx  int
+}
+
+func (a *Arena) allocAnonBlockStyle(parent *style.ComputedStyle) *style.ComputedStyle {
+	if a.anonStyleIdx >= len(a.anonStyleSlab) {
+		a.anonStyleSlab = make([]style.ComputedStyle, 32)
+		a.anonStyleIdx = 0
+	}
+	dst := &a.anonStyleSlab[a.anonStyleIdx]
+	a.anonStyleIdx++
+	style.InitAnonymousBlockStyle(dst, parent)
+	return dst
 }
 
 type NaturalSize struct {
@@ -195,19 +219,64 @@ type NaturalSize struct {
 }
 
 func NewArena() *Arena {
-	a := &Arena{
-		Objects: make([]Object, 1, 64),
-		byNode:  make(map[dom.NodeID]ObjectID),
-		byKey:   make(map[BoxKey]ObjectID),
+	return newArenaWithCap(64, 0)
+}
+
+func newArenaWithCap(objCap, nodeCap int) *Arena {
+	if objCap < 2 {
+		objCap = 64
 	}
-	a.Objects = append(a.Objects, Object{DefiniteH: -1})
+	var byNode map[dom.NodeID]ObjectID
+	var byKey map[BoxKey]ObjectID
+	if nodeCap > 0 {
+		byNode = make(map[dom.NodeID]ObjectID, nodeCap)
+		byKey = make(map[BoxKey]ObjectID, nodeCap)
+	} else {
+		byNode = make(map[dom.NodeID]ObjectID)
+		byKey = make(map[BoxKey]ObjectID)
+	}
+	a := &Arena{
+		Objects: make([]Object, 2, objCap),
+		byNode:  byNode,
+		byKey:   byKey,
+	}
+	a.Objects[1].DefiniteH = -1
 	return a
 }
 
 func (a *Arena) Alloc() (ObjectID, *Object) {
 	id := ObjectID(len(a.Objects))
+	if int(id) < cap(a.Objects) {
+		a.Objects = a.Objects[:id+1]
+		o := &a.Objects[id]
+		o.DefiniteH = -1
+		return id, o
+	}
 	a.Objects = append(a.Objects, Object{DefiniteH: -1})
 	return id, &a.Objects[id]
+}
+
+func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
+	if a.wordNodeIdx >= len(a.wordNodeCur) {
+		slabSize := 256
+		if len(a.wordNodeSlabs) >= 2 {
+			slabSize = 1024
+		}
+		slab := make([]dom.Node, slabSize)
+		a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
+		a.wordNodeCur = slab
+		a.wordNodeIdx = 0
+	}
+	dst := &a.wordNodeCur[a.wordNodeIdx]
+	a.wordNodeIdx++
+	*dst = dom.Node{
+		ID:          src.ID,
+		Type:        src.Type,
+		DataContent: word,
+		Parent:      src.Parent,
+		Doc:         src.Doc,
+	}
+	return dst
 }
 
 func (a *Arena) Get(id ObjectID) *Object {
@@ -243,6 +312,27 @@ func (a *Arena) anonNodeID(id ObjectID) uint32 {
 
 func (a *Arena) FCCount(k FCKind) uint64 { return a.PassCounts[k] }
 
+func (a *Arena) RefreshPlaceholderStyles(pseudoStyles map[style.PseudoKey]*style.ComputedStyle) {
+	if a == nil {
+		return
+	}
+	if len(pseudoStyles) == 0 {
+		a.PlaceholderStyles = nil
+		return
+	}
+	var updated map[dom.NodeID]*style.ComputedStyle
+	for key, cs := range pseudoStyles {
+		if key.Pseudo != "placeholder" || cs == nil {
+			continue
+		}
+		if updated == nil {
+			updated = make(map[dom.NodeID]*style.ComputedStyle)
+		}
+		updated[key.NodeID] = cs
+	}
+	a.PlaceholderStyles = updated
+}
+
 func (a *Arena) RefreshComputedStyles(styles map[dom.NodeID]*style.ComputedStyle) bool {
 	if a == nil {
 		return false
@@ -267,11 +357,55 @@ func (a *Arena) RefreshComputedStyles(styles map[dom.NodeID]*style.ComputedStyle
 	return true
 }
 
+func (a *Arena) ensureStyleIndex() {
+	if a.styleIndexBuilt {
+		return
+	}
+	a.styleIndexBuilt = true
+	a.nodeObjFirst = make(map[dom.NodeID]ObjectID, len(a.Objects))
+	for i := 1; i < len(a.Objects); i++ {
+		obj := &a.Objects[i]
+		if obj.flags&flagAnonymous != 0 {
+			a.hasAnonymousObj = true
+		}
+		if obj.Node == nil {
+			continue
+		}
+		id := obj.Node.ID
+		if _, exists := a.nodeObjFirst[id]; !exists {
+			a.nodeObjFirst[id] = ObjectID(i)
+		} else {
+			if a.nodeObjExtra == nil {
+				a.nodeObjExtra = make(map[dom.NodeID][]ObjectID)
+			}
+			a.nodeObjExtra[id] = append(a.nodeObjExtra[id], ObjectID(i))
+		}
+	}
+}
+
 func (a *Arena) RefreshComputedStylesForNodes(styles map[dom.NodeID]*style.ComputedStyle, nodes []dom.NodeID) bool {
 	if a == nil {
 		return false
 	}
 	if len(nodes) == 0 {
+		return true
+	}
+	if len(a.Objects) > 64 {
+		a.ensureStyleIndex()
+		if a.hasAnonymousObj {
+			return false
+		}
+		for _, id := range nodes {
+			cs := styles[id]
+			if oid, ok := a.nodeObjFirst[id]; ok {
+				a.Objects[oid].Style = cs
+			}
+			if extras := a.nodeObjExtra[id]; len(extras) > 0 {
+				for _, oid := range extras {
+					a.Objects[oid].Style = cs
+				}
+			}
+		}
 		return true
 	}
 	for i := 1; i < len(a.Objects); i++ {
@@ -315,31 +449,34 @@ func Build(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudo
 }
 
 func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image) *Arena {
-	a := NewArena()
+	return BuildWithGeneratedImagesHint(doc, styles, pseudoStyles, images, 0)
+}
+
+func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image, objCapHint int) *Arena {
+	objCap := 64
+	nodeNeed := 0
+	if doc != nil {
+		if n := countLayoutNodes(&doc.Node); n > 0 {
+			nodeNeed = n + 2*len(pseudoStyles) + 2
+			if objCapHint > n {
+				objCap = objCapHint + objCapHint/16 + 64
+			} else {
+				reserve := 3*n + n/2
+				if reserve > arenaPreallocLimit {
+					reserve = arenaPreallocLimit
+				}
+				objCap = reserve + 2*len(pseudoStyles) + 2
+			}
+			if objCap < 64 {
+				objCap = 64
+			}
+		}
+	}
+	a := newArenaWithCap(objCap, nodeNeed)
 	a.generatedImages = images
 	defer func() { a.generatedImages, a.generatedParts = nil, nil }()
 	if doc != nil {
 		a.QuirksMode = doc.QuirksMode
-		if n := countLayoutNodes(&doc.Node); n > 0 {
-			nodeNeed := n + 2*len(pseudoStyles) + 2
-			reserve := 4 * n
-			if reserve > arenaPreallocLimit {
-				reserve = arenaPreallocLimit
-			}
-			need := reserve + 2*len(pseudoStyles) + 2
-			if need > cap(a.Objects) {
-				objs := make([]Object, len(a.Objects), need)
-				copy(objs, a.Objects)
-				a.Objects = objs
-			}
-			if nodeNeed > 0 {
-				byNode := make(map[dom.NodeID]ObjectID, nodeNeed)
-				for k, v := range a.byNode {
-					byNode[k] = v
-				}
-				a.byNode = byNode
-			}
-		}
 	}
 	a.Objects[rootID].Node = &doc.Node
 	a.setKey(rootID, NewBoxKey(uint32(doc.Node.ID), BoxKindBlock, 0))

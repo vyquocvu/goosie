@@ -237,9 +237,15 @@ func TestLongUnbrokenLatinWordKeepsEveryGlyph(t *testing.T) {
 func TestCombiningMarksAddNoAdvanceButKeepInk(t *testing.T) {
 	fonts := cjkFonts(t)
 	slot := frame.FontSlot{Family: frame.FontTimes}
+	base := sessWidth(t, fonts, "e")
 	precomposed := sessWidth(t, fonts, "ế")
 	decomposed := sessWidth(t, fonts, "e\u0302\u0301")
-	if precomposed != decomposed {
+	if decomposed != base {
+		t.Errorf("width(NFD)=%v width(base)=%v, want equal: marks must contribute no advance", decomposed, base)
+	}
+	baseFace, _ := fonts.FaceForRune(16, 'e', slot)
+	nfcFace, _ := fonts.FaceForRune(16, 'ế', slot)
+	if baseFace == nfcFace && precomposed != decomposed {
 		t.Errorf("width(NFC)=%v width(NFD)=%v, want equal: marks must contribute no advance", precomposed, decomposed)
 	}
 	if lone := sessWidth(t, fonts, "\u0301"); lone != 0 {
