@@ -22,7 +22,8 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 		return
 	}
 	var anonStyle *style.ComputedStyle
-	var run []ObjectID
+	var runBuf [8]ObjectID
+	run := runBuf[:0]
 	flush := func() {
 		if len(run) > 0 && runGeneratesContent(a, run) {
 			if anonStyle == nil {
@@ -30,7 +31,7 @@ func wrapInlineRuns(a *Arena, id ObjectID) {
 			}
 			spliceAnonymousBlock(a, id, run, anonStyle)
 		}
-		run = nil
+		run = runBuf[:0]
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -49,7 +50,8 @@ func wrapTextRuns(a *Arena, id ObjectID) {
 		return
 	}
 	var anonStyle *style.ComputedStyle
-	var run []ObjectID
+	var runBuf [8]ObjectID
+	run := runBuf[:0]
 	flush := func() {
 		if len(run) > 0 && runGeneratesContent(a, run) {
 			if anonStyle == nil {
@@ -57,7 +59,7 @@ func wrapTextRuns(a *Arena, id ObjectID) {
 			}
 			spliceAnonymousBlock(a, id, run, anonStyle)
 		}
-		run = nil
+		run = runBuf[:0]
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)

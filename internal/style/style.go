@@ -2247,7 +2247,7 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 	if n.Element() {
 		selfStyle = computeStyleWithContainer(n, index, slotted, parentStyle, vp, fonts, six, result, hasContainer)
 		result[n.ID] = selfStyle
-		if selfStyle.ContainerType != "" {
+		if selfStyle.ContainerType != "" && selfStyle.ContainerType != "normal" {
 			hasContainer = true
 		}
 	} else if n.Text() {
@@ -2417,7 +2417,7 @@ func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedSty
 	}
 	selfStyle := computeStyleWithContainer(n, index, nil, parentStyle, vp, fonts, six, nil, false)
 	*out = append(*out, nodeStylePair{id: n.ID, cs: selfStyle})
-	if selfStyle.ContainerType != "" {
+	if selfStyle.ContainerType != "" && selfStyle.ContainerType != "normal" {
 		if *fallback == nil {
 			*fallback = make(map[dom.NodeID]*ComputedStyle, 32)
 		}
@@ -4238,7 +4238,8 @@ func computedHasLengthUnit(token string) bool {
 
 func resolveComputedCalcTokens(value string, fontSize float32, asLength bool) string {
 	value = strings.TrimSpace(strings.TrimRight(value, ";"))
-	tokens := splitTopLevelSpace(value)
+	var tokensBuf [8]string
+	tokens := splitTopLevelSpaceBuf(value, tokensBuf[:0])
 	for i, token := range tokens {
 		token = strings.TrimSpace(strings.TrimRight(token, ";"))
 		tokens[i] = token
@@ -4890,7 +4891,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "margin-block":
 		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginTop, cs.MarginBottom = a, b
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) == 1 {
 			cs.MarginTopAuto, cs.MarginBottomAuto = strIsAuto(parts[0]), strIsAuto(parts[0])
 		} else if len(parts) >= 2 {
@@ -4899,7 +4901,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "margin-inline":
 		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
 		cs.MarginLeft, cs.MarginRight = a, b
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) == 1 {
 			cs.MarginLeftAuto, cs.MarginRightAuto = strIsAuto(parts[0]), strIsAuto(parts[0])
 		} else if len(parts) >= 2 {
@@ -5270,7 +5273,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if hasMixedCSSWideKeyword(parsed) {
 			break
 		}
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		switch len(parts) {
 		case 1:
 			v := css.ParseValue(parts[0])
@@ -5844,7 +5848,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.AlignSelf = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "place-self":
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) > 0 {
 			cs.AlignSelf = parts[0]
 			cs.JustifySelf = parts[0]
@@ -5853,7 +5858,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.JustifySelf = parts[1]
 		}
 	case "place-content":
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) > 0 && validAlignKeyword(parts[0]) {
 			cs.AlignContent = strings.ToLower(strings.TrimSpace(parts[0]))
 			cs.JustifyContent = cs.AlignContent
@@ -5862,7 +5868,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.JustifyContent = strings.ToLower(strings.TrimSpace(parts[1]))
 		}
 	case "place-items":
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) > 0 && validAlignKeyword(parts[0]) {
 			cs.AlignItems = strings.ToLower(strings.TrimSpace(parts[0]))
 			cs.JustifyItems = cs.AlignItems
@@ -5888,7 +5895,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "object-fit":
 		cs.ObjectFit = value
 	case "gap", "grid-gap":
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) == 1 {
 			g := resolveLengthEm(css.ParseValue(parts[0]), 0, cs.FontSize, cs.rootFontSize)
 			cs.RowGap, cs.ColumnGap = g, g
@@ -5985,7 +5993,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "border-collapse":
 		cs.BorderCollapse = value == "collapse"
 	case "border-spacing":
-		parts := splitTopLevelSpace(value)
+		var partsBuf [8]string
+		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 		if len(parts) > 0 {
 			h := resolveBorderSpacingLength(parts[0], cs.FontSize)
 			v := h
@@ -6200,7 +6209,8 @@ func strIsAuto(s string) bool {
 }
 
 func logicalPair(v string, auto, fontSize float32, rootFontSize ...float32) (float32, float32) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return auto, auto
 	}
@@ -6212,7 +6222,10 @@ func logicalPair(v string, auto, fontSize float32, rootFontSize ...float32) (flo
 }
 
 func splitTopLevelSpace(v string) []string {
-	var out []string
+	return splitTopLevelSpaceBuf(v, nil)
+}
+
+func splitTopLevelSpaceBuf(v string, out []string) []string {
 	depth, start := 0, -1
 	for i := 0; i < len(v); i++ {
 		switch c := v[i]; c {
@@ -6337,7 +6350,8 @@ func resolveMarginLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...
 }
 
 func logicalMarginPair(v string, auto, fontSize float32, rootFontSize ...float32) (float32, float32) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return auto, auto
 	}
@@ -6833,7 +6847,8 @@ func parseTextDecorationThickness(v string, parsed css.Value, fontSize, rootFont
 }
 
 func parseTextDecoration(v, scheme string, fontSize, rootFontSize float32) (TextDecoration, TextDecorationStyle, css.Color, float32, bool) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return TextDecorationNone, TextDecorationStyleSolid, css.Color{}, 0, false
 	}
@@ -7489,7 +7504,8 @@ func isSizeTok(cs *ComputedStyle, t string) bool {
 }
 
 func parseBackgroundSize(cs *ComputedStyle, v string) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return
 	}
@@ -7528,7 +7544,8 @@ func parseBackgroundSize(cs *ComputedStyle, v string) {
 }
 
 func parseBackgroundPosition(cs *ComputedStyle, v string) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return
 	}
@@ -7717,7 +7734,8 @@ func parseBgLen(cs *ComputedStyle, tok string) (float32, bool, bool) {
 }
 
 func parseMarginShorthand(v string, fontSize float32, rootFontSize ...float32) (top, right, bottom, left float32, topAuto, rightAuto, bottomAuto, leftAuto bool) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	switch len(parts) {
 	case 1:
 		auto := strIsAuto(parts[0])
@@ -7746,7 +7764,8 @@ func parseMarginShorthand(v string, fontSize float32, rootFontSize ...float32) (
 }
 
 func parsePaddingShorthand(v string, fontSize float32, rootFontSize ...float32) (top, right, bottom, left float32) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	switch len(parts) {
 	case 1:
 		val := resolveLengthEm(css.ParseValue(parts[0]), 0, fontSize, rootFontSize...)
@@ -7785,7 +7804,8 @@ func borderWidthLength(v css.Value, fontSize float32) float32 {
 }
 
 func parseBorderWidthShorthand(value string, fontSize float32) (top, right, bottom, left float32) {
-	parts := splitTopLevelSpace(value)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 	switch len(parts) {
 	case 1:
 		val := borderWidthLength(css.ParseValue(parts[0]), fontSize)
@@ -7810,7 +7830,8 @@ func parseBorderWidthShorthand(value string, fontSize float32) (top, right, bott
 }
 
 func parseBoxShorthand(v string) (top, right, bottom, left float32) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	switch len(parts) {
 	case 1:
 		val := resolveLength(css.ParseValue(parts[0]), 0)
@@ -8199,7 +8220,8 @@ func radiusGroup(cs *ComputedStyle, v string) ([4]float32, [4]bool) {
 }
 
 func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, pct *[2]bool, v string) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	if len(parts) == 0 {
 		return
 	}
@@ -8216,7 +8238,8 @@ func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, pct *[2]bool, v st
 }
 
 func parseFlexShorthand(cs *ComputedStyle, v string) {
-	parts := splitTopLevelSpace(v)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
 	switch len(parts) {
 	case 1:
 		if parts[0] == "none" {
@@ -8535,7 +8558,8 @@ func parseFontVariantShorthand(cs *ComputedStyle, value string) {
 
 func parseListStyleShorthand(cs *ComputedStyle, value string) {
 	value = strings.TrimSpace(value)
-	parts := splitTopLevelSpace(value)
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
 	typeSet, imageSet, positionSet := false, false, false
 	typeLower, typeRaw, imageRaw, position := "disc", "disc", "none", "outside"
 	noneCount := 0
