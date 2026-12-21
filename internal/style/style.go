@@ -352,6 +352,8 @@ type ComputedStyle struct {
 	BackgroundRadialGradient               RadialGradient
 	BackgroundImage                        string
 	MaskImage                              string
+	MaskGradient                           Gradient
+	MaskRadialGradient                     RadialGradient
 	MaskRepeat                             string
 	MaskSize                               string
 	MaskPosition                           string
@@ -580,6 +582,8 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	s.BorderRadius = [4][2]float32{}
 	s.BorderRadiusPct = [4][2]bool{}
 	s.MaskImage = ""
+	s.MaskGradient = Gradient{}
+	s.MaskRadialGradient = RadialGradient{}
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
@@ -622,6 +626,8 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.BackgroundColor = css.Color{}
 	s.BackgroundImage = ""
 	s.MaskImage = ""
+	s.MaskGradient = Gradient{}
+	s.MaskRadialGradient = RadialGradient{}
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
@@ -5107,6 +5113,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundImage = extractBackgroundURL(value)
 		cs.BackgroundImageRaw = strings.TrimSpace(value)
 	case "mask-image", "-webkit-mask-image":
+		cs.MaskGradient = parseGradient(value)
+		cs.MaskRadialGradient = parseRadialGradient(value)
 		cs.MaskImage = extractBackgroundURL(value)
 	case "mask-repeat", "-webkit-mask-repeat":
 		cs.MaskRepeat = strings.ToLower(strings.TrimSpace(value))
@@ -5116,8 +5124,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.MaskPosition = strings.ToLower(strings.TrimSpace(value))
 	case "mask", "-webkit-mask":
 		v := strings.TrimSpace(value)
+		cs.MaskGradient = parseGradient(v)
+		cs.MaskRadialGradient = parseRadialGradient(v)
 		if u := extractBackgroundURL(v); u != "" {
 			cs.MaskImage = u
+		} else if !cs.MaskGradient.Empty() || !cs.MaskRadialGradient.Empty() {
+			cs.MaskImage = ""
 		}
 	case "background-repeat":
 		cs.BackgroundRepeat, cs.BackgroundRepeatY = parseBackgroundRepeat(value)

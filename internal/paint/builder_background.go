@@ -471,12 +471,7 @@ func bgAxisSpans(mode style.BgRepeat, origin, size, lo, hi, areaLen float32) []f
 }
 
 func (b *Builder) appendBgFill(obj *layout.Object, clipRect frame.Rect, radius frame.Corners, color frame.Color, opacity float32) {
-	var mask image.Image
-	if m, ok := obj.MaskImage.(image.Image); ok && m != nil {
-		if b := m.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
-			mask = m
-		}
-	}
+	mask := b.resolveMaskImage(obj, clipRect)
 	if obj.Style.BackgroundClip == style.BgBoxBorderArea && radius.Empty() {
 		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
 		inner := frame.RectF4(px0, py0, px1, py1).ToDevice(b.scale)
