@@ -197,6 +197,20 @@ type Arena struct {
 	wordNodeSlabs [][]dom.Node
 	wordNodeCur   []dom.Node
 	wordNodeIdx   int
+
+	anonStyleSlab []style.ComputedStyle
+	anonStyleIdx  int
+}
+
+func (a *Arena) allocAnonBlockStyle(parent *style.ComputedStyle) *style.ComputedStyle {
+	if a.anonStyleIdx >= len(a.anonStyleSlab) {
+		a.anonStyleSlab = make([]style.ComputedStyle, 32)
+		a.anonStyleIdx = 0
+	}
+	dst := &a.anonStyleSlab[a.anonStyleIdx]
+	a.anonStyleIdx++
+	style.InitAnonymousBlockStyle(dst, parent)
+	return dst
 }
 
 type NaturalSize struct {

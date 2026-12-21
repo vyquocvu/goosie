@@ -3,6 +3,7 @@ package style
 import (
 	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -525,12 +526,11 @@ type ComputedStyle struct {
 	ContentIsString          bool
 }
 
-func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
-	var s ComputedStyle
+func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	if parent == nil {
-		s = DefaultStyle()
+		*s = DefaultStyle()
 	} else {
-		s = *parent
+		*s = *parent
 	}
 	s.Display = DisplayBlock
 	s.Position = PositionStatic
@@ -559,7 +559,12 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	s.MaskSize = ""
 	s.MaskPosition = ""
 	s.BorderImage = css.BorderImage{}
-	resetAnonymousItemStyle(&s)
+	resetAnonymousItemStyle(s)
+}
+
+func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
+	var s ComputedStyle
+	InitAnonymousBlockStyle(&s, parent)
 	return &s
 }
 
@@ -1932,8 +1937,9 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 		r.index.styleSlab = nil
 		r.index.styleSlabIdx = 0
 	}()
+	canParallel := runtime.GOMAXPROCS(0) > 1 && !r.index.hasScope && !r.index.hasHas
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
-		resolveNode(c, r.index, nil, result, vp, fonts, six)
+		resolveNodeTop(c, r.index, nil, result, vp, fonts, six, nil, false, canParallel)
 	}
 	r.lastResultSize = len(result)
 	r.hasFullResolve = true
@@ -2223,20 +2229,32 @@ func ResolveViewport(doc *dom.Document, sheets []*css.Stylesheet, vp Viewport, f
 	return NewResolver(sheets).ResolveViewport(doc, vp, fonts)
 }
 
+type nodeStylePair struct {
+	id dom.NodeID
+	cs *ComputedStyle
+}
+
 func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
+	parentStyle := findParentStyle(n, result)
+	resolveNodeTop(n, index, slotted, result, vp, fonts, six, parentStyle, true, false)
+}
+
+func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, parentStyle *ComputedStyle, hasContainer bool, canParallel bool) {
 	if n == nil {
 		return
 	}
+	var selfStyle *ComputedStyle
 	if n.Element() {
-		parentStyle := findParentStyle(n, result)
-		cs := computeStyle(n, index, slotted, parentStyle, vp, fonts, six, result)
-		result[n.ID] = cs
-	} else if n.Text() {
-		parentStyle := findParentStyle(n, result)
-		if parentStyle != nil {
-			textStyle := inheritStyle(parentStyle)
-			result[n.ID] = textStyle
+		selfStyle = computeStyleWithContainer(n, index, slotted, parentStyle, vp, fonts, six, result, hasContainer)
+		result[n.ID] = selfStyle
+		if selfStyle.ContainerType != "" {
+			hasContainer = true
 		}
+	} else if n.Text() {
+		if parentStyle != nil {
+			result[n.ID] = inheritStyleWithIndex(index, parentStyle)
+		}
+		return
 	}
 	if n.ShadowRoot != nil {
 		var shadowSheets []*css.Stylesheet
@@ -2267,32 +2285,160 @@ func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, resu
 			}
 
 			pSize := float32(16)
-			if pStyle := findParentStyle(n, result); pStyle != nil {
-				pSize = pStyle.FontSize
+			if parentStyle != nil {
+				pSize = parentStyle.FontSize
 			}
-			applyHostStyles(n, shadowSheets, result[n.ID], pSize, vp, fonts, six)
+			applyHostStyles(n, shadowSheets, selfStyle, pSize, vp, fonts, six)
 		}
 		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
-			resolveNode(sc, shadowIndex, nil, result, vp, fonts, six)
+			resolveNodeTop(sc, shadowIndex, nil, result, vp, fonts, six, selfStyle, true, false)
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			resolveNode(c, index, slottedRules, result, vp, fonts, six)
+			resolveNodeTop(c, index, slottedRules, result, vp, fonts, six, selfStyle, true, false)
 		}
 		return
 	}
-	var selfStyle, textStyle *ComputedStyle
-	if n.Element() {
-		selfStyle = result[n.ID]
+	if canParallel && !hasContainer && selfStyle != nil && slotted == nil {
+		elemKids := 0
+		hasShadow := false
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Element() {
+				elemKids++
+				if c.ShadowRoot != nil {
+					hasShadow = true
+					break
+				}
+			}
+		}
+		if !hasShadow && elemKids >= 32 {
+			resolveChildrenParallel(n, elemKids, index, selfStyle, result, vp, fonts)
+			return
+		}
 	}
+	var textStyle *ComputedStyle
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Text() && selfStyle != nil {
 			if textStyle == nil {
-				textStyle = inheritStyle(selfStyle)
+				textStyle = inheritStyleWithIndex(index, selfStyle)
 			}
 			result[c.ID] = textStyle
 			continue
 		}
-		resolveNode(c, index, nil, result, vp, fonts, six)
+		resolveNodeTop(c, index, nil, result, vp, fonts, six, selfStyle, hasContainer, canParallel)
+	}
+}
+
+func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, parentStyle *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts) {
+	kids := make([]*dom.Node, 0, elemKids)
+	var textStyle *ComputedStyle
+	for c := parent.FirstChild; c != nil; c = c.NextSibling {
+		if c.Text() {
+			if textStyle == nil {
+				textStyle = inheritStyleWithIndex(index, parentStyle)
+			}
+			result[c.ID] = textStyle
+			continue
+		}
+		if c.Element() {
+			_ = c.ClassList()
+			kids = append(kids, c)
+		}
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > len(kids) {
+		workers = len(kids)
+	}
+	if workers < 2 {
+		six := css.NewSiblingIndex()
+		for _, c := range kids {
+			resolveNodeTop(c, index, nil, result, vp, fonts, six, parentStyle, false, false)
+		}
+		return
+	}
+	chunks := make([][]nodeStylePair, workers)
+	fallbacks := make([]map[dom.NodeID]*ComputedStyle, workers)
+	var wg sync.WaitGroup
+	chunkSize := (len(kids) + workers - 1) / workers
+	for w := 0; w < workers; w++ {
+		start := w * chunkSize
+		if start >= len(kids) {
+			break
+		}
+		end := start + chunkSize
+		if end > len(kids) {
+			end = len(kids)
+		}
+		wg.Add(1)
+		go func(wi int, slice []*dom.Node) {
+			defer wg.Done()
+			wIdx := index.workerClone()
+			wSix := css.NewSiblingIndex()
+			local := make([]nodeStylePair, 0, len(slice)*4)
+			var localMap map[dom.NodeID]*ComputedStyle
+			for _, c := range slice {
+				resolveSubtreeLocal(c, wIdx, parentStyle, vp, fonts, wSix, &local, &localMap)
+			}
+			chunks[wi] = local
+			fallbacks[wi] = localMap
+		}(w, kids[start:end])
+	}
+	wg.Wait()
+	for _, ch := range chunks {
+		for _, p := range ch {
+			result[p.id] = p.cs
+		}
+	}
+	for _, fm := range fallbacks {
+		for id, cs := range fm {
+			result[id] = cs
+		}
+	}
+}
+
+func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, out *[]nodeStylePair, fallback *map[dom.NodeID]*ComputedStyle) {
+	if n == nil {
+		return
+	}
+	if n.Text() {
+		if parentStyle != nil {
+			*out = append(*out, nodeStylePair{id: n.ID, cs: inheritStyleWithIndex(index, parentStyle)})
+		}
+		return
+	}
+	if !n.Element() {
+		return
+	}
+	if n.ShadowRoot != nil {
+		if *fallback == nil {
+			*fallback = make(map[dom.NodeID]*ComputedStyle, 32)
+		}
+		resolveNodeTop(n, index, nil, *fallback, vp, fonts, six, parentStyle, true, false)
+		return
+	}
+	selfStyle := computeStyleWithContainer(n, index, nil, parentStyle, vp, fonts, six, nil, false)
+	*out = append(*out, nodeStylePair{id: n.ID, cs: selfStyle})
+	if selfStyle.ContainerType != "" {
+		if *fallback == nil {
+			*fallback = make(map[dom.NodeID]*ComputedStyle, 32)
+		}
+		(*fallback)[n.ID] = selfStyle
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			resolveNodeTop(c, index, nil, *fallback, vp, fonts, six, selfStyle, true, false)
+		}
+		return
+	}
+	var textStyle *ComputedStyle
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Text() {
+			if textStyle == nil {
+				textStyle = inheritStyleWithIndex(index, selfStyle)
+			}
+			*out = append(*out, nodeStylePair{id: c.ID, cs: textStyle})
+			continue
+		}
+		if c.Element() {
+			resolveSubtreeLocal(c, index, selfStyle, vp, fonts, six, out, fallback)
+		}
 	}
 }
 
@@ -2390,6 +2536,10 @@ func findParentStyle(n *dom.Node, result map[dom.NodeID]*ComputedStyle) *Compute
 }
 
 func inheritStyle(parent *ComputedStyle) *ComputedStyle {
+	return inheritStyleWithIndex(nil, parent)
+}
+
+func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedStyle {
 	if parent.Display == DisplayInline {
 		return parent
 	}
@@ -2398,6 +2548,18 @@ func inheritStyle(parent *ComputedStyle) *ComputedStyle {
 		if parent.Float == FloatNone && parent.Position == PositionStatic && parent.firstLineSpecified == 0 {
 			return parent
 		}
+	}
+	if index != nil && index.useStyleSlab {
+		if index.styleSlabIdx >= len(index.styleSlab) {
+			index.styleSlab = make([]ComputedStyle, 64)
+			index.styleSlabIdx = 0
+		}
+		cs := &index.styleSlab[index.styleSlabIdx]
+		index.styleSlabIdx++
+		*cs = *parent
+		cs.Display = DisplayInline
+		cs.firstLineSpecified = 0
+		return cs
 	}
 	cs := *parent
 	cs.Display = DisplayInline
@@ -2479,6 +2641,10 @@ func capSlice(s []cascadeEntry) int {
 }
 
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
+	return computeStyleWithContainer(n, index, slotted, parent, vp, fonts, six, result, true)
+}
+
+func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle, hasContainer bool) *ComputedStyle {
 	cs := index.allocStyle()
 	if parent != nil {
 		inheritFromParent(cs, parent)
@@ -2588,7 +2754,18 @@ func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, par
 		}
 	}
 
-	cqW, cqH := findNearestContainerDimensions(n, result, vp)
+	var cqW, cqH float32
+	if hasContainer {
+		cqW, cqH = findNearestContainerDimensions(n, result, vp)
+	} else {
+		cqW, cqH = vp.W, vp.H
+		if cqW <= 0 {
+			cqW = 1440
+		}
+		if cqH <= 0 {
+			cqH = 900
+		}
+	}
 	for _, cand := range matched {
 		dist := computeScopeDist(n, cand.rule.ScopeRoot)
 		for _, d := range cand.rule.Declarations {

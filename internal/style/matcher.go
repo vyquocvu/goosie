@@ -15,7 +15,9 @@ type ruleIndex struct {
 	part                 []*indexedSelector
 	slotted              []*indexedSelector
 	declCount            int
+	selectorCount        int
 	stamp                int
+	seenStamp            []int
 	properties           map[string]dom.PropertyDefinition
 	selectors            []css.Selector
 	candScratch          []*indexedSelector
@@ -24,9 +26,31 @@ type ruleIndex struct {
 	pseudoMask           uint8
 	hasHas               bool
 	hasSiblingCombinator bool
+	hasScope             bool
 	useStyleSlab         bool
 	styleSlab            []ComputedStyle
 	styleSlabIdx         int
+}
+
+func (ix *ruleIndex) workerClone() *ruleIndex {
+	return &ruleIndex{
+		byID:                 ix.byID,
+		byClass:              ix.byClass,
+		byTag:                ix.byTag,
+		unkeyed:              ix.unkeyed,
+		part:                 ix.part,
+		slotted:              ix.slotted,
+		declCount:            ix.declCount,
+		selectorCount:        ix.selectorCount,
+		seenStamp:            make([]int, ix.selectorCount),
+		properties:           ix.properties,
+		selectors:            ix.selectors,
+		pseudoMask:           ix.pseudoMask,
+		hasHas:               ix.hasHas,
+		hasSiblingCombinator: ix.hasSiblingCombinator,
+		hasScope:             ix.hasScope,
+		useStyleSlab:         true,
+	}
 }
 
 func (ix *ruleIndex) allocStyle() *ComputedStyle {
@@ -51,7 +75,7 @@ type indexedSelector struct {
 	layerOrder int
 	a, b, c    int
 	rank       int
-	mark       int
+	slot       int
 	pseudoMask uint8
 	hasPart    bool
 	hasHas     bool
@@ -103,9 +127,14 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					layerOrder = layerSeq
 				}
 			}
+			if rule.ScopeRoot != "" || rule.ScopeLimit != "" {
+				ix.hasScope = true
+			}
 			for _, sel := range rule.Selectors {
 				ix.selectors = append(ix.selectors, sel)
 				a, b, c := sel.Specificity()
+				slot := ix.selectorCount
+				ix.selectorCount++
 				e := &indexedSelector{
 					rule:       rule,
 					sel:        sel,
@@ -113,6 +142,7 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					layerOrder: layerOrder,
 					a:          a, b: b, c: c,
 					rank:       ix.declCount,
+					slot:       slot,
 					pseudoMask: selectorPseudoMask(sel),
 					hasPart:    selectorHasPart(sel),
 					hasHas:     selectorHasHas(sel),
@@ -239,15 +269,19 @@ func (ix *ruleIndex) insert(e *indexedSelector) {
 }
 
 func (ix *ruleIndex) candidates(n *dom.Node) []*indexedSelector {
+	if len(ix.seenStamp) < ix.selectorCount {
+		ix.seenStamp = make([]int, ix.selectorCount)
+	}
 	ix.stamp++
 	stamp := ix.stamp
+	seen := ix.seenStamp
 	out := ix.candScratch[:0]
 	collect := func(list []*indexedSelector) {
 		for _, e := range list {
-			if e.mark == stamp {
+			if seen[e.slot] == stamp {
 				continue
 			}
-			e.mark = stamp
+			seen[e.slot] = stamp
 			out = append(out, e)
 		}
 	}
