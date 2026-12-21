@@ -2083,8 +2083,12 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 				out.Visited++
 				continue
 			}
+			forceChild := childForce || siblingDirty
+			if !forceChild && !c.StyleDirty && !c.ChildStyleDirty {
+				continue
+			}
 			wasDirty := c.StyleDirty
-			walk(c, childForce || siblingDirty)
+			walk(c, forceChild)
 			if r.index.hasSiblingCombinator && wasDirty && c.Element() {
 				siblingDirty = true
 			}
@@ -2183,8 +2187,12 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 				visited++
 				continue
 			}
+			forceChild := childForce || siblingDirty
+			if !forceChild && !c.StyleDirty && !c.ChildStyleDirty {
+				continue
+			}
 			wasDirty := c.StyleDirty
-			walk(c, childForce || siblingDirty)
+			walk(c, forceChild)
 			if r.index.hasSiblingCombinator && wasDirty && c.Element() {
 				siblingDirty = true
 			}

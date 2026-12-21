@@ -11,6 +11,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/paint"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 var ErrNilDestination = errors.New("raster: nil tile destination")
@@ -210,7 +211,8 @@ func drawMaskedGradient(out *frame.Bitmap, dst frame.Rect, radius frame.Corners,
 		}
 	}
 	cw, ch := int(cl.W()), int(cl.H())
-	tmp := frame.NewBitmap(cw, ch)
+	tmp := borrowScratchBitmap(cw, ch)
+	defer releaseScratchBitmap(tmp)
 	localRect := dst.Translate(-cl.X0, -cl.Y0)
 	if lg != nil {
 		tmp.FillLinearGradient(localRect, radius, *lg, nil)
@@ -397,7 +399,8 @@ func drawRoundedPatternBorder(out *frame.Bitmap, r frame.Rect, radius frame.Corn
 	if cl.Empty() {
 		return
 	}
-	tmp := frame.NewBitmap(int(cl.W()), int(cl.H()))
+	tmp := borrowScratchBitmap(int(cl.W()), int(cl.H()))
+	defer releaseScratchBitmap(tmp)
 	localR := r.Translate(-cl.X0, -cl.Y0)
 	tmp.StrokeRounded(localR, radius, widths[0], widths[1], widths[2], widths[3],
 		colours[0], colours[1], colours[2], colours[3], nil)
@@ -791,6 +794,36 @@ func parseFilterSpecs(s string) []filterSpec {
 	return out
 }
 
+var scratchBitmapPool = sync.Pool{
+	New: func() any {
+		return &frame.Bitmap{}
+	},
+}
+
+func borrowScratchBitmap(w, h int) *frame.Bitmap {
+	bm := scratchBitmapPool.Get().(*frame.Bitmap)
+	need := w * h * 4
+	if cap(bm.RGBA) < need {
+		bm.RGBA = make([]byte, need)
+	} else {
+		bm.RGBA = bm.RGBA[:need]
+		clear(bm.RGBA)
+	}
+	bm.W = w
+	bm.H = h
+	bm.Stride = w * 4
+	return bm
+}
+
+func releaseScratchBitmap(bm *frame.Bitmap) {
+	if bm == nil {
+		return
+	}
+	if cap(bm.RGBA) <= 1024*1024*4 {
+		scratchBitmapPool.Put(bm)
+	}
+}
+
 func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterSpec, dx, dy int32, cmdClip frame.Rect, f *Fonts, g *GlyphAtlas, ink *frame.Rect) error {
 	cr := c.Rect.Translate(dx, dy).Canon()
 	if c.Kind == paint.CmdText {
@@ -802,7 +835,8 @@ func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterS
 	if cr.Empty() {
 		return nil
 	}
-	tmp := frame.NewBitmap(int(cr.W()), int(cr.H()))
+	tmp := borrowScratchBitmap(int(cr.W()), int(cr.H()))
+	defer releaseScratchBitmap(tmp)
 	ldx, ldy := dx-cr.X0, dy-cr.Y0
 	localClip := cmdClip.Translate(-cr.X0, -cr.Y0).Intersection(tmp.Bounds())
 	var err error
