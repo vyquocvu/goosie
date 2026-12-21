@@ -4277,7 +4277,7 @@ func atomicInlineLevel(s *style.ComputedStyle) bool {
 }
 
 func isBlock(obj *Object) bool {
-	if obj.Style == nil {
+	if obj.Style == nil || (obj.Node != nil && obj.Node.Text() && obj.flags&flagAnonymous == 0 && obj.Style.Float == style.FloatNone && obj.Style.Position == style.PositionStatic) {
 		return false
 	}
 	switch obj.Style.Display {
