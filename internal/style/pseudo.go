@@ -85,6 +85,10 @@ func generatedPseudoMask(candidates []*indexedSelector) uint8 {
 }
 
 func resolveGeneratedPseudoStyles(n *dom.Node, candidates []*indexedSelector, mask uint8, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex, result map[PseudoKey]*ComputedStyle) {
+	resolveGeneratedPseudoStylesMasked(n, candidates, mask, parent, fonts, six, result, ^uint64(0))
+}
+
+func resolveGeneratedPseudoStylesMasked(n *dom.Node, candidates []*indexedSelector, mask uint8, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex, result map[PseudoKey]*ComputedStyle, ancestorMask uint64) {
 	if mask == 0 {
 		return
 	}
@@ -94,7 +98,8 @@ func resolveGeneratedPseudoStyles(n *dom.Node, candidates []*indexedSelector, ma
 		if mask&bit == 0 {
 			continue
 		}
-		cs := computePseudoStyle(n, pseudo, bit, candidates, parent, fonts, six)
+		requireContent := pseudo == "before" || pseudo == "after"
+		cs := computePseudoStyleInternal(n, pseudo, bit, candidates, parent, fonts, six, ancestorMask, requireContent)
 		if cs != nil {
 			storePseudoStyle(result, n.ID, pseudo, cs)
 		}
@@ -112,11 +117,12 @@ func resolvePseudoElements(doc *dom.Document, index *ruleIndex, elementStyles ma
 	}
 	six := css.NewSiblingIndex()
 
-	var walk func(n *dom.Node)
-	walk = func(n *dom.Node) {
+	var walk func(n *dom.Node, ancestorMask uint64)
+	walk = func(n *dom.Node, ancestorMask uint64) {
 		if n == nil {
 			return
 		}
+		childMask := ancestorMask
 		if n.Element() {
 			parentStyle := elementStyles[n.ID]
 			if parentStyle == nil {
@@ -124,16 +130,17 @@ func resolvePseudoElements(doc *dom.Document, index *ruleIndex, elementStyles ma
 			}
 			if parentStyle != nil {
 				candidates := index.candidates(n)
-				resolveGeneratedPseudoStyles(n, candidates, generatedPseudoMask(candidates), parentStyle, fonts, six, result)
+				resolveGeneratedPseudoStylesMasked(n, candidates, generatedPseudoMask(candidates), parentStyle, fonts, six, result, ancestorMask)
 			}
+			childMask |= nodeBloomMask(n)
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			walk(c, childMask)
 		}
 	}
 
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
-		walk(c)
+		walk(c, 0)
 	}
 	return result
 }
@@ -148,11 +155,12 @@ func reResolvePseudoSubtree(roots []*dom.Node, index *ruleIndex, elementStyles m
 		}
 	}
 	six := css.NewSiblingIndex()
-	var walk func(*dom.Node)
-	walk = func(n *dom.Node) {
+	var walk func(*dom.Node, uint64)
+	walk = func(n *dom.Node, ancestorMask uint64) {
 		if n == nil {
 			return
 		}
+		childMask := ancestorMask
 		if n.Element() {
 			parentStyle := elementStyles[n.ID]
 			if parentStyle == nil {
@@ -160,20 +168,21 @@ func reResolvePseudoSubtree(roots []*dom.Node, index *ruleIndex, elementStyles m
 			}
 			if parentStyle != nil {
 				candidates := index.candidates(n)
-				resolveGeneratedPseudoStyles(n, candidates, generatedPseudoMask(candidates), parentStyle, fonts, six, result)
+				resolveGeneratedPseudoStylesMasked(n, candidates, generatedPseudoMask(candidates), parentStyle, fonts, six, result, ancestorMask)
 			}
+			childMask |= nodeBloomMask(n)
 		}
 		if n.ShadowRoot != nil {
 			for c := n.ShadowRoot.FirstChild; c != nil; c = c.NextSibling {
-				walk(c)
+				walk(c, ^uint64(0))
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			walk(c, childMask)
 		}
 	}
 	for _, root := range roots {
-		walk(root)
+		walk(root, ancestorBloomMask(root))
 	}
 }
 
@@ -196,9 +205,17 @@ func entryValues(entries []cascadeEntry) []string {
 }
 
 func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex) *ComputedStyle {
+	return computePseudoStyleInternal(n, pseudo, bit, candidates, parent, fonts, six, ^uint64(0), false)
+}
+
+func computePseudoStyleInternal(n *dom.Node, pseudo string, bit uint8, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex, ancestorMask uint64, requireContent bool) *ComputedStyle {
 	var entries []cascadeEntry
+	hasContent := !requireContent
 	for _, entry := range candidates {
 		if bit != 0 && entry.pseudoMask&bit == 0 {
+			continue
+		}
+		if !entry.hasPart && (ancestorMask&entry.ancestorMask) != entry.ancestorMask {
 			continue
 		}
 		if !entry.sel.MatchesPseudoElementIndexed(n, pseudo, six) {
@@ -206,11 +223,14 @@ func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*ind
 		}
 		dist := computeScopeDist(n, entry.rule.ScopeRoot)
 		for _, decl := range entry.rule.Declarations {
+			if !hasContent && decl.Property == "content" {
+				hasContent = true
+			}
 			entries = append(entries, cascadeEntry{decl: decl, origin: entry.origin, layerOrder: entry.layerOrder, scopeDist: dist, a: entry.a, b: entry.b, c: entry.c, order: entry.rank})
 		}
 	}
 
-	if len(entries) == 0 {
+	if len(entries) == 0 || !hasContent {
 		return nil
 	}
 
@@ -242,8 +262,11 @@ func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*ind
 	}
 
 	var vars *varExpander
-	if hasSubstitution(strings.Join(entryValues(entries), " ")) {
-		vars = newVarExpander(cs.Custom, nil)
+	for _, e := range entries {
+		if hasSubstitution(e.decl.Value) {
+			vars = newVarExpander(cs.Custom, nil)
+			break
+		}
 	}
 	if winner, ok := lastCascadeValue(entries, "writing-mode"); ok {
 		preResolveWritingMode(&cs, parent, winner, vars)

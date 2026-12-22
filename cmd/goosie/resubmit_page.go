@@ -261,7 +261,7 @@ func (f *framePath) restoreResubmit(tab *tabs.Tab, pending *pendingResubmit) {
 			Size:   f.devSize(),
 		})
 		if previous.session != nil {
-			previous.session.SyncViewportScroll(float64(previous.offset.X), float64(previous.offset.Y))
+			f.syncSessionScroll(previous.session, previous.offset)
 		}
 		f.publishAccessibility()
 	}

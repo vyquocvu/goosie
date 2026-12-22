@@ -272,6 +272,9 @@ func (s *Scheduler) BeginFrame(ev surface.Event) (*frame.FramePlan, []frame.Tile
 		s.backgroundSet = false
 	}
 	vp := s.resolveLocked()
+	if s.layer != nil && !s.size.Empty() {
+		s.scroll = vp.Offset
+	}
 	s.cur = frame.FramePlan{
 		Serial:     p.Serial,
 		Viewport:   vp,

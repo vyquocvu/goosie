@@ -1293,7 +1293,8 @@ func matchPartsPseudo(parts []SelectorPart, idx int, n *dom.Node, pseudo string,
 }
 
 func matchConditionsPseudo(conds []Condition, n *dom.Node, pseudo string, isKey bool, ix *SiblingIndex) bool {
-	for _, c := range conds {
+	for i := range conds {
+		c := &conds[i]
 		if isKey && c.Type == CondPseudoElement && c.Value == pseudo {
 			continue
 		}
@@ -1309,7 +1310,7 @@ func matchParts(parts []SelectorPart, idx int, n *dom.Node, ix *SiblingIndex) bo
 		return false
 	}
 
-	part := parts[idx]
+	part := &parts[idx]
 	if !matchConditions(part.Conditions, n, ix) {
 		return false
 	}
@@ -1353,25 +1354,28 @@ func prevElement(n *dom.Node) *dom.Node {
 }
 
 func matchConditions(conds []Condition, n *dom.Node, ix *SiblingIndex) bool {
-	for _, c := range conds {
-		if !matchCondition(c, n, ix) {
+	for i := range conds {
+		if !matchCondition(&conds[i], n, ix) {
 			return false
 		}
 	}
 	return true
 }
 
-func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
+func matchCondition(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	switch c.Type {
 	case CondUniversal:
 		return true
 	case CondType:
-		if !matchTypeNamespace(n, c.Namespace) {
+		if c.Namespace != "" && !matchTypeNamespace(n, c.Namespace) {
 			return false
 		}
 		local := n.Data
 		if local == c.Value {
 			return true
+		}
+		if n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML) && len(local) != len(c.Value) {
+			return false
 		}
 		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
 			local = local[idx+1:]
@@ -1382,12 +1386,21 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 		if n.Doc != nil && n.Doc.IsXML {
 			return false
 		}
-		return strings.EqualFold(local, c.Value)
+		return len(local) == len(c.Value) && strings.EqualFold(local, c.Value)
 	case CondClass:
 		if len(n.Attr) == 0 {
 			return false
 		}
 		quirks := n.Doc != nil && n.Doc.QuirksMode
+		if !c.ClassPrefix && !quirks {
+			want := c.Value
+			for _, cls := range n.ClassList() {
+				if cls == want {
+					return true
+				}
+			}
+			return false
+		}
 		for _, cls := range n.ClassList() {
 			if c.ClassPrefix {
 				value := cls
@@ -1399,7 +1412,7 @@ func matchCondition(c Condition, n *dom.Node, ix *SiblingIndex) bool {
 				}
 				continue
 			}
-			if cls == c.Value || quirks && strings.EqualFold(cls, c.Value) {
+			if cls == c.Value || (quirks && strings.EqualFold(cls, c.Value)) {
 				return true
 			}
 		}
@@ -1438,29 +1451,33 @@ func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
 		return "", false
 	}
 	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
-	for _, a := range n.Attr {
-		switch namespace {
-		case "":
+	if namespace == "" {
+		nlen := len(name)
+		for i := range n.Attr {
+			a := &n.Attr[i]
 			if a.NamespaceURI != "" {
 				continue
 			}
-			if a.Name == name || (html && strings.EqualFold(a.Name, name)) {
+			if a.Name == name || (html && len(a.Name) == nlen && strings.EqualFold(a.Name, name)) {
 				return a.Value, true
 			}
-		default:
-			local := a.Name
-			if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
-				local = local[idx+1:]
-			}
-			if local == name || (html && strings.EqualFold(local, name)) {
-				return a.Value, true
-			}
+		}
+		return "", false
+	}
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		local := a.Name
+		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
+			local = local[idx+1:]
+		}
+		if local == name || (html && len(local) == len(name) && strings.EqualFold(local, name)) {
+			return a.Value, true
 		}
 	}
 	return "", false
 }
 
-func matchAttr(c Condition, n *dom.Node) bool {
+func matchAttr(c *Condition, n *dom.Node) bool {
 	val, found := lookupCSSAttribute(n, c.Namespace, c.Attr)
 	if !found {
 		return false
@@ -1495,7 +1512,7 @@ func matchAttr(c Condition, n *dom.Node) bool {
 	return false
 }
 
-func matchPseudoClass(c Condition, n *dom.Node, ix *SiblingIndex) bool {
+func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	switch c.Value {
 	case "first-child":
 		return isFirstElementChild(n)
@@ -2198,7 +2215,7 @@ func matchNth(arg string, n *dom.Node, ofType, fromEnd bool, ix *SiblingIndex) b
 	return matchNthParsed(expr, of, n, ofType, fromEnd, ix, nil)
 }
 
-func matchNthC(c Condition, n *dom.Node, ofType, fromEnd bool, ix *SiblingIndex) bool {
+func matchNthC(c *Condition, n *dom.Node, ofType, fromEnd bool, ix *SiblingIndex) bool {
 	if c.compiled != nil && c.compiled.hasNth {
 		return matchNthParsed(c.compiled.nthExpr, c.compiled.of, n, ofType, fromEnd, ix, any(c.compiled))
 	}
@@ -2474,21 +2491,42 @@ func (ix *SiblingIndex) listOf(parent *dom.Node) *siblingList {
 	}
 	l := &siblingList{}
 	for c := parent.FirstChild; c != nil; c = c.NextSibling {
-		if !c.Element() {
-			continue
+		if c.Element() {
+			l.elems = append(l.elems, c)
 		}
-		if l.pos == nil {
-			l.pos = make(map[*dom.Node]int)
-			l.tagRank = make(map[*dom.Node]int)
-			l.tagTotal = make(map[string]int)
+	}
+	if len(l.elems) > 8 {
+		l.pos = make(map[*dom.Node]int, len(l.elems))
+		for i, c := range l.elems {
+			l.pos[c] = i + 1
 		}
-		l.elems = append(l.elems, c)
-		l.pos[c] = len(l.elems)
-		l.tagTotal[c.Data]++
-		l.tagRank[c] = l.tagTotal[c.Data]
 	}
 	ix.lists[parent] = l
 	return l
+}
+
+func (l *siblingList) posOf(n *dom.Node) int {
+	if l.pos != nil {
+		return l.pos[n]
+	}
+	for i, c := range l.elems {
+		if c == n {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func (l *siblingList) tagRankOf(n *dom.Node) (int, int) {
+	if l.tagRank == nil {
+		l.tagRank = make(map[*dom.Node]int, len(l.elems))
+		l.tagTotal = make(map[string]int)
+		for _, c := range l.elems {
+			l.tagTotal[c.Data]++
+			l.tagRank[c] = l.tagTotal[c.Data]
+		}
+	}
+	return l.tagRank[n], l.tagTotal[n.Data]
 }
 
 func (ix *SiblingIndex) filteredOf(parent *dom.Node, key any, filters []Selector) *filteredSibs {
@@ -2544,12 +2582,12 @@ func nthIndexFilteredSel(n *dom.Node, ofType bool, filters []Selector, ix *Sibli
 	l := ix.listOf(scope)
 	if len(filters) == 0 {
 		if ofType {
-			return l.tagRank[n], l.tagTotal[n.Data]
+			return l.tagRankOf(n)
 		}
-		return l.pos[n], len(l.elems)
+		return l.posOf(n), len(l.elems)
 	}
 	f := ix.filteredOf(scope, fkey, filters)
-	p := l.pos[n]
+	p := l.posOf(n)
 	if p < 1 || p > len(f.rank) {
 		return 0, f.total
 	}

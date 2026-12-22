@@ -174,6 +174,8 @@ type Arena struct {
 
 	RootScrollY float32
 
+	HasViewportDependentPos bool
+
 	MeasurePctSet bool
 	MeasurePctW   float32
 	MeasurePctH   float32
@@ -194,18 +196,30 @@ type Arena struct {
 	nodeObjFirst    map[dom.NodeID]ObjectID
 	nodeObjExtra    map[dom.NodeID][]ObjectID
 
-	wordNodeSlabs [][]dom.Node
-	wordNodeCur   []dom.Node
-	wordNodeIdx   int
+	wordNodeSlabs   [][]dom.Node
+	wordNodeSlabIdx int
+	wordNodeCur     []dom.Node
+	wordNodeIdx     int
 
-	anonStyleSlab []style.ComputedStyle
-	anonStyleIdx  int
+	anonStyleSlabs   [][]style.ComputedStyle
+	anonStyleSlabIdx int
+	anonStyleSlab    []style.ComputedStyle
+	anonStyleIdx     int
 }
 
 func (a *Arena) allocAnonBlockStyle(parent *style.ComputedStyle) *style.ComputedStyle {
 	if a.anonStyleIdx >= len(a.anonStyleSlab) {
-		a.anonStyleSlab = make([]style.ComputedStyle, 32)
-		a.anonStyleIdx = 0
+		if a.anonStyleSlabIdx < len(a.anonStyleSlabs) {
+			a.anonStyleSlab = a.anonStyleSlabs[a.anonStyleSlabIdx]
+			a.anonStyleSlabIdx++
+			a.anonStyleIdx = 0
+		} else {
+			slab := make([]style.ComputedStyle, 32)
+			a.anonStyleSlabs = append(a.anonStyleSlabs, slab)
+			a.anonStyleSlabIdx = len(a.anonStyleSlabs)
+			a.anonStyleSlab = slab
+			a.anonStyleIdx = 0
+		}
 	}
 	dst := &a.anonStyleSlab[a.anonStyleIdx]
 	a.anonStyleIdx++
@@ -227,18 +241,14 @@ func newArenaWithCap(objCap, nodeCap int) *Arena {
 		objCap = 64
 	}
 	var byNode map[dom.NodeID]ObjectID
-	var byKey map[BoxKey]ObjectID
 	if nodeCap > 0 {
 		byNode = make(map[dom.NodeID]ObjectID, nodeCap)
-		byKey = make(map[BoxKey]ObjectID, nodeCap)
 	} else {
 		byNode = make(map[dom.NodeID]ObjectID)
-		byKey = make(map[BoxKey]ObjectID)
 	}
 	a := &Arena{
 		Objects: make([]Object, 2, objCap),
 		byNode:  byNode,
-		byKey:   byKey,
 	}
 	a.Objects[1].DefiniteH = -1
 	return a
@@ -256,16 +266,103 @@ func (a *Arena) Alloc() (ObjectID, *Object) {
 	return id, &a.Objects[id]
 }
 
+func (a *Arena) ResetForRebuild(objCap, nodeCap int) {
+	if objCap < 2 {
+		objCap = 64
+	}
+	if cap(a.Objects) < objCap {
+		a.Objects = make([]Object, 2, objCap)
+	} else {
+		clear(a.Objects)
+		a.Objects = a.Objects[:2]
+	}
+	a.Objects[1].DefiniteH = -1
+
+	if a.byNode == nil {
+		if nodeCap > 0 {
+			a.byNode = make(map[dom.NodeID]ObjectID, nodeCap)
+		} else {
+			a.byNode = make(map[dom.NodeID]ObjectID)
+		}
+	} else {
+		clear(a.byNode)
+	}
+	if a.byKey != nil {
+		clear(a.byKey)
+		a.byKey = nil
+	}
+
+	a.wordSeq = 0
+	a.anonSeq = 0
+	a.PassCounts = [5]uint64{}
+	a.Metrics = nil
+	a.QuirksMode = false
+	a.NaturalSizes = nil
+	a.generatedImages = nil
+	a.generatedParts = nil
+	a.generatedBoxes = 0
+	a.ViewportH = 0
+	a.ViewportW = 0
+	a.ScrollProvider = nil
+	a.RootScrollX = 0
+	a.RootScrollY = 0
+	a.HasViewportDependentPos = false
+	a.MeasurePctSet = false
+	a.MeasurePctW = 0
+	a.MeasurePctH = 0
+	a.QuoteDepth = 0
+	clear(a.FirstLineStyles)
+	clear(a.PlaceholderStyles)
+	a.inlineFragLines = nil
+	a.floatSubtree = nil
+	a.floatKids = nil
+	a.styleIndexBuilt = false
+	a.hasAnonymousObj = false
+	clear(a.nodeObjFirst)
+	clear(a.nodeObjExtra)
+
+	// Clear only the used portions of slabs so old DOM/style pointers are released.
+	for i := 0; i < a.wordNodeSlabIdx && i < len(a.wordNodeSlabs); i++ {
+		if i == a.wordNodeSlabIdx-1 && a.wordNodeIdx < len(a.wordNodeSlabs[i]) {
+			clear(a.wordNodeSlabs[i][:a.wordNodeIdx])
+		} else {
+			clear(a.wordNodeSlabs[i])
+		}
+	}
+	a.wordNodeSlabIdx = 0
+	a.wordNodeCur = nil
+	a.wordNodeIdx = 0
+
+	for i := 0; i < a.anonStyleSlabIdx && i < len(a.anonStyleSlabs); i++ {
+		if i == a.anonStyleSlabIdx-1 && a.anonStyleIdx < len(a.anonStyleSlabs[i]) {
+			clear(a.anonStyleSlabs[i][:a.anonStyleIdx])
+		} else {
+			clear(a.anonStyleSlabs[i])
+		}
+	}
+	a.anonStyleSlabIdx = 0
+	a.anonStyleSlab = nil
+	a.anonStyleIdx = 0
+}
+
 func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
 	if a.wordNodeIdx >= len(a.wordNodeCur) {
-		slabSize := 256
-		if len(a.wordNodeSlabs) >= 2 {
-			slabSize = 1024
+		if a.wordNodeSlabIdx < len(a.wordNodeSlabs) {
+			slab := a.wordNodeSlabs[a.wordNodeSlabIdx]
+			a.wordNodeSlabIdx++
+			a.wordNodeCur = slab
+			a.wordNodeIdx = 0
+		} else {
+			slabSize := 256
+			if len(a.wordNodeSlabs) >= 2 {
+				slabSize = 1024
+			}
+			slab := make([]dom.Node, slabSize)
+			a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
+			a.wordNodeSlabIdx = len(a.wordNodeSlabs)
+			a.wordNodeCur = slab
+			a.wordNodeIdx = 0
 		}
-		slab := make([]dom.Node, slabSize)
-		a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
-		a.wordNodeCur = slab
-		a.wordNodeIdx = 0
 	}
 	dst := &a.wordNodeCur[a.wordNodeIdx]
 	a.wordNodeIdx++
@@ -290,13 +387,20 @@ func (a *Arena) ForNode(id dom.NodeID) (ObjectID, bool) {
 
 func (a *Arena) setKey(id ObjectID, k BoxKey) {
 	a.Objects[id].Key = k
-	if a.byKey == nil {
-		a.byKey = make(map[BoxKey]ObjectID)
+	if a.byKey != nil {
+		a.byKey[k] = id
 	}
-	a.byKey[k] = id
 }
 
 func (a *Arena) ForKey(k BoxKey) (ObjectID, bool) {
+	if a.byKey == nil {
+		a.byKey = make(map[BoxKey]ObjectID, len(a.Objects))
+		for i := 1; i < len(a.Objects); i++ {
+			if key := a.Objects[i].Key; key != 0 {
+				a.byKey[key] = ObjectID(i)
+			}
+		}
+	}
 	id, ok := a.byKey[k]
 	return id, ok
 }
@@ -453,6 +557,10 @@ func BuildWithGeneratedImages(doc *dom.Document, styles map[dom.NodeID]*style.Co
 }
 
 func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image, objCapHint int) *Arena {
+	return BuildIntoArena(nil, doc, styles, pseudoStyles, images, objCapHint)
+}
+
+func BuildIntoArena(reuse *Arena, doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, images map[string]image.Image, objCapHint int) *Arena {
 	objCap := 64
 	nodeNeed := 0
 	if doc != nil {
@@ -472,7 +580,21 @@ func BuildWithGeneratedImagesHint(doc *dom.Document, styles map[dom.NodeID]*styl
 			}
 		}
 	}
-	a := newArenaWithCap(objCap, nodeNeed)
+	var a *Arena
+	if reuse != nil {
+		// Avoid +6.25% geometric re-allocation on every reflow when the existing
+		// backing array already fits the previous build's object count.
+		reuseCap := objCap
+		if objCapHint > 0 && cap(reuse.Objects) >= objCapHint {
+			reuseCap = cap(reuse.Objects)
+		}
+		reuse.ResetForRebuild(reuseCap, nodeNeed)
+		fresh := *reuse
+		*reuse = Arena{}
+		a = &fresh
+	} else {
+		a = newArenaWithCap(objCap, nodeNeed)
+	}
 	a.generatedImages = images
 	defer func() { a.generatedImages, a.generatedParts = nil, nil }()
 	if doc != nil {

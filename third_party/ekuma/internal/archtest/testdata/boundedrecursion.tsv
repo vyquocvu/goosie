@@ -1,0 +1,170 @@
+# Non-test functions participating in synchronous recursive call cycles with verified depth bounds.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.mergeSortBuf	top-down merge sort halving slice length (O(log N) <= 32)
+bytecode.disassemble	bounded by compiled function nesting depth (<= parser maxDepth)
+bytecode.validate	bounded by compiled function nesting depth (<= parser maxDepth)
+compiler.compiler.compileFunction	iteratively unrolls binary/logical/postfix chains; remaining AST/function depth <= parser maxDepth
+compiler.compiler.patternHasExpr	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+compiler.compiler.patternNamesBudget	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+compiler.compiler.stringValued	iteratively unrolls BinaryExpr chains; recurses only on CondExpr (<= parser maxDepth)
+compiler.compiler.walk	iteratively unrolls BinaryExpr, LogicalExpr, and postfix chains; remaining depth <= parser maxDepth
+compiler.compiler.walkPostfix	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.arrayLit	bounded by parser maxDepth
+compiler.fn.arrayPattern	bounded by parser maxDepth
+compiler.fn.assign	bounded by parser maxDepth
+compiler.fn.assignLocal	bounded by parser maxDepth
+compiler.fn.assignTarget	bounded by parser maxDepth
+compiler.fn.assignTargetBefore	bounded by parser maxDepth
+compiler.fn.binary	iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth
+compiler.fn.binaryChain	iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth
+compiler.fn.bindLoopVar	bounded by parser maxDepth
+compiler.fn.bindingOperand	bounded by parser maxDepth
+compiler.fn.block	bounded by parser maxDepth
+compiler.fn.call	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.callReference	bounded by parser maxDepth
+compiler.fn.callSingle	bounded by parser maxDepth
+compiler.fn.callStep	bounded by parser maxDepth
+compiler.fn.callTarget	bounded by parser maxDepth
+compiler.fn.chainedStore	bounded by parser maxDepth
+compiler.fn.class	bounded by parser maxDepth
+compiler.fn.closure	bounded by parser maxDepth
+compiler.fn.concatPart	bounded by parser maxDepth
+compiler.fn.condNew	bounded by parser maxDepth
+compiler.fn.declareLexical	bounded by parser maxDepth
+compiler.fn.decoratedMembers	bounded by parser maxDepth
+compiler.fn.decorator	bounded by parser maxDepth
+compiler.fn.delete	bounded by parser maxDepth
+compiler.fn.destructure	bounded by parser maxDepth
+compiler.fn.effect	bounded by parser maxDepth
+compiler.fn.elementRef	bounded by parser maxDepth
+compiler.fn.emitStringGrowth	bounded by parser maxDepth
+compiler.fn.enterScope	bounded by parser maxDepth
+compiler.fn.exportDefault	bounded by parser maxDepth
+compiler.fn.expr	bounded by parser maxDepth
+compiler.fn.exprInto	bounded by parser maxDepth
+compiler.fn.exprNew	bounded by parser maxDepth
+compiler.fn.fieldInit	bounded by parser maxDepth
+compiler.fn.fieldValue	bounded by parser maxDepth
+compiler.fn.finishCall	bounded by parser maxDepth
+compiler.fn.finishTaggedTemplate	bounded by parser maxDepth
+compiler.fn.forAwaitOf	bounded by parser maxDepth
+compiler.fn.forIn	bounded by parser maxDepth
+compiler.fn.forLoop	bounded by parser maxDepth
+compiler.fn.forOf	bounded by parser maxDepth
+compiler.fn.forStmt	bounded by parser maxDepth
+compiler.fn.heldOperand	bounded by parser maxDepth
+compiler.fn.immediateOperand	bounded by parser maxDepth
+compiler.fn.importCall	bounded by parser maxDepth
+compiler.fn.inert	recurses only on UnaryExpr (<= parser maxDepth)
+compiler.fn.jumpIfFalse	bounded by parser maxDepth
+compiler.fn.jumpIfTrue	bounded by parser maxDepth
+compiler.fn.literalJump	bounded by parser maxDepth
+compiler.fn.literalLoop	bounded by parser maxDepth
+compiler.fn.logical	iteratively unrolls LogicalExpr chains; remaining depth <= parser maxDepth
+compiler.fn.loopBack	bounded by parser maxDepth
+compiler.fn.loopBackOver	bounded by parser maxDepth
+compiler.fn.loopBody	bounded by parser maxDepth
+compiler.fn.loopEnd	bounded by parser maxDepth
+compiler.fn.loopInvertible	iterates on left spine; recurses only on OpOr right operand (<= parser maxDepth)
+compiler.fn.loopStart	bounded by parser maxDepth
+compiler.fn.markTails	recurses only on CondExpr, LogicalExpr.Right, and SequenceExpr (<= parser maxDepth)
+compiler.fn.maybeNamed	bounded by parser maxDepth
+compiler.fn.member	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.memberSingle	bounded by parser maxDepth
+compiler.fn.memberStep	bounded by parser maxDepth
+compiler.fn.method	bounded by parser maxDepth
+compiler.fn.methodProperty	bounded by parser maxDepth
+compiler.fn.methodReference	bounded by parser maxDepth
+compiler.fn.named	bounded by parser maxDepth
+compiler.fn.namedByKey	bounded by parser maxDepth
+compiler.fn.newExpr	bounded by parser maxDepth
+compiler.fn.objectLit	bounded by parser maxDepth
+compiler.fn.objectLitFused	bounded by parser maxDepth
+compiler.fn.objectLitIn	bounded by parser maxDepth
+compiler.fn.objectPattern	bounded by parser maxDepth
+compiler.fn.operandBefore	bounded by parser maxDepth
+compiler.fn.optionalChain	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.postfixChain	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.propertyKey	bounded by parser maxDepth
+compiler.fn.pure	recurses only on UnaryExpr (<= parser maxDepth)
+compiler.fn.resolveSym	walks enclosing function scopes (<= parser maxDepth)
+compiler.fn.singleWrite	recurses only on SequenceExpr and CondExpr (<= parser maxDepth)
+compiler.fn.sourceOperand	bounded by parser maxDepth
+compiler.fn.spreadArgs	bounded by parser maxDepth
+compiler.fn.stmt	bounded by parser maxDepth
+compiler.fn.stmts	bounded by parser maxDepth
+compiler.fn.storeElement	bounded by parser maxDepth
+compiler.fn.stringChain	iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth
+compiler.fn.superCall	bounded by parser maxDepth
+compiler.fn.switchStmt	bounded by parser maxDepth
+compiler.fn.taggedTemplate	iteratively unrolls postfix chains; remaining depth <= parser maxDepth
+compiler.fn.taggedTemplateSingle	bounded by parser maxDepth
+compiler.fn.taggedTemplateStep	bounded by parser maxDepth
+compiler.fn.target	bounded by parser maxDepth
+compiler.fn.targetBefore	bounded by parser maxDepth
+compiler.fn.template	bounded by parser maxDepth
+compiler.fn.try	bounded by parser maxDepth
+compiler.fn.unary	bounded by parser maxDepth
+compiler.fn.update	bounded by parser maxDepth
+compiler.fn.varDecl	bounded by parser maxDepth
+compiler.fn.yield	bounded by parser maxDepth
+compiler.fn.yieldDelegate	bounded by parser maxDepth
+intl/collate.tailoringOf	bounded by CLDR locale parent inheritance chain depth (<= 5)
+intl/date.Formatter.name	recurses at most once falling back from standalone to format (depth <= 2)
+numconv.NumberToRadixString	recurses at most once for negative numbers (depth <= 2)
+numconv.approxReciprocal	divide-and-conquer reciprocal halving precision (O(log N) <= 32)
+numconv.formatBigDigits	divide-and-conquer base conversion halving digit count (O(log N) <= 32)
+numconv.mulAbs	divide-and-conquer Karatsuba halving operand length (O(log N) <= 32)
+numconv.parseBigDigits	divide-and-conquer base conversion halving digit count (O(log N) <= 32)
+parser.parser.addPatternExports	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.appendTargetNames	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.checkBindingPattern	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.declarePattern	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.hasExpression	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.parseBinary	precedence climbing bounded by fixed operator precedence levels (<= 12)
+parser.parser.toElement	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+parser.parser.toPattern	bounded by destructuring pattern nesting depth (<= parser maxDepth)
+regexp.compiler.anchoredAtStart	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.appendSeq	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.first	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.node	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.repeat	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.seq	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.singleChar	bounded by RegExp AST depth (<= regexp parser maxDepth)
+regexp.compiler.width	bounded by RegExp AST depth (<= regexp parser maxDepth)
+runtime/engine.ExecutionContext.GetMethod	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.GetOwnProperty	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.GetV	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.OrdinaryHasInstance	delegates at most once to instanceOf before iterative bound unroll or pushNative (depth <= 2)
+runtime/engine.ExecutionContext.OrdinaryToPrimitive	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.ResolveCapability	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.ToNumber	recurses at most once after ToPrimitive returns a primitive (depth <= 2)
+runtime/engine.ExecutionContext.ToPrimitive	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.ToPropertyKey	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.ToString	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.ToStringValue	recurses at most once after ToPrimitive returns a primitive (depth <= 2)
+runtime/engine.ExecutionContext.defineMappedArgument	recurses at most once after updating mapped argument (depth <= 2)
+runtime/engine.ExecutionContext.defineOwnProperty	recurses at most once via defineMappedArgument (depth <= 2)
+runtime/engine.ExecutionContext.evaluateModule	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.evaluateModuleSync	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.getGlobal	recurses at most once after materializing a pending built-in global (depth <= 2)
+runtime/engine.ExecutionContext.getIterator	recurses at most once from async=true to async=false (depth <= 2)
+runtime/engine.ExecutionContext.getNamed	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.getOwnProperty	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.getProp	false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
+runtime/engine.ExecutionContext.instanceOf	delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)
+runtime/engine.ExecutionContext.linkFunc	bounded by compiled function nesting depth (<= parser maxDepth)
+runtime/engine.ExecutionContext.namespaceBindingValue	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.namespaceExports	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.namespaceGet	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.namespaceGetOwnProperty	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.ExecutionContext.resolvePromise	false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects
+runtime/engine.ExecutionContext.toStringValue	recurses at most once after ToPrimitive returns a primitive (depth <= 2)
+runtime/engine.Module.getDeferredNamespace	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.Module.getNamespace	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.Module.newNamespace	false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
+runtime/engine.Module.resolveEvaluation	resolves top-level capability with Undefined (never reads .then)
+runtime/engine.defaultHasInstanceCall.run	unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing
+runtime/internal/heap.FuncProto.ClearShortcuts	bounded by compiled function nesting depth (<= parser maxDepth)
+runtime/internal/heap.newLargeClosureObject	recurses at most once when ncopied > 8 (depth <= 2)
+unorm.appendDecomposed	bounded by Unicode canonical/compatibility decomposition depth (<= 4)

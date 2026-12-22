@@ -1,0 +1,46 @@
+# One checkout-relative path per line. A trailing / covers every test beneath a
+# directory. Give the reason in a comment above the entry. Listed tests still
+# run, and an unexpected pass or a missing path fails the suite.
+# When Ekuma follows a specification, name the rule and what the test expects.
+
+# Ekuma follows ECMA-402's rules for primary identifiers in the IANA time zone
+# database. From 2024b through 2026c, CST6CDT, EST5EDT, MST7MDT and PST8PDT
+# linked to America/Chicago, America/New_York, America/Denver and America/Los_Angeles,
+# respectively. Since 2026d these are zones again. The test expects the old links.
+# Remove this entry when test262 updates the test.
+test/intl402/Temporal/ZonedDateTime/links.js
+
+# Ekuma follows ECMA-262, which leaves the approximation of Math.sinh to the
+# implementation. The test expects fdlibm's precision.
+test/staging/sm/Math/sinh-approx.js
+
+# Ekuma follows ECMA-262 Annex B and preserves the arguments object when a block
+# declares a function named arguments. These tests expect the function to replace
+# the arguments object, as in SpiderMonkey. The Annex B behavior is checked by
+# test/annexB/language/function-code/block-decl-func-skip-arguments.js.
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js
+test/staging/sm/regress/regress-602621.js
+
+# Ekuma follows ECMA-262 §11.2.2 ("All parts of a ClassDeclaration or a
+# ClassExpression are strict mode code") together with TC39 proposal-decorators,
+# under which DecoratorList is part of ClassDeclaration and ClassExpression
+# (see tc39/proposal-decorators#204 and #545), so yield is a strict-mode early
+# SyntaxError in a class decorator list. These generated noStrict tests do not
+# reflect §11.2.2 as written and expect yield to be a valid IdentifierReference
+# there. Remove these entries when test262 updates the tests.
+test/language/expressions/class/decorator/syntax/valid/decorator-call-expr-identifier-reference-yield.js
+test/language/expressions/class/decorator/syntax/valid/decorator-member-expr-identifier-reference-yield.js
+test/language/expressions/class/decorator/syntax/valid/decorator-parenthesized-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-call-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-member-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-parenthesized-expr-identifier-reference-yield.js
+
+# Ekuma aligns Error.prototype.stack's setter with V8, SpiderMonkey, and
+# JavaScriptCore, storing any ECMAScript value via
+# SetterThatIgnoresPrototypeProperties. These tests follow the Stage 3
+# error-stack-accessor proposal, which throws a TypeError for non-string
+# values. Revisit if the proposal reaches Stage 4 with the TypeError check and
+# major engines adopt it.
+test/built-ins/Error/prototype/stack/setter-no-argument.js
+test/built-ins/Error/prototype/stack/setter-non-string-value.js
+test/built-ins/Error/prototype/stack/setter-via-assignment.js

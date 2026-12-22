@@ -652,6 +652,9 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 				f.repaintTab(tab, frame.Rect{})
 				return true
 			}
+			if f.scrollContentArrow(tab, key) {
+				return true
+			}
 		}
 	}
 
@@ -869,11 +872,48 @@ func (f *framePath) scrollContentKey(tab *tabs.Tab, key rune, shift bool) bool {
 	}
 }
 
+func (f *framePath) scrollContentArrow(tab *tabs.Tab, key rune) bool {
+	if f.sched == nil || tab == nil || tab.Layer() == nil {
+		return false
+	}
+	vp := f.sched.Viewport()
+	step := int32(math.Round(40 * f.scrollScale()))
+	if step < 1 {
+		step = 1
+	}
+	switch key {
+	case 0xF700:
+		return f.scrollContentToXY(tab, vp, vp.Offset.X, vp.Offset.Y-step)
+	case 0xF701:
+		return f.scrollContentToXY(tab, vp, vp.Offset.X, vp.Offset.Y+step)
+	case 0xF702:
+		return f.scrollContentToXY(tab, vp, vp.Offset.X-step, vp.Offset.Y)
+	case 0xF703:
+		return f.scrollContentToXY(tab, vp, vp.Offset.X+step, vp.Offset.Y)
+	default:
+		return false
+	}
+}
+
 func (f *framePath) scrollContentTo(tab *tabs.Tab, vp frame.Viewport, y int32) bool {
+	return f.scrollContentToXY(tab, vp, vp.Offset.X, y)
+}
+
+func (f *framePath) scrollContentToXY(tab *tabs.Tab, vp frame.Viewport, x, y int32) bool {
 	if tab == nil || tab.Layer() == nil || f.sched == nil {
 		return false
 	}
-	maxY := tab.Layer().Bounds.Y1 - vp.Size.H
+	bounds := tab.Layer().Bounds
+	maxX := bounds.X1 - vp.Size.W
+	if maxX < 0 {
+		maxX = 0
+	}
+	if x < 0 {
+		x = 0
+	} else if x > maxX {
+		x = maxX
+	}
+	maxY := bounds.Y1 - vp.Size.H
 	if maxY < 0 {
 		maxY = 0
 	}
@@ -882,16 +922,48 @@ func (f *framePath) scrollContentTo(tab *tabs.Tab, vp frame.Viewport, y int32) b
 	} else if y > maxY {
 		y = maxY
 	}
-	if vp.Offset.Y != y {
+	if vp.Offset.X != x || vp.Offset.Y != y {
+		vp.Offset.X = x
 		vp.Offset.Y = y
 		f.sched.SetViewport(vp)
+		tab.SetScrollX(x)
 		tab.SetScrollY(y)
 		if sess := tab.Session(); sess != nil {
-			sess.SyncViewportScroll(float64(vp.Offset.X), float64(y))
+			f.syncSessionScroll(sess, vp.Offset)
 		}
 		f.publishAccessibility()
 	}
 	return true
+}
+
+func (f *framePath) handleContentScroll(ev surface.Event) bool {
+	if f.tabMgr == nil || f.sched == nil {
+		return false
+	}
+	tab := f.tabMgr.Active()
+	if tab == nil || tab.Session() == nil {
+		return false
+	}
+	sess := tab.Session()
+	docX, docY := f.docPoint(ev.Pos.X, ev.Pos.Y)
+	scale := f.scrollScale()
+	dx := float64(ev.Delta.X) / scale
+	dy := float64(ev.Delta.Y) / scale
+	remX, remY, innerScrolled, prevented := sess.HandleWheel(docX, docY, dx, dy)
+	if innerScrolled {
+		f.repaintTab(tab, frame.Rect{})
+	}
+	if prevented || (remX == 0 && remY == 0) {
+		return true
+	}
+	if remX != dx || remY != dy {
+		_ = f.sched.SubmitScroll(frame.Point{
+			X: int32(math.Round(remX * scale)),
+			Y: int32(math.Round(remY * scale)),
+		}, ev.At)
+		return true
+	}
+	return false
 }
 
 func (f *framePath) drainSessionNavigation(tab *tabs.Tab) bool {
@@ -1434,7 +1506,7 @@ func (f *framePath) scrollToMatchLocked(idx int) {
 	f.sched.SetViewport(vp)
 	tab.SetScrollY(y)
 	if sess := tab.Session(); sess != nil {
-		sess.SyncViewportScroll(float64(vp.Offset.X), float64(y))
+		f.syncSessionScroll(sess, frame.Point{X: vp.Offset.X, Y: y})
 	}
 	f.publishAccessibility()
 }

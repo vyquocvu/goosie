@@ -1,0 +1,32 @@
+# The declarations outside the storage package that use raw storage (see TestRawStorage).
+# To add a line or to raise a count, find out first whether a guarded operation serves as well.
+
+# Store to raw storage, refer to it, or create objects, short strings or property keys from their parts.
+[stores]
+
+# Read properties without the guards of the property operations.
+[reads]
+ExecutionContext.DeleteProp shape.lookup:read
+ExecutionContext.HasOwnProperty shape.lookup:read
+ExecutionContext.QueryOwnProperty shape.lookup:read
+ExecutionContext.checkGlobalDecl shape.lookup:read
+ExecutionContext.declareGlobalAnnexB shape.lookup:read
+ExecutionContext.defineFieldK shape.lookup:read
+ExecutionContext.defineMappedArgument shape.lookup:read
+ExecutionContext.definePrivate shape.lookup:read
+ExecutionContext.deleteMappedArgument shape.lookup:read
+ExecutionContext.deleteName shape.lookup:read
+ExecutionContext.getGlobal shape.lookup:read
+ExecutionContext.getGlobalLexical shape.lookup:read
+ExecutionContext.getIndex ValueAccessor:read shape.lookup:read
+ExecutionContext.getOwnProperty shape.lookup:read
+ExecutionContext.getPrivate ValueAccessor:read shape.lookup:read
+ExecutionContext.getProp shape.lookup:read
+ExecutionContext.hasPrivate shape.lookup:read
+ExecutionContext.readInstancePrototype ValueAccessor:read
+ExecutionContext.resolveGlobal shape.lookup:read
+ExecutionContext.setArrayLength shape.lookup:read
+ExecutionContext.setFuncName shape.lookup:read
+ExecutionContext.setGlobal shape.lookup:read
+ExecutionContext.setPrivate ValueAccessor:read shape.lookup:read
+decoratorAccessHas shape.lookup:read

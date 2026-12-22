@@ -1,0 +1,548 @@
+# Non-test functions across JS-input-facing runtime packages with statically bounded unpolled loops.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.byteSet	package init helper over small ASCII constant strings (<= 80 bytes)
+builtin.concatHelper.step	calls cx.IteratorStepValue or cx.GetIteratorFromMethod on every iteration which poll when interrupted
+builtin.copyBytesForwardRun	caller copyBytesForward chunks n <= poll.Interval and calls cx.Poll() between chunks
+builtin.copyConverted	caller storeConverted runs inside lockedRuns (<= poll.Interval per chunk with polling)
+builtin.dateSetComponent	bounded by count <= 4 Date components
+builtin.escapeUnits	caller escape chunks len(us) <= escapeRun and calls cx.Poll() between chunks
+builtin.fillASCIIBytes	doubling copy loop bounded by len(dst) <= 4096 (at most 12 iterations)
+builtin.fillElements	doubling copy loop bounded by len(b) <= poll.Interval*8 (at most 16 iterations)
+builtin.filterHelper.step	calls cx.IteratorStepValue and cx.Call on every iteration which poll when interrupted
+builtin.firstASCIICaseChange	outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
+builtin.flatMapHelper.step	calls cx.IteratorStepValue and cx.Call on every iteration which poll when interrupted
+builtin.fromBase64Run	caller fromBase64 chunks stop - i <= decodeRun and calls cx.Poll() between chunks
+builtin.fromHexRun	caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks
+builtin.initArrayAdditions	fixed 16-element literal slice of @@unscopables names during realm init
+builtin.initMathProperties	fixed 8-element literal slice of Math constants during lazy init
+builtin.initRegExp	fixed small slices flagProps (8) and legacyStatics (15) during realm init
+builtin.insertionSort	only called when len(s) <= insertionSortLength (12)
+builtin.iteratorToArray	calls cx.IteratorStepValue on every iteration which polls when interrupted
+builtin.iteratorZip	both loops call cx.IteratorStepValue on every iteration which polls when interrupted
+builtin.joinIntTypedArray	runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
+builtin.joinIntTypedArrayShort	caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
+builtin.loadElements	runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
+builtin.low64	breaks once k*bits.UintSize >= 64 (at most 2 iterations)
+builtin.mapASCIICaseBytes	callers chunk len(src) <= 1024 and poll every mapChunk bytes
+builtin.mapForEach	calls cx.Call on every iteration which polls when interrupted (t.Next also polls)
+builtin.mergeSortBuf	bounded by <= sortRunLength (65536) for Go comparators and polls via cx.Call for JS comparators
+builtin.moveSteps	exponential lookahead (run *= 8 from 256 up to MaxSafeInteger), at most 16 iterations
+builtin.nextBoundary	doubling loop from mapChunk (1<<16) to len(s) <= MaxStringLength (at most 16 iterations)
+builtin.promiseCombinator	calls cx.IteratorStepValue and cx.CallValue on every iteration which poll when interrupted
+builtin.regExpEscapeMethod	short string byte check bounded by n <= shortstrings.MaxBytes (7)
+builtin.regExpFlags	fixed 8-element flagProps slice
+builtin.reverseFirst	runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
+builtin.runeBoundary	backs up to UTF-8 rune start (at most utf8.UTFMax - 1 = 3 iterations)
+builtin.searchBits	caller searchElements is chunked by lockedRuns to <= poll.Interval elements
+builtin.searchElements	caller searchRange runs inside lockedRuns (<= poll.Interval per chunk with polling)
+builtin.setForEach	calls cx.Call on every iteration which polls when interrupted (t.Next also polls)
+builtin.skipASCIIWhitespaceBounded	callers chunk stop - i <= decodeRun and call cx.Poll() between chunks
+builtin.sortFirst	runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values
+builtin.storeElements	runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
+builtin.storeNumberRange	caller storeNumberValues chunks end - start <= poll.Interval and calls cx.Poll() between chunks
+builtin.toPartialDuration	fixed 10-element literal slice of duration field indices
+builtin.toTemporalTimeRecord	fixed 6-element literal slice of time fields
+builtin.unescapeRun	caller unescape chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
+builtin.unescapedLen	caller uriEncode chunks len(s) <= uriRun and calls cx.Poll() between chunks
+builtin.unitStrings	caller chunks len(out) <= poll.Interval and calls cx.Poll() between chunks
+builtin.uriDecodeRun	caller uriDecode chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
+builtin.uriEncodeRun	caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
+builtin.zipHelper.remainingDone	calls cx.IteratorStep on every iteration which polls when interrupted
+builtin/intl.asciiLower	chunked inner loops bounded by chunk (<= 65536 bytes); outer loop polls
+builtin/intl.createCollator	iterates over 3 fixed caseFirst values
+builtin/intl.createDateTimeFormat	iterates over 11 fixed ECMA-402 DateTimeFormat component options
+builtin/intl.dateTimeFormatData.formatDateTime	concatenates parts of a fixed CLDR date-time pattern
+builtin/intl.dateTimeFormatFormatRange	concatenates parts of a fixed CLDR date-time range pattern
+builtin/intl.durationFormatData.format	concatenates parts of a formatted duration (<= 10 units)
+builtin/intl.greekUpper	iterates over NFD combining marks of a single rune (<= 4 marks); outer loop polls
+builtin/intl.intlSupportedValuesOf	copies fixed CLDR currency code table (~300 entries)
+builtin/intl.localeGetWeekInfo	copies at most 7 weekend day numbers
+builtin/intl.newLocale	merges at most 7 Intl.Locale option keywords into tag
+builtin/intl.parseVariants	inner loop scans at most 9 bytes per variant subtag; outer loop polls
+builtin/intl.relativeTimeFormatData.partition	substitutes formatted float64 parts into fixed CLDR relative-time pattern
+builtin/intl.relativeTimeFormatFormat	concatenates parts of a single formatted relative time
+builtin/intl.resolvedOptions	populates fixed small list of resolvedOptions key-value pairs (<= 16 pairs)
+builtin/intl.segmentsData.byteToUnit	binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block
+builtin/intl.segmentsData.unitToByte	binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block
+builtin/intl.toDurationRecord	reads 10 fixed ECMA-402 duration fields
+bytecode.MayWriteRange	operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+bytecode.TrimClear	compiler basic-block clear trimming bounded by basic block length
+bytecode.appendEscaped	diagnostic bytecode disassembler; not reachable from JS execution
+bytecode.disassemble	diagnostic bytecode disassembler; not reachable from JS execution
+bytecode.disassembler.code	diagnostic bytecode disassembler; not reachable from JS execution
+bytecode.disassembler.function	diagnostic bytecode disassembler; not reachable from JS execution
+bytecode.disassembler.operand	diagnostic bytecode disassembler; not reachable from JS execution
+bytecode.isArrayIndexKey	bounded by canonical array index length <= 10 digits
+bytecode.mayReadRange	operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+bytecode.operands.covers	operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+bytecode.operands.readMask	operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+bytecode.validate	ekumavalidate-only bytecode verifier
+bytecode.validateFunc	ekumavalidate-only bytecode verifier
+bytecode.validator.funcFields	ekumavalidate-only bytecode verifier
+bytecode.validator.handlers	ekumavalidate-only bytecode verifier
+bytecode.validator.instr	ekumavalidate-only bytecode verifier
+bytecode.validator.positions	ekumavalidate-only bytecode verifier
+bytecode.validator.shortcuts	ekumavalidate-only bytecode verifier
+bytecode.validator.special	ekumavalidate-only bytecode verifier
+compiler.binding.unlink	walks shadowed binding chain of one name with at most one entry per open enclosing scope (bounded by parser maxDepth)
+compiler.compiler.walk	every AST child loop invokes local closure w(...) which calls c.walk and c.step()
+compiler.ctl.addPendingExit	linear scan and map promotion only run while pendingIdx is nil with at most 8 entries
+compiler.fn.callSingle	every iteration calls f.expr which polls via f.c.step()
+compiler.fn.canTailCall	walks control stack bounded by parser maxDepth
+compiler.fn.constant	linear scan only runs while unmapped with at most maxScanned (16) constants
+compiler.fn.dynDepth	walks enclosing function parent chain bounded by parser maxDepth
+compiler.fn.evalScopesAround	walks enclosing function parent chain bounded by parser maxDepth
+compiler.fn.exclusiveReads	regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
+compiler.fn.exit	walks control stack bounded by parser maxDepth
+compiler.fn.findTarget	walks control stack bounded by parser maxDepth
+compiler.fn.finishCall	register padding loop runs at most 4 iterations; argument loop calls f.exprNew (f.c.step()) on every iteration except at most one regExpArg
+compiler.fn.inLoop	walks control stack bounded by parser maxDepth
+compiler.fn.key	linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys
+compiler.fn.logical	every iteration calls f.expr which polls via f.c.step()
+compiler.fn.lookupLocal	walks shadowed binding chain within current function (bounded by parser maxDepth)
+compiler.fn.newExpr	every iteration calls f.exprNew which polls via f.c.step()
+compiler.fn.objectLitFused	guarded by len(n.Properties) <= 4
+compiler.fn.presizeNewObjects	inner loop scans seen[:count] where seen is a fixed MaxInlineObjectValues (16) array; outer loops call f.c.step()
+compiler.fn.superCall	every iteration calls f.exprNew which polls via f.c.step()
+compiler.fn.unobserved	walks control stack bounded by parser maxDepth
+compiler.fn.upvalIndex	walks enclosing function upvalue chain bounded by function nesting depth (parser maxDepth)
+compiler.scope.lookup	walks shadowed binding chain within current function (bounded by parser maxDepth)
+compiler.targetsOf	iterates at most 5 operand field bits in uint8 target mask
+compiler.trimBufs	free buffer slice length is bounded by simultaneous function nesting depth (parser maxDepth) as sibling functions reuse buffers
+compiler.writtenRegs	iterates at most 5 operand field bits in uint8 count mask
+datetime.PrimaryZones	copies static IANA zoneTab table
+datetime.UTC	advances across transitions in a fixed 48-hour window
+datetime.YearFromTime	adjusts floor year estimate by at most 1-2 years
+datetime.ZonesOfCountry	scans static IANA zoneTab table
+datetime.gregorianYearFromUnixSec	adjusts floor year estimate by at most 1-2 years
+datetime.isZoneName	guarded by len(name) <= maxZoneNameLength (64 bytes)
+datetime.monthFromTime	scans at most 11 months (month < 11)
+datetime.nextOffsetChange	samples a fixed 48-hour window in 1-hour steps (<= 48 iterations)
+datetime.offsetChange	binary-searches a 3600-second interval (<= 12 iterations)
+datetime.pad	zero-pads date/time fields to fixed width <= 6
+datetime.parsePOSIXInt	parses at most maxDigits (<= 3) digits in cached host TZif footer
+datetime.parsePOSIXName	parses short POSIX TZ abbreviation in cached host TZif footer
+datetime.parseTZifBlock	parses cached host TZif database file (typecnt <= 256)
+datetime.posixTZ.lookup	scans fixed 5-year window and at most one 400-year Gregorian cycle
+datetime.readCString	scans NUL-terminated abbreviation in cached host TZif file
+datetime.scanner.fixed	reads fixed-width digit fields (n <= 6)
+datetime.tzifZone.nextTransition	scans explicit transitions of a cached host TZif file
+datetime.tzifZone.prevTransition	scans explicit transitions of a cached host TZif file
+datetime.zoneIDs	runs once via sync.Once over static IANA zone tables
+ekuma.Realm.newSyntheticModule	context-free public Go API for host module setup
+ekuma.VM.AwaitJobs	event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs
+ekuma.VM.dropArgs	guarded by len(dropped) <= 4
+ekuma.VM.hasSliceCycle	scans at most len(vm.valuePath) <= maxValueDepth slice elements
+ekuma.VM.leaveContainer	removes popped entries bounded by container nesting depth limit
+ekuma.VM.objectOfUnpolled	context-free public Go API (VM.ValueOf) bounded by maxValueElements
+ekuma.VM.pushContainer	populates active container maps once at valuePathLinearLimit (32)
+ekuma.VM.run	scans active vm.ctxs bounded by reentrant Go-to-JS call stack depth
+ekuma.Value.runOp	checks direct Go operands before entering the execution boundary
+ekuma.enterSyncValueMap	context-free public Go API for host module setup
+ekuma.hasSliceCycleInPath	iterates container path bounded by container nesting depth limit
+intl/calendar.Calendar.Date	scans months in a calendar year (<= 13 months)
+intl/calendar.Calendar.balanceMonths	adjusts mean-months-per-year estimate by a few years
+intl/calendar.Calendar.eastAsianDate	scans months in an East Asian calendar year (<= 13 months)
+intl/calendar.Calendar.epochDays	sums days of preceding months in a calendar year (<= 12 months)
+intl/calendar.Calendar.era	scans 5 fixed Japanese eras
+intl/calendar.Calendar.latestInISOYear	scans calendar years overlapping a single ISO year (<= 3 years)
+intl/calendar.Calendar.maxDaysInMonth	fixed 60-year window around 1972
+intl/calendar.Calendar.referenceDay	scans fixed 1900..1972 and 1973..2035 reference year ranges (<= 140 years)
+intl/calendar.Calendar.yearOfEra	scans 5 fixed Japanese eras
+intl/calendar.Lookup	linear scan of 15 fixed built-in calendars
+intl/calendar.hebrew.yearOf	adjusts linear Hebrew year estimate by at most 1-2 years
+intl/calendar.init	initializes 15 fixed built-in calendars at package init
+intl/calendar.persian.yearOf	adjusts linear Persian year estimate by at most 1-2 years
+intl/calendar.simpleEastAsianYear	advances across at most 3 pre-new-year and 13 in-year lunar months
+intl/calendar.tabularHijri.yearOf	adjusts linear Hijri year estimate by at most 1-2 years
+intl/calendar.temporalCalendar.DateUntil	adjusts year/month difference from within 2 years/months or 1 year (<= 14 steps)
+intl/calendar.umalqura.yearOf	adjusts tabular Hijri year estimate by at most 1-2 years
+intl/collate.Collator.generate	inner loop processes CEs emitted for a single rune or numeric segment (<= 255); outer loop polls
+intl/collate.appendImplicit	scans fixed UCA implicit-weight range table
+intl/collate.appendNumericSegment	emits at most 254 numeric segment digits; preceding scan loop polls
+intl/collate.appendValue	appends CEs from fixed UCA root expansion table for a single code point (<= 255)
+intl/collate.compareBackwardsSecondary	every iteration polls via segment and lastWeight closures on non-empty slices
+intl/collate.complexCandidates.find	scans fixed CLDR tailoring contractions for a single starter rune
+intl/collate.decodeTailoring	decodes embedded static CLDR collation tailoring table once per locale
+intl/collate.defaultType	walks resolved CLDR collation parent chain (at most ~4 steps)
+intl/collate.find	walks resolved CLDR collation parent chain (at most ~4 steps)
+intl/collate.rootCandidates.find	scans fixed UCA root contractions for a single starter rune
+intl/collate.rootCandidates.longestPrefix	scans fixed UCA root contractions for a single starter rune
+intl/collate.tailoring.reorderCE	scans fixed CLDR tailoring script-reordering ranges
+intl/date.Format.Adjust	iterates over 11 fixed ECMA-402 component names and allowed subset
+intl/date.Format.Components	extracts ECMA-402 components from a fixed CLDR date-time pattern
+intl/date.Formatter.Format	post-processes parts of a fixed CLDR date-time pattern
+intl/date.Formatter.FormatLocaleText	concatenates parts of a fixed CLDR date-time pattern
+intl/date.Formatter.FormatRange	wraps parts of a fixed CLDR date-time pattern with shared source
+intl/date.Formatter.fallback	substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern
+intl/date.Formatter.field	pads fractional seconds to pattern S width (<= 3 digits)
+intl/date.Formatter.flexibleDayPeriodDiffers	scans items of a fixed CLDR date pattern
+intl/date.Formatter.formatFieldParts	formats items of a fixed CLDR date-time pattern
+intl/date.Formatter.formatItems	formats items of a fixed CLDR date-time pattern
+intl/date.Formatter.timeZoneDiffers	scans items of a fixed CLDR date pattern
+intl/date.HourCycles	scans fixed CLDR allowed hour symbols for a region (<= 4 entries)
+intl/date.TemporalComponents	iterates over fixed ECMA-402 Temporal date-time component lists (<= 9 items)
+intl/date.adjustWidths	adjusts field widths of a fixed CLDR interval pattern
+intl/date.appendItems	appends items of a fixed CLDR date-time pattern
+intl/date.canonicalIndex	scans fixed fieldTypes table (~50 entries)
+intl/date.countryOf	builds zone-to-country map once over fixed IANA primary zones via sync.Once
+intl/date.dayPeriodRulesOf	walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
+intl/date.fallbackReversed	scans fixed CLDR interval fallback message pattern
+intl/date.formatMessage	substitutes {0}/{1}/{2} in fixed CLDR GMT message pattern
+intl/date.fractionalSecondDiffers	scans items of a fixed CLDR date pattern
+intl/date.generator.add	deduplicates against fixed CLDR pattern list for one locale (cached)
+intl/date.generator.adjust	adjusts items of a fixed CLDR date-time pattern
+intl/date.generator.bestAppending	clears at least one bit of the 16-bit missing-fields mask per iteration
+intl/date.generator.bestRaw	scores fixed CLDR patterns for one locale
+intl/date.generator.mapHourLetters	maps hour letters of a bounded ECMA-402/CLDR skeleton
+intl/date.generator.timeStylePattern	rewrites hour letters in a fixed CLDR time-style skeleton
+intl/date.hasRule	scans fixed CLDR day period rules for one locale (<= 8 rules)
+intl/date.hourCycleOf	scans items of a fixed CLDR date-time pattern
+intl/date.intervalInfo.bestSkeleton	scores fixed CLDR interval skeletons for one locale
+intl/date.isFieldIgnored	scans items of a fixed CLDR date pattern
+intl/date.localeChainFor	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/date.localeData.calendar	checks <= 2 fixed CLDR calendar tables
+intl/date.localeData.calendarFields	reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales
+intl/date.localeData.lookupStatus	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/date.mergeLiterals	merges adjacent literal parts of a formatted date range
+intl/date.metazoneOf	scans fixed CLDR metazone usage intervals for a single time zone
+intl/date.newGenerator	loads fixed CLDR available formats for a locale/calendar (cached)
+intl/date.newIntervalInfo	loads fixed CLDR interval formats for a locale/calendar (cached)
+intl/date.newRangeFormat	iterates over fixed 3- or 4-element calendar field lists
+intl/date.newSkeletonItems	processes items of a fixed CLDR pattern or bounded skeleton
+intl/date.padUint	pads formatted date/time uint to width w (<= 4)
+intl/date.parsePattern	parses a fixed CLDR date-time pattern or bounded skeleton
+intl/date.pattern.String	serializes items of a fixed CLDR date-time pattern
+intl/date.pattern.hasField	scans items of a fixed CLDR date-time pattern
+intl/date.pattern.hasLiteralRune	scans items of a fixed CLDR date-time pattern
+intl/date.periodOfHour	scans fixed CLDR day period rules for one locale (<= 8 rules)
+intl/date.quoteLiteral	quotes a literal segment of a fixed CLDR date-time pattern
+intl/date.rangeFormat.normalizeHours	scans a bounded ECMA-402/CLDR date skeleton
+intl/date.replaceHourCycle	replaces hour letters in a fixed CLDR date-time pattern
+intl/date.replaceUnquotedFields	checks 4 fixed letter replacements and updates a fixed CLDR interval pattern
+intl/date.skeleton.String	emits letters for fixed fieldCount (16) skeleton fields
+intl/date.skeleton.base	emits base letters for fixed fieldCount (16) skeleton fields
+intl/date.skeletonFor	emits FractionalSecondDigits 'S' letters (<= 3)
+intl/date.skeletonWidths	counts letters in a bounded ECMA-402/CLDR date skeleton
+intl/date.sortedKeys	copies keys of fixed CLDR date/interval format map for one locale
+intl/date.splitInterval	splits a fixed CLDR interval pattern
+intl/date.splitMessage	splits fixed CLDR date-time message pattern on {0}/{1}
+intl/date.splitSkeleton	splits a bounded ECMA-402/CLDR date skeleton
+intl/date.substituteMessage	substitutes {0}/{1}/{2} in fixed CLDR date-time message pattern
+intl/date.withSources	assigns startRange/endRange/shared sources over bounded date range parts
+intl/date.zoneFormatter.gmt	formats fixed CLDR GMT offset pattern (+HH:mm)
+intl/displaynames.Names.Language	canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table
+intl/displaynames.replacePair	substitutes {0}/{1} in fixed CLDR locale display pattern
+intl/duration.Duration.sign	scans 10 fixed duration unit fields
+intl/duration.Formatter.formatNumeric	tags parts of a single ungrouped numeric duration unit (<= 5 parts)
+intl/duration.Formatter.listParts	formats list of at most 10 duration units
+intl/duration.withUnit	tags parts of a single formatted float64 duration unit
+intl/list.appendNestedPieces	appends pieces of a fixed CLDR list pattern (<= 3 pieces)
+intl/list.deconstruct	deconstructs fixed CLDR list pattern string
+intl/list.nextPlaceable	scans fixed CLDR list pattern string
+intl/list.parseNestedPattern	parses fixed CLDR list pattern string
+intl/locale.AddLikelySubtags	checks at most 4 likely-subtag lookup keys
+intl/locale.CalendarsOf	iterates over fixed CLDR calendar preference list for a region
+intl/locale.LookupField	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/locale.NewMatcher	test-only constructor indexing an ordered subset of available CLDR locale identifiers
+intl/locale.NumberingSystems	copies fixed CLDR numbering system table (~70 entries)
+intl/locale.RemoveLikelySubtags	tests 3 fixed trial LanguageIDs
+intl/locale.ResolveLocale	iterates over fixed ECMA-402 relevant extension keys (<= 5 keys)
+intl/locale.WeekInfoOf	at most 7 iterations for days of the week
+intl/locale.applyAlias	iterates over variants of a fixed CLDR language alias replacement
+intl/locale.collationsOf	inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls
+intl/locale.isSubdivisionSuffix	checks at most 4 bytes of a subdivision suffix
+intl/locale.languageLocales.exactForm	scans supported CLDR spellings of a single (language, script, region) tuple
+intl/locale.likelyIndex.matchLanguage	scans fixed CLDR supported locales for a single language
+intl/locale.localeFromConfig	parses host locale configuration file and checks 3 fixed env keys
+intl/locale.matcher.matchingLocale	scans fixed CLDR related-languages distance list for one language
+intl/number.DigitsOf	extracts 10 digits of a CLDR numbering system
+intl/number.Formatter.affixParts	converts tokens of a fixed CLDR number pattern affix
+intl/number.Formatter.writeTransliterated	transliterates a single CLDR digit group (<= 4 digits); outer group loop polls
+intl/number.appendAffixParts	iterates over fixed 3-element Part slice
+intl/number.codePoints	counts runes in fixed CLDR middle/outer affix parts (not digit parts)
+intl/number.compact.exponentForMagnitude	scans magnitudes from min(mag, 19) down to 3 (<= 17 iterations)
+intl/number.hasNonSignAffix	scans fixed CLDR middle affix parts (not digit parts)
+intl/number.isZeroDecimal	scans formatted scientific/compact decimal; exits within minIntDigits (<= 21) + maxFracDigits (<= 100) bytes
+intl/number.localeData.currencySymbol	checks 2 numbering systems (locale default and latn)
+intl/number.localeData.lookup	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/number.mulSmall	drains carry from small rounding increment (<= 4 decimal digits)
+intl/number.newLocaleData	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/number.parseAffix	parses a fixed CLDR number affix string
+intl/number.parseExponent	guarded by len(e) <= maxExpDigits (16)
+intl/number.parseSubpattern	parses a fixed CLDR number subpattern string
+intl/number.pattern.affix	processes tokens of a fixed CLDR number pattern affix
+intl/number.positiveSubpattern	scans fixed CLDR number pattern string
+intl/number.skipDecimalDigits	inner loop scans at most scanStep bytes per poll in outer loop
+intl/number.skipRadixDigits	inner loop scans at most scanStep bytes per poll in outer loop
+intl/number.splitUnquoted	splits a fixed CLDR number pattern string
+intl/number.subpattern.has	scans tokens of a fixed CLDR number subpattern
+intl/number.toRawFixed	trims at most maxF - minF trailing zeros (<= 100 fraction digits)
+intl/number.toRawPrecision	trims at most maxP - minP trailing zeros (<= 20 significant digits)
+intl/number.trimLeftZeros	inner loop scans at most scanStep bytes per poll in outer loop
+intl/number.trimRightZeros	inner loop scans at most scanStep bytes per poll in outer loop
+intl/number.withAffixOf	copies tokens from fixed CLDR number pattern prefix/suffix
+intl/plural.Categories	iterates over 6 fixed plural categories and <= 5 locale rules
+intl/plural.lookupKey	walks resolved CLDR locale parent chain (at most ~4 steps)
+intl/plural.parseCondition	parses fixed CLDR plural rule or/and clauses (cached)
+intl/plural.parseRelation	parses fixed CLDR plural rule relation ranges (cached)
+intl/plural.rangeTable	parses fixed CLDR plural range table (<= 36 entries, cached)
+intl/plural.relation.matches	checks fixed CLDR plural relation ranges for a single rule
+intl/plural.rules	parses fixed CLDR plural rule string for a locale (<= 5 categories, cached)
+intl/plural.trimLeftZeros	inner loop scans at most pollStep bytes per poll in outer loop
+intl/plural.trimRightZeros	inner loop scans at most pollStep bytes per poll in outer loop
+intl/segment.appendCJBreaks	inner loops bounded by maxWord constant; outer loop polls
+intl/segment.loadTrie	decompresses embedded static word-break dictionary once per process via sync.OnceValue
+intl/segment.wordTrie.candidates	walks fixed dictionary wordTrie; bounded by trie depth (max word length)
+intl/segment.wordTrie.chooseWord	iterates over dictionary word candidates at one position (bounded by trie depth)
+json.Parser.close	linear deduplication branch only runs when len(keys) <= 16
+json.appendEscaped	only called on chunks of length <= quoteChunk (value.PollChunk/8)
+json.cacheAt	index is bounded by nesting depth <= maxDepth or cacheIdx < maxRetainedScratch
+json.record.entry	linear scan only runs when r.index is nil, which holds at most 16 keys
+json.reviver.internalize	every iteration recurses into r.internalize which calls cx.PollStep() on entry
+json.scanLiteral	word is a JSON keyword literal (true, false, null; len <= 5)
+json.scanNumber	inline integer digit loop is capped at digits < 15; longer runs delegate to polled skipDigits
+json.scanString	inner loop is chunked to scanStep and outer loop polls
+json.skipDigits	inner loop is chunked to scanStep and outer loop polls
+json.skipSpace	inner loop is chunked to scanStep and outer loop polls
+json.writer.appendPrimitives	inner byte scan only runs on packed strings of length <= shortstrings.MaxBytes (15)
+json.writer.appendQuote	processes quoteChunk bytes per iteration and calls w.pollOutput() which polls every value.PollChunk bytes
+json.writer.enter	linear cycle scan and stackSet migration only run while !useStackSet with len(w.stack) <= stackSetThreshold+1 (129)
+json.writer.newline	indentation depth n is bounded by JSON nesting maxDepth
+json.writer.writeResolved	raw JSON loop copies value.PollChunk bytes per iteration and calls w.pollOutput()
+localetag.HasDuplicate	map initialization loop only runs once when len(list) reaches short (8)
+localetag.IsType	inner subtag scan is capped at end-start <= 8 and outer loop polls via p.Steps
+localetag.Tag.Keyword	called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
+localetag.Tag.WithKeyword	called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
+localetag.Tag.WithoutKeyword	called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
+localetag.isAlpha	unexported helper only called on validated subtags of length <= 8
+localetag.isAlphanum	unexported helper only called on validated subtags of length <= 8
+localetag.isDigit	unexported helper only called on validated subtags of length <= 3
+localetag.lower	unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
+localetag.subtagScanner.advance	subtag scan fails once i-start >= 8 so both loops run at most 8 iterations
+modulegraph.Node.exportedNames	all loops invoke local closure add which calls pacer.Steps(poller, pollStep) every iteration
+numconv.ParseBigInt	decimal loop is guarded by len(s) <= 18
+numconv.ParseDecimal	significant digits loop is capped at maxDecimalDigits (780); exponent loop multiplies by 10 until limit (at most 19 int64 digits)
+numconv.ParseRadixDigits	breaks once n > (1<<53)/radix (at most 54 iterations)
+numconv.ParseSmallBigInt	guarded by len(str) <= poll.Interval and digit count <= 18
+numconv.PowBitLen	reads at most the top 3 words (k := max(0, len(w)-3))
+numconv.appendHalfUp	carry propagation over formatted IEEE 754 float64 digits bounded by NumberFormatBufSize
+numconv.exponent	parses IEEE 754 float64 decimal exponent (at most 3 digits)
+numconv.fixExponent	skips leading zeros in IEEE 754 float64 decimal exponent (at most 2 digits)
+numconv.formatBigDigits	grows recips table to length k+1 where k <= 63 (logarithmic in bit length)
+numconv.formatDigitsU64	divides uint64 by 10^8 per iteration (at most 2 iterations)
+numconv.formatPow2Digits	zero-pads within one fixed-size chunk of at most width <= formatLeafBits; outer loop polls
+numconv.formatPow2Radix	formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]
+numconv.formatSmallRadix	bounded by fixed fracBuf[96] and uint64 integer part < 2^53
+numconv.parseBigDigits	finds power-of-two split shift k where parseLeafDigits<<(k+1) < len(s) (<= 63 iterations)
+numconv.parseClingerFast	guarded by len(str) <= 32 and mantissa <= MaxSafeInteger
+numconv.precisionFixed	writes at most 6 leading zeros for fixed-notation exponent e >= -6
+numconv.quoRemRecip	adjusts reciprocal quotient estimate whose error is at most 2 units
+numconv.shortestRadixDigits	refines IEEE 754 float64 radix grid starting near ulpExponent (bounded small constant iterations)
+numconv.skipRadixDigits	inner loop is chunked to scanStep and outer loop polls
+numconv.skipZeros	inner loop is chunked to scanStep and outer loop polls
+numconv.stripTrailingZeros	divides uint64 by 10^8 per iteration (at most 2 iterations)
+parser.classState.addRef	linear scan and map promotion only run while c.refSet is nil with at most 16 private refs
+parser.classState.declared	linear scan only runs while c.index is nil with at most 16 private names
+parser.keptScopes	slice is capped to maxFreeScopes before the loop
+parser.parser.markLoopLabels	marks consecutive labels on one loop bounded by parser maxDepth
+parser.parser.parseBreakContinue	walks active label stack bounded by parser maxDepth
+parser.parser.parseDecorators	every iteration calls p.parseDecorator which advances via p.next() and polls every pollTokens
+parser.parser.parseExpression	every iteration advances via p.eat which calls p.next() and polls every pollTokens
+parser.parser.parseImportAttributes	linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
+parser.parser.parseObject	every iteration parses a property and advances via p.next() which polls every pollTokens
+parser.parser.parseStatementInner	walks active label stack bounded by parser maxDepth
+parser.parser.privateDecl	map promotion only runs once at len(c.names) == 17
+parser.parser.scanNumber	guarded by len(text) <= 15
+parser.parser.scanRadix	guarded by len(digits) <= 64/bits
+parser.parser.scanString	inner run loop is bounded by limit <= lastPoll+pollBytes and outer loop polls every pollBytes
+parser.scope.add	map promotion only runs once at len(s.names) == 17
+parser.scope.lookup	linear scan only runs while s.index is nil with at most 16 names
+regexp.Matcher.prev	steps backward over UTF-8 continuation bytes (at most 3 iterations)
+regexp.Matcher.results	guarded by n <= pollInterval (larger capture arrays delegate to polled resultsSlow)
+regexp.Matcher.skip	guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
+regexp.Matcher.skipLong	inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()
+regexp.Matcher.star	only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
+regexp.ParseFlags	rejects invalid or duplicate flags from the 8-letter flag set (at most 8 iterations)
+regexp.buildFolds	one-time sync.Once initialization over fixed Unicode/UCS-2 case-folding tables
+regexp.charSet.find	linear scan guarded by len(s) <= 8; binary search over disjoint Unicode ranges takes at most 21 iterations
+regexp.compiler.literalRun	only called from seq with len(run) capped at sourcePage
+regexp.computeStringProperty	cached over the fixed set of 7 Unicode properties of strings
+regexp.countUnits	only called from countUnitsPolled on slices of length <= scanChunk
+regexp.foldClosure	iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
+regexp.fromTable	converts fixed static Go unicode.RangeTable entries
+regexp.generalCategory	iterates fixed 5-element slice of Control subcategories
+regexp.lookupStringPropertyData	cached per (name, folded) over the fixed set of 7 Unicode properties of strings
+regexp.markLeads	iterates 4 fixed UTF-8 byte-length segments and byte range lead(a)..lead(b) (<= 256)
+regexp.newClass	breaks as soon as s[i+1] >= 0x80 so both loops visit at most 128 ASCII code points
+regexp.parser.hex	only called with fixed digit count n <= 4
+regexp.parser.lookingAt	only called with 2-byte operators (&& and --)
+regexp.parser.parseModifiers	accepts only distinct flags from {i, m, s} (at most 3 iterations per loop)
+regexp.script	iterates fixed static unicode.Scripts map
+regexp.setOf	internal helper only called on fixed small rune lists for static character sets
+regexp.starASCIIScan	only called when limit-pos <= scanChunk
+runtime/collection.Table.deleteSlot	clears trailing tombstones in one open-addressed probe cluster (seeded hash, <= 50% load)
+runtime/collection.Table.findEmptySlot	open-addressed hash probe with per-process random seed and >= 25% empty slots
+runtime/collection.Table.growSlots	inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
+runtime/collection.Table.probeBigInt64	open-addressed hash probe with per-process random seed at <= 50% load factor
+runtime/collection.Table.probeNumber	open-addressed hash probe with per-process random seed at <= 50% load factor
+runtime/collection.Table.probeShortString	open-addressed hash probe with per-process random seed at <= 50% load factor
+runtime/collection.Table.reindex	inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
+runtime/collection.Table.scan	unindexed small table bounded by blockSize (128)
+runtime/engine.ExecutionContext.ConcatStrings	len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
+runtime/engine.ExecutionContext.CreateSyntheticModule	host-supplied synthetic module export names (context-free API)
+runtime/engine.ExecutionContext.PutValueScratch	bounded by maxValueScratchEntries (8)
+runtime/engine.ExecutionContext.activeScriptOrModule	scans frames and natives bounded by maxFrames and maxNatives
+runtime/engine.ExecutionContext.applyDecoratorsToClassDefinition	calls cx.CallValue on every iteration which polls when interrupted
+runtime/engine.ExecutionContext.applyDecoratorsToElementDefinition	calls cx.CallValue on every iteration which polls when interrupted
+runtime/engine.ExecutionContext.checkConcatLength	len(parts) bounded by maxConcatParts (64)
+runtime/engine.ExecutionContext.checkConcatLengthSlow	len(parts) bounded by maxConcatParts (64)
+runtime/engine.ExecutionContext.concatSmall	len(parts) bounded by maxConcatParts (64) and total length <= MaxStackConcatBytes
+runtime/engine.ExecutionContext.defineClassElement	calls cx.Call on every iteration of Initializers and Extra which polls when interrupted
+runtime/engine.ExecutionContext.deliverWaiterBatchLocked	bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock
+runtime/engine.ExecutionContext.innermostCall	scans frames bounded by maxFrames
+runtime/engine.ExecutionContext.iterate	calls cx.iteratorStep on every iteration which polls when interrupted
+runtime/engine.ExecutionContext.loadModuleGraph	defer cleanup clearing loading flags on modules visited by the polled traversal
+runtime/engine.ExecutionContext.looseEquals	at most 3 iterations before both operands have matching or terminal kinds
+runtime/engine.ExecutionContext.newBuffered	len(parts) bounded by maxConcatParts (64)
+runtime/engine.ExecutionContext.sortIndexKeys	fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.pollAt
+runtime/engine.Module.asyncTransitiveDependencies	copies at most minListedSet (16) elements when promoting slice to set
+runtime/engine.Module.evaluationList	copies at most minListedSet (16) elements when promoting slice to set
+runtime/engine.addWords	word slices bounded by bigIntInlineWords (<= 16 words)
+runtime/engine.agent.Discard	agent teardown unregisters all pending waiters
+runtime/engine.agent.RecordStack	bounded by maxFrames and maxNatives call stack limits
+runtime/engine.agent.calleeName	explicitly bounded to at most 64 preceding instructions (j >= pc-64)
+runtime/engine.agent.callerOf	scans frames, natives, and entryFrames bounded by maxFrames and maxNatives
+runtime/engine.agent.closeUpvals	detaches stack open upvalues during frame exit or unwind; cannot interrupt mid-unwind
+runtime/engine.agent.dropNatives	bounded by maxNatives call stack limit
+runtime/engine.agent.exec	bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
+runtime/engine.agent.execFast	bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+runtime/engine.agent.execQuiet	OpCheckConcat operand count bounded by maxConcatParts (64)
+runtime/engine.agent.findUpval	linear tail scan only runs for at most 2*tail (8) elements before binary search
+runtime/engine.agent.growStack	relocates active open upvalues after geometric stack growth; cannot interrupt mid-relocation
+runtime/engine.agent.pushForwardCtorFrames	copies frame parameters during inline forwarding constructor setup; cannot interrupt mid-setup
+runtime/engine.agent.pushFrame	copies frame parameters during call frame setup; cannot interrupt mid-setup
+runtime/engine.agent.pushInlineNewFrame	copies frame parameters during inline constructor setup; cannot interrupt mid-setup
+runtime/engine.agent.releaseStack	relocates active open upvalues on host exit; cannot interrupt mid-relocation
+runtime/engine.agent.trySimpleNewWrapper	copies SimpleNewWrapper args bounded by MaxInlineObjectValues
+runtime/engine.agent.unwind	unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind
+runtime/engine.agent.unwindTo	bounded by maxFrames call stack limit
+runtime/engine.allImportAttributesSupported	returns false on the first key != "type" (<= 2 iterations for unique keys)
+runtime/engine.asyncWaiters.clearCleanup	stops block cleanups during agent teardown or when last waiter is removed
+runtime/engine.callAt	steps back over at most 2 OpExtra instructions attached to a call
+runtime/engine.cellCleanups.stopAll	runs on Go runtime.Cleanup goroutine after GC with no execution context
+runtime/engine.clearFrameRegs	clears frame registers during call frame setup; cannot interrupt mid-setup
+runtime/engine.compareWords	word slices bounded by bigIntInlineWords (<= 16 words)
+runtime/engine.diagnosticFunctionName	prefix length capped by const limit = 1000 (at most 167 iterations)
+runtime/engine.finalizationQueue.discard	runs during agent.Discard when the VM is already unusable
+runtime/engine.frame.leaveScopes	pops dynamic scopes of one frame during block or exception unwind
+runtime/engine.generator.closeUpvals	detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind
+runtime/engine.generator.resumeAsyncFunction	each iteration resumes bytecode in g.resume which polls on backedges
+runtime/engine.mulWords	word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)
+runtime/engine.rejectionTracker.add	only runs when promoting slice to map at len(promises) == smallRejections+1 (9)
+runtime/engine.requestKey	only called after allImportAttributesSupported rejects non-type keys (<= 1 unique attribute)
+runtime/engine.significantWords	word slice bounded by bigIntInlineWords+1 (<= 17 words)
+runtime/engine.subWords	word slices bounded by bigIntInlineWords (<= 16 words)
+runtime/engine.sweepAgentBlocks	GC cleanup goroutine with no execution context
+runtime/internal/heap.AppendElemRun	chunk helper called only with runs bounded by poll.Interval
+runtime/internal/heap.AppendIndexRun	chunk helper called only with runs bounded by poll.Interval
+runtime/internal/heap.ArithBigInt64	int64 exponentiation by squaring, at most 63 iterations
+runtime/internal/heap.DiagnosticDataProperty	bounded by maxDiagnosticProtoDepth (1024); runs outside script interrupt recovery
+runtime/internal/heap.FuncProto.ClearShortcuts	test-only helper called only from internal/runtime/engine/export_test.go
+runtime/internal/heap.FuncProto.CorruptCaches	test-only helper called only from internal/runtime/engine/export_test.go
+runtime/internal/heap.FuncProto.Prepare	copies SimpleCtor fields bounded by MaxInlineObjectValues (16)
+runtime/internal/heap.NewSimpleInstance	iterates simpleCtor fields bounded by MaxInlineObjectValues
+runtime/internal/heap.Object.shareShape	guarded by s.count <= smallShapeSize (8) during FinishBuiltins
+runtime/internal/heap.ObjectSealOrFreezePlain	guarded by s.count <= poll.Interval
+runtime/internal/heap.PropCache.Keep	shifts entries in fixed-size cacheOverflow.entries array
+runtime/internal/heap.RealmCopyElementsReversed	all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversed/reverseCopy
+runtime/internal/heap.RealmNumberToString	bounded to <= 8 decimal digits (integers in [-9_999_999, 99_999_999])
+runtime/internal/heap.RealmPart.CodePointsToString	unpolled loop guarded by len(points) <= shortstrings.MaxBytes (8)
+runtime/internal/heap.RealmPart.NewObjectFromPropertiesUnpolled	context-free unpolled variant used only by host Go API (VM.ValueOf)
+runtime/internal/heap.RealmPart.RecordRegExpOriginals	realm initialization over fixed set of RegExp intrinsic properties
+runtime/internal/heap.RealmPart.StringFromCodeUnits	unpolled loop guarded by len(units) <= shortstrings.MaxBytes (8)
+runtime/internal/heap.RealmPart.copyTypedArrayRange	chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+runtime/internal/heap.RealmPart.densify	unpolled loop walks shared shape parent chain (<= PrivateShapeThreshold); key loop polls
+runtime/internal/heap.RealmPart.mergePlainData	operates only on shared shapes bounded by PrivateShapeThreshold (128)
+runtime/internal/heap.RealmSearchElements	inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+runtime/internal/heap.RealmSkipHoles	bounded by poll.Interval per call; caller polls between calls
+runtime/internal/heap.RealmSkipHolesBackward	bounded by poll.Interval per call; caller polls between calls
+runtime/internal/heap.RealmUnmodifiedRegExpMatcher	checks fixed set of RegExp intrinsic properties recorded at realm setup
+runtime/internal/heap.ResolveSimpleCtor	iterates simpleCtor fields bounded by MaxInlineObjectValues
+runtime/internal/heap.Shape.AppendEnumerableKeys	private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
+runtime/internal/heap.Shape.Lookup	walks shared shape chain (<= PrivateShapeThreshold) or small slice (<= smallShapeSize)
+runtime/internal/heap.Shape.StringKeys	private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
+runtime/internal/heap.Shape.With	iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors
+runtime/internal/heap.Shape.privateCopyBuilt	shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
+runtime/internal/heap.Shape.recordSamplePeak	walks <= maxInstanceSlots ancestor shapes
+runtime/internal/heap.Shape.sharedHasEnumerableString	shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
+runtime/internal/heap.Shape.sharedKeys	shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
+runtime/internal/heap.Shape.without	bounded by maxReadded (16)
+runtime/internal/heap.SortUint32	fixed 65536-entry radix-16 bucket prefix sum; data loops poll
+runtime/internal/heap.Space.rebuildShape	unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
+runtime/internal/heap.SpaceFinishBuiltins	realm initialization over fixed set of built-in objects
+runtime/internal/heap.StringIndex	guarded by len(s) <= 10
+runtime/internal/heap.appendEnumerableNames	chunk helper called only with slices bounded by poll.Interval
+runtime/internal/heap.containsHole	helper always called on slices bounded by poll.Interval or MaxInlineObjectValues
+runtime/internal/heap.forwardCtor.Resolve	scans fixed-size forwardCtor.entries array
+runtime/internal/heap.forwardCtor.resolveSlow	scans fixed-size forwardCtor.entries array
+runtime/internal/heap.largeStringTable.addHash	reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain
+runtime/internal/heap.largeStringTable.keepHash	scans only 64-bit maphash collision chain
+runtime/internal/heap.largeStringTable.lookupHash	reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain
+runtime/internal/heap.largeStringTable.sweep	reachable from context-free VM.ValueOf; sweeps weak entries on byte budget or table growth
+runtime/internal/heap.newSimpleCtor	guarded by len(fields) <= 4
+runtime/internal/heap.promoteReverseFill	guarded at its only call site by o.length <= denseArrayIndices (1024)
+runtime/internal/heap.sparseIndexCache.addedKeys	guarded by s.count-n <= maxSparseIndexInserts (16)
+runtime/internal/heap.sparseIndexCache.list	unpolled loop runs on addedKeys bounded by maxSparseIndexInserts (16); full rebuild polls
+runtime/internal/heap.storeFloat64SliceToTypedArray	chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+runtime/internal/heap.storeInt32SliceToTypedArray	chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+runtime/internal/heap.storeTypedArrayNumberRun	chunk helper called only from StoreTypedArrayNumbers with runs <= poll.Interval
+runtime/internal/heap.sweptTable.sweep	reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth
+runtime/internal/heap.weakPrims.grow	only called when len(p.slots) < 2048 and p.deleted == 0
+runtime/internal/heap.weakPrims.probe	open-addressed hash probe over pointer-hashed weak keys at <= 50% load factor
+runtime/internal/heap.weakTableKeys.clear	Go runtime.AddCleanup GC callback running outside JS execution
+runtime/internal/heap.weakTableKeys.sampledLive	bounded by const samples = 8
+runtime/quiet.replaceLiteralRegExp	bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+runtime/quiet.replaceLiteralRegExpSubst	bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length
+runtime/quiet.replaceRegExp	bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+runtime/quiet.replaceRegExpSubst	bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes
+runtime/quiet.scanSubstitutionASCII	bounded by maxRegExpKernelBytes (poll.Interval) template and output length
+srcpos.NewTable	backs up over at most 3 UTF-8/WTF-8 continuation bytes
+srcpos.lineStarts	inner loop scans a chunk bounded by pollBytes (64 KiB); outer loop polls between chunks
+temporal.CalendarDateUntil	year adjustment runs at most 2 iterations from two.Year-one.Year-sign and month adjustment runs at most 12 iterations
+temporal.InterpretISODateTimeOffset	possible instants for one local date-time has at most 2 entries
+temporal.ParseISODateTime	iterates fixed small grammar goal list (at most 5 goals)
+temporal.ParseTemporalDurationString	iterates fixed dateDesignators (4) and timeDesignators (3) with strictly advancing index; digit scanning polls
+temporal.TimeZone.disambiguatePossibleEpochNanoseconds	shifts past consecutive DST gaps in IANA tzdb
+temporal.TimeZone.gapTransition	scans IANA tzdb transitions within a 48-hour window around one local date-time
+temporal.TimeZone.namedEpochNanoseconds	scans IANA tzdb transitions within a 48-hour window around one local date-time
+temporal.TimeZone.possibleEpochNanoseconds	validates instants for one local date-time (bounded by transitions within +-24h in tzdb)
+temporal.appendFractionalSeconds	strips trailing zeros from at most 9 fractional nanosecond digits
+temporal.appendPad	only called with fixed small width (2 or 6)
+temporal.bubbleRelativeDuration	iterates over at most 4 calendar date units (Year, Month, Week, Day)
+temporal.clipArgs	iterates fixed small format args and backs up at most 3 UTF-8 continuation bytes
+temporal.differenceZonedDateTime	correction runs from 0 or 1 up to maxCorrection <= 2 (at most 3 iterations)
+temporal.pow10	only called with n = 9 - digits (0 <= n <= 9)
+temporal.scanner.digits	only called with fixed ISO field widths n in {2, 4, 6}
+temporal.scanner.fraction	capped at p.i-start < 9 fractional digits
+unorm.BoundaryBefore	follows single-rune Unicode decomposition chain (fixed depth <= 4)
+unorm.LastBoundary	bounded by boundaryWindow (256 bytes)
+unorm.appendDecomposed	iterates single-rune Unicode decomposition mapping (<= maxDecompLen = 18)
+unorm.countingSortBlock	called only with blocks bounded by orderSortBlock; caller polls between blocks
+unorm.normalizeRunsLimited	inner loop iterates single-rune decomposition (<= maxDecompLen = 18); outer loop polls
+unorm.symMerge	unpolled inner loops are binary searches (<= 64 iterations); copy/rotate loops poll
+waiterlist.Lists.Sweep	waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
+waiterlist.Lists.removeFirst	waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
+waiterlist.list.sweep	waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
+wtf8.AppendUTF16	low-level UTF-16 conversion primitive; callers chunk large slices
+wtf8.ChunkEnd	backs up at most 3 bytes to a UTF-8/WTF-8 code point boundary
+wtf8.CountCodePoints	low-level code point count primitive; callers chunk large strings
+wtf8.DisplayUTF8	bounded by caller-provided maxBytes diagnostic limit
+wtf8.FromUTF16	low-level UTF-16 conversion primitive; callers chunk large slices
+wtf8.FromValidUTF8	converts bounded or context-free Go string to WTF-8
+wtf8.IsASCII	low-level byte scan primitive; callers chunk large strings
+wtf8.Seek	low-level UTF-16 offset seek primitive; callers chunk large strings
+wtf8.compare	low-level string comparison primitive; ComparePoller chunks large strings
+wtf8.compareUnits	low-level string comparison primitive; ComparePoller chunks large strings
+wtf8.isCanonical	ekumavalidate-only canonical WTF-8 assertion helper
+wtf8.lenChunk	measures UTF-16 length of a single chunk (<= pollChunk)

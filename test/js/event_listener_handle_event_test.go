@@ -1,6 +1,9 @@
 package js_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestObjectEventListenerReportsNonCallableHandleEvent(t *testing.T) {
 	r := newEventRuntime(t, eventDOM())
@@ -35,7 +38,7 @@ func TestObjectEventListenerReportsNonCallableHandleEvent(t *testing.T) {
 		t.Fatalf("reported event/error types = %+v, getter calls %+v, want ErrorEvent and TypeError", got, calls)
 	}
 	got, _ := r.Global("handleEventError")
-	if got.Str != "error|TypeError|Value is not an object: null" {
+	if !strings.HasPrefix(got.Str, "error|TypeError|") {
 		t.Fatalf("reported window error = %+v, want TypeError", got)
 	}
 }

@@ -52,12 +52,13 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	var boxW, boxH float32
 	hasBox := false
 	if n.Doc == s.Doc {
-		s.refreshStylesForCSSOMRead()
 		s.opMu.Lock()
 		layoutPending := s.Arena != nil && s.layoutDirty.Load()
 		s.opMu.Unlock()
 		if layoutPending {
 			s.refreshLayoutForCSSOMRead()
+		} else {
+			s.refreshStylesForCSSOMRead()
 		}
 		s.opMu.Lock()
 		cs = s.Styles[n.ID]

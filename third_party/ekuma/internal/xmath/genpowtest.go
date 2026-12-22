@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+//go:build ignore
+
+// This program generates testdata/pow.txt, powers with their exact values for the tests of
+// Pow. Run it with go generate.
+//
+// Each line holds x and y as hexadecimal floats and x**y to 41 significant digits, computed
+// from the exact binary values of x and y with high-precision math/big.Float arithmetic.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"log"
+	"math"
+	"math/big"
+	"math/rand/v2"
+	"os"
+)
+
+const workPrec = 1024
+
+type pair struct {
+	x, y float64
+}
+
+func inputs() []pair {
+	var ps []pair
+	add := func(x, y float64) {
+		ps = append(ps, pair{x: x, y: y})
+	}
+
+	// Integer bases and exponents, including exact powers.
+	for x := 2; x <= 20; x++ {
+		for _, y := range []float64{-40, -13, -7, -3, -2, 3, 4, 5, 7, 10, 13, 22, 31, 40} {
+			add(float64(x), y)
+		}
+	}
+	for _, x := range []float64{100, 1000, 1e5, 7e7, 123456789} {
+		for y := -20.0; y <= 20; y += 3 {
+			add(x, y)
+		}
+	}
+	add(100, -13)
+	add(1.1, 10)
+	add(2, 1023)
+	add(2, -1074)
+	add(2, 0.5)
+	add(3, 1.0/3)
+	add(1e308, 1.0000001)
+
+	r := rand.New(rand.NewPCG(1, 2))
+
+	// Negative bases with integer exponents.
+	for range 60 {
+		x := -math.Ldexp(1+r.Float64(), r.IntN(20)-10)
+		add(x, float64(r.IntN(81)-40))
+	}
+
+	// Small reals.
+	for range 1000 {
+		x := 0.05 + r.Float64()*20
+		y := (r.Float64()*2 - 1) * 30
+		add(x, y)
+	}
+
+	// Bases near 1 with large exponents.
+	for range 300 {
+		d := float64(r.IntN(1<<20)-1<<19) * math.Ldexp(1, -52-r.IntN(4))
+		x := 1 + d
+		if x == 1 {
+			continue
+		}
+		y := (r.Float64()*1400 - 700) / math.Log(x)
+		add(x, y)
+	}
+
+	// Any finite base with exponents keeping the result finite.
+	for range 1000 {
+		x := math.Float64frombits(r.Uint64() &^ (1 << 63))
+		if math.IsInf(x, 0) || x != x || x == 1 || x == 0 {
+			continue
+		}
+		y := (r.Float64()*1490 - 745) / math.Log(x)
+		add(x, y)
+	}
+
+	// Results near overflow and in the subnormal range.
+	for range 300 {
+		x := math.Ldexp(1+r.Float64(), r.IntN(60)-30)
+		if x == 1 {
+			continue
+		}
+		t := 709.78 + (r.Float64()-0.5)*0.01
+		if r.IntN(2) == 0 {
+			t = -708.4 - r.Float64()*37
+		}
+		add(x, t/math.Log(x))
+	}
+	return ps
+}
+
+func newFloat() *big.Float {
+	return new(big.Float).SetPrec(workPrec)
+}
+
+// lnNearOne computes ln(m) for m in [0.5, 2] using square-root argument reduction
+// and the atanh series ln(m) = 2 * sum_{k>=0} u^(2k+1)/(2k+1), u = (m-1)/(m+1).
+func lnNearOne(m *big.Float) *big.Float {
+	const halvings = 16
+	r := newFloat().Set(m)
+	for range halvings {
+		r.Sqrt(r)
+	}
+	one := newFloat().SetInt64(1)
+	num := newFloat().Sub(r, one)
+	den := newFloat().Add(r, one)
+	u := newFloat().Quo(num, den)
+	u2 := newFloat().Mul(u, u)
+
+	sum := newFloat().Set(u)
+	power := newFloat().Set(u)
+	term := newFloat()
+	denom := newFloat()
+	cutoff := -int(workPrec) - 16
+
+	for k := int64(3); ; k += 2 {
+		power.Mul(power, u2)
+		denom.SetInt64(k)
+		term.Quo(power, denom)
+		sum.Add(sum, term)
+		if term.Sign() == 0 || term.MantExp(nil) < cutoff {
+			break
+		}
+	}
+
+	// Multiply by 2 * 2^halvings.
+	var mant big.Float
+	e := sum.MantExp(&mant)
+	return newFloat().SetMantExp(&mant, e+halvings+1)
+}
+
+var ln2 = lnNearOne(newFloat().SetInt64(2))
+
+// bigLn computes ln(z) for z > 0.
+func bigLn(z *big.Float) *big.Float {
+	var m big.Float
+	e := z.MantExp(&m)
+	m.SetPrec(workPrec)
+	res := lnNearOne(&m)
+	if e != 0 {
+		eLn2 := newFloat().SetInt64(int64(e))
+		eLn2.Mul(eLn2, ln2)
+		res.Add(res, eLn2)
+	}
+	return res
+}
+
+// bigExp computes exp(r) for |r| <= 1 using halving argument reduction and Taylor series.
+func bigExp(r *big.Float) *big.Float {
+	const halvings = 16
+	var mant big.Float
+	e := r.MantExp(&mant)
+	u := newFloat().SetMantExp(&mant, e-halvings)
+
+	sum := newFloat().SetInt64(1)
+	term := newFloat().SetInt64(1)
+	denom := newFloat()
+	cutoff := -int(workPrec) - 16
+
+	for k := int64(1); ; k++ {
+		term.Mul(term, u)
+		denom.SetInt64(k)
+		term.Quo(term, denom)
+		sum.Add(sum, term)
+		if term.Sign() == 0 || term.MantExp(nil) < cutoff {
+			break
+		}
+	}
+
+	for range halvings {
+		sum.Mul(sum, sum)
+	}
+	return sum
+}
+
+func bigPow(x, y float64) *big.Float {
+	ax := newFloat().SetFloat64(math.Abs(x))
+	by := newFloat().SetFloat64(y)
+	t := newFloat().Mul(by, bigLn(ax))
+
+	// Split t = q*ln(2) + r with |r| <= ln(2)/2 so exp(r) stays bounded and
+	// scaling by 2^q is exact.
+	qFloat := newFloat().Quo(t, ln2)
+	half := newFloat().SetFloat64(0.5)
+	if qFloat.Sign() < 0 {
+		qFloat.Sub(qFloat, half)
+	} else {
+		qFloat.Add(qFloat, half)
+	}
+	qInt, _ := qFloat.Int(nil)
+	q := int(qInt.Int64())
+
+	qLn2 := newFloat().SetInt(qInt)
+	qLn2.Mul(qLn2, ln2)
+	r := newFloat().Sub(t, qLn2)
+
+	v := bigExp(r)
+	var mant big.Float
+	me := v.MantExp(&mant)
+	v.SetMantExp(&mant, me+q)
+
+	if x < 0 && math.Mod(y, 2) != 0 {
+		v.Neg(v)
+	}
+	return v
+}
+
+func main() {
+	ps := inputs()
+
+	var buf bytes.Buffer
+	buf.WriteString("# Generated by genpowtest.go. DO NOT EDIT.\n")
+	for _, p := range ps {
+		v := bigPow(p.x, p.y)
+		fmt.Fprintf(&buf, "%x %x %s\n", p.x, p.y, v.Text('e', 40))
+	}
+	if err := os.WriteFile("testdata/pow.txt", buf.Bytes(), 0o644); err != nil {
+		log.Fatal(err)
+	}
+}

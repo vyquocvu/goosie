@@ -1,0 +1,89 @@
+# Non-test functions in JS-input-facing runtime packages with bounded direct copy/clear calls.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.copyASCIIString	called only on stack buffers <= chunkSize (4096)
+builtin.copyConverted	called only inside lockedRuns callback with n <= poll.Interval
+builtin.fillASCIIBytes	called only on stack buffers <= chunkSize (4096)
+builtin.fillElements	called only from fillRange with len(b) <= poll.Interval*8 (<= 128 KiB << PollChunk)
+builtin.fillRange	inside lockedRuns callback; pattern length <= poll.Interval*8 (<= 128 KiB << PollChunk)
+builtin.insertionSort	called only on small merge-sort runs (<= mergeSortMinRun)
+builtin.matchBatch.appendMatch	tail copy after poll.Interval-chunked loop (len <= poll.Interval)
+builtin.readElements	private chunk helper called only from snapshotElements with len(dst) <= value.PollChunk
+builtin/intl.asciiLower	guarded by len(s) <= chunk
+builtin/intl.createCollator	clears fixed-size realm cache map (maxCachedCollators)
+compiler.copyScratch.trim	defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands
+compiler.fn.finish	map clears guarded by keepMaps(n, f.mapsPeak)
+compiler.fn.promoteCands	defer cleanup clearing s.runs on unwind
+compiler.scratch.trim	defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
+compiler.trimBufs	defer scratch cleanup in putScratch; buffer list bounded by function nesting depth
+compiler.trimChunks	defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks
+ekuma.CopyBytesToGo	context-free Go host API without poller
+ekuma.CopyBytesToJS	context-free Go host API without poller
+ekuma.VM.dropArgs	defer cleanup on host function return/unwind
+ekuma.VM.leaveContainer	defer cleanup; vm.valuePath bounded by container nesting depth
+ekuma.VM.withArgs	defer cleanup on Go-to-JS call return/unwind
+intl/locale.cloneStrings	chunked loop at sortChunk (1<<14) with poller.Poll()
+intl/locale.replaceAliases	chunked left-shift loop at sortChunk (1<<14) with poller.Poll()
+json.Stringifier.stringify	defer cleanup when cap(w.stack) <= maxRetainedScratch (1<<16)
+json.releaseScratch	guarded by cap(s) <= maxRetainedScratch (1<<16 << PollChunk)
+localetag.lower	guarded by len(s) <= pollStep || poller == nil
+numconv.appendHalfUp	shifts IEEE-754 float64 decimal digits (<= ~420 bytes)
+numconv.formatPow2Radix	copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
+numconv.precisionFixed	rewrites toPrecision float64 digits (p <= 100, -6 <= e < p, <= ~110 bytes)
+numconv.quoRemAbs	copies at most one divisor-width word chunk per polled division iteration
+parser.kept	guarded by cap(list) <= maxFreeList
+parser.keptHigh	guarded by cap(list) <= limit and clears only up to high-water mark
+parser.keptScopes	scope pool bounded by parser nesting depth
+regexp.Matcher.growStack	bounded by m.maxStack (defaultMaxStack = 2<<20 frames)
+regexp.Matcher.repEnd	bounded by m.maxStack (defaultMaxStack = 2<<20 frames) after polled backward scan
+runtime/collection.Table.resizeSmall	bounded by blockSize (128)
+runtime/collection.Table.resizeStorage	block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)
+runtime/collection.Table.trimBlocks	block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)
+runtime/engine.CopyWithin	small overlapping copy bounded by poll.ChunkFor
+runtime/engine.ExecutionContext.PutValueScratch	guarded by cap(buf) <= maxValueScratchCap
+runtime/engine.ExecutionContext.TransferArrayBuffer	chunked loop at value.PollChunk with cx.Poll()
+runtime/engine.ExecutionContext.sortIndexKeys	clears fixed 1<<16 radix histogram slice
+runtime/engine.agent.appendFrame	bounded by maxFrames (10000)
+runtime/engine.agent.clearStale	exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)
+runtime/engine.agent.findUpval	in-place copy guarded by len(ag.openUpvals)-i <= poll.Interval; larger shifts stage with value.Copy
+runtime/engine.agent.releaseStack	guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)
+runtime/engine.copyWithinSlow	overlapping copy in polled chunks
+runtime/engine.generator.closeUpvals	unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close
+runtime/engine.tryClearArgs	short argument lists below poll.Interval
+runtime/engine.tryCopyArgs	short argument lists below poll.Interval
+runtime/internal/heap.NewBigIntFromWords	copies inline BigInt magnitude of at most BigIntInlineWords+1 words
+runtime/internal/heap.NewObjectLit	copies at most maxInstanceSlots (16) slots
+runtime/internal/heap.Object.appendNum	copies n < MaxPresizedElems packed numbers
+runtime/internal/heap.Object.leaveElems	pinnedElems is set only on inline storage or combined storage with at most poll.Interval elements
+runtime/internal/heap.Object.leaveSlots	reachable from context-free VM.ValueOf; clears detached slot storage
+runtime/internal/heap.Object.removeFirstElement	guarded by n < shiftCopyElems
+runtime/internal/heap.Object.removeSlot	called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)
+runtime/internal/heap.ObjectTakeDataProperties	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.Poller.CopyBufferBytes	guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
+runtime/internal/heap.PropCache.RememberRead	clears fixed-size inline cache map (len < 64)
+runtime/internal/heap.RealmCloneOrdinaryObject	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.RealmCopyElementsSpliced	guarded by newLen <= MaxInlineObjectValues
+runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)
+runtime/internal/heap.RealmPart.spliceBoxed	in-place tail shift and item copy each bounded by poll.Interval
+runtime/internal/heap.RealmPlainEnumerableOwn	non-private shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.RealmPrependElements	in-place copies require n+k <= poll.Interval
+runtime/internal/heap.Shape.AppendEnumerableKeys	called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
+runtime/internal/heap.SortUint32	clears fixed 1<<16 radix histogram slice
+runtime/internal/heap.StringBuf.growDouble	called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)
+runtime/internal/heap.Truncated	generic slice tail-zeroing helper used across bounded callers
+runtime/internal/heap.ValueAccumulateBigInt	copies inline BigInt magnitude of at most BigIntInlineWords+1 words
+runtime/internal/heap.copySliceWithin	small overlapping copy bounded by poll.ChunkFor
+runtime/internal/heap.copySliceWithinSlow	overlapping copy in polled chunks
+runtime/internal/heap.copyString	polled bulk copy helper itself; final copy has len <= PollChunk
+runtime/internal/heap.copyWithOneShared	private chunk helper called only from CopyBufferBytes with n <= PollChunk
+runtime/internal/heap.copyWithin	private chunk helper called only from CopyBufferBytes with n <= PollChunk
+runtime/internal/heap.readBytes	private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk
+runtime/internal/heap.splicePacked	in-place tail shift bounded by poll.Interval
+runtime/internal/heap.writeBytes	private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk
+unorm.countingSortBlock	bounded by orderSortBlock (4096)
+unorm.growNormChars	chunked loop at pollRunes with poller.Poll()
+unorm.symMerge	chunked loops at pollRunes with poller.Poll()
+waiterlist.Lists.removeFirst	clears removed waiter slots under mutex lock during Atomics.notify
+waiterlist.list.sweep	compacts live waiters under mutex lock during waiterlist sweep
+wtf8.Buffer.Grow	low-level unpolled WTF-8 buffer growth; callers enforce size limits
+wtf8.LimitedBuffer.Grow	copies existing buffer capped by LimitedBuffer.Limit
+wtf8.copyStringChunks	copies one chunk at a time (<= pollChunk) in a polled loop

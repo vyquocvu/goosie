@@ -1,0 +1,142 @@
+# Non-test functions across runtime packages with bounded narrowing integer conversions.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.arrayBufferResize	checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)
+builtin.arraySort	clamped to min(n, int64(storage.ElementCount(...))), an int
+builtin.builtinExecRaw	checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)
+builtin.constructTypedArray	checked offset, newByteLength <= b.ByteLength() and n <= MaxBufferLength via newTypedArray
+builtin.dataViewConstructor	checked offset and viewLength against int64(b.ByteLength()) (<= MaxBufferLength)
+builtin.flattenIntoArray	clamped to [1, poll.Interval]
+builtin.newFlatCollector	clamped to max(min(l, int64(storage.ElementCount(...)), maxArrayFromPresize), 8), an int
+builtin.newTypedArray	validated n*size <= MaxBufferLength via NewArrayBufferObject
+builtin.regExpSplit	clamped to int64(size) and AdvanceStringIndex of q < size (<= MaxStringLength + 1)
+builtin.replacementCapacity	checked 0 <= size <= MaxStringLength
+builtin.setTypedArrayFrom	checked float64(srcLen)+offset <= float64(targetLen) (<= MaxBufferLength)
+builtin.sharedArrayBufferGrow	checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)
+builtin.stringPadNative	checked target <= MaxStringLength (need, reps, rem <= MaxStringLength)
+builtin.stringSplit	clamped to min(uint64(s.StringLength()), uint64(limit)) (<= MaxStringLength)
+builtin.truncateBigIntBits	checked width <= MaxBigIntBits via CheckBigIntBits
+builtin.typedArrayFrom	checked n <= constructed typed array length (<= MaxBufferLength) via createFromConstructor
+builtin.validateAtomicAccess	checked 0 <= i < int64(n) (typed array length <= MaxBufferLength)
+builtin.writeSeparators	checked count <= int64(b.Limit) (<= MaxStringLength)
+builtin/intl.joinLocaleRun	checked count <= int64(b.Limit) (<= MaxStringLength)
+bytecode.operands.readMask	register index bounded by bytecode register count (<= 65535)
+datetime.clockFields	clamped to ms/s/min/hour ranges (<= 1000)
+datetime.yearMonth	month remainder of a division by 12 (0 to 11)
+intl/calendar.Calendar.Date	bounded calendar year/month/day range
+intl/calendar.Calendar.balanceMonths	bounded calendar year/month range
+intl/calendar.Calendar.eastAsianDate	bounded East Asian calendar year/month/day range
+intl/calendar.coptic.yearOf	bounded calendar year range
+intl/calendar.eastAsian.yearOf	bounded East Asian calendar year range
+intl/calendar.eastAsianYear.daysInMonth	bitfield extracting 29 or 30 days
+intl/calendar.eastAsianYear.leapMonth	bitfield extracting month 0..12
+intl/calendar.gregorian.yearOf	bounded calendar year range
+intl/calendar.hebrew.yearOf	bounded calendar year range
+intl/calendar.indian.yearOf	bounded calendar year range
+intl/calendar.persian.yearOf	bounded calendar year range
+intl/calendar.tabularHijri.yearOf	bounded calendar year range
+intl/calendar.temporalCalendar.DateAdd	bounded Temporal calendar date range
+intl/calendar.temporalCalendar.DateUntil	bounded Temporal calendar date range
+intl/calendar.temporalCalendar.surpasses	bounded Temporal calendar date range
+intl/collate.Collator.generate	index into static CLDR collation table
+intl/collate.appendValue	index/length in static CLDR collation table
+intl/collate.decodeTailoring	bitfields decoded from static CLDR tailoring entry
+intl/collate.matchRootContraction	index/length in static CLDR contraction table
+intl/collate.rootCandidates.find	index into static CLDR contraction table
+intl/collate.rootCandidates.longestPrefix	index into static CLDR contraction table
+intl/collate.rootCandidates.maxNextCC	index into static CLDR contraction table
+intl/collate.rootValue	index into static CLDR trie table
+intl/date.civil	bounded JS Date civil year/month/day/time fields
+intl/number.Formatter.digitParts	bounded digit/fraction counts (<= MaxStringLength)
+intl/number.decimalFromAdjusted	bounded decimal exponent range
+intl/segment.graphemeOf	index into static Unicode segmenter table
+intl/segment.incbOf	index into static Unicode segmenter table
+intl/segment.scriptOf	index into static Unicode segmenter table
+intl/segment.sentenceOf	index into static Unicode segmenter table
+intl/segment.wordOf	index into static Unicode segmenter table
+intl/segment.wordTrie.child	index into static Unicode dictionary trie
+numconv.ExpBigInt	caller checks ExpBigIntBits <= MaxBigIntBits (<= math.MaxInt32)
+numconv.fixedPoint	IEEE 754 float64 exponent bits (<= 2047)
+numconv.formatPow2Radix	IEEE 754 float64 exponent bits (<= 2047)
+numconv.formatSmallRadix	IEEE 754 float64 exponent bits (<= 2047)
+numconv.isTie	IEEE 754 float64 exponent/shift (<= 2047)
+numconv.pow2WordCount	bit count bounded by MaxBigIntBits (<= math.MaxInt32)
+numconv.schubfach	IEEE 754 float64 exponent bits (<= 2047)
+regexp.parser.decimal	clamped to math.MaxInt32 before converting to int
+runtime/collection.Table.resize	proportional share n * kind / live where kind <= live and n is an int
+runtime/engine.ExecutionContext.NewArrayBufferObject	checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+runtime/engine.ExecutionContext.TransferArrayBuffer	checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+runtime/engine.ExecutionContext.bigIntParseLimit	clamped to MaxBigIntBits (1 << 30)
+runtime/engine.ExecutionContext.defineOwnProperty	guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
+runtime/engine.ExecutionContext.getIndex	guarded by uint(i) < uint(StringLength()) (an int)
+runtime/engine.ExecutionContext.getOwnProperty	guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
+runtime/engine.ExecutionContext.indexString	guarded by i < indexStringCount
+runtime/engine.ExecutionContext.shiftBigInt	shift count checked in [-MaxBigIntBits, MaxBigIntBits] before conversion
+runtime/engine.ExecutionContext.tailArrayLike	clamped to MaxCallArgs (1<<24)
+runtime/engine.ExecutionContext.typedArraySet	guarded by uint(i) < uint(t.FixedLength()) (an int)
+runtime/engine.ExecutionContext.typedArraySetElement	guarded by uint64(i) <= math.MaxInt
+runtime/engine.InitialArrayLikeCap	clamped to [0, 1024]
+runtime/engine.agent.exec	guarded by uint(j) < uint(o.Raw().BoxedElemCount()) (an int)
+runtime/engine.agent.execFast	guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
+runtime/engine.agent.execQuiet	guarded by 0 <= j < int64(v.StringLength()) (an int)
+runtime/engine.bigIntMagnitude	splits uint64 into 32-bit big.Word halves when bits.UintSize == 32
+runtime/engine.compareBigFloat	IEEE 754 float64 exponent bits (<= 2047)
+runtime/internal/heap.ArrayBuilder.appendSlow	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.ArrayBuilder.growCap	bounded by room - seen + curCap <= room since seen >= curCap
+runtime/internal/heap.ArrayBuilder.growValueCap	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.MakeValues	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
+runtime/internal/heap.MakeValuesCap	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
+runtime/internal/heap.MaxCollectionEntries	bounded by the fixed table capacity of 1 << 24
+runtime/internal/heap.NewSharedDataBlock	byteLength/maxByteLength checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+runtime/internal/heap.Object.seek	stringPos bounded by MaxStringLength (<= math.MaxInt32)
+runtime/internal/heap.Object.slotRoom	slot capacity bounded by existing Go slice cap (<= math.MaxInt)
+runtime/internal/heap.Object.slotsSlice	slot capacity bounded by existing Go slice cap (<= math.MaxInt)
+runtime/internal/heap.Object.tryPackNums	checked o.length <= MaxPresizedElems
+runtime/internal/heap.PollerTruncateElements	guarded by uint64(n) < uint64(len(...)) (an int)
+runtime/internal/heap.Raw.ExtendSlots	slot capacity bounded by existing Go slice cap (<= math.MaxInt)
+runtime/internal/heap.Raw.SlotRoom	slot capacity bounded by existing Go slice cap (<= math.MaxInt)
+runtime/internal/heap.RealmAddIndex	growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.RealmAppendElements	checked int64(int(n)) == n
+runtime/internal/heap.RealmAppendElementsOf	total validated by checkedArrayLength (<= math.MaxInt)
+runtime/internal/heap.RealmCopyElementsSpliced	newLen bounded by denseSliceLimit and start+skip <= n == len(elems)
+runtime/internal/heap.RealmCopyElementsWithin	checked to, from, count against int64(o.ElemCount()) (an int)
+runtime/internal/heap.RealmFillElements	start bounded by o.ElemCount() and end by denseSliceLimit
+runtime/internal/heap.RealmJoinWouldOverflowFrom	checked start against int64(len(elems)) (an int)
+runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)
+runtime/internal/heap.RealmPart.ArrayCreate	guarded by length <= maxPresizedBoxedElems
+runtime/internal/heap.RealmPart.appendPackedJSONNumbers	est <= poll.Interval and len(dst)+est <= maxLen+1
+runtime/internal/heap.RealmPart.densify	checked end <= maxDenseElems and count <= len(keys) (an int)
+runtime/internal/heap.RealmPart.joinPackedNumbers	checked est against MaxStringLength and poll.Interval
+runtime/internal/heap.RealmSetSparseIndex	growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.RealmSpliceElements	checked int64(int(n)) == n and start+del <= length == o.ElemCount()
+runtime/internal/heap.SharedDataBlock.byteLength	atomic byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+runtime/internal/heap.TypedArray.Length	byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+runtime/internal/heap.TypedArrayElementBytes	guarded by uint(i) < uint(n) where n is an int <= MaxBufferLength
+runtime/internal/heap.TypedArrayGet	guarded by uint(i) < uint(t.fixedLength) (an int)
+runtime/internal/heap.appendValueSlow	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.growJoin	RealmJoinStrings checks the total against MaxStringLength
+runtime/internal/heap.promoteReverseFill	guarded by o.length <= denseArrayIndices (1024)
+runtime/internal/heap.typedArrayGetSlow	guarded by uint64(i) <= math.MaxInt
+runtime/internal/heap.valueRoom	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.weakPrims.grow	masked by uint32(len(slots)-1) where len(slots) is an int
+runtime/internal/heap.weakPrims.probe	masked by uint32(len(slots)-1) where len(slots) is an int
+runtime/quiet.AdvanceStringIndex	checked i < int64(s.StringLength()) (<= MaxStringLength)
+runtime/quiet.ArrayIterator.stepShared	guarded by i < int64(n) where n is typed array int length
+runtime/quiet.MatchGlobalUnmodified	AdvanceStringIndex bounded by s.StringLength() (<= MaxStringLength + 1)
+runtime/quiet.RegExpExecKernel	checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)
+runtime/quiet.RegExpTestKernel	checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)
+runtime/quiet.ReplaceUnmodified	AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)
+runtime/quiet.SplitUnmodified	clamped to int64(size) and AdvanceStringIndex (<= MaxStringLength + 1)
+temporal.CalendarDateUntil	bounded Temporal ISO year/month/day range
+temporal.EpochDaysToISODate	bounded Temporal epoch days (<= +-1e8)
+temporal.ISODate.DayOfWeek	modulo 7 result in [1, 7]
+temporal.ISODate.dayOfYear	day of year in [1, 366]
+temporal.ParseTimeZoneIdentifier	bounded UTC offset minutes/seconds
+temporal.appendDateTimeUTCOffsetRounded	bounded UTC offset hours/minutes/seconds
+temporal.appendFractionalSeconds	sub-second digits (< 1e9)
+temporal.appendUTCOffsetNanoseconds	bounded UTC offset hours/minutes/seconds
+temporal.balanceISOYearMonth	bounded Temporal ISO month/year range
+temporal.scanner.timeSpec	sub-second ms/us/ns (< 1000)
+temporal.timeFromNanosecondOfDay	time-of-day fields (hour/min/sec/ms/us/ns < 1000)
+unicode/cldr.blocks.inflate	guarded by size <= math.MaxInt32-bytes.MinRead
+unorm.property.mapping	offset into static Unicode decomposition table
+xmath.logDD	IEEE 754 float64 exponent bits (<= 2047)

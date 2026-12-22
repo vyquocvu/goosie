@@ -1,0 +1,1289 @@
+# One checkout-relative path per line. A trailing / covers every test beneath a
+# directory. A plain entry marks expected failures. "# SKIP: reason" skips the
+# consecutive paths directly below it.
+# A "# PASS/FAIL: reason" group accepts either JavaScript outcome.
+# A blank line or comment ends the group.
+# An unexpected pass or a missing path fails the suite.
+# When Ekuma follows a specification, name the rule and what the test expects.
+
+# A fixed clock makes all three elapsed times zero. V8 skips this benchmark
+# as flaky and slow (v8:13649).
+# SKIP: requires collatorTime < cachedTime < nonCachedTime
+test/intl/overrides/caching.js
+
+# Ekuma implements the ECMA-402 Intl constructors. These tests also use
+# Intl.v8BreakIterator, a V8 extension.
+test/intl/break-iterator/default-locale.js
+test/intl/break-iterator/en-break.js
+test/intl/break-iterator/options.js
+test/intl/break-iterator/property-override.js
+test/intl/break-iterator/resolved-options-is-method.js
+test/intl/break-iterator/subclass.js
+test/intl/break-iterator/supported-locales-is-method.js
+test/intl/break-iterator/zh-break.js
+test/intl/default_locale.js
+test/intl/general/constructor.js
+test/intl/general/supported-locales-of.js
+
+# Ekuma follows TC39's decision to ignore islamic-rgsa in Intl.DateTimeFormat.
+# ECMA-402 ResolveLocale omits the unsupported calendar from the resolved
+# locale. V8 expects both en and ar to retain the -u-ca-islamic-rgsa extension.
+# https://github.com/tc39/proposal-intl-era-monthcode/pull/99
+test/intl/date-format/check-ca-option.js
+
+# Ekuma follows CreateDateTimeFormat as amended by Temporal and preserves the
+# supplied IANA identifier in resolvedOptions(). V8 expects UTC for GMT and Zulu.
+test/intl/date-format/timezone.js
+test/intl/regress-1177623.js
+
+# Ekuma follows ECMA-402 ResolvePlural and rounds the full input. V8 rounds the
+# scaled significand and uses the scientific exponent for CLDR's compact
+# exponent operand.
+test/intl/plural-rules/select.js
+
+# SKIP: compares V8-specific exception message wording
+test/intl/regress-10438.js
+test/intl/regress-10613.js
+test/intl/regress-9464.js
+test/intl/regress-9747.js
+
+# Ekuma follows the Intl Era and MonthCode rules for Umm al-Qura's civil
+# fallback and BH era. July 22 and 23 of ISO year -195366 fall on 16 and 17
+# Dhu al-Hijjah. Arithmetic year -202003 is era year 202004 BH.
+# CLDR 49 Arabic inherits "BH" from root. V8 expects -202003 with the AH label.
+test/intl/regress-10526.js
+
+# Ekuma follows the Intl Era and MonthCode rule mapping islamic to islamic-tbla.
+# Its epoch is 0622-07-18 (1 Muharram 1 AH), so July 17 is 29 Dhu al-Hijjah
+# 1 BH. V8 expects 30 Dhu al-Hijjah 0 AH.
+# V8 expects both dates for islamic-rgsa too. Ekuma drops that unsupported
+# extension and formats July 17 and 18 in the default Gregorian calendar for ar.
+test/intl/regress-10527.js
+
+# Ekuma follows CreateDateTimeFormat as amended by Temporal and preserves
+# America/Nuuk in resolvedOptions(), as Test262 checks in
+# DateTimeFormat/timezone-case-insensitive.js. V8 expects America/Godthab.
+test/intl/regress-1074578.js
+
+# Ekuma follows the ECMA-402 language tag grammar. In de-u-22300-true-x-true,
+# 22300 and true are Unicode extension attributes and x-true is private use.
+# V8 expects a RangeError for this well-formed tag.
+test/intl/regress-1427932.js
+test/intl/regress-412149700.js
+
+# ECMA-402 uses IANA Zone and Link names. Ekuma rejects US/Pacific-New, which
+# is absent from its time zone database. V8 expects the name to be accepted.
+test/intl/regress-364374.js
+
+# mjsunit
+
+# SKIP: exceeds the isolated test timeout
+test/mjsunit/array-concat.js
+test/mjsunit/es6/proxies-prototype-target-stackoverflow.js
+test/mjsunit/regexp-capture-3.js
+test/mjsunit/regexp/drain.js
+test/mjsunit/regress/regress-576897250.js
+test/mjsunit/regress/regress-578775.js
+test/mjsunit/regress/regress-crbug-482998.js
+
+# SKIP: exceeds the memory budget for parallel tests
+test/mjsunit/es6/proxies-json.js
+test/mjsunit/regress/regress-1006670.js
+test/mjsunit/regress/regress-10931.js
+test/mjsunit/regress/regress-1432470.js
+test/mjsunit/regress/regress-331074427.js
+test/mjsunit/regress/regress-500980.js
+test/mjsunit/regress/regress-599414-array-concat-fast-path.js
+test/mjsunit/regress/regress-7558019.js
+test/mjsunit/regress/regress-crbug-357052.js
+test/mjsunit/regress/regress-crbug-627934.js
+test/mjsunit/regress/regress-crbug-902672.js
+test/mjsunit/string-oom-concat.js
+
+# SKIP(64-bit): the requested string fits the 64-bit length limit and exceeds the parallel memory budget
+test/mjsunit/compiler/regress-445907.js
+test/mjsunit/regress/regress-558568713.js
+test/mjsunit/regress/regress-crbug-918301.js
+
+# SKIP: excluded by mjsunit.status
+test/mjsunit/regress/regress-2073.js
+test/mjsunit/sandbox/wasm-jspi.js
+
+# SKIP: fixture excluded by mjsunit.status
+test/mjsunit/harmony/async-module-ordinal-reset/skip-a.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-async-module.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-b.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-c.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-common.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-d.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-e.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-f.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-imports-async-module.mjs
+test/mjsunit/harmony/async-module-ordinal-reset/skip-run.mjs
+test/mjsunit/harmony/modules-skip-1-rqstd-order-indirect-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-1-rqstd-order-indirect-unreached-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-1-rqstd-order-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-1-rqstd-order-unreached-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-1-rqstd-order.mjs
+test/mjsunit/harmony/modules-skip-1-top-level-await-cycle.mjs
+test/mjsunit/harmony/modules-skip-1-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-1.mjs
+test/mjsunit/harmony/modules-skip-10.mjs
+test/mjsunit/harmony/modules-skip-11.mjs
+test/mjsunit/harmony/modules-skip-12.mjs
+test/mjsunit/harmony/modules-skip-13.mjs
+test/mjsunit/harmony/modules-skip-2-rqstd-order-indirect-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-2-rqstd-order-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-2-rqstd-order.mjs
+test/mjsunit/harmony/modules-skip-2-top-level-await-cycle.mjs
+test/mjsunit/harmony/modules-skip-2-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-2.mjs
+test/mjsunit/harmony/modules-skip-3-rqstd-order-indirect-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-3-rqstd-order-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-3-rqstd-order.mjs
+test/mjsunit/harmony/modules-skip-3-top-level-await-cycle.mjs
+test/mjsunit/harmony/modules-skip-3-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-3.mjs
+test/mjsunit/harmony/modules-skip-4-rqstd-order-indirect-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-4-rqstd-order-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-4-rqstd-order.mjs
+test/mjsunit/harmony/modules-skip-4-top-level-await-cycle.mjs
+test/mjsunit/harmony/modules-skip-4-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-4.mjs
+test/mjsunit/harmony/modules-skip-5-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-6-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-7-top-level-await.mjs
+test/mjsunit/harmony/modules-skip-8.mjs
+test/mjsunit/harmony/modules-skip-9.mjs
+test/mjsunit/harmony/modules-skip-async-cycle-1.mjs
+test/mjsunit/harmony/modules-skip-async-cycle-2.mjs
+test/mjsunit/harmony/modules-skip-async-cycle-3.mjs
+test/mjsunit/harmony/modules-skip-async-cycle-leaf.mjs
+test/mjsunit/harmony/modules-skip-async-cycle-start.mjs
+test/mjsunit/harmony/modules-skip-async-error-parent-dynamic.mjs
+test/mjsunit/harmony/modules-skip-async-error-parent-static1.mjs
+test/mjsunit/harmony/modules-skip-async-error-parent-static2.mjs
+test/mjsunit/harmony/modules-skip-async-error-parent.mjs
+test/mjsunit/harmony/modules-skip-async-errors-due-to-import-entry.mjs
+test/mjsunit/harmony/modules-skip-async-leaf-with-tla.mjs
+test/mjsunit/harmony/modules-skip-async-mid-with-sync-error.js
+test/mjsunit/harmony/modules-skip-async-subgraph-1.mjs
+test/mjsunit/harmony/modules-skip-async-subgraph-2.mjs
+test/mjsunit/harmony/modules-skip-async-subgraph-async.mjs
+test/mjsunit/harmony/modules-skip-async-subgraph-start.mjs
+test/mjsunit/harmony/modules-skip-async-subgraph-x.mjs
+test/mjsunit/harmony/modules-skip-empty.mjs
+test/mjsunit/harmony/modules-skip-export-import-meta.mjs
+test/mjsunit/harmony/modules-skip-import-defer-1.mjs
+test/mjsunit/harmony/modules-skip-import-defer-no-exports.mjs
+test/mjsunit/harmony/modules-skip-import-defer-optimized-access.mjs
+test/mjsunit/harmony/modules-skip-import-defer-throws-1.mjs
+test/mjsunit/harmony/modules-skip-import-defer-throws-primitive.mjs
+test/mjsunit/harmony/modules-skip-imports-attributes-json-1.mjs
+test/mjsunit/harmony/modules-skip-imports-json-1.mjs
+test/mjsunit/harmony/modules-skip-large1.mjs
+test/mjsunit/harmony/modules-skip-large2.mjs
+test/mjsunit/harmony/modules-skip-top-level-await-cycle-error-indirection.mjs
+test/mjsunit/harmony/modules-skip-top-level-await-cycle-error-throwing.mjs
+test/mjsunit/harmony/modules-skip-top-level-await-cycle-error.mjs
+test/mjsunit/harmony/modules-skip-top-level-cycle-mixed-sync.js
+test/mjsunit/harmony/modules-skip-top-level-cycle-mixed-tla.js
+test/mjsunit/harmony/shadowrealm-skip-1.mjs
+test/mjsunit/harmony/shadowrealm-skip-2-throw.mjs
+test/mjsunit/harmony/shadowrealm-skip-3-throw-object.mjs
+test/mjsunit/harmony/shadowrealm-skip-4-throw-string.mjs
+test/mjsunit/huge-typedarrays-helpers.js
+test/mjsunit/modules-skip-1.mjs
+test/mjsunit/modules-skip-2.mjs
+test/mjsunit/modules-skip-3.mjs
+test/mjsunit/modules-skip-4.mjs
+test/mjsunit/modules-skip-5.mjs
+test/mjsunit/modules-skip-6.mjs
+test/mjsunit/modules-skip-7.mjs
+test/mjsunit/modules-skip-8.mjs
+test/mjsunit/modules-skip-9.mjs
+test/mjsunit/modules-skip-circular-valid.mjs
+test/mjsunit/modules-skip-cycle.mjs
+test/mjsunit/modules-skip-default-name1.mjs
+test/mjsunit/modules-skip-default-name2.mjs
+test/mjsunit/modules-skip-default-name3.mjs
+test/mjsunit/modules-skip-default-name4.mjs
+test/mjsunit/modules-skip-default-name5.mjs
+test/mjsunit/modules-skip-default-name6.mjs
+test/mjsunit/modules-skip-default-name7.mjs
+test/mjsunit/modules-skip-default-name8.mjs
+test/mjsunit/modules-skip-default-name9.mjs
+test/mjsunit/modules-skip-empty-import-aux.mjs
+test/mjsunit/modules-skip-empty-import.mjs
+test/mjsunit/modules-skip-import-meta-export.mjs
+test/mjsunit/modules-skip-init1.mjs
+test/mjsunit/modules-skip-init3.mjs
+test/mjsunit/modules-skip-init4a.mjs
+test/mjsunit/modules-skip-init4b.mjs
+test/mjsunit/modules-skip-many-bindings.mjs
+test/mjsunit/modules-skip-namespace.mjs
+test/mjsunit/modules-skip-reset1.js
+test/mjsunit/modules-skip-reset2.js
+test/mjsunit/modules-skip-reset3.js
+test/mjsunit/modules-skip-star-exports-conflict.mjs
+test/mjsunit/modules-skip-star-exports-cycle.mjs
+test/mjsunit/modules-skip-star-exports-indirect-cycle-a.mjs
+test/mjsunit/modules-skip-star-exports-indirect-cycle-b.mjs
+test/mjsunit/modules-skip-star-exports-indirect-cycle-c.mjs
+test/mjsunit/modules-skip-star-exports-indirect-cycle-d.mjs
+test/mjsunit/regress/modules-skip-regress-797581-1.js
+test/mjsunit/regress/modules-skip-regress-797581-2.js
+test/mjsunit/regress/modules-skip-regress-797581-3.js
+test/mjsunit/regress/modules-skip-regress-797581-4.js
+test/mjsunit/regress/modules-skip-regress-797581-5.js
+test/mjsunit/regress/modules-skip-regress-crbug-424617296.js
+test/mjsunit/tools/tickprocessor-test-large.js
+test/mjsunit/typedarray-helpers.js
+
+# SKIP: memory-intensive test marked HEAVY by V8
+test/mjsunit/regress/regress-1447343.js
+test/mjsunit/regress/regress-779407.js
+test/mjsunit/regress/regress-852258.js
+
+# SKIP: requires V8's lower_limits_mode build
+test/mjsunit/lower_limits_mode/regress/regress-580241084.js
+test/mjsunit/lower_limits_mode/regress/regress-585919665.js
+test/mjsunit/lower_limits_mode/regress/regress-crbug-405910175-map.js
+test/mjsunit/lower_limits_mode/regress/regress-crbug-405910175-set.js
+
+# SKIP: requires a large allocation or heap for a parallel conformance test
+test/mjsunit/compiler/regress-815392.js
+test/mjsunit/regress/regress-380416869.js
+test/mjsunit/regress/regress-390568195.js
+test/mjsunit/regress/regress-504697280.js
+test/mjsunit/regress/regress-524.js
+test/mjsunit/regress/regress-667603.js
+test/mjsunit/regress/regress-862433.js
+test/mjsunit/regress/regress-944945.js
+test/mjsunit/regress/regress-crbug-1191886.js
+test/mjsunit/regress/regress-crbug-1235182.js
+test/mjsunit/regress/regress-crbug-357137.js
+test/mjsunit/regress/regress-crbug-869313.js
+
+# SKIP: --ignore-unhandled-promises suppresses the async assertion failure
+test/mjsunit/es8/async-await-interleaved.js
+
+# The test expects serialization to call a getter that rejects. Looking up
+# the missing serializer throws before the getter runs and satisfies assertThrowsAsync.
+# SKIP: requires d8.serializer to exercise the rejection
+test/mjsunit/harmony/regress/regress-418103036.js
+
+# SKIP: requires an asynchronous V8 GC task
+test/mjsunit/regress-432143539.js
+
+# SKIP: requires an asynchronous major GC before observing the WeakRef target
+test/mjsunit/regress/regress-crbug-42213031.js
+
+# The setter in regress-crbug-986187 passes 0. At the pinned revision any
+# argument with no recognized options selects a minor collection.
+# SKIP: requires V8's young-generation collection
+test/mjsunit/regress/regress-621869.js
+test/mjsunit/regress/regress-crbug-986187.js
+
+# SKIP: requires a major collection to promote a WeakSet and its key to old space
+test/mjsunit/regress/regress-948307.js
+
+# SKIP: the performance.measureMemory guard bypasses all assertions
+test/mjsunit/measure-memory-multiple-realms.js
+test/mjsunit/measure-memory.js
+
+# The generated expression exceeds Ekuma's parser nesting limit.
+test/mjsunit/compiler/conditional-chain.js
+
+# The test expects d8 to ignore an unrecognized import attribute.
+test/mjsunit/harmony/modules-import-attributes-4.mjs
+
+# For source with multiple early errors, V8's SyntaxError can name a
+# different violation from Ekuma's.
+# SKIP: compares V8-specific exception message wording
+test/mjsunit/duplicate-parameters.js
+test/mjsunit/error-tostring-omit.js
+test/mjsunit/es6/iteration-semantics.js
+test/mjsunit/es6/regexp-tostring.js
+test/mjsunit/es6/regress-arrow-cover-grammar-scope.js
+test/mjsunit/es6/regress-arrow-head-pattern-error-order.js
+test/mjsunit/es6/regress-arrow-reparse-strict-param.js
+test/mjsunit/es6/regress-class-member-init-reparse-super.js
+test/mjsunit/es6/regress-comma-expression-arrow-initializers.js
+test/mjsunit/es6/regress-conditional-chain-non-short-circuit.js
+test/mjsunit/es6/regress-for-of-async-property.js
+test/mjsunit/es6/regress-invalid-lhs-validate-expression.js
+test/mjsunit/es6/regress-member-template-expression-scope.js
+test/mjsunit/es6/regress-object-rest-property-validation.js
+test/mjsunit/es6/regress-preparser-validate-formals-on-body-error.js
+test/mjsunit/es6/regress-static-field-await-identifier.js
+test/mjsunit/es6/regress-strict-eval-destructuring-subpattern.js
+test/mjsunit/es6/regress-strict-octal-after-rbrace.js
+test/mjsunit/es6/regress-strict-param-error-order.js
+test/mjsunit/es6/regress-subpattern-validate-expression.js
+test/mjsunit/es6/regress-super-optional-chain.js
+test/mjsunit/es6/regress-yield-expression-scope.js
+test/mjsunit/es6/string-endswith.js
+test/mjsunit/es6/string-replace.js
+test/mjsunit/es6/super.js
+test/mjsunit/function-call.js
+test/mjsunit/harmony/array-sort-comparefn.js
+test/mjsunit/harmony/async-for-of-non-iterable.js
+test/mjsunit/harmony/bigint/tostring-toolong.js
+test/mjsunit/harmony/dataview-accessors.js
+test/mjsunit/harmony/index-fields-nonextensible-global-proxy.js
+test/mjsunit/harmony/private-accessors.js
+test/mjsunit/harmony/private-reference-logical-assignment-short-circuit.js
+test/mjsunit/harmony/regress-for-using-closure-assignment.js
+test/mjsunit/harmony/regress/regress-463528051.js
+test/mjsunit/harmony/set-difference.js
+test/mjsunit/harmony/set-intersection.js
+test/mjsunit/harmony/set-is-disjoint-from.js
+test/mjsunit/harmony/set-is-subset-of.js
+test/mjsunit/harmony/set-is-superset-of.js
+test/mjsunit/harmony/shadowrealm-evaluate.js
+test/mjsunit/harmony/shadowrealm-wrapped-function.js
+test/mjsunit/json-errors.js
+test/mjsunit/object-create.js
+test/mjsunit/object-define-property-length.js
+test/mjsunit/object-get-own-property-names.js
+test/mjsunit/parser/array-literal-fast-path.js
+test/mjsunit/regexp-static.js
+test/mjsunit/regexp-unicode-sets.js
+test/mjsunit/regress/regress-136048.js
+test/mjsunit/regress/regress-1494681.js
+test/mjsunit/regress/regress-1980.js
+test/mjsunit/regress/regress-375748220.js
+test/mjsunit/regress/regress-559408989.js
+test/mjsunit/regress/regress-6142.js
+test/mjsunit/regress/regress-633998.js
+test/mjsunit/regress/regress-852765.js
+test/mjsunit/regress/regress-crbug-1259950.js
+test/mjsunit/regress/regress-crbug-1278086.js
+test/mjsunit/regress/regress-crbug-1321899-3.js
+test/mjsunit/regress/regress-crbug-1339722-3.js
+test/mjsunit/regress/regress-crbug-1339722-7.js
+test/mjsunit/regress/regress-crbug-1467028.js
+test/mjsunit/regress/regress-crbug-1500898.js
+test/mjsunit/regress/regress-v8-11360.js
+test/mjsunit/regress/regress-v8-12122.js
+test/mjsunit/regress/regress-v8-12421.js
+test/mjsunit/regress/regress-v8-12729-1.mjs
+test/mjsunit/regress/regress-v8-12729.mjs
+test/mjsunit/regress/regress-v8-13037.js
+test/mjsunit/set-prototype-of-Object_prototype.js
+test/mjsunit/typedarray-constructor-mixed-bigint.js
+test/mjsunit/weakrefs/basics.js
+
+# Ekuma reports a SyntaxError at its parser nesting limit for eval source.
+# V8 expects a stack-overflow RangeError. big-object-literal also checks its message.
+test/mjsunit/big-object-literal.js
+test/mjsunit/regress/regress-1215653.js
+
+# SetMutableBinding throws ReferenceError on assignment to the module's own
+# uninitialized const z. V8 expects TypeError as it does for an import.
+test/mjsunit/modules-init3.mjs
+
+# IsArray follows each live proxy to the target array. V8 expects its stack
+# limit to trigger a RangeError along the way.
+test/mjsunit/array-isarray.js
+
+# These tests expect V8's implementation limits on parameter or argument
+# counts. Ekuma accepts the generated function and arrow parameter lists,
+# spread arguments to bind and ordinary calls, and the captures passed to a
+# RegExp replacement function.
+test/mjsunit/regress/regress-344664770.js
+test/mjsunit/regress/regress-689016.js
+test/mjsunit/regress/regress-786573.js
+test/mjsunit/regress/regress-crbug-902610-2.js
+test/mjsunit/regress/regress-crbug-902610.js
+
+# This test declares 65535 var bindings in strict eval, which needs 65536
+# registers including the eval completion slot and exceeds Ekuma's per-function
+# register ceiling (65535).
+test/mjsunit/compiler/regress-625966.js
+
+# V8 expects its regexp compiler to reject these large lookbehinds,
+# lookaheads and case-insensitive alternatives during exec or replace.
+# Ekuma can match these patterns.
+test/mjsunit/regress/regress-438523582.js
+test/mjsunit/regress/regress-503097371.js
+test/mjsunit/regress/regress-573263262.js
+test/mjsunit/regress/regress-578481635.js
+test/mjsunit/regress/regress-v8-12472.js
+
+# ECMA-402 UpdateLanguageId accepts the distinct, well-formed variant
+# subtags. Their combined length exceeds V8's 179-character ICU limit.
+test/mjsunit/regress/regress-557076207.js
+
+# V8 expects TypeError above its ICU formatting input limit. ECMA-402
+# ToIntlMathematicalValue accepts these BigInt and decimal string inputs.
+# It also rounds the string "1e-400" to zero. V8 expects "1E-400".
+test/mjsunit/regress/regress-567827593.js
+
+# TypedArray.prototype.map writes the callback result with TypedArraySetElement.
+# Shrinking the result buffer makes that index invalid and the write has no
+# effect. V8 expects an exception when the species returns the source array.
+test/mjsunit/regress/regress-crbug-1459172.js
+
+# Date.parse uses implementation-defined fallback formats for these inputs. V8
+# accepts legacy dates with UT or GMT, padded fields, unsigned six-digit
+# years, and offsets without a colon.
+test/mjsunit/date-parse.js
+test/mjsunit/json.js
+test/mjsunit/regress/regress-12256.js
+test/mjsunit/regress/regress-4640.js
+test/mjsunit/regress/regress-857.js
+test/mjsunit/regress/regress-crbug-422858.js
+
+# Object Environment Record HasBinding includes inherited properties. Ekuma's
+# strict assignment to the inherited writable binding creates an own global
+# property. d8 throws ReferenceError and leaves the property inherited.
+test/mjsunit/regress/regress-crbug-1105383.js
+
+# Annex B.3.2.1 preserves the arguments binding outside a block declaring a
+# function named arguments. V8 expects the function to replace the arguments
+# object.
+test/mjsunit/es6/block-sloppy-function.js
+test/mjsunit/regress/regress-declare-arguments-maybe-assigned.js
+
+# Sloppy functions have implementation-defined legacy arguments and caller
+# properties. V8 expects the original argument value through f.arguments and
+# omits these properties from the function's own keys.
+test/mjsunit/arguments-indirect.js
+
+# V8's Function.prototype.caller getter returns null for a foreign sloppy
+# function. Ekuma's getter throws a TypeError.
+test/mjsunit/regress/regress-523431532.js
+
+# The element's toLocaleString returns an array. ToString of that result calls
+# join, which can finish by converting the element to [object Object]. V8
+# elides the nested array as a cycle.
+test/mjsunit/array-tolocalestring.js
+
+# Number::toString uses the shortest significand that rounds to the original
+# Number. V8's expected base-5 string rounds to a different Number.
+test/mjsunit/number-tostring-big-integer.js
+
+# Iterator.prototype has 16 own string keys in Ekuma. V8 expects 14.
+test/mjsunit/es6/iterator-prototype.js
+
+# EnumerateObjectProperties collects enumerable keys from the proxy's
+# prototype. V8 rechecks their enumerability through the proxy's descriptor
+# trap.
+test/mjsunit/es6/proxies-for.js
+
+# CreateListFromArrayLike reads elements in ascending index order and throws
+# TypeError on non-String/Symbol values. V8 throws RangeError upfront for
+# length 2**33 before reading index 3 (undefined).
+test/mjsunit/es6/proxies-ownkeys.js
+
+# HasBinding and GetBindingValue each check the with object's property. V8
+# expects a single has trap before get.
+test/mjsunit/es6/proxies-with-unscopables.js
+
+# GetValue caches the converted property key in the reference used by
+# PutValue. V8 expects compound assignment to convert the key twice.
+test/mjsunit/keyed-load-null-receiver.js
+
+# Canonicalize uses Unicode simple case folding with the u and i flags. This
+# test expects V8's behavior when built without internationalization.
+test/mjsunit/es6/unicode-regexp-ignore-case-noi18n.js
+
+# Function.prototype.toString returns the available source text. V8 falls back
+# to native function syntax for a large source offset.
+test/mjsunit/harmony/function-tostring.js
+
+# CreateDateTimeFormat as amended by Temporal preserves the supplied IANA
+# identifier. V8 expects aliases for the same zone to resolve to one spelling.
+test/mjsunit/regress/regress-crbug-364374.js
+test/mjsunit/regress/regress-crbug-487322.js
+
+# UpdateLanguageId accepts the posix variant. UTS 35 maps POSIX to the va
+# extension during locale identifier conversion. V8 expects that conversion
+# when constructing Intl.Locale.
+test/mjsunit/regress/regress-549231120.js
+
+# The RegExp legacy static accessors check their receiver, and only input and
+# its alias have setters. V8 accepts other receivers and expects setters on
+# the read-only captures.
+test/mjsunit/fuzz-accessors.js
+test/mjsunit/regress/regress-5566.js
+
+# Ekuma rejects the deeply nested pattern in the RegExp constructor. V8
+# can reach its regexp compiler's size limit in RegExp.prototype.test.
+test/mjsunit/regress/regress-484904778.js
+
+# V8 expects Iterator.concat to call the inner iterator's return method
+# when its next method throws. Ekuma propagates the exception directly.
+test/mjsunit/harmony/iterator-concat.js
+
+# The computed auto-accessor's getter string includes its name in Ekuma.
+# V8 expects an anonymous native function.
+test/mjsunit/harmony/regress-auto-accessor-tostring.js
+
+# Reading the name of the deeply wrapped bound function succeeds in Ekuma.
+# V8 expects a stack-overflow RangeError.
+test/mjsunit/harmony/shadowrealm-wrapped-function-props-stack.js
+
+# These tests require V8's stack trace API.
+test/mjsunit/cross-realm-callsite.js
+test/mjsunit/error-constructors.js
+test/mjsunit/eval-origin.js
+test/mjsunit/eval-stack-trace.js
+test/mjsunit/harmony/shadowrealm-callsite-throw.js
+test/mjsunit/harmony/shadowrealm-type-error-copy.js
+test/mjsunit/harmony/shadowrealm-type-error-prepare-stack-trace.js
+test/mjsunit/mjsunit-assertion-error.js
+test/mjsunit/regress/regress-2564.js
+test/mjsunit/regress/regress-3404.js
+test/mjsunit/regress/regress-3718.js
+test/mjsunit/regress/regress-450328966.js
+test/mjsunit/regress/regress-5245.js
+test/mjsunit/regress/regress-5342.js
+test/mjsunit/regress/regress-547027738.js
+test/mjsunit/regress/regress-561672123.js
+test/mjsunit/regress/regress-576225189.js
+test/mjsunit/regress/regress-596718.js
+test/mjsunit/regress/regress-693500.js
+test/mjsunit/regress/regress-crbug-109362.js
+test/mjsunit/regress/regress-crbug-1440685.js
+test/mjsunit/regress/regress-crbug-393988.js
+test/mjsunit/regress/regress-crbug-435825.js
+test/mjsunit/regress/regress-crbug-489597.js
+test/mjsunit/regress/regress-crbug-505370.js
+test/mjsunit/regress/regress-crbug-599067.js
+test/mjsunit/regress/regress-v8-7848.js
+test/mjsunit/stack-traces-class-fields.js
+test/mjsunit/stack-traces-custom-lazy.js
+test/mjsunit/stack-traces.js
+
+# V8 throws a SyntaxError for a global function declaration named NaN.
+test/mjsunit/regress/redeclaration-error-types.js
+
+# This test requires V8's cross-realm Promise constructor access check.
+test/mjsunit/regress/regress-v8-12705.js
+
+# This test requires a separate realm microtask queue.
+test/mjsunit/d8/d8-realm-microtask-queue.js
+
+# SKIP: Ekuma does not support WebAssembly
+test/mjsunit/harmony/regress/regress-511329274.js
+test/mjsunit/regress/wasm/
+test/mjsunit/shared-memory/wasm/
+test/mjsunit/wasm/
+
+# These tests require the Worker global.
+test/mjsunit/d8/d8-fuzzable-worker.js
+test/mjsunit/d8/d8-worker-onerror-arguments.js
+test/mjsunit/d8/d8-worker-onerror-exception.js
+test/mjsunit/d8/d8-worker-onerror-settimeout.js
+test/mjsunit/d8/d8-worker-onerror.js
+test/mjsunit/d8/d8-worker-onmessage-ping-pong.js
+test/mjsunit/d8/regress-389573438.js
+test/mjsunit/d8/regress-511626668.js
+test/mjsunit/d8/regress-517967108.js
+test/mjsunit/d8/regress-564550564.js
+test/mjsunit/harmony/atomics-value-check.js
+test/mjsunit/harmony/atomics-waitasync-1thread-2timeout.js
+test/mjsunit/harmony/atomics-waitasync-1thread-buffer-out-of-scope-timeout.js
+test/mjsunit/harmony/atomics-waitasync-1thread-timeout.js
+test/mjsunit/harmony/atomics-waitasync-1thread-timeouts-and-no-timeouts.js
+test/mjsunit/harmony/error-cause.js
+test/mjsunit/harmony/sharedarraybuffer-worker-gc-stress.js
+test/mjsunit/rab-gsab-transfer-to-worker.js
+test/mjsunit/regress/regress-1006629.js
+test/mjsunit/regress/regress-1205290.js
+test/mjsunit/regress/regress-1212404.js
+test/mjsunit/regress/regress-1221035.js
+test/mjsunit/regress/regress-1232620.js
+test/mjsunit/regress/regress-1353555.js
+test/mjsunit/regress/regress-1376663.js
+test/mjsunit/regress/regress-1415210.js
+test/mjsunit/regress/regress-1502014.js
+test/mjsunit/regress/regress-368467195.js
+test/mjsunit/regress/regress-437956096.js
+test/mjsunit/regress/regress-439522866.js
+test/mjsunit/regress/regress-558005441.js
+test/mjsunit/regress/regress-566974863.js
+test/mjsunit/regress/regress-574438306.js
+test/mjsunit/regress/regress-821368.js
+test/mjsunit/regress/regress-chromium-1194026.js
+test/mjsunit/regress/regress-crbug-1162473.js
+test/mjsunit/regress/regress-crbug-1237153.js
+test/mjsunit/regress/regress-crbug-1412487.js
+test/mjsunit/regress/regress-crbug-1421198.js
+test/mjsunit/regress/regress-crbug-722871.js
+test/mjsunit/regress/regress-crbug-9161.js
+test/mjsunit/regress/regress-v8-12219.js
+test/mjsunit/regress/regress-value-serializer.js
+
+# These tests require d8.test.createAccessCheckedObject and Realm.shared.
+# d8-test-access-check also changes policies with d8.test.setAccessPolicy.
+test/mjsunit/d8/d8-test-access-check.js
+test/mjsunit/regress/regress-580533679.js
+
+# d8.test.createAccessCheckedInterceptorObject intercepts named reads when
+# access is denied. setAccessPolicy changes the policy on existing instances.
+test/mjsunit/d8/d8-test-access-checked-interceptor-object.js
+test/mjsunit/regress/regress-577242074.js
+
+# d8.test.createInterceptorObject installs a native named-property getter.
+test/mjsunit/d8/d8-test-interceptor.js
+
+# This test requires d8.test.verifySourcePositions on a wrapped function.
+test/mjsunit/regress/regress-500174491.js
+
+# d8.profiler.setOnProfileEndListener registers a callback for the CPU profile
+# produced by console.profileEnd.
+test/mjsunit/regress/regress-1394663.js
+test/mjsunit/regress/regress-490446682.js
+
+# These tests require d8.serializer.serialize and deserialize. The crbug
+# cases modify the serialized bytes and expect the V8 decoder to reject them.
+test/mjsunit/regress/regress-14433.js
+test/mjsunit/regress/regress-40060821.js
+test/mjsunit/regress/regress-crbug-1381404.js
+test/mjsunit/regress/regress-crbug-1402139.js
+test/mjsunit/value-serializer.js
+
+# These tests require d8.debugger to run with the debugger active.
+test/mjsunit/regress/regress-13652.js
+test/mjsunit/regress/regress-562529689.js
+test/mjsunit/regress/regress-577255778.js
+
+# SKIP: requires d8.debugger.enable() before the dynamic import
+test/mjsunit/regress/regress-crbug-1442801.js
+
+# This test uses d8.constants.maxFixedArrayCapacity and expects key enumeration
+# to throw RangeError above V8's fixed-array capacity.
+test/mjsunit/regress/regress-crbug-1057653.js
+
+# These tests require performance.measureMemory(). regress-371237560 also
+# depends on asynchronous promise resolution.
+test/mjsunit/regress/regress-1494164.js
+test/mjsunit/regress/regress-371237560.js
+
+# These tests require Intl.v8BreakIterator.
+test/mjsunit/regress/regress-crbug-714696.js
+test/mjsunit/test-builtins-setup.js
+
+# V8 marks the bugs directory as expected to fail.
+test/mjsunit/bugs/bug-1344252.js
+test/mjsunit/bugs/bug-222.js
+test/mjsunit/bugs/bug-617.js
+test/mjsunit/bugs/bug-941049.js
+test/mjsunit/bugs/bug-proto.js
+
+# Mozilla
+
+# SKIP: mozilla.status excludes these cases from the default run
+test/mozilla/data/ecma/Array/15.4.4.5-3.js
+test/mozilla/data/ecma_3/Array/regress-322135-03.js
+test/mozilla/data/ecma_3/Array/regress-322135-04.js
+test/mozilla/data/ecma_3/Date/15.9.3.2-1.js
+test/mozilla/data/ecma_3/RegExp/regress-307456.js
+test/mozilla/data/ecma_3/RegExp/regress-330684.js
+test/mozilla/data/js1_2/function/Number.js
+test/mozilla/data/js1_5/Array/regress-101964.js
+test/mozilla/data/js1_5/Array/regress-157652.js
+test/mozilla/data/js1_5/Array/regress-330812.js
+test/mozilla/data/js1_5/Array/regress-465980-02.js
+test/mozilla/data/js1_5/GC/regress-319980-01.js
+test/mozilla/data/js1_5/GC/regress-324278.js
+test/mozilla/data/js1_5/GC/regress-338653.js
+test/mozilla/data/js1_5/GC/regress-346794.js
+test/mozilla/data/js1_5/GC/regress-348532.js
+test/mozilla/data/js1_5/Regress/regress-271716-n.js
+test/mozilla/data/js1_5/Regress/regress-280769-1.js
+test/mozilla/data/js1_5/Regress/regress-280769-5.js
+test/mozilla/data/js1_5/Regress/regress-312588.js
+test/mozilla/data/js1_5/Regress/regress-319391.js
+test/mozilla/data/js1_5/Regress/regress-350253.js
+test/mozilla/data/js1_5/Regress/regress-422348.js
+test/mozilla/data/js1_5/Regress/regress-462292.js
+test/mozilla/data/js1_5/decompilation/regress-443071-01.js
+test/mozilla/data/js1_5/extensions/regress-313500.js
+test/mozilla/data/js1_5/extensions/regress-325269.js
+test/mozilla/data/js1_5/extensions/regress-330569.js
+test/mozilla/data/js1_5/extensions/regress-342960.js
+test/mozilla/data/js1_5/extensions/regress-345967.js
+test/mozilla/data/js1_5/extensions/regress-351448.js
+
+# SKIP: builds strings or function sources hundreds of megabytes long
+test/mozilla/data/js1_5/Function/regress-338001.js
+test/mozilla/data/js1_5/Function/regress-338121-01.js
+test/mozilla/data/js1_5/Function/regress-338121-02.js
+test/mozilla/data/js1_5/Function/regress-338121-03.js
+test/mozilla/data/js1_5/Regress/regress-303213.js
+
+# SKIP: calls Function.prototype.apply with nearly 17 million arguments
+test/mozilla/data/js1_5/Array/regress-350256-03.js
+
+# SKIP: repeatedly doubles a string until the engine exhausts its string limit
+test/mozilla/data/js1_5/Regress/regress-3649-n.js
+
+# SKIP: assumes the August UTC offsets in 1900, 1965, and 1970 all match the 2005 offset
+test/mozilla/data/js1_5/Regress/regress-58116.js
+
+# SKIP: upstream disables the test body on every host with quit() or a commented-out call
+test/mozilla/data/ecma_3/Statements/regress-121744.js
+test/mozilla/data/js1_5/extensions/regress-338804-01.js
+
+# SKIP: requires SpiderMonkey's Script object
+test/mozilla/data/js1_3/extensions/script-001.js
+test/mozilla/data/js1_5/extensions/regress-220584.js
+test/mozilla/data/js1_5/extensions/regress-225831.js
+test/mozilla/data/js1_5/extensions/regress-226507.js
+test/mozilla/data/js1_5/extensions/regress-237461.js
+test/mozilla/data/js1_5/extensions/regress-291213.js
+test/mozilla/data/js1_5/extensions/regress-313938.js
+test/mozilla/data/js1_5/extensions/regress-338804-02.js
+test/mozilla/data/js1_5/extensions/regress-354541-01.js
+test/mozilla/data/js1_5/extensions/regress-354541-02.js
+test/mozilla/data/js1_5/extensions/regress-354541-03.js
+test/mozilla/data/js1_5/extensions/regress-354541-04.js
+test/mozilla/data/js1_5/extensions/regress-355655.js
+test/mozilla/data/js1_5/extensions/regress-355982.js
+test/mozilla/data/js1_5/extensions/regress-356402.js
+test/mozilla/data/js1_5/extensions/regress-359024.js
+test/mozilla/data/js1_5/extensions/regress-361552.js
+test/mozilla/data/js1_5/extensions/regress-367118-01.js
+test/mozilla/data/js1_5/extensions/regress-367118-02.js
+test/mozilla/data/js1_5/extensions/regress-367119-01.js
+test/mozilla/data/js1_5/extensions/regress-367119-02.js
+test/mozilla/data/js1_5/extensions/regress-367120-01.js
+test/mozilla/data/js1_5/extensions/regress-367120-02.js
+
+# SKIP: requires browser globals or DOM objects
+test/mozilla/data/js1_5/Regress/regress-127243.js
+test/mozilla/data/js1_5/Regress/regress-233483-2.js
+test/mozilla/data/js1_5/Regress/regress-233483.js
+test/mozilla/data/js1_5/Regress/regress-246964.js
+test/mozilla/data/js1_5/Regress/regress-320032.js
+test/mozilla/data/js1_5/Regress/regress-328012.js
+test/mozilla/data/js1_5/Regress/regress-328897.js
+test/mozilla/data/js1_5/Regress/regress-341360.js
+test/mozilla/data/js1_5/Regress/regress-344804.js
+test/mozilla/data/js1_5/Regress/regress-418540.js
+test/mozilla/data/js1_5/Regress/regress-425360.js
+test/mozilla/data/js1_5/Regress/regress-453024.js
+test/mozilla/data/js1_5/Regress/regress-466747.js
+test/mozilla/data/js1_5/Regress/regress-475645-02.js
+test/mozilla/data/js1_5/Regress/regress-476049.js
+test/mozilla/data/js1_5/extensions/regress-327608.js
+test/mozilla/data/js1_5/extensions/regress-340199.js
+test/mozilla/data/js1_5/extensions/regress-367121.js
+test/mozilla/data/js1_5/extensions/regress-367589.js
+test/mozilla/data/js1_5/extensions/regress-369404.js
+test/mozilla/data/js1_5/extensions/regress-372309.js
+test/mozilla/data/js1_5/extensions/regress-375344.js
+test/mozilla/data/js1_5/extensions/regress-406572.js
+test/mozilla/data/js1_5/extensions/regress-407019.js
+test/mozilla/data/js1_5/extensions/regress-407720.js
+test/mozilla/data/js1_5/extensions/regress-426711.js
+test/mozilla/data/js1_5/extensions/regress-436741.js
+test/mozilla/data/js1_5/extensions/regress-443569.js
+test/mozilla/data/js1_5/extensions/regress-454704.js
+test/mozilla/data/js1_5/extensions/regress-488995.js
+
+# SKIP: requires SpiderMonkey's toSource method
+test/mozilla/data/ecma_3/extensions/10.1.3-2.js
+test/mozilla/data/js1_5/extensions/regress-192465.js
+test/mozilla/data/js1_5/extensions/regress-245148.js
+test/mozilla/data/js1_5/extensions/regress-255245.js
+
+# SKIP: requires SpiderMonkey's uneval function
+test/mozilla/data/js1_5/extensions/regress-231518.js
+test/mozilla/data/js1_5/extensions/regress-245795.js
+test/mozilla/data/js1_5/extensions/regress-254375.js
+
+# SKIP: requires SpiderMonkey's disassembler
+test/mozilla/data/js1_5/extensions/regress-352291.js
+test/mozilla/data/js1_5/extensions/regress-380889.js
+test/mozilla/data/js1_5/extensions/regress-396326.js
+test/mozilla/data/js1_5/extensions/regress-422592.js
+
+# SKIP: requires SpiderMonkey's gczeal function
+test/mozilla/data/js1_5/extensions/regress-414755.js
+test/mozilla/data/js1_5/extensions/regress-416354.js
+test/mozilla/data/js1_5/extensions/regress-452168.js
+
+# SKIP: requires SpiderMonkey's watch method
+test/mozilla/data/js1_5/extensions/regress-385134.js
+test/mozilla/data/js1_5/extensions/regress-390597.js
+test/mozilla/data/js1_5/extensions/regress-454040.js
+
+# SKIP: requires SpiderMonkey's clone function
+test/mozilla/data/js1_5/Regress/regress-127557.js
+test/mozilla/data/js1_5/extensions/regress-300079.js
+
+# SKIP: requires SpiderMonkey's evalcx function
+test/mozilla/data/js1_5/extensions/regress-394967.js
+test/mozilla/data/js1_5/extensions/regress-446386.js
+
+# SKIP: requires SpiderMonkey's debugger trap function
+test/mozilla/data/js1_5/extensions/regress-431428.js
+
+# SKIP: requires the SpiderMonkey shell's it object
+test/mozilla/data/js1_5/Regress/regress-89474.js
+
+# SKIP: requires SpiderMonkey's __noSuchMethod__ hook
+test/mozilla/data/js1_5/extensions/regress-375183.js
+
+# SKIP: requires the SpiderMonkey shell's seal function
+test/mozilla/data/js1_5/extensions/regress-449657.js
+
+# SKIP: requires SpiderMonkey's shapeOf function
+test/mozilla/data/js1_5/extensions/regress-479551.js
+
+# PASS/FAIL: mozilla.status permits either outcome on the default Intl build
+test/mozilla/data/ecma/Statements/12.6.3-2.js
+test/mozilla/data/ecma_3/Date/15.9.5.5-02.js
+test/mozilla/data/ecma_3/Number/15.7.4.3-02.js
+test/mozilla/data/ecma_3/RegExp/regress-289669.js
+test/mozilla/data/ecma_3/RegExp/regress-311414.js
+test/mozilla/data/js1_5/Array/regress-99120-01.js
+test/mozilla/data/js1_5/Array/regress-99120-02.js
+test/mozilla/data/js1_5/GC/regress-383269-01.js
+test/mozilla/data/js1_5/GC/regress-383269-02.js
+test/mozilla/data/js1_5/Regress/regress-169559.js
+test/mozilla/data/js1_5/Regress/regress-211590.js
+test/mozilla/data/js1_5/Regress/regress-290575.js
+test/mozilla/data/js1_5/Regress/regress-347306-01.js
+test/mozilla/data/js1_5/Regress/regress-404755.js
+test/mozilla/data/js1_5/Regress/regress-416628.js
+test/mozilla/data/js1_5/Regress/regress-98901.js
+test/mozilla/data/js1_5/String/regress-157334-01.js
+test/mozilla/data/js1_5/String/regress-314890.js
+test/mozilla/data/js1_5/String/regress-322772.js
+test/mozilla/data/js1_5/String/regress-56940-01.js
+test/mozilla/data/js1_5/String/regress-56940-02.js
+test/mozilla/data/js1_5/decompilation/regress-344120.js
+test/mozilla/data/js1_5/decompilation/regress-346892.js
+test/mozilla/data/js1_5/decompilation/regress-346902.js
+test/mozilla/data/js1_5/decompilation/regress-346915.js
+test/mozilla/data/js1_5/decompilation/regress-349484.js
+test/mozilla/data/js1_5/decompilation/regress-349491.js
+test/mozilla/data/js1_5/decompilation/regress-349596.js
+test/mozilla/data/js1_5/decompilation/regress-349650.js
+test/mozilla/data/js1_5/decompilation/regress-349663.js
+test/mozilla/data/js1_5/decompilation/regress-350242.js
+test/mozilla/data/js1_5/decompilation/regress-350263.js
+test/mozilla/data/js1_5/decompilation/regress-350271.js
+test/mozilla/data/js1_5/decompilation/regress-350666.js
+test/mozilla/data/js1_5/decompilation/regress-351104.js
+test/mozilla/data/js1_5/decompilation/regress-351219.js
+test/mozilla/data/js1_5/decompilation/regress-351597.js
+test/mozilla/data/js1_5/decompilation/regress-351693.js
+test/mozilla/data/js1_5/decompilation/regress-351705.js
+test/mozilla/data/js1_5/decompilation/regress-351793.js
+test/mozilla/data/js1_5/decompilation/regress-352013.js
+test/mozilla/data/js1_5/decompilation/regress-352022.js
+test/mozilla/data/js1_5/decompilation/regress-352073.js
+test/mozilla/data/js1_5/decompilation/regress-352202.js
+test/mozilla/data/js1_5/decompilation/regress-352312.js
+test/mozilla/data/js1_5/decompilation/regress-352360.js
+test/mozilla/data/js1_5/decompilation/regress-352375.js
+test/mozilla/data/js1_5/decompilation/regress-352453.js
+test/mozilla/data/js1_5/decompilation/regress-352649.js
+test/mozilla/data/js1_5/decompilation/regress-353000.js
+test/mozilla/data/js1_5/decompilation/regress-353120.js
+test/mozilla/data/js1_5/decompilation/regress-353146.js
+test/mozilla/data/js1_5/decompilation/regress-354878.js
+test/mozilla/data/js1_5/decompilation/regress-355992.js
+test/mozilla/data/js1_5/decompilation/regress-356083.js
+test/mozilla/data/js1_5/decompilation/regress-356248.js
+test/mozilla/data/js1_5/decompilation/regress-375639.js
+test/mozilla/data/js1_5/decompilation/regress-375882.js
+test/mozilla/data/js1_5/decompilation/regress-376564.js
+test/mozilla/data/js1_5/decompilation/regress-383721.js
+test/mozilla/data/js1_5/decompilation/regress-406555.js
+test/mozilla/data/js1_5/decompilation/regress-460870.js
+test/mozilla/data/js1_5/extensions/regress-363258.js
+test/mozilla/data/js1_5/extensions/regress-371636.js
+
+# The pinned Mozilla runner counts FAILED! output as a pass for -n tests.
+# These tests print FAILED! when valid JavaScript completes normally.
+# SKIP: expects a TypeError from new RegExp(regexp, flags) with valid flags
+test/mozilla/data/ecma_3/RegExp/15.10.4.1-5-n.js
+
+# SKIP: expects a SyntaxError for consecutive function declarations without a semicolon
+test/mozilla/data/js1_2/function/function-001-n.js
+test/mozilla/data/js1_3/Script/function-001-n.js
+test/mozilla/data/js1_3/regress/function-001-n.js
+
+# SKIP: compares the implementation-specific TypeError message for a method call
+test/mozilla/data/js1_5/Regress/regress-355556.js
+
+# SKIP: compares SpiderMonkey-specific TypeError message wording
+test/mozilla/data/js1_5/Regress/regress-328664.js
+test/mozilla/data/js1_5/Regress/regress-372364.js
+
+# SKIP: placeholder unconditionally fails with "NO TESTS EXIST"
+test/mozilla/data/ecma_2/RegExp/exec-001.js
+test/mozilla/data/ecma_2/String/replace-001.js
+
+# Built-in function length properties are configurable and built-in functions
+# do not expose the enumerable prototype properties these tests expect.
+test/mozilla/data/ecma/Array/15.4.4.3-1.js
+test/mozilla/data/ecma/Array/15.4.4.4-1.js
+test/mozilla/data/ecma/Array/15.4.4.4-2.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.2-1.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.3-1.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.4.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.5-1.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.6.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.7.js
+test/mozilla/data/ecma/String/15.5.4.10-1.js
+test/mozilla/data/ecma/String/15.5.4.11-1.js
+test/mozilla/data/ecma/String/15.5.4.11-5.js
+test/mozilla/data/ecma/String/15.5.4.12-1.js
+test/mozilla/data/ecma/String/15.5.4.7-2.js
+test/mozilla/data/ecma/String/15.5.4.8-1.js
+test/mozilla/data/ecma/String/15.5.4.9-1.js
+test/mozilla/data/ecma/extensions/15.1.2.1-1.js
+
+# Unicode case mappings have changed since these tests were written.
+test/mozilla/data/ecma/String/15.5.4.11-2.js
+test/mozilla/data/ecma/String/15.5.4.12-3.js
+test/mozilla/data/ecma/String/15.5.4.12-4.js
+test/mozilla/data/ecma/String/15.5.4.12-5.js
+
+# These tests expect SpiderMonkey shell functions or object extensions.
+test/mozilla/data/ecma_3/extensions/7.9.1.js
+test/mozilla/data/ecma_3/extensions/regress-385393-03.js
+test/mozilla/data/js1_5/GC/regress-418128.js
+test/mozilla/data/js1_5/Object/regress-362872-01.js
+test/mozilla/data/js1_5/Object/regress-362872-02.js
+test/mozilla/data/js1_5/Regress/regress-213482.js
+test/mozilla/data/js1_5/Regress/regress-240577.js
+test/mozilla/data/js1_5/Regress/regress-313967-01.js
+test/mozilla/data/js1_5/Regress/regress-313967-02.js
+test/mozilla/data/js1_5/Regress/regress-314401.js
+test/mozilla/data/js1_5/Regress/regress-355344.js
+test/mozilla/data/js1_5/Regress/regress-361467.js
+test/mozilla/data/js1_5/Regress/regress-385393-06.js
+test/mozilla/data/js1_5/Regress/regress-407323.js
+test/mozilla/data/js1_5/Regress/regress-506567.js
+test/mozilla/data/js1_5/extensions/regress-226078.js
+test/mozilla/data/js1_5/extensions/regress-303277.js
+test/mozilla/data/js1_5/extensions/regress-304897.js
+test/mozilla/data/js1_5/extensions/regress-306738.js
+test/mozilla/data/js1_5/extensions/regress-311161.js
+test/mozilla/data/js1_5/extensions/regress-311583.js
+test/mozilla/data/js1_5/extensions/regress-311792-01.js
+test/mozilla/data/js1_5/extensions/regress-312278.js
+test/mozilla/data/js1_5/extensions/regress-313630.js
+test/mozilla/data/js1_5/extensions/regress-313803.js
+test/mozilla/data/js1_5/extensions/regress-314874.js
+test/mozilla/data/js1_5/extensions/regress-328556.js
+test/mozilla/data/js1_5/extensions/regress-336409-1.js
+test/mozilla/data/js1_5/extensions/regress-336409-2.js
+test/mozilla/data/js1_5/extensions/regress-336410-1.js
+test/mozilla/data/js1_5/extensions/regress-336410-2.js
+test/mozilla/data/js1_5/extensions/regress-347306-02.js
+test/mozilla/data/js1_5/extensions/regress-351973.js
+test/mozilla/data/js1_5/extensions/regress-352261.js
+test/mozilla/data/js1_5/extensions/regress-355339.js
+test/mozilla/data/js1_5/extensions/regress-361360.js
+test/mozilla/data/js1_5/extensions/regress-361558.js
+test/mozilla/data/js1_5/extensions/regress-361856.js
+test/mozilla/data/js1_5/extensions/regress-361964.js
+test/mozilla/data/js1_5/extensions/regress-363988.js
+test/mozilla/data/js1_5/extensions/regress-369696-01.js
+test/mozilla/data/js1_5/extensions/regress-375801.js
+test/mozilla/data/js1_5/extensions/regress-381211.js
+test/mozilla/data/js1_5/extensions/regress-385393-09.js
+test/mozilla/data/js1_5/extensions/regress-407501.js
+test/mozilla/data/js1_5/extensions/regress-420612.js
+test/mozilla/data/js1_5/extensions/regress-435345-01.js
+test/mozilla/data/js1_5/extensions/regress-44009.js
+test/mozilla/data/js1_5/extensions/regress-454142.js
+test/mozilla/data/js1_5/extensions/regress-455413.js
+test/mozilla/data/js1_5/extensions/regress-459606.js
+test/mozilla/data/js1_5/extensions/regress-465145.js
+test/mozilla/data/js1_5/extensions/regress-465276.js
+test/mozilla/data/js1_5/extensions/regress-472787.js
+test/mozilla/data/js1_5/extensions/regress-90596-001.js
+test/mozilla/data/js1_5/extensions/regress-90596-002.js
+test/mozilla/data/js1_5/extensions/regress-96284-001.js
+test/mozilla/data/js1_5/extensions/regress-96284-002.js
+
+# These cases use legacy SpiderMonkey syntax or obsolete escape sequences.
+test/mozilla/data/ecma/Array/15.4.5.1-1.js
+test/mozilla/data/ecma/LexicalConventions/7.7.4.js
+test/mozilla/data/ecma_2/RegExp/hex-001.js
+test/mozilla/data/ecma_3/Unicode/uc-003.js
+test/mozilla/data/js1_2/regexp/hexadecimal.js
+test/mozilla/data/js1_5/GC/regress-316885-01.js
+test/mozilla/data/js1_5/GetSet/getset-002.js
+test/mozilla/data/js1_5/GetSet/regress-353264.js
+test/mozilla/data/js1_5/Regress/regress-249211.js
+test/mozilla/data/js1_5/Regress/regress-309242.js
+test/mozilla/data/js1_5/Regress/regress-326453.js
+test/mozilla/data/js1_5/Regress/regress-349648.js
+test/mozilla/data/js1_5/Regress/regress-350692.js
+test/mozilla/data/js1_5/Regress/regress-352009.js
+test/mozilla/data/js1_5/Regress/regress-354924.js
+test/mozilla/data/js1_5/Regress/regress-355341.js
+test/mozilla/data/js1_5/Regress/regress-360969-03.js
+test/mozilla/data/js1_5/Regress/regress-360969-04.js
+test/mozilla/data/js1_5/Regress/regress-361617.js
+test/mozilla/data/js1_5/Regress/regress-362583.js
+test/mozilla/data/js1_5/extensions/catchguard-001.js
+test/mozilla/data/js1_5/extensions/catchguard-002.js
+test/mozilla/data/js1_5/extensions/catchguard-003.js
+test/mozilla/data/js1_5/extensions/getset-001.js
+test/mozilla/data/js1_5/extensions/getset-003.js
+test/mozilla/data/js1_5/extensions/regress-104077.js
+test/mozilla/data/js1_5/extensions/regress-335700.js
+test/mozilla/data/js1_5/extensions/regress-346494.js
+test/mozilla/data/js1_5/extensions/regress-346494-01.js
+test/mozilla/data/js1_5/extensions/regress-349616.js
+test/mozilla/data/js1_5/extensions/regress-350312-02.js
+test/mozilla/data/js1_5/extensions/regress-350312-03.js
+test/mozilla/data/js1_5/extensions/regress-350531.js
+test/mozilla/data/js1_5/extensions/regress-351102-01.js
+test/mozilla/data/js1_5/extensions/regress-351102-02.js
+test/mozilla/data/js1_5/extensions/regress-351102-06.js
+test/mozilla/data/js1_5/extensions/regress-352060.js
+test/mozilla/data/js1_5/extensions/regress-352281.js
+test/mozilla/data/js1_5/extensions/regress-355622.js
+test/mozilla/data/js1_5/extensions/regress-355736.js
+test/mozilla/data/js1_5/extensions/regress-356085.js
+test/mozilla/data/js1_5/extensions/regress-356106.js
+test/mozilla/data/js1_5/extensions/regress-358594-01.js
+test/mozilla/data/js1_5/extensions/regress-358594-02.js
+test/mozilla/data/js1_5/extensions/regress-358594-03.js
+test/mozilla/data/js1_5/extensions/regress-358594-04.js
+test/mozilla/data/js1_5/extensions/regress-358594-05.js
+test/mozilla/data/js1_5/extensions/regress-358594-06.js
+test/mozilla/data/js1_5/extensions/regress-361346.js
+test/mozilla/data/js1_5/extensions/regress-367501-01.js
+test/mozilla/data/js1_5/extensions/regress-367501-02.js
+test/mozilla/data/js1_5/extensions/regress-367501-03.js
+test/mozilla/data/js1_5/extensions/regress-367501-04.js
+test/mozilla/data/js1_5/extensions/regress-367630.js
+test/mozilla/data/js1_5/extensions/regress-374589.js
+test/mozilla/data/js1_5/extensions/regress-379523.js
+test/mozilla/data/js1_5/extensions/regress-380581.js
+test/mozilla/data/js1_5/extensions/regress-380831.js
+test/mozilla/data/js1_5/extensions/regress-381205.js
+test/mozilla/data/js1_5/extensions/regress-381304.js
+test/mozilla/data/js1_5/extensions/regress-383965.js
+test/mozilla/data/js1_5/extensions/regress-418730.js
+test/mozilla/data/js1_5/extensions/regress-421621.js
+test/mozilla/data/js1_5/extensions/regress-432075.js
+test/mozilla/data/js1_5/extensions/regress-452178.js
+test/mozilla/data/js1_5/extensions/regress-452565.js
+
+# These remaining legacy expectations also fail in V8. The pinned
+# mozilla.status documents the individual FAIL and FAIL_OK entries.
+test/mozilla/data/ecma/Date/15.9.5.js
+test/mozilla/data/ecma/GlobalObject/15.1.2.2-2.js
+test/mozilla/data/ecma/String/15.5.4.6-2.js
+test/mozilla/data/ecma/String/15.5.4.8-2.js
+test/mozilla/data/ecma/TypeConversion/9.3.1-3.js
+test/mozilla/data/ecma_2/RegExp/constructor-001.js
+test/mozilla/data/ecma_2/RegExp/function-001.js
+test/mozilla/data/ecma_2/RegExp/properties-001.js
+test/mozilla/data/ecma_2/RegExp/regress-001.js
+test/mozilla/data/ecma_3/Array/15.5.4.8-01.js
+test/mozilla/data/ecma_3/Array/regress-387501.js
+test/mozilla/data/ecma_3/LexicalConventions/7.9.1.js
+test/mozilla/data/ecma_3/Object/8.6.1-01.js
+test/mozilla/data/ecma_3/RegExp/15.10.4.1-6.js
+test/mozilla/data/ecma_3/RegExp/15.10.6.2-2.js
+test/mozilla/data/ecma_3/RegExp/regress-375711.js
+test/mozilla/data/ecma_3/RegExp/regress-375715-04.js
+test/mozilla/data/ecma_3/Unicode/regress-352044-01.js
+test/mozilla/data/ecma_3/Unicode/uc-001.js
+test/mozilla/data/ecma_3/extensions/regress-274152.js
+test/mozilla/data/ecma_3/extensions/regress-368516.js
+test/mozilla/data/js1_2/Array/array_split_1.js
+test/mozilla/data/js1_2/Objects/toString-001.js
+test/mozilla/data/js1_2/String/concat.js
+test/mozilla/data/js1_2/function/Function_object.js
+test/mozilla/data/js1_2/function/String.js
+test/mozilla/data/js1_2/function/regexparg-1.js
+test/mozilla/data/js1_2/function/tostring-1.js
+test/mozilla/data/js1_2/function/tostring-2.js
+test/mozilla/data/js1_2/operator/equality.js
+test/mozilla/data/js1_2/regexp/RegExp_input.js
+test/mozilla/data/js1_2/regexp/RegExp_input_as_array.js
+test/mozilla/data/js1_2/regexp/RegExp_lastIndex.js
+test/mozilla/data/js1_2/regexp/RegExp_multiline.js
+test/mozilla/data/js1_2/regexp/RegExp_multiline_as_array.js
+test/mozilla/data/js1_2/regexp/beginLine.js
+test/mozilla/data/js1_2/regexp/endLine.js
+test/mozilla/data/js1_2/regexp/regress-6359.js
+test/mozilla/data/js1_2/regexp/regress-9141.js
+test/mozilla/data/js1_2/regexp/simple_form.js
+test/mozilla/data/js1_2/regexp/string_split.js
+test/mozilla/data/js1_2/version120/boolean-001.js
+test/mozilla/data/js1_2/version120/regress-99663.js
+test/mozilla/data/js1_4/Functions/function-001.js
+test/mozilla/data/js1_5/Array/regress-313153.js
+test/mozilla/data/js1_5/Array/regress-474529.js
+test/mozilla/data/js1_5/Date/regress-301738-02.js
+test/mozilla/data/js1_5/Date/regress-309925-02.js
+test/mozilla/data/js1_5/Error/regress-465377.js
+test/mozilla/data/js1_5/Exceptions/errstack-001.js
+test/mozilla/data/js1_5/Exceptions/regress-123002.js
+test/mozilla/data/js1_5/Exceptions/regress-257751.js
+test/mozilla/data/js1_5/Exceptions/regress-315147.js
+test/mozilla/data/js1_5/Exceptions/regress-332472.js
+test/mozilla/data/js1_5/Expressions/regress-96526-delelem.js
+test/mozilla/data/js1_5/Function/10.1.6-01.js
+test/mozilla/data/js1_5/LexicalConventions/regress-343675.js
+test/mozilla/data/js1_5/LexicalConventions/regress-469940.js
+test/mozilla/data/js1_5/Regress/regress-103602.js
+test/mozilla/data/js1_5/Regress/regress-106244.js
+test/mozilla/data/js1_5/Regress/regress-119719.js
+test/mozilla/data/js1_5/Regress/regress-167328.js
+test/mozilla/data/js1_5/Regress/regress-172699.js
+test/mozilla/data/js1_5/Regress/regress-173067.js
+test/mozilla/data/js1_5/Regress/regress-179524.js
+test/mozilla/data/js1_5/Regress/regress-224956.js
+test/mozilla/data/js1_5/Regress/regress-230216-2.js
+test/mozilla/data/js1_5/Regress/regress-234389.js
+test/mozilla/data/js1_5/Regress/regress-240317.js
+test/mozilla/data/js1_5/Regress/regress-243869.js
+test/mozilla/data/js1_5/Regress/regress-248444.js
+test/mozilla/data/js1_5/Regress/regress-252892.js
+test/mozilla/data/js1_5/Regress/regress-295052.js
+test/mozilla/data/js1_5/Regress/regress-315974.js
+test/mozilla/data/js1_5/Regress/regress-317476.js
+test/mozilla/data/js1_5/Regress/regress-317533.js
+test/mozilla/data/js1_5/Regress/regress-320119.js
+test/mozilla/data/js1_5/Regress/regress-321874.js
+test/mozilla/data/js1_5/Regress/regress-323314-1.js
+test/mozilla/data/js1_5/Regress/regress-325925.js
+test/mozilla/data/js1_5/Regress/regress-336100.js
+test/mozilla/data/js1_5/Regress/regress-352197.js
+test/mozilla/data/js1_5/Regress/regress-352208.js
+test/mozilla/data/js1_5/Regress/regress-352604.js
+test/mozilla/data/js1_5/Regress/regress-383674.js
+test/mozilla/data/js1_5/Regress/regress-410852.js
+test/mozilla/data/js1_5/Regress/regress-417893.js
+test/mozilla/data/js1_5/Regress/regress-418504.js
+test/mozilla/data/js1_5/Regress/regress-420919.js
+test/mozilla/data/js1_5/Scope/regress-185485.js
+test/mozilla/data/js1_5/decompilation/regress-437288-02.js
+test/mozilla/data/js1_5/decompilation/regress-456964-01.js
+test/mozilla/data/js1_5/decompilation/regress-457824.js
+test/mozilla/data/js1_5/decompilation/regress-460116-01.js
+test/mozilla/data/js1_5/decompilation/regress-460116-02.js
+test/mozilla/data/js1_5/decompilation/regress-460116-03.js
+test/mozilla/data/js1_5/decompilation/regress-460501.js
+test/mozilla/data/js1_5/decompilation/regress-461110.js
+test/mozilla/data/js1_5/extensions/no-such-method.js
+test/mozilla/data/js1_5/extensions/regress-322957.js
+test/mozilla/data/js1_5/extensions/regress-333541.js
+test/mozilla/data/js1_5/extensions/regress-348986.js
+test/mozilla/data/js1_5/extensions/regress-352094.js
+test/mozilla/data/js1_5/extensions/regress-352455.js
+test/mozilla/data/js1_5/extensions/regress-352604.js
+test/mozilla/data/js1_5/extensions/regress-353214.js
+test/mozilla/data/js1_5/extensions/regress-355497.js
+test/mozilla/data/js1_5/extensions/regress-356378.js
+test/mozilla/data/js1_5/extensions/regress-361571.js
+test/mozilla/data/js1_5/extensions/regress-365869.js
+test/mozilla/data/js1_5/extensions/regress-367923.js
+test/mozilla/data/js1_5/extensions/regress-368859.js
+test/mozilla/data/js1_5/extensions/regress-369696-02.js
+test/mozilla/data/js1_5/extensions/regress-369696-03.js
+test/mozilla/data/js1_5/extensions/regress-376052.js
+test/mozilla/data/js1_5/extensions/regress-382509.js
+test/mozilla/data/js1_5/extensions/regress-384680.js
+test/mozilla/data/js1_5/extensions/regress-420869-01.js
+test/mozilla/data/js1_5/extensions/regress-424257.js
+test/mozilla/data/js1_5/extensions/regress-424683-01.js
+test/mozilla/data/js1_5/extensions/regress-429739.js
+test/mozilla/data/js1_5/extensions/regress-469625.js
+test/mozilla/data/js1_5/extensions/regress-50447.js
+test/mozilla/data/js1_5/extensions/regress-50447-1.js
+test/mozilla/data/js1_5/extensions/scope-001.js
+test/mozilla/data/js1_5/extensions/toLocaleFormat-01.js
+test/mozilla/data/js1_5/extensions/toLocaleFormat-02.js
+
+# WebKit
+
+# SKIP: webkit.status excludes sorting this sparse array with length 10,000,001
+test/webkit/array-sort-small-sparse-array-with-large-length.js
+
+# SKIP: webkit.status excludes the 4 GiB replacement in lower-limits mode
+test/webkit/string-replacement-outofmemory.js
+
+# SKIP: compares V8-specific exception message wording
+test/webkit/JSON-stringify-replacer.js
+test/webkit/Object-create.js
+test/webkit/Object-defineProperties.js
+test/webkit/array-defineOwnProperty.js
+test/webkit/array-every.js
+test/webkit/break-ASI.js
+test/webkit/class-constructor-return.js
+test/webkit/class-syntax-call.js
+test/webkit/class-syntax-declaration.js
+test/webkit/class-syntax-default-constructor.js
+test/webkit/class-syntax-expression.js
+test/webkit/class-syntax-extends.js
+test/webkit/class-syntax-name.js
+test/webkit/class-syntax-prototype.js
+test/webkit/class-syntax-semicolon.js
+test/webkit/class-syntax-super.js
+test/webkit/cyclic-prototypes.js
+test/webkit/delete-getters-setters.js
+test/webkit/dfg-check-structure-elimination-for-non-cell.js
+test/webkit/dfg-compare-final-object-to-final-object-or-other-when-both-proven-final-object.js
+test/webkit/dfg-compare-final-object-to-final-object-or-other-when-proven-final-object.js
+test/webkit/dfg-inline-arguments-use-from-all-the-places-broken.js
+test/webkit/dfg-peephole-compare-final-object-to-final-object-or-other-when-both-proven-final-object.js
+test/webkit/dfg-peephole-compare-final-object-to-final-object-or-other-when-proven-final-object.js
+test/webkit/exception-for-nonobject.js
+test/webkit/fast/js/JSON-parse-reviver.js
+test/webkit/fast/js/Object-defineProperty.js
+test/webkit/fast/js/Promise-resolve-with-itself.js
+test/webkit/fast/js/arguments.js
+test/webkit/fast/js/array-prototype-properties.js
+test/webkit/fast/js/function-constructor-error.js
+test/webkit/fast/js/function-toString-parentheses.js
+test/webkit/fast/js/kde/parse.js
+test/webkit/fast/js/modify-non-references.js
+test/webkit/fast/js/number-toString.js
+test/webkit/fast/js/numeric-escapes-in-string-literals.js
+test/webkit/fast/js/object-extra-comma.js
+test/webkit/fast/js/object-prototype-properties.js
+test/webkit/fast/js/primitive-property-access-edge-cases.js
+test/webkit/fast/js/read-modify-eval.js
+test/webkit/fast/js/regexp-no-extensions.js
+test/webkit/fast/js/regexp-range-out-of-order.js
+test/webkit/fast/js/toString-overrides.js
+test/webkit/fast/regex/early-acid3-86.js
+test/webkit/fast/regex/invalid-range-in-class.js
+test/webkit/fast/regex/lastIndex.js
+test/webkit/function-declaration.js
+test/webkit/function-prototype-descriptor.js
+test/webkit/function-toString-object-literals.js
+test/webkit/instance-of-immediates.js
+test/webkit/js-continue-break-restrictions.js
+test/webkit/no-semi-insertion-at-end-of-script.js
+test/webkit/parser-xml-close-comment.js
+test/webkit/preventExtensions.js
+test/webkit/property-getters-and-setters.js
+test/webkit/regexp-compile-crash.js
+test/webkit/regexp-compile.js
+
+# Ekuma uses the same anonymous %ThrowTypeError% for both accessors of
+# Function.prototype.caller and arguments. V8 expects distinct accessors
+# and prints the caller getter as a named native function.
+test/webkit/fast/js/basic-strict-mode.js
+
+# Ekuma parses "1 January -1 UTC" as year -1. V8 expects an invalid date
+# and a RangeError from toISOString().
+test/webkit/fast/js/date-toisostring.js
+
+# Array.prototype.sort writes the sorted element back with Set. V8 leaves
+# index 0 inherited when sorting an array-like object with one element.
+test/webkit/fast/js/array-functions-non-arrays.js

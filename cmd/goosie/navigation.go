@@ -715,9 +715,16 @@ func (f *framePath) applyNavResult(result navResult) {
 			if f.tabMgr.Active() != tab || tab.Session() != sess {
 				return
 			}
+			f.scrollMu.Lock()
+			defer f.scrollMu.Unlock()
 			vp := f.sched.Viewport()
-			vp.Offset = frame.Point{X: int32(x), Y: int32(y)}
+			vp.Offset = f.cssScrollToDev(x, y)
 			f.sched.SetViewport(vp)
+			clamped := f.sched.Viewport().Offset
+			tab.SetScrollX(clamped.X)
+			tab.SetScrollY(clamped.Y)
+			f.lastSyncedScrollX = clamped.X
+			f.lastSyncedScrollY = clamped.Y
 		})
 		sess.SetPrintCallback(func() {
 			if f.tabMgr.Active() == tab && tab.Session() == sess {
@@ -795,7 +802,7 @@ func (f *framePath) restoreTraversalScroll(tab *tabs.Tab, result navResult) {
 		Size:   f.devSize(),
 	})
 	if sess := result.session; sess != nil {
-		sess.SyncViewportScroll(0, float64(y))
+		f.syncSessionScroll(sess, frame.Point{Y: y})
 	}
 }
 
@@ -903,14 +910,16 @@ func (f *framePath) restoreHistoryScroll(tab *tabs.Tab, y int32) {
 	if y < 0 {
 		y = 0
 	}
+	tab.SetScrollX(0)
 	tab.SetScrollY(y)
 	f.sched.SetViewport(frame.Viewport{
 		Offset: frame.Point{Y: y},
 		Size:   f.devSize(),
 	})
+	f.lastSyncedScrollX = 0
 	f.lastSyncedScrollY = y
 	if sess := tab.Session(); sess != nil {
-		sess.SyncViewportScroll(0, float64(y))
+		f.syncSessionScroll(sess, frame.Point{Y: y})
 	}
 }
 

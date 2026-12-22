@@ -30,6 +30,7 @@ type Session struct {
 	Styles       map[dom.NodeID]*style.ComputedStyle
 	PseudoStyles map[style.PseudoKey]*style.ComputedStyle
 	Arena        *layout.Arena
+	spareArena   *layout.Arena
 
 	metrics     layout.Metrics
 	viewportW   float32
@@ -1841,11 +1842,12 @@ func (s *Session) Reflow(viewportW float32) error {
 	if s.Arena != nil {
 		hint = len(s.Arena.Objects)
 	}
-	candidate := layout.BuildWithGeneratedImagesHint(s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages, hint)
+	candidate := layout.BuildIntoArena(s.takeSpareArena(), s.Doc, s.animatedLayoutStyles(), s.PseudoStyles, s.generatedImages, hint)
 	candidate.Metrics = newCachedMetrics(s.metrics)
 	candidate.NaturalSizes = s.natural
 	layout.Block(candidate, layout.ObjectID(1), viewportW, s.viewportH)
 	if err := validateArenaPrePositioning(candidate); err != nil {
+		s.spareArena = candidate
 		return err
 	}
 	layout.Inline(candidate, layout.ObjectID(1))
@@ -1853,6 +1855,7 @@ func (s *Session) Reflow(viewportW float32) error {
 	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), viewportW, s.viewportH)
 	if err := validateArena(candidate); err != nil {
+		s.spareArena = candidate
 		return err
 	}
 	if s.imgReservation != nil {
@@ -1933,17 +1936,28 @@ func (s *Session) Reflow(viewportW float32) error {
 		imgLocked = false
 		s.jsRT.SetViewportRect(0, 0, s.viewportW, s.viewportH)
 		s.jsRT.SetDevicePixelRatio(float64(s.dpr))
-		for i := range candidate.Objects {
-			if n := candidate.Objects[i].Node; n != nil {
-				s.jsRT.SetElementRect(int(n.ID), candidate.Objects[i].X, candidate.Objects[i].Y, candidate.Objects[i].W, candidate.Objects[i].H)
-				s.jsRT.SetElementSize(n, float64(candidate.Objects[i].W), float64(candidate.Objects[i].H))
+		hasIO, hasRO := s.jsRT.HasLayoutObservers()
+		if hasIO || hasRO {
+			for i := range candidate.Objects {
+				if n := candidate.Objects[i].Node; n != nil {
+					if hasIO {
+						s.jsRT.SetElementRect(int(n.ID), candidate.Objects[i].X, candidate.Objects[i].Y, candidate.Objects[i].W, candidate.Objects[i].H)
+					}
+					if hasRO {
+						s.jsRT.SetElementSize(n, float64(candidate.Objects[i].W), float64(candidate.Objects[i].H))
+					}
+				}
+			}
+			if hasIO {
+				s.jsRT.CheckIntersections()
+			}
+			if hasRO {
+				s.jsRT.DrainResizeObservers()
 			}
 		}
-		s.jsRT.CheckIntersections()
-		s.jsRT.DrainResizeObservers()
 	}
 	candidate.Metrics = s.metrics
-	s.Arena = candidate
+	s.commitArena(candidate)
 	s.arenaTreeSeq = s.Doc.TreeSeq()
 	s.layoutDirty.Store(false)
 	s.selActive = false
@@ -3351,6 +3365,7 @@ func (s *Session) Close() {
 	defer s.lifecycleMu.Unlock()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.spareArena = nil
 	for n := s.active; n != nil && n.Element(); n = n.Parent {
 		css.SetActive(n, false)
 	}
@@ -3537,11 +3552,13 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		s.styleResolver = style.NewResolver(s.sheets)
 	}
 	if incremental, ok := s.styleResolver.ResolveInteractiveStates(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
+		s.styleDirty.Store(false)
 		s.workCounts.styleNodeVisits.Add(uint64(incremental.Visited))
 		s.syncTransitions(incremental.PreviousStyles, s.Styles, time.Now())
 		layoutChanged := interactiveLayoutChanged(incremental, s.Styles, s.PseudoStyles)
 		if !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, incremental.Nodes) {
 			s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
+			s.layoutDirty.Store(false)
 			s.opMu.Unlock()
 			return nil
 		}
@@ -3552,8 +3569,10 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		s.PseudoStyles = make(map[style.PseudoKey]*style.ComputedStyle)
 	}
 	if delta, ok := s.styleResolver.ResolveViewportIncrementalDelta(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles); ok {
+		s.styleDirty.Store(false)
 		s.workCounts.styleNodeVisits.Add(uint64(delta.Visited))
 		if delta.Visited == 0 && s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() {
+			s.layoutDirty.Store(false)
 			s.opMu.Unlock()
 			return nil
 		}
@@ -3561,6 +3580,7 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 		layoutChanged := interactiveLayoutChanged(delta, s.Styles, s.PseudoStyles)
 		if s.Doc.TreeSeq() == s.arenaTreeSeq && !layoutChanged && !s.hasInFlightStyles() && s.Arena.RefreshComputedStylesForNodes(s.Styles, delta.Nodes) {
 			s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
+			s.layoutDirty.Store(false)
 			s.opMu.Unlock()
 			return nil
 		}
@@ -3569,12 +3589,14 @@ func (s *Session) RestyleAndReflow(viewportW float32) error {
 	}
 	styles := s.styleResolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)
 	pseudoStyles := s.styleResolver.ResolvePseudoElements(s.Doc, styles, s.customFonts)
+	s.styleDirty.Store(false)
 	s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
 	s.syncTransitions(s.Styles, styles, time.Now())
 	if s.Doc.TreeSeq() == s.arenaTreeSeq && !s.hasInFlightStyles() && sameLayoutStyles(s.Styles, styles) && sameLayoutPseudoStyles(s.PseudoStyles, pseudoStyles) && s.Arena.RefreshComputedStyles(styles) {
 		s.Arena.RefreshPlaceholderStyles(pseudoStyles)
 		s.Styles = styles
 		s.PseudoStyles = pseudoStyles
+		s.layoutDirty.Store(false)
 		s.opMu.Unlock()
 		return nil
 	}
@@ -3866,8 +3888,37 @@ func (s *Session) SyncViewportScroll(x, y float64) {
 	if s.jsRT == nil {
 		return
 	}
-	s.jsRT.SetWindowScrollX(x)
-	s.jsRT.SetWindowScrollY(y)
+	s.jsRT.SyncWindowScroll(x, y)
+}
+
+func (s *Session) ViewportScroll() (float64, float64) {
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
+	if s.jsRT == nil {
+		return 0, 0
+	}
+	return s.jsRT.WindowScrollX(), s.jsRT.WindowScrollY()
+}
+
+func (s *Session) takeSpareArena() *layout.Arena {
+	a := s.spareArena
+	s.spareArena = nil
+	return a
+}
+
+func (s *Session) commitArena(candidate *layout.Arena) {
+	if s.Arena != nil && s.Arena != candidate {
+		s.spareArena = s.Arena
+	}
+	s.Arena = candidate
+}
+
+func (s *Session) HasViewportDependentPositioning() bool {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.Arena != nil && s.Arena.HasViewportDependentPos
 }
 
 func (s *Session) mediaOptions() css.MediaOptions {

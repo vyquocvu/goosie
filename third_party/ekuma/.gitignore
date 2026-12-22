@@ -1,0 +1,16 @@
+.DS_Store
+
+# Local external test suite checkouts and caches
+/.test262
+/.v8
+/.icu
+/.icu-cldr
+/.icu-zoneinfo.zip
+
+# Test binaries and profiles
+*.test
+*.prof
+*.pprof
+
+# Local scratch directory
+/.claude

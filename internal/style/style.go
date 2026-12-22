@@ -263,11 +263,47 @@ type RareStyle struct {
 	FontWidth              string
 	FontLanguageOverride   string
 	MathStyle              string
+	inheritedOnly          bool
+}
+
+func (r *RareStyle) hasInherited() bool {
+	return r.CounterResetRaw != "" ||
+		r.CounterSetRaw != "" ||
+		r.CounterIncrementRaw != "" ||
+		r.ListStylePosition != "" ||
+		r.FontVariant != "" ||
+		r.FontVariantCaps != "" ||
+		r.FontVariantLigatures != "" ||
+		r.FontVariantEastAsian != "" ||
+		r.FontVariantAlternates != "" ||
+		r.FontVariantPosition != "" ||
+		r.FontVariantEmoji != "" ||
+		r.FontFeatureSettings != "" ||
+		r.FontVariationSettings != "" ||
+		r.FontKerning != "" ||
+		r.FontOpticalSizing != "" ||
+		r.FontSizeAdjust != "" ||
+		r.FontSynthesis != "" ||
+		r.FontSynthesisWeight != "" ||
+		r.FontSynthesisStyle != "" ||
+		r.FontSynthesisSmallCaps != "" ||
+		r.FontSynthesisPosition != "" ||
+		r.FontStretch != "" ||
+		r.FontWidth != "" ||
+		r.FontLanguageOverride != "" ||
+		r.MathStyle != ""
 }
 
 func (s *ComputedStyle) ensureRare() *RareStyle {
 	if s.Rare == nil {
 		s.Rare = &RareStyle{}
+	} else if s.rareShared {
+		r := *s.Rare
+		r.inheritedOnly = false
+		s.Rare = &r
+		s.rareShared = false
+	} else if s.Rare.inheritedOnly {
+		s.Rare.inheritedOnly = false
 	}
 	return s.Rare
 }
@@ -275,12 +311,15 @@ func (s *ComputedStyle) ensureRare() *RareStyle {
 func (s *ComputedStyle) cloneRare() {
 	if s.Rare != nil {
 		r := *s.Rare
+		r.inheritedOnly = false
 		s.Rare = &r
+		s.rareShared = false
 	}
 }
 
 type ComputedStyle struct {
 	Rare                     *RareStyle
+	rareShared               bool
 	FlexBasisRaw             string
 	Animations               css.AnimationList
 	BorderImage              css.BorderImage
@@ -1954,14 +1993,16 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 	r.index.styleSlab = nil
 	r.index.styleSlabIdx = 0
 	r.index.useStyleSlab = true
+	r.index.resetMPC()
 	defer func() {
 		r.index.useStyleSlab = false
 		r.index.styleSlab = nil
 		r.index.styleSlabIdx = 0
+		r.index.mpc = nil
 	}()
 	canParallel := runtime.GOMAXPROCS(0) > 1 && !r.index.hasScope && !r.index.hasHas
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
-		resolveNodeTop(c, r.index, nil, result, vp, fonts, six, nil, false, canParallel)
+		resolveNodeTop(c, r.index, nil, result, vp, fonts, six, nil, false, canParallel, 0)
 	}
 	r.lastResultSize = len(result)
 	r.hasFullResolve = true
@@ -2030,6 +2071,16 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 	if pseudos == nil {
 		pseudos = make(map[PseudoKey]*ComputedStyle)
 	}
+	r.index.styleSlab = nil
+	r.index.styleSlabIdx = 0
+	r.index.useStyleSlab = true
+	r.index.resetMPC()
+	defer func() {
+		r.index.useStyleSlab = false
+		r.index.styleSlab = nil
+		r.index.styleSlabIdx = 0
+		r.index.mpc = nil
+	}()
 	six := css.NewSiblingIndex()
 	recordPrev := func(id dom.NodeID) {
 		if out.PreviousStyles == nil {
@@ -2258,16 +2309,17 @@ type nodeStylePair struct {
 
 func resolveNode(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
 	parentStyle := findParentStyle(n, result)
-	resolveNodeTop(n, index, slotted, result, vp, fonts, six, parentStyle, true, false)
+	resolveNodeTop(n, index, slotted, result, vp, fonts, six, parentStyle, true, false, ancestorBloomMask(n))
 }
 
-func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, parentStyle *ComputedStyle, hasContainer bool, canParallel bool) {
+func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, parentStyle *ComputedStyle, hasContainer bool, canParallel bool, ancestorMask uint64) {
 	if n == nil {
 		return
 	}
 	var selfStyle *ComputedStyle
 	if n.Element() {
-		selfStyle = computeStyleWithContainer(n, index, slotted, parentStyle, vp, fonts, six, result, hasContainer)
+		selfStyle = computeStyleWithContainer(n, index, slotted, parentStyle, vp, fonts, six, result, hasContainer, ancestorMask)
+		ancestorMask |= nodeBloomMask(n)
 		result[n.ID] = selfStyle
 		if selfStyle.ContainerType != "" && selfStyle.ContainerType != "normal" {
 			hasContainer = true
@@ -2313,10 +2365,10 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 			applyHostStyles(n, shadowSheets, selfStyle, pSize, vp, fonts, six)
 		}
 		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
-			resolveNodeTop(sc, shadowIndex, nil, result, vp, fonts, six, selfStyle, true, false)
+			resolveNodeTop(sc, shadowIndex, nil, result, vp, fonts, six, selfStyle, true, false, ^uint64(0))
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			resolveNodeTop(c, index, slottedRules, result, vp, fonts, six, selfStyle, true, false)
+			resolveNodeTop(c, index, slottedRules, result, vp, fonts, six, selfStyle, true, false, ancestorMask)
 		}
 		return
 	}
@@ -2333,7 +2385,7 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 			}
 		}
 		if !hasShadow && elemKids >= 32 {
-			resolveChildrenParallel(n, elemKids, index, selfStyle, result, vp, fonts)
+			resolveChildrenParallel(n, elemKids, index, selfStyle, result, vp, fonts, ancestorMask)
 			return
 		}
 	}
@@ -2346,11 +2398,11 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 			result[c.ID] = textStyle
 			continue
 		}
-		resolveNodeTop(c, index, nil, result, vp, fonts, six, selfStyle, hasContainer, canParallel)
+		resolveNodeTop(c, index, nil, result, vp, fonts, six, selfStyle, hasContainer, canParallel, ancestorMask)
 	}
 }
 
-func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, parentStyle *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts) {
+func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, parentStyle *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport, fonts *CustomFonts, ancestorMask uint64) {
 	kids := make([]*dom.Node, 0, elemKids)
 	var textStyle *ComputedStyle
 	for c := parent.FirstChild; c != nil; c = c.NextSibling {
@@ -2373,7 +2425,7 @@ func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, p
 	if workers < 2 {
 		six := css.NewSiblingIndex()
 		for _, c := range kids {
-			resolveNodeTop(c, index, nil, result, vp, fonts, six, parentStyle, false, false)
+			resolveNodeTop(c, index, nil, result, vp, fonts, six, parentStyle, false, false, ancestorMask)
 		}
 		return
 	}
@@ -2398,7 +2450,7 @@ func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, p
 			local := make([]nodeStylePair, 0, len(slice)*4)
 			var localMap map[dom.NodeID]*ComputedStyle
 			for _, c := range slice {
-				resolveSubtreeLocal(c, wIdx, parentStyle, vp, fonts, wSix, &local, &localMap)
+				resolveSubtreeLocal(c, wIdx, parentStyle, vp, fonts, wSix, &local, &localMap, ancestorMask)
 			}
 			chunks[wi] = local
 			fallbacks[wi] = localMap
@@ -2417,7 +2469,7 @@ func resolveChildrenParallel(parent *dom.Node, elemKids int, index *ruleIndex, p
 	}
 }
 
-func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, out *[]nodeStylePair, fallback *map[dom.NodeID]*ComputedStyle) {
+func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, out *[]nodeStylePair, fallback *map[dom.NodeID]*ComputedStyle, ancestorMask uint64) {
 	if n == nil {
 		return
 	}
@@ -2434,18 +2486,19 @@ func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedSty
 		if *fallback == nil {
 			*fallback = make(map[dom.NodeID]*ComputedStyle, 32)
 		}
-		resolveNodeTop(n, index, nil, *fallback, vp, fonts, six, parentStyle, true, false)
+		resolveNodeTop(n, index, nil, *fallback, vp, fonts, six, parentStyle, true, false, ancestorMask)
 		return
 	}
-	selfStyle := computeStyleWithContainer(n, index, nil, parentStyle, vp, fonts, six, nil, false)
+	selfStyle := computeStyleWithContainer(n, index, nil, parentStyle, vp, fonts, six, nil, false, ancestorMask)
 	*out = append(*out, nodeStylePair{id: n.ID, cs: selfStyle})
+	childMask := ancestorMask | nodeBloomMask(n)
 	if selfStyle.ContainerType != "" && selfStyle.ContainerType != "normal" {
 		if *fallback == nil {
 			*fallback = make(map[dom.NodeID]*ComputedStyle, 32)
 		}
 		(*fallback)[n.ID] = selfStyle
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			resolveNodeTop(c, index, nil, *fallback, vp, fonts, six, selfStyle, true, false)
+			resolveNodeTop(c, index, nil, *fallback, vp, fonts, six, selfStyle, true, false, childMask)
 		}
 		return
 	}
@@ -2459,7 +2512,7 @@ func resolveSubtreeLocal(n *dom.Node, index *ruleIndex, parentStyle *ComputedSty
 			continue
 		}
 		if c.Element() {
-			resolveSubtreeLocal(c, index, selfStyle, vp, fonts, six, out, fallback)
+			resolveSubtreeLocal(c, index, selfStyle, vp, fonts, six, out, fallback, childMask)
 		}
 	}
 }
@@ -2663,21 +2716,10 @@ func capSlice(s []cascadeEntry) int {
 }
 
 func computeStyle(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle) *ComputedStyle {
-	return computeStyleWithContainer(n, index, slotted, parent, vp, fonts, six, result, true)
+	return computeStyleWithContainer(n, index, slotted, parent, vp, fonts, six, result, true, ^uint64(0))
 }
 
-func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle, hasContainer bool) *ComputedStyle {
-	cs := index.allocStyle()
-	if parent != nil {
-		inheritFromParent(cs, parent)
-	}
-	cs.inheritedFont = readFontGroup(cs)
-
-	parentFontSize := float32(16)
-	if parent != nil {
-		parentFontSize = parent.FontSize
-	}
-
+func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, parent *ComputedStyle, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex, result map[dom.NodeID]*ComputedStyle, hasContainer bool, ancestorMask uint64) *ComputedStyle {
 	var normal, important []cascadeEntry
 	order := index.declCount
 	cands := index.candidates(n)
@@ -2731,6 +2773,9 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 				continue
 			}
 		} else {
+			if !cand.hasPart && (ancestorMask&cand.ancestorMask) != cand.ancestorMask {
+				continue
+			}
 			matchedSelector := cand.sel.MatchesIndexed(n, six)
 			if !matchedSelector && cand.hasPart {
 				for host := n.Parent; host != nil; host = host.Parent {
@@ -2762,6 +2807,32 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	}
 
 	hintDecls := presentationalHints(n, vp.W)
+
+	mpcEligible := index != nil && index.mpc != nil &&
+		len(inlineDecls) == 0 && len(hintDecls) == 0 &&
+		len(slotted) == 0 && len(startingMatched) == 0 &&
+		(!hasContainer || !index.hasContainerQuery) && !index.hasScope &&
+		n.ShadowRoot == nil &&
+		!(n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table")
+	mpcSlot := -1
+	if mpcEligible {
+		var cached *ComputedStyle
+		cached, mpcSlot = index.lookupMPC(parent, matched)
+		if cached != nil {
+			return cached
+		}
+	}
+
+	cs := index.allocStyle()
+	if parent != nil {
+		inheritFromParent(cs, parent)
+	}
+	cs.inheritedFont = readFontGroup(cs)
+
+	parentFontSize := float32(16)
+	if parent != nil {
+		parentFontSize = parent.FontSize
+	}
 
 	if cap := ruleDecls - ruleImportant + len(inlineDecls) + len(hintDecls); cap > 0 {
 		normal = index.normalScratch[:0]
@@ -2916,6 +2987,9 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	resolveCustomFont(cs, fonts)
 	if parent == nil {
 		cs.rootFontSize = cs.FontSize
+	}
+	if mpcEligible && mpcSlot >= 0 {
+		index.storeMPC(mpcSlot, parent, matched, cs)
 	}
 
 	return cs
@@ -4075,33 +4149,39 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.ListStyleType = parent.ListStyleType
 	cs.ListStyleTypeRaw = parent.ListStyleTypeRaw
 	cs.ListStyleImage = parent.ListStyleImage
-	if pr := parent.Rare; pr != nil {
-		cr := cs.ensureRare()
-		cr.CounterResetRaw = pr.CounterResetRaw
-		cr.CounterSetRaw = pr.CounterSetRaw
-		cr.CounterIncrementRaw = pr.CounterIncrementRaw
-		cr.ListStylePosition = pr.ListStylePosition
-		cr.FontVariant = pr.FontVariant
-		cr.FontVariantCaps = pr.FontVariantCaps
-		cr.FontVariantLigatures = pr.FontVariantLigatures
-		cr.FontVariantEastAsian = pr.FontVariantEastAsian
-		cr.FontVariantAlternates = pr.FontVariantAlternates
-		cr.FontVariantPosition = pr.FontVariantPosition
-		cr.FontVariantEmoji = pr.FontVariantEmoji
-		cr.FontFeatureSettings = pr.FontFeatureSettings
-		cr.FontVariationSettings = pr.FontVariationSettings
-		cr.FontKerning = pr.FontKerning
-		cr.FontOpticalSizing = pr.FontOpticalSizing
-		cr.FontSizeAdjust = pr.FontSizeAdjust
-		cr.FontSynthesis = pr.FontSynthesis
-		cr.FontSynthesisWeight = pr.FontSynthesisWeight
-		cr.FontSynthesisStyle = pr.FontSynthesisStyle
-		cr.FontSynthesisSmallCaps = pr.FontSynthesisSmallCaps
-		cr.FontSynthesisPosition = pr.FontSynthesisPosition
-		cr.FontStretch = pr.FontStretch
-		cr.FontWidth = pr.FontWidth
-		cr.FontLanguageOverride = pr.FontLanguageOverride
-		cr.MathStyle = pr.MathStyle
+	if pr := parent.Rare; pr != nil && pr.hasInherited() {
+		if pr.inheritedOnly {
+			cs.Rare = pr
+			cs.rareShared = true
+		} else {
+			cr := cs.ensureRare()
+			cr.CounterResetRaw = pr.CounterResetRaw
+			cr.CounterSetRaw = pr.CounterSetRaw
+			cr.CounterIncrementRaw = pr.CounterIncrementRaw
+			cr.ListStylePosition = pr.ListStylePosition
+			cr.FontVariant = pr.FontVariant
+			cr.FontVariantCaps = pr.FontVariantCaps
+			cr.FontVariantLigatures = pr.FontVariantLigatures
+			cr.FontVariantEastAsian = pr.FontVariantEastAsian
+			cr.FontVariantAlternates = pr.FontVariantAlternates
+			cr.FontVariantPosition = pr.FontVariantPosition
+			cr.FontVariantEmoji = pr.FontVariantEmoji
+			cr.FontFeatureSettings = pr.FontFeatureSettings
+			cr.FontVariationSettings = pr.FontVariationSettings
+			cr.FontKerning = pr.FontKerning
+			cr.FontOpticalSizing = pr.FontOpticalSizing
+			cr.FontSizeAdjust = pr.FontSizeAdjust
+			cr.FontSynthesis = pr.FontSynthesis
+			cr.FontSynthesisWeight = pr.FontSynthesisWeight
+			cr.FontSynthesisStyle = pr.FontSynthesisStyle
+			cr.FontSynthesisSmallCaps = pr.FontSynthesisSmallCaps
+			cr.FontSynthesisPosition = pr.FontSynthesisPosition
+			cr.FontStretch = pr.FontStretch
+			cr.FontWidth = pr.FontWidth
+			cr.FontLanguageOverride = pr.FontLanguageOverride
+			cr.MathStyle = pr.MathStyle
+			cr.inheritedOnly = true
+		}
 	}
 	cs.ColorScheme = parent.ColorScheme
 	if len(parent.Quotes) > 0 {

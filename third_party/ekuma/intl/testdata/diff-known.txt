@@ -1,0 +1,31 @@
+# Known differences between Ekuma (CLDR 49 / ECMA-402) and reference JS engines
+# (such as Node/V8) when running EKUMA_NODE_DIFF=1 go test -run '^TestIntlDiff$' ./intl.
+# Format: <case-id><TAB><reason>
+
+# Ekuma uses canonical IANA zone.tab names (America/Indiana/Indianapolis, America/Kentucky/Louisville);
+# ICU/Node returns legacy CLDR zone identifiers (America/Indianapolis, America/Louisville).
+locale.tzs:en-US	IANA canonical zone names vs ICU legacy IDs
+locale.tzs:en-US-u-rg-gbzzzz	IANA canonical zone names vs ICU legacy IDs
+
+# Ekuma follows UTS 35 / ECMA-402 by treating Zzzz/ZZ as unspecified in AddLikelySubtags and
+# canonicalizing legacy territory aliases (uk -> GB) in -u-rg- overrides.
+locale.core:en-Zzzz-ZZ	UTS 35 treats Zzzz/ZZ as unspecified in maximize
+locale.core:und-ZZ	CLDR 001 default h23 vs ICU resolving und-ZZ to US h12
+locale.core:zh-Zzzz-TW	UTS 35 treats Zzzz as unspecified in maximize
+locale.core:en-u-rg-ukzzzz	canonicalizes legacy region alias uk -> GB in -u-rg-
+
+# Ekuma uses proleptic Gregorian for the Buddhist calendar (matching Temporal / Intl Era & MonthCode);
+# ICU switches to the Julian calendar before 1582-10-15.
+dtf:ar-neg-year-buddhist	proleptic Gregorian Buddhist calendar vs ICU Julian cutover before 1582
+
+# Ekuma defaults missing CLDR plural range pairs (e.g. French one..many) and all ordinal
+# ranges (e.g. English ordinal 0..23) to the end category per UTS #35; ICU/Node returns "other".
+pr.select:fr-compact-long	missing CLDR plural range pair defaults to end category (UTS #35) vs ICU "other"
+pr.select:en-ordinal	ordinal plural ranges default to end category (UTS #35) vs ICU "other"
+
+# Formatted Arabic percentage range text is identical; Ekuma attributes adjacent U+061C ALM
+# bidi controls to their endpoints while ICU merges them into the shared separator part.
+nf.rp:ar-percent	U+061C bidi control source attribution on range separator
+
+# CLDR 49 dialect display name ("Simplified Chinese (China)") vs ICU ("Chinese (Simplified, China)").
+dn:en-variant	CLDR 49 dialect name for zh-Hans-CN

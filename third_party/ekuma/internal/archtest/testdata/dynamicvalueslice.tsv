@@ -1,0 +1,40 @@
+# Audited dynamic slice allocations and variadic appends.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.arrayToSpliced.append	newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
+builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
+ekuma.VM.mapProperties	bounded by maxValueElements
+ekuma.VM.objectOf	bounded by maxValueElements
+ekuma.VM.objectOfUnpolled	context-free ValueOf bounded by maxValueElements
+json.appendEscaped.append	input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
+json.writer.appendPrimitives.append	literal tokens <= 5 bytes with 32 bytes reserved for large buffers
+json.writer.appendQuote.append	scratch holds at most 6*quoteChunk bytes and reserve covers the entire copy
+json.writer.newline.append	at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
+json.writer.token.append	punctuation, keywords and formatted numbers up to 32 bytes after reserving space
+json.writer.writeResolved.append	reserves the full raw JSON length and copies at most PollChunk bytes per step
+runtime/collection.Table.Keys	live <= collection.MaxEntries and polls before reserving more than poll.Interval keys
+runtime/engine.ExecutionContext.TakeValueScratch	scratch pool bounded by caller <= MaxValueSliceLen
+runtime/engine.ExecutionContext.indexString	bounded by indexStringCount (1024)
+runtime/engine.ExecutionContext.indexString.append	i < indexStringCount bounds the appended zero values to 1024
+runtime/engine.ExecutionContext.linkFunc	template literal cooked/raw slices bounded by parser AST
+runtime/engine.agent.growStack	VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations
+runtime/engine.agent.releaseStack	VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack
+runtime/engine.agent.trySimpleNewWrapper	simple-new wrapper bounded by MaxInlineObjectValues
+runtime/engine.newGenerator	bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)
+runtime/internal/heap.DequeBuf.grow	polls for newCap > PollChunk when a poller is supplied
+runtime/internal/heap.MakeValues	length <= MaxValueSliceLen, engine.MakeValues polls at poll.Interval
+runtime/internal/heap.MakeValuesCap	capacity <= MaxValueSliceLen, engine polls at poll.Interval or caps at InitialArrayLikeCap
+runtime/internal/heap.NewDequeBuf	polls for capacity > PollChunk when a poller is supplied
+runtime/internal/heap.NewGlobalObject	context-free realm initialization requests zero or PrivateShapeThreshold slots
+runtime/internal/heap.NewPrependBuf	polls for capacity > PollChunk when a poller is supplied
+runtime/internal/heap.NewSharedDataBlock	NewArrayBufferObject checks MaxBufferLength and polls before byteLength > PollChunk
+runtime/internal/heap.Poller.CopyBufferBytes	scratch capacity capped at PollChunk bytes
+runtime/internal/heap.RealmPart.appendPackedJSONNumbers.append	four-byte null literal with 32 bytes reserved for large buffers
+runtime/internal/heap.StringBuf.Grow	polls for required length > PollChunk, otherwise capacity <= 2*PollChunk
+runtime/internal/heap.StringBuf.Write.append	len(p) <= PollChunk bytes and fits in spare capacity
+runtime/internal/heap.StringBuf.WriteString.append	len(s) <= PollChunk bytes and fits in spare capacity
+runtime/internal/heap.StringBuf.growDouble	doubled capacity <= 2*maxDoubleCap, callers poll for larger requests when a poller is supplied
+runtime/internal/heap.Value.AppendStringBytes.append	JSON and collection callers check shortstrings.MaxBytes or shortKeyBytes and reserve space
+runtime/internal/heap.appendSlice.append	combined length <= poll.Interval, element type restricted to Value, int32 or float64
+runtime/internal/heap.displayBigInt.append	fixed 64-byte buffer holds sign, prefix, up to 17 hex digits, bit count and punctuation
+runtime/internal/heap.newObjectWithStorage	large property lists and room hints poll before allocation except context-free NewObjectFromPropertiesUnpolled
+runtime/internal/heap.newTailObjectWithStorage	room hints poll before allocation, other calls bounded by inline, shared shape or presized array limits

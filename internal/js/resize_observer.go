@@ -41,19 +41,15 @@ type resizeState struct {
 }
 
 func setResizeState(r *Runtime, state *resizeState) {
+	r.resizeSt = state
 	_ = r.vm.Set(resizeStateKey, state)
 }
 
 func resizeStateOf(r *Runtime) *resizeState {
-	value := r.vm.Get(resizeStateKey)
-	if value == nil || goja.IsUndefined(value) {
+	if r == nil {
 		return nil
 	}
-	state, ok := value.Export().(*resizeState)
-	if !ok {
-		return nil
-	}
-	return state
+	return r.resizeSt
 }
 
 func (r *Runtime) setupResizeObserver() {
@@ -259,6 +255,10 @@ func (r *Runtime) deliverResizeObservers() {
 	}
 	state.mu.Lock()
 	state.notifyQueued = false
+	if len(state.observers) == 0 {
+		state.mu.Unlock()
+		return
+	}
 	observers := append([]*resizeObserver(nil), state.observers...)
 	rects := make(map[*dom.Node][2]float64, len(state.rects))
 	for node, size := range state.rects {

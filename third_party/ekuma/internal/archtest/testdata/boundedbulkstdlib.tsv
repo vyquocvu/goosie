@@ -1,0 +1,250 @@
+# Non-test functions in JS-input-facing runtime packages with bounded bulk stdlib calls.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.encodeInChunks	Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk
+builtin.escape	Grow capped to escapeRun (64 KiB)
+builtin.escapeRegExpPattern	chunked by mapChunk (64 KiB) with Grow capped to mapChunk
+builtin.getDifferenceSettings	slices.Contains over fixed Temporal unit list
+builtin.joinIntTypedArray	Grow capped to poll.Interval (64 KiB)
+builtin.mapASCIICase	Grow capped to mapChunk (64 KiB)
+builtin.mapInChunksLimited	Grow capped to mapChunk (64 KiB)
+builtin.padASCIIString	Grow capped to poll.Interval before polled writes
+builtin.prepareRegExpEscape	Grow capped to mapChunk (64 KiB)
+builtin.repeatString	small fast path (<= repeatChunk) or polled chunk loop
+builtin.searchBits	chunked by PollChunk in typed array search
+builtin.stringHTMLNative	chunked by mapChunk (64 KiB)
+builtin.stringOption	slices.Contains over small fixed option list
+builtin.unescapeRun	chunked to uriRun (64 KiB) by unescape
+builtin.uriDecodeRun	chunked to uriRun (64 KiB) by uriDecode
+builtin.uriEncode	Grow capped to uriRun (64 KiB)
+builtin.validateUnit	slices.Contains over fixed Temporal unit list
+builtin/intl.createCollator	clones short cached locale string (<= maxCachedLocaleLen)
+builtin/intl.createNumberFormat	currency code validated to 3 ASCII letters; small option list
+builtin/intl.displayNamesData.of	guarded by length bounds (region <= 3, script == 4, currency == 3)
+builtin/intl.greekUpper	ContainsRune over seven Greek vowels
+builtin/intl.newLocale	bounded subtag options (<= 4 chars) and small keyword slice
+builtin/intl.setDigitOptions	slices.Contains over fixed rounding mode list
+builtin/intl.stringLocaleCaseNative	slices.Contains over fixed 2-letter language list
+bytecode.validator.handlers	ekumavalidate-only bytecode verifier
+compiler.declaredFunctions	reverses hoisted function list once per scope
+compiler.fn.appends	checks small slice of candidate registers in single basic block
+compiler.fn.canAccumulate	checks small slice of candidate registers in single basic block
+compiler.fn.findTarget	checks label slice on enclosing statement stack
+compiler.fn.isTail	checks small tail-position expression list
+compiler.moduleRequests.add	sorts and compares module import attributes per import declaration
+compiler.newCompiler	clones filename string for stack traces
+compiler.sameConst	compares constant pool payloads
+compiler.scope.sortedBinds	clones local scope binding slice for deterministic eval-scope emission
+datetime.LoadZone	guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
+datetime.dayFromYearBig	fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
+datetime.makeDayLarge	fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
+datetime.primaryZoneID	guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
+datetime.scanner.legacyWord	guarded by sc.pos-start <= len("september") (9 bytes)
+datetime.zoneIDs	runs once via sync.Once over static IANA zone tables
+ekuma.ParseUnboundModule	clones host-supplied module name
+ekuma.Realm.newModule	clones host-supplied module name
+ekuma.Realm.newSyntheticModule	host-supplied synthetic module export names
+ekuma.VM.checkContainerCycle	bounded by maxValueDepth container nesting stack
+ekuma.VM.mapProperties	sorts Go map keys bounded by maxValueElements
+ekuma.VM.objectOfUnpolled	sorts Go map keys bounded by maxValueElements
+ekuma.enterSyncValueMap	host-supplied synthetic module export names
+intl/collate.Collator.generate	Grow capped to maxGrow (64 KiB) before polled loop
+intl/collate.CompareRootShiftedQuaternary	used only by ICU conformance harness
+intl/collate.appendNFD	Grow capped to maxGrow (64 KiB) before polled loop
+intl/collate.complexCandidates.find	compares short CLDR contraction entry (<= 8 runes)
+intl/collate.complexCandidates.longestPrefix	compares short CLDR contraction prefix (<= 8 runes)
+intl/collate.decodeTailoring	clones fixed CLDR tailoring table
+intl/collate.isTailoringHot	scans fixed-size MRU hot prefix (tailoringMRUHot = 4)
+intl/collate.matchComplex	compares short CLDR contraction entry (<= 8 runes)
+intl/date.Formatter.field	pads fractional second to <= 9 digits
+intl/date.NewFormat	clones bounded CLDR format cache keys on miss
+intl/date.NewStyleFormat	clones bounded CLDR style format cache keys on miss
+intl/date.dayPeriodRulesOf	scans short CLDR day-period locale key
+intl/date.fieldInSkeleton	operates on short CLDR skeleton
+intl/date.generatorFor	clones bounded CLDR generator cache keys on miss
+intl/date.intervalInfo.bestSkeleton	operates on short CLDR skeleton
+intl/date.localeChainFor	clones bounded CLDR locale cache key on miss
+intl/date.localeData.tables	scans short CLDR format pattern
+intl/date.localeDataFor	clones bounded CLDR locale and calendar cache keys on miss
+intl/date.newGenerator	sorts fixed CLDR available formats table
+intl/date.newIntervalInfo	operates on short CLDR interval pattern
+intl/date.pattern.clone	clones short CLDR pattern slice
+intl/date.pattern.hasLiteralRune	operates on short CLDR pattern
+intl/date.rangeFormat.normalizeHours	operates on short CLDR skeleton
+intl/date.replaceUnquotedFields	operates on short CLDR pattern
+intl/date.sortedKeys	sorts small CLDR pattern table keys
+intl/date.splitMessage	operates on short CLDR message pattern
+intl/date.splitSkeleton	operates on short CLDR skeleton
+intl/date.storeSpecificZoneCache	clones bounded CLDR time zone cache keys and values on miss
+intl/date.webCompatible	operates on short CLDR date pattern
+intl/date.zoneFormatter.exemplarCity	operates on bounded IANA time zone ID
+intl/displaynames.Names.Language	uppercases 2-3 char region subtag
+intl/displaynames.replacePair	operates on short CLDR display-name pattern
+intl/duration.decimal	trims bounded float decimal string
+intl/duration.separator	operates on short CLDR time separator pattern
+intl/list.makeSplitPattern	operates on short CLDR list pattern
+intl/list.nextPlaceable	operates on short CLDR list pattern
+intl/locale.CalendarsOf	slices.Contains over small CLDR calendar preference list
+intl/locale.Collations	clones small CLDR collation list
+intl/locale.ResolveLocale	slices.Contains over small supported extension values
+intl/locale.Tag.Canonicalize	clones Others (<= 33 singletons)
+intl/locale.TimeZones	clones fixed IANA time zone list
+intl/locale.WeekInfoOf	sorts <= 7 weekday entries
+intl/locale.applyAlias	operates on CLDR alias replacement (bounded)
+intl/locale.canonicalValue	lowercases 2-3 char CLDR subdivision region
+intl/locale.collationsOf	sorts small CLDR collation list (<= 16 items)
+intl/locale.filterVariants	slices.Contains checks tiny CLDR alias rule variants inside polled loop
+intl/locale.fromHost	operates on bounded host locale env var
+intl/locale.localeFromConfig	trims host config locale string
+intl/locale.matcher.bestAvailableLocale	truncates tag to maxAvailableLen before scanning
+intl/locale.regionOfSubdivision	uppercases 2-3 char subdivision prefix
+intl/locale.replacementRegion	slices.Contains over small CLDR region list
+intl/number.Decimal.plain	called only for small compact/plural decimals
+intl/number.Formatter.digitParts	Grow capped to scanStep (64 KiB)
+intl/number.Formatter.formatRangeParts	checks short CLDR range pattern
+intl/number.Formatter.unitPattern	trims short CLDR unit pattern
+intl/number.NewFormatter	clones bounded CLDR formatter cache keys on miss
+intl/number.ParseBacked	SetString bounded to maxBits = 1100 bits
+intl/number.Transliterate	Grow capped to scanStep (64 KiB)
+intl/number.compact.exponentForMagnitude	counts zeros in short CLDR compact pattern
+intl/number.concatLeadingZeros	small fast path (<= scanStep) or Grow capped to scanStep
+intl/number.concatWithDot	Grow capped to scanStep (64 KiB)
+intl/number.concatZeros	small fast path (<= scanStep) or Grow capped to scanStep
+intl/number.defaultCompactFor	clones bounded CLDR locale cache key on miss
+intl/number.isOnlyZeros	checks short CLDR compact pattern
+intl/number.parseAffix	scans short CLDR number affix
+intl/number.parseDecimal	Grow capped to scanStep (64 KiB)
+intl/number.parsePattern	scans short CLDR number pattern
+intl/number.shiftPointForPlural	strings.Repeat adds at most -e <= 402 zeros (mag >= -400, engineering exponent rounded down)
+intl/number.toRawPrecision	bounded by MaximumSignificantDigits (<= 21)
+intl/plural.indexDot	chunked by pollChunk (64 KiB)
+intl/plural.parseCondition	parses fixed CLDR plural rule
+intl/plural.parseRelation	parses fixed CLDR plural rule
+intl/plural.rangeTable	clones bounded CLDR locale cache key on miss
+intl/plural.rules	clones bounded CLDR locale cache key on miss
+intl/plural.trimLeftZeros	chunked by pollChunk (64 KiB)
+intl/plural.trimRightZeros	chunked by pollChunk (64 KiB)
+intl/segment.Boundaries	clones small stack buffer (len < 32)
+intl/segment.isTrieHot	scans fixed-size MRU hot prefix (trieMRUHot = 4)
+intl/segment.propertiesTable	runs once via sync.Once to inflate fixed embedded properties table
+json.Stringifier.stringify	strings.Repeat bounded to maxGap (10 spaces)
+modulegraph.Node.Exports	sorts exports with polled comparator
+numconv.FormatBigInt	Grow capped at formatLeafBits
+numconv.FormatBigInt.Text	input <= formatLeafBits bits
+numconv.LshBigInt.Lsh	input words plus whole shift words <= poll.Interval, at most one carry word
+numconv.MulBigInt.Mul	both operands <= arithLeafWords
+numconv.NumberToRadixString	zero padding bounded by binary64 exponent range and significand precision
+numconv.ParseBigInt.SetString	input <= parseLeafDigits
+numconv.QuoRemBigInt.QuoRem	dividend <= 2*arithLeafWords, larger divisors give a zero quotient
+numconv.RshBigInt.Rsh	input <= poll.Interval words
+numconv.appendHalfUp	exponential float64 suffix with at most 101 fractional digits
+numconv.approxReciprocal.Quo	divisor <= arithLeafWords and dividend <= 2*arithLeafWords+1 words
+numconv.exponent	exponential float64 output with precision <= 100
+numconv.fixExponent	exponential float64 suffix with precision <= 100
+numconv.formatBigDigits.QuoRem	dividend <= 2*arithLeafWords
+numconv.formatBigDigits.Text	input <= formatLeafBits bits
+numconv.formatPow2Digits	Grow capped at formatLeafBits
+numconv.isTie	exponential float64 output with at most 101 fractional digits
+numconv.mulAbs.Mul	larger operand <= arithLeafWords
+numconv.parseBigDigits.SetString	input <= parseLeafDigits
+numconv.precisionFixed	fixed notation adds at most seven bytes for -6 <= e < 0 to at most 100 significant digits
+numconv.quoRemAbs.QuoRem	divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
+numconv.radixPower.Exp	base <= 36 and exponent <= max(parseLeafDigits, formatLeafBits)
+numconv.shortestRadixDigits	trims the significand of a binary64 value
+numconv.shortestRadixDigits.Exp	radix <= 36 and exponent magnitude bounded by the binary64 ULP range
+numconv.shortestRadixDigits.Lsh	shifts the remainder of a binary64 rounding comparison by one bit
+numconv.shortestRadixDigits.QuoRem	binary64 scaled to the first grid point within half an ULP, bounded by the binary64 exponent and precision
+numconv.shortestRadixDigits.Text	significand bounded by binary64 precision plus two radix digits
+parser.ParseFunction	pre-allocates builder bounded by parsed function source length
+parser.alloc	grows AST arena slab bounded by parsed source size
+parser.listStack.alloc	grows AST arena slab bounded by parsed source size
+parser.parser.hasEvalPrivateName	checks private names in enclosing class stack
+parser.parser.normalizeTemplateRaw	pre-allocates builder bounded by template literal length inside polled loop
+parser.parser.scanBlockComment	scans chunks bounded by pollBytes inside polled loop
+parser.parser.stripUnderscores	bounded by pollBytes or chunks large numeric literals with polling
+parser.validateWTF8	validates chunks bounded by pollBytes inside polled loop
+regexp.Matcher.runASCII	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.Matcher.skip	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.Matcher.skipLong	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.ParseFlags	checks fixed 8-byte flag string
+regexp.Regexp.WholeLiteral	checks UTF-8 validity of compiled regexp literal
+regexp.buildFolds	runs once via sync.Once to build static Unicode case-fold table
+regexp.foldClosure	clones small Unicode case-fold equivalence class (<= 4 runes)
+regexp.index	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.indexByte2	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.indexFoldASCII	scans chunks bounded by pollChunk inside polled matcher loop
+regexp.lookupStringPropertyData	sorts and deduplicates static Unicode property-of-strings table
+regexp.parser.parseAlternative	grows alternative slice proportionally to parsed pattern tokens
+regexp.parser.parseClassSetExpression	clones character class set/strings after calling p.step
+regexp.parser.stringsNode	sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table
+regexp.putCachedProperty	clones short Unicode property name key for bounded cache
+regexp.putCachedRawStringProperty	clones short Unicode property name key for bounded cache
+regexp.putCachedStringPropertyData	clones short Unicode property name key for bounded cache
+regexp.starASCIIScan	scans chunks bounded by pollChunk inside polled matcher loop
+runtime/collection.Table.trimBlocks	shrink-clones block pointer table when <= cap/4
+runtime/engine.ExecutionContext.ConcatStrings	exact checked output length after polled size sum
+runtime/engine.ExecutionContext.CreateSyntheticModule	sorts host-supplied export names
+runtime/engine.ExecutionContext.applyDecoratorsToElementDefinition	reverses element decorator initializers (bounded by decorator syntax count)
+runtime/engine.ExecutionContext.arith	And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+runtime/engine.ExecutionContext.asyncModuleExecutionFulfilled	sorts async parent module list
+runtime/engine.ExecutionContext.concatASCIIBytesString	bounded to short ASCII byte prefix
+runtime/engine.ExecutionContext.concatStringASCIIBytes	bounded to short ASCII byte suffix
+runtime/engine.ExecutionContext.dynamicImportAttributes	sorts import attributes list
+runtime/engine.ExecutionContext.growNatives	grows native call frame slice capped to maxNatives
+runtime/engine.ExecutionContext.regExpLiteralFor	bounded to short literal cache
+runtime/engine.ExecutionContext.sortIndexKeys	sorts object index keys
+runtime/engine.Module.asyncTransitiveDependencies	slices.Contains bounded to minListedSet (16)
+runtime/engine.Module.evaluationList	bounded by module graph size
+runtime/engine.ParseUnboundScript	clones host-supplied script file name
+runtime/engine.compileModuleCode	clones host-supplied module file name
+runtime/engine.compileScriptCode	clones host-supplied script file name
+runtime/engine.finalizationQueue.collectRegistry	runs in Go runtime.AddCleanup goroutine; cannot poll
+runtime/engine.joinGuard.enter	bounded by call stack recursion depth
+runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
+runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
+runtime/internal/heap.RealmCloneOrdinaryObject	clones float64Elems() with len <= poll.Interval
+runtime/internal/heap.RealmPart.joinPackedNumbers	Grow capped to poll.Interval (64 KiB)
+runtime/internal/heap.Shape.AppendEnumerableKeys	grows key slice by shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.Shape.With	reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize
+runtime/internal/heap.SortUint32	sorts <= poll.Interval uint32 elements; larger slices use polled radix sort
+runtime/internal/heap.SpaceBuiltinHolders	clones fixed built-in holder table
+runtime/internal/heap.formatStack	exact sum of clipped fields bounded by MaxStringLength
+runtime/internal/heap.growJoin	exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
+runtime/internal/heap.growValues	slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
+runtime/internal/heap.hashLargeString	unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller
+runtime/internal/heap.largeStringTable.sweep	reachable from context-free VM.ValueOf; compacts shrunk weak string table
+runtime/internal/heap.shrunk	maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
+runtime/internal/heap.sweptTable.sweep	reachable from context-free VM.ValueOf; compacts shrunk weak table
+runtime/quiet.StringReplaceKernel	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.literalByteIndex	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceLiteralRegExp	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceLiteralRegExpSubst	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceOnce	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceOnceSubst	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceRegExp	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.replaceRegExpSubst	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.scanSubstitutionASCII	bounded to maxRegExpKernelBytes (64 KiB)
+srcpos.Table.LineIndexBytes	counts bytes in chunks bounded by pollBytes
+srcpos.Table.SourceLine	trims CR/LF from diagnostic source line
+srcpos.hasByte	scans chunks bounded by pollChunk inside polled loop
+srcpos.hasLineSeparator	scans chunks bounded by pollChunk inside polled loop
+srcpos.lineStarts	scans chunks bounded by pollChunk inside polled loop
+temporal.Int128.Big	128-bit fixed-width integer arithmetic
+temporal.Int128.mul	128-bit fixed-width integer arithmetic
+temporal.Int128.quoRem	128-bit fixed-width integer arithmetic
+temporal.Int128FromBig	128-bit fixed-width integer arithmetic
+temporal.TimeZone.namedEpochNanoseconds	bounded to <= 2 IANA transition candidates
+waiterlist.Lists.compact	compacts shrunk waiter map under Atomics mutex lock
+wtf8.Builder.grow	internal builder growth; LimitedBuilder caps growth to Limit
+wtf8.Clone	strings.Clone for <= poll.Chunk bytes or a nil poller, otherwise Grow after polling
+wtf8.CloneUnpolled	explicit unpolled clone for context-free host APIs and bounded strings
+wtf8.FromValidUTF8	converts bounded or context-free Go string to WTF-8
+wtf8.IndexByte	scans chunks bounded by pollChunk inside polled loop
+wtf8.LimitedBuilder.TryWriteRepeated	builds repeated chunk bounded by pollChunk
+wtf8.ToLowerASCII	pre-allocates builder for input already bounded by caller
+wtf8.fromValidUTF8	converts bounded or context-free Go string to WTF-8
+wtf8.loneSurrogateIndex	scans a single chunk bounded by pollChunk
+xstrings.Index	searches chunks bounded by pollChunk inside polled loop
+xstrings.LastIndex	searches chunks bounded by pollChunk inside polled loop
+xstrings.indexByte	searches chunks bounded by pollChunk inside polled loop
+xstrings.lastIndexByte	searches chunks bounded by pollChunk inside polled loop
+xstrings.mapCase	pre-allocates builder capped by MaxStringLength inside polled loop

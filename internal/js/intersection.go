@@ -53,19 +53,15 @@ type intersectionResult struct {
 const intersectionStateKey = "__intersectionState__"
 
 func setIntersectionState(r *Runtime, is *intersectionState) {
+	r.intersectionSt = is
 	_ = r.vm.Set(intersectionStateKey, is)
 }
 
 func intersectionOf(r *Runtime) *intersectionState {
-	v := r.vm.Get(intersectionStateKey)
-	if v == nil || goja.IsUndefined(v) {
+	if r == nil {
 		return nil
 	}
-	is, ok := v.Export().(*intersectionState)
-	if !ok {
-		return nil
-	}
-	return is
+	return r.intersectionSt
 }
 
 func (r *Runtime) SetViewportRect(x, y, width, height float32) {
@@ -392,6 +388,10 @@ func (r *Runtime) deliverIntersections() {
 	}
 	is.mu.Lock()
 	is.checkQueued = false
+	if len(is.observers) == 0 {
+		is.mu.Unlock()
+		return
+	}
 	observers := append([]*IntersectionObserver(nil), is.observers...)
 	elementRects := make(map[int][4]float32, len(is.elementRects))
 	for id, rect := range is.elementRects {
@@ -597,4 +597,22 @@ func intToString(i int) string {
 		i /= 10
 	}
 	return string(digits)
+}
+
+// HasLayoutObservers reports whether any IntersectionObserver or ResizeObserver is currently registered.
+func (r *Runtime) HasLayoutObservers() (hasIntersection, hasResize bool) {
+	if r == nil {
+		return false, false
+	}
+	if is := intersectionOf(r); is != nil {
+		is.mu.Lock()
+		hasIntersection = len(is.observers) > 0
+		is.mu.Unlock()
+	}
+	if rs := resizeStateOf(r); rs != nil {
+		rs.mu.Lock()
+		hasResize = len(rs.watched) > 0
+		rs.mu.Unlock()
+	}
+	return hasIntersection, hasResize
 }

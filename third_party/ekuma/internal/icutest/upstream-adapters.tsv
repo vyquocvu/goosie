@@ -1,0 +1,132 @@
+TestICU subtest	Go selector for runnable sections	Executed (adapter units)	Known differences	Excluded (counts and reasons)
+GraphemeBreakTest.txt	runBreakTest (icutest.go)	766 cases	0	0 reported
+WordBreakTest.txt	runBreakTest (icutest.go)	1944 cases	0	0 reported
+SentenceBreakTest.txt	runBreakTest (icutest.go)	512 cases	0	0 reported
+emoji-test.txt	runEmojiBreakTest (rbbi.go)	3210 inputs in each of grapheme and word modes	0	167 single-code-unit rows | line breaking has no Intl.Segmenter granularity
+casing.txt	runCasingTest (casing.go)	3 lower and 3 upper cases executed	0	15 titlecasing rows | 2 casefolding rows
+strcase.cpp	runArmenianUpper (casing.go)	3 uppercase checks	0	3 titlecasing checks (no corresponding String method)
+UnicodeData.txt	runUnicodeCasing (unicodecasing.go)	2989 rows with simple mappings, 5978 checks executed	0	37586 rows without a simple upper/lower mapping
+SpecialCasing.txt	runUnicodeCasing (unicodecasing.go)	103 unconditional and 16 conditional rows, 288 checks executed	0	0 reported
+rbbitst.txt	runRBBITest (rbbi.go)	277 grapheme, 133 word, 36 sentence cases executed	1	5 ICU sentence-break suppression | 5 custom ICU rules | 237 line breaking | 7 lineML breaking | 9 title breaking | 1 ICU rule-rejection test
+CaseFolding.txt	runCaseFoldingTest (regexp.go)	1618 rows executed / 1481 common, 31 simple, 104 full, 2 Turkic rows checked in iu and iv modes	0	0 reported
+regextst.txt	runTaggedCaptures (regexpcapture.go)	106 cases executed	0	2 ICU Unicode word boundary or digit class | 12 ICU UnicodeSet, character name, or property syntax | 8 ICU anchor, quoting, or octal pattern syntax | 1 ICU backreference to a nonparticipating group fails | 7 ICU full case folding | 49 ICU matcher mode, region, or end-state assertion | 4 ICU retains an optional empty repetition | 12 atomic group or possessive quantifier | 1911 no tagged subgroup or tagged match with a code-point escape
+re_tests.txt	runPerlCaptures (regexpcapture.go)	427 cases executed	0	29 Perl bracket expression | 42 Perl end anchor or final newline behavior | 31 Perl extended syntax, atomic group, conditional, or code expression | 6 capture or backreference from a previous repetition | 367 no successful capture oracle or marked incompatible by ICU | 21 unscoped inline mode modifier
+DerivedCoreProperties.txt	runIdentifierBoundaries (identifier.go)	ID_Start: 19 RegExp v checks and 19 binding identifier checks / ID_Continue: 19 RegExp v checks and 19 binding identifier checks	0	0 reported
+emoji-sequences.txt	runEmojiTest (regexp.go)	1441 rows executed / 2339 sequences checked against all 7 properties	0	0 reported
+emoji-zwj-sequences.txt	runEmojiTest (regexp.go)	1614 rows executed / 1614 sequences checked against all 7 properties	0	0 reported
+NormalizationTest.txt	runNormalizationTest (normalization.go)	20034 rows	0	0 reported
+NormalizationTest-3.2.0.txt	runNormalizationTest (normalization.go)	246 rows	0	16746 duplicate rows
+CollationTest_NON_IGNORABLE_SHORT.txt	runOrderedCollation (collation.go)	206298 input rows, 206297 comparisons executed (pairs)	0	0 reported
+CollationTest_SHIFTED_SHORT.txt	runOrderedCollation (collation.go)	227809 input rows, 227808 comparisons executed (pairs)	0	0 reported
+locale-collation/regcoll.cpp	regressions (localecollation.go)	7 cases executed	0	0 reported
+locale-collation/frcoll.cpp	french (localecollation.go)	682 cases executed	0	0 reported
+locale-collation/ficoll.cpp	pairTables (localecollation.go)	5 cases executed	0	0 reported
+locale-collation/trcoll.cpp	pairTables (localecollation.go)	11 cases executed	0	0 reported
+locale-collation/thcoll.cpp	thai (localecollation.go)	39 cases executed	0	1 TestReordering/testcontraction uses the custom rule & c < ab
+locale-collation/jacoll.cpp	kana (localecollation.go)	6 cases executed	0	0 reported
+locale-collation/lcukocol.cpp	pairTables (localecollation.go)	1 cases executed	0	0 reported
+locale-collation/riwords.txt	thaiDictionary (localecollation.go)	32894 cases executed	0	0 reported
+locale-collation/cmsccoll.c	longNumbers (localecollation.go)	45 cases executed	0	0 reported
+locale-collation/CollationMiscTest.java	javaCases (localecollation.go)	1121 cases executed	0	0 reported
+collationtest.txt	runCollationTest (collationcase.go)	1457 input rows, 475 comparisons executed (pairs)	0	6 Ekuma shifts through punctuation; ICU maxVariable=currency also shifts symbols and currency | 3 ICU locale keywords select backwards secondary and shift through currency | 8 ICU shifts only spaces and disables normalization with this locale's keywords | 6 ICU shifts only spaces; Ekuma also shifts punctuation | 912 custom ICU tailoring requires a run-time rule builder | 47 explicit ICU script reordering is unavailable
+numberpermutationtest.txt	runNumberPermutations (numberpermutation.go)	2484 cases executed	0	747 Intl cannot force a decimal separator after an integer | 990 Intl cannot pad or force the sign of the exponent | 873 Intl cannot truncate the integer part to four digits | 756 furlong is not an ECMA-402 sanctioned unit
+unumberformattertst.c	runIncrementTrailingZeros (numberprecision.go)	3 cases executed	0	0 reported
+NumberFormatterApiTest.java	runNumberFormatterPrecision (numberprecision.go)	45 cases executed	0	42 matching ICU4C formatter case
+CompactDecimalFormatTest.java	runCompactSerbian (number.go)	20 cases executed	0	0 reported
+currtest.c	runCurrencyFractionDigits (number.go)	3 cases executed	0	0 reported
+NumberFormatTestCases.txt	runNumberCases (number.go)	38 cases executed	0	4 ICU overrides the locale's primary or secondary grouping width | 3 ICU pattern syntax rejection | 14 Intl does not serialize ICU patterns | 2 Intl.NumberFormat has no parsing operation | 7 parse side of the currency round trip | 35 parse side of the format/parse round trip
+dcfmtest.txt	runDecimalFormat (number.go)	1475 cases executed	0	2 ICU suppresses the scientific mantissa's leading zero | 3 ICU uses a mantissa width or exponent interval unavailable in Intl | 2 Intl has no halfodd rounding mode | 8 Intl has no unnecessary rounding mode | 1 Intl.NumberFormat has no parsing operation
+calendar.txt	runCalendar (calendar.go)	72 cases executed	0	18 ICU Calendar.roll wraps one field without carrying into larger fields
+format.txt	runDateFormat (calendar.go)	19 cases executed	4	16 ICU relative-date formatter supplies relative words and combination patterns | 18 Intl year width is numeric or two-digit; ICU pattern requests extra padding | 9 Intl.DateTimeFormat has no parsing operation
+numberformattestspecification.txt	runNumberSpecification (number.go)	216 cases executed	1	16 ICU overrides the locale's primary or secondary grouping width | 30 ICU pads the formatted text to a field width | 18 ICU pattern supplies literal affixes or a custom negative subpattern | 5 ICU pattern syntax rejection | 5 ICU rounding increment is outside the ECMA-402 increment set | 9 ICU supplies literal prefix or suffix overrides | 10 ICU suppresses the integer zero or forces the decimal separator | 2 ICU suppresses the scientific mantissa's leading zero | 11 ICU uses a mantissa width or exponent interval unavailable in Intl | 7 Intl cannot customize the exponent sign or width | 13 Intl cannot force a decimal separator after an integer | 34 Intl does not serialize ICU patterns | 2 Intl has no cash currency usage setting | 5 Intl has no halfodd rounding mode | 18 Intl has no maximumIntegerDigits option | 8 Intl has no per-mille style | 6 Intl rounding increments require fixed fraction digits | 526 Intl.NumberFormat has no parsing operation | 8 literal currency affix placement or spacing differs from the locale currency pattern | 9 literal percent affix placement or spacing differs from the locale percent pattern | 1 zero multiplier is ignored by ICU4C and rejected by ICU4J
+icu4j-plurals.txt	runPluralPhrases (pluralphrase.go)	2368 cases executed	0	0 reported
+icu4j-NumberFormatTestCases.txt	runNumberCases (number.go)	38 cases executed	0	4 ICU overrides the locale's primary or secondary grouping width | 2 ICU pattern syntax rejection | 14 Intl does not serialize ICU patterns | 22 Intl.NumberFormat has no parsing operation | 7 parse side of the currency round trip | 35 parse side of the format/parse round trip
+localeDisplayName.txt	runDisplayNames (displaynames.go)	1769 cases executed	62	28 ICU root display locale cannot be selected by Intl locale negotiation | 1636 Intl.DisplayNames language codes exclude locale extensions
+display-names/locnmtst.cpp	localeComponents (displaynamescomponent.go)	11 cases executed	0	40 capitalization and length contexts on compound or language names | 2 component has no Intl.DisplayNames type (variant or keyword key) | 2 currency keyword embedded in a compound locale name | 1 script enum repeats the string-code case
+display-names/cloctst.c	cLocaleNames (displaynameslocale.go)	48 cases executed	0	4 collation has no Intl.DisplayNames type | 4 locale has no region subtag | 1 same region in a second compound locale name | 1 two-letter calendar keyword is invalid in Intl | 4 uloc_getDisplayScript uses the stand-alone Hans name
+display-names/dtptngts.cpp	fieldNames (displaynamescomponent.go)	6 cases executed	0	6 weekday of the month has no Intl dateTimeField code
+display-names/TestLocaleNamePackaging.java	packagedRegions (displaynameslocale.go)	12 cases executed	0	10 ICU root or language-less display locale | 3 locale has no region subtag
+display-names/CurrencyTest.java	currencyNames (displaynameslocale.go)	10 cases executed	0	3 Japanese name compared only for inequality | 14 currency symbol or plural form | 3 root display locale
+display-names/ULocaleTest.java	calendarNames (displaynameslocale.go)	6 cases executed	0	3 getDisplayScript overloads request the stand-alone Hans name
+display-names/es.txt	shortNames (displaynamescomponent.go)	15 cases executed	0	0 reported
+display-names/en.txt	runDisplayNameComponents (displaynamescomponent.go)	25 cases executed	0	0 reported
+display-names/bn.txt	fieldResources (displaynamescomponent.go)	13 cases executed	0	3 field has no Intl dateTimeField code
+plurals.txt	runPluralSamples (plural.go)	13720 cases executed	0	64 ICU root locale cannot be selected by Intl locale negotiation | 69 requested plural locale an resolves to en-US | 112 requested plural locale ars resolves to ar-SA | 70 requested plural locale bal resolves to ur | 48 requested plural locale dv resolves to en-US | 53 requested plural locale guw resolves to en-US | 43 requested plural locale hnj resolves to en-US | 44 requested plural locale io resolves to en-US | 53 requested plural locale iu resolves to en-US | 43 requested plural locale jbo resolves to en-US | 48 requested plural locale kaj resolves to en-US | 48 requested plural locale kcg resolves to en-US | 48 requested plural locale nah resolves to en-US | 48 requested plural locale nr resolves to en-US | 48 requested plural locale ny resolves to en-MW | 43 requested plural locale osa resolves to en-US | 48 requested plural locale pap resolves to en-US | 48 requested plural locale sdh resolves to en-US | 106 requested plural locale sgs resolves to en-US | 53 requested plural locale sma resolves to en-US | 53 requested plural locale smi resolves to en-US | 53 requested plural locale smj resolves to en-US | 53 requested plural locale sms resolves to en-US | 48 requested plural locale ss resolves to en-US | 48 requested plural locale ssy resolves to en-US | 48 requested plural locale tig resolves to en-US | 64 requested plural locale tpi resolves to en-US | 48 requested plural locale ts resolves to en-US | 48 requested plural locale ve resolves to en-US | 48 requested plural locale vo resolves to en-US | 53 requested plural locale wa resolves to en-US
+pluralRanges.txt	runPluralRanges (plural.go)	437 cases executed	0	1 identical formatted operands bypass the CLDR range rule (mr one..one) | 1 identical formatted operands bypass the CLDR range rule (or one..one) | 1 identical formatted operands bypass the CLDR range rule (ps one..one) | 1 identical formatted operands bypass the CLDR range rule (sd one..one) | 3 requested plural locale an resolves to en-US | 3 requested plural locale io resolves to en-US
+transitions/tzbdtest.cpp	boundaries (transitionboundary.go)	27 cases executed	0	4 boundary requires an ICU SimpleTimeZone
+transitions/tzoffloc.cpp	offsetFromLocal (transitionwall.go)	54 cases executed	0	10 wall-time row requires an ICU RuleBasedTimeZone | 10 wall-time row requires an ICU SimpleTimeZone
+transitions/caltest.cpp	calendarWallTimes (transitionwall.go)	104 cases executed	0	11 ICU WALLTIME_NEXT_VALID
+transitions/tztest.cpp	historicalOffsets (transitionboundary.go)	12 cases executed	0	0 reported
+transitions/TimeZoneBoundaryTest.java	javaStepwise (transitionboundary.go)	1 cases executed	0	0 reported
+locale-info/icu4c/source/data/misc/keyTypeData.txt	runLocaleInfo (localeinfo.go)	1 cases executed	0	2 observational Islamic calendar outside the Intl.Era-monthcode calendar table
+locale-info/icu4c/source/data/misc/supplementalData.txt	checkWeekInfo (localeinfo.go), checkLanguageHourCycles (localeinfo.go), checkCalendarPreferences (localeinfo.go)	241 cases executed	0	33 regional preference for an observational Islamic calendar
+locale-info/icu4c/source/data/coll/root.txt	checkCollationResources (supportedvalue.go)	7 cases executed	0	3 private ICU tailoring | 123 reserved collation type
+locale-info/icu4c/source/data/misc/numberingSystems.txt	checkNumberingSystemValues (supportedvalue.go)	1 cases executed	0	19 algorithmic numbering system without a simple digit mapping
+locale-info/icu4c/source/data/locales/ar_EG.txt	runLocaleInfo (localeinfo.go)	1 cases executed	0	0 reported
+locale-info/icu4c/source/data/locales/ar_MA.txt	runLocaleInfo (localeinfo.go)	1 cases executed	0	0 reported
+locale-info/icu4c/source/data/locales/bn.txt	runLocaleInfo (localeinfo.go)	3 cases executed	0	0 reported
+locale-info/icu4c/source/data/curr/en.txt	runLocaleInfo (localeinfo.go)	1 cases executed	0	0 reported
+locale-info/icu4c/source/data/unit/en.txt	checkUnitValues (supportedvalue.go)	1 cases executed	0	230 ICU unit or pattern outside the sanctioned single-unit table
+locale-info/icu4c/source/data/misc/timezoneTypes.txt	checkZoneValues (supportedvalue.go)	251 cases executed	0	1 ICU unknown-zone sentinel
+locale-info/icu4c/source/test/cintltst/udatpg_test.c	runLocaleInfo (localeinfo.go)	13 cases executed	0	0 reported
+locale-info/icu4j/main/core/src/test/java/com/ibm/icu/dev/test/format/DateTimeGeneratorTest.java	checkHourCycleOverrides (localeinfo.go)	4 cases executed	0	0 reported
+locale-info/icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/util/ULocaleTest.java	checkTextDirection (localeinfo.go)	9 cases executed	0	0 reported
+calendar-arithmetic/OrdinalMonthTest.java	checkOrdinalMonths (calendarmonth.go)	366 cases executed	0	1 TestAdd compares two ICU add fields without an expected date | 1 TestRoll wraps one field without carrying | 18 calendar-wide field limits have no Temporal property | 8 observational Islamic calendar has no matching Temporal calendar
+calendar-arithmetic/InTemporalLeapYearTest.java	checkCalendarLeapYears (calendarleap.go)	3748 cases executed	0	2 observational Islamic calendar has no matching Temporal calendar
+calendar-arithmetic/TemporalMonthCodeTest.java	checkTemporalMonthCodes (calendarmonth.go)	242 cases executed	0	0 reported
+calendar-arithmetic/HebrewTest.java	checkHebrewAdd (calendararithmetic.go)	25 cases executed	0	9 lenient set(MONTH) balances the raw field | 17 roll wraps within the current field range
+calendar-arithmetic/DangiTest.java	checkDangiAdd (calendararithmetic.go)	10 cases executed	0	16 roll wraps within the current field range
+calendar-arithmetic/CopticTest.java	checkThirteenthMonthAdd (calendararithmetic.go), checkAlexandrianEra (calendarera.go)	11 cases executed	0	0 reported
+calendar-arithmetic/EthiopicTest.java	checkThirteenthMonthAdd (calendararithmetic.go), checkAlexandrianEra (calendarera.go)	11 cases executed	0	0 reported
+calendar-arithmetic/IndianTest.java	checkIndianYearEdge (calendararithmetic.go)	3 cases executed	0	0 reported
+calendar-arithmetic/PersianTest.java	checkPersianMapping (calendararithmetic.go)	86 cases executed	0	0 reported
+calendar-arithmetic/CalendarRegressionTest.java	checkGregorianYearAdd (calendararithmetic.go)	1 cases executed	0	0 reported
+calendar-arithmetic/incaltst.cpp	checkJapaneseEraFields (calendarera.go)	22 cases executed	0	0 reported
+calendar-arithmetic/ccaltst.c	checkEraYearAdd (calendarera.go)	13 cases executed	0	1 ICU's Chinese ERA is a sexagenary cycle | 1 ccaltst.c skips the Japanese row for ICU-23108 | 1 observational Islamic calendar has no matching Temporal calendar
+calendar-arithmetic/caltest.cpp	checkChineseSpecialYears (calendararithmetic.go)	16 cases executed	0	0 reported
+calendar-arithmetic/era-boundaries	checkCalendarEras (calendarera.go)	24 cases executed	0	0 reported
+TimeZoneAliases.txt	aliases (timezone.go)	146 rows executed / 584 cases executed	0	0 reported
+ccaltst.c	ianaIDs (timezone.go)	20 cases executed	0	1 null C pointer
+tztest.cpp	zoneTests (timezonetable.go)	567 cases executed	3	2 Honolulu forced daylight fallback uses a standard offset | 2 ICU display style GENERIC_LOCATION | 1 Perth forced daylight fallback uses a standard offset | 2 RFC 822 offset
+tzfmttst.cpp	zoneFormat (timezonetable.go)	6 cases executed	0	2 ICU display style EXEMPLAR_LOCATION | 1 ICU display style GENERIC_LOCATION | 1 ICU display style ZONE_ID_SHORT | 7 TZDB abbreviation provider | 3 application-defined SimpleTimeZone
+dtfmttst.cpp	dateFormat (timezonetable.go)	540 cases executed	7	129 RFC 822 or ISO zone offset | 14 location identifier, location name or ISO zone offset
+TimeZoneFormatTest.java	javaZoneFormat (timezonetable.go)	8 cases executed	1	2 ICU display style EXEMPLAR_LOCATION | 1 ICU display style GENERIC_LOCATION | 1 ICU display style ZONE_ID_SHORT | 7 TZDB abbreviation provider | 1 TimeZone object formatted at the current time
+dtptngts.cpp	cppDatePatterns (datepatterntable.go)	901 cases executed	0	9 12-hour clock with suppressed day period | 1 AM/PM with noon or midnight | 2 ICU fallback for an unspecified or unavailable language | 1 ICU region override is outside DateTimeFormat's locale keys | 402 ICU root locale | 9 ICU six-letter weekday width | 12 RFC 822 or ISO zone offset | 12 comparison of three ICU formatting APIs without an independent expected pattern | 4 custom date/time combining pattern | 4 explicit AM/PM name width | 56 explicit week-based, extended or cyclic year | 30 fixed AM/PM or noon/midnight day period | 26 generator populated with custom day-period patterns | 16 generator skeleton extraction or enumeration | 1 legacy ICU variant outside BCP 47 | 43 location identifier, location name or ISO zone offset | 3 more than three fractional second digits | 20 numeric local weekday | 7 ordinal day of month | 36 quarter | 27 week number, ordinal day, Julian day or milliseconds in day | 2 week-based year in Japanese and Chinese month regression
+udatpg_test.c	cDatePatterns (datepatterntable.go)	28 cases executed	0	5 generator append-item field name
+DateTimeGeneratorTest.java	javaDatePatterns (datepatterntable.go)	30 cases executed	0	4 ICU region override is outside DateTimeFormat's locale keys | 1 ICU root locale in TestRoot
+cdateintervalformattest.c	checkZonedIntervals (intervaltable.go), checkMinutePositions (intervalpart.go), checkGermanParts (intervalpart.go)	195 cases executed	59	1 Julian/Gregorian cutover in 1582 | 2 calendar overload duplicates TestFormatToResult | 3 capitalization context CAP_ALONE | 3 capitalization context CAP_BEGIN | 3 capitalization context CAP_LIST
+dtifmtts.cpp	checkSkeletonIntervals (intervaltable.go), checkMilliseconds (intervaltable.go), checkHourCycles (intervaltable.go), checkCalendarIntervals (intervaltable.go), checkEnglishParts (intervalpart.go), checkSpanIdentity (intervalpart.go)	464 cases executed	252	7 12-hour clock without a day period | 1 ICU root locale | 6 Julian dates before the Gregorian cutover (year formats and Gregorian era ticket) | 3 capitalization context CAP_ALONE | 3 capitalization context CAP_BEGIN | 3 capitalization context CAP_LIST | 22 custom DateIntervalInfo patterns | 1 custom reversed fallback pattern | 3 duplicates the C capitalization table | 6 explicit AM/PM width | 5 minimum year width above two digits | 3 noon/midnight day period | 44 quick identity matrix uses runtime-generated reference text | 6 stress date pairs without expected output | 2 time-zone examples duplicated by the C fixture
+JavaTimeFormatTest.java	checkFrenchDateRanges (interval.go)	2 cases executed	0	0 reported
+number-parts/unumberformattertst.c	cFormatter (numberpartcase.go)	5 cases executed	0	0 reported
+number-parts/numbertest_api.cpp	cppFormatter (numberpartcase.go)	23 cases executed	0	1 composed and built-in meter-per-second have identical parts | 1 kelvin is not an ECMA-402 sanctioned unit | 15 matching ICU4J field-position case
+number-parts/numbertest_simple.cpp	simpleInteger (numberpartcase.go)	1 cases executed	0	0 reported
+number-parts/numfmtst.cpp	formatAttributes (numberpartcase.go)	2 cases executed	0	0 reported
+number-parts/NumberFormatTest.java	accounting (numberpartcase.go)	11 cases executed	0	14 locale currency preference repeats explicit accounting style
+NumberRangeFormatterTest.java	javaNumberRanges (numberrangecase.go)	204 cases executed	1	21 different endpoint formatters | 4 equal Slovenian endpoints with forced range | 2 equal endpoints with forced range in locale() | 35 explicit ICU collapse changes the range | 14 explicit ICU identity fallback changes the range | 10 kelvin is not a sanctioned unit | 134 repeats mapped formatter expectation
+PluralRangesTest.java	pluralFormatting (numberrangecase.go)	16 cases executed	0	0 reported
+numbertest_range.cpp	cppNumberRanges (numberrange.go)	19 cases executed	0	4 NaN endpoint raises RangeError in JS
+unumberrangeformattertst.c	cNumberRanges (numberrange.go)	4 cases executed	0	0 reported
+listformattertest.cpp	cppLists (list.go)	568 cases executed	0	1 ICU input-too-long error | 4 ICU root locale | 4 custom ICU list patterns
+ulistfmttest.c	cLists (list.go)	18 cases executed	0	16 null C input or output buffer | 16 repeated C string length conventions
+ListFormatterTest.java	javaLists (list.go)	42 cases executed	0	6 ICU root locale | 12 custom ICU list patterns
+duration/measfmttest.cpp	measureFormats (durationmeasure.go)	175 cases executed	0	13 fractional hours or minutes | 1 mixed-sign measures | 5 repeated or out-of-order units | 10 spellout number formatter
+duration/MeasureUnitTest.java	numericTime (durationmeasure.go)	18 cases executed	0	10 fractional hours or minutes
+duration/TimeUnitTest.java	timeUnits (durationmeasure.go)	2 cases executed	0	0 reported
+duration/ICUDurationTest.java	xmlDurations (durationperiod.go)	3 cases executed	0	8 TestFromNowTo elapsed time relative to an instant | 3 XML formatter discards duration sign | 5 legacy period list joining or spelled-out counts
+duration/numbertest_api.cpp	negativeDurations (durationmeasure.go)	4 cases executed	0	0 reported
+duration/listformattertest.cpp	joinedDurationParts (durationpart.go)	2 cases executed	0	0 reported
+duration/testdata_ar_EG.txt	periodFractions (durationperiod.go)	4 cases executed	0	30 fixed decimals on years through minutes | 1 legacy singular pattern | 5 legacy unit name
+duration/testdata_en.txt	periodFractions (durationperiod.go)	10 cases executed	0	30 fixed decimals on years through minutes
+duration/testdata_es.txt	periodFractions (durationperiod.go)	8 cases executed	0	30 fixed decimals on years through minutes | 2 legacy singular pattern
+duration/testdata_he_IL.txt	periodFractions (durationperiod.go)	4 cases executed	0	30 fixed decimals on years through minutes | 1 legacy singular spelling | 5 legacy unit name
+duration/testdata_ko.txt	periodFractions (durationperiod.go)	5 cases executed	0	30 fixed decimals on years through minutes | 5 legacy unit name
+duration/testdata_th.txt	periodFractions (durationperiod.go)	10 cases executed	0	30 fixed decimals on years through minutes
+duration/testdata_zh_Hans.txt	periodFractions (durationperiod.go)	10 cases executed	0	30 fixed decimals on years through minutes
+duration/testdata_zh_Hans_SG.txt	periodFractions (durationperiod.go)	5 cases executed	0	30 fixed decimals on years through minutes | 5 legacy unit name
+reldatefmttest.cpp	cppRelative (relative.go)	379 cases executed	0	4 custom fraction digits | 1 independent quantity sign and direction | 6 missing standalone ICU name | 107 sentence capitalization | 17 standalone unit name | 197 weekday unit
+crelativedateformattest.c	cRelative (relativepart.go)	266 cases executed	0	22 custom fraction digits | 22 standalone capitalization context | 45 weekday unit
+RelativeDateTimeFormatterTest.java	javaRelative (relative.go)	30 cases executed	0	0 reported
+caltestdata.h	runLunarMapping (calendar.go)	14610 cases executed	0	60 mapping disabled in ICU's table
+localeMatcherTest.txt	runLocaleMatcher (localematcher.go)	110 groups / 415 cases executed	3	4 custom threshold | 4 empty candidate set without a default | 427 script preference | 79 unsupported candidate set
+likelySubtags.txt	runLikelySubtagsTest (locale.go)	1856 rows executed	0	0 reported
+localeCanonicalization.txt	runLocaleCanonicalizationTest (locale.go)	1777 rows executed	0	0 reported
