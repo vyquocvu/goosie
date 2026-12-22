@@ -1,0 +1,105 @@
+name: Checkout test suites
+description: Checks out the external test suites and sets the environment variables by which the tests find them.
+
+runs:
+  using: composite
+  steps:
+    - name: Set the paths of the test suites
+      shell: bash
+      run: |
+        {
+          echo "EKUMA_ICU=$GITHUB_WORKSPACE/.icu"
+          echo "EKUMA_ICU_CLDR=$GITHUB_WORKSPACE/.icu-cldr"
+          echo "EKUMA_ICU_ZONEINFO=$GITHUB_WORKSPACE/.icu-zoneinfo.zip"
+          echo "EKUMA_TEST262=$GITHUB_WORKSPACE/.test262"
+          echo "EKUMA_V8=$GITHUB_WORKSPACE/.v8"
+        } >> "$GITHUB_ENV"
+
+    - name: Find the test suite revisions
+      id: suites
+      shell: bash
+      run: |
+        for file in internal/{icutest,jstest}/testdata/*-revision.txt; do
+          name=${file##*/}
+          suite=${name%-revision.txt}
+          revision=$(cat "$file")
+          if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Expected a commit SHA in $file"
+            exit 1
+          fi
+          echo "$suite=$revision" >> "$GITHUB_OUTPUT"
+        done
+
+    - name: Select ICU fixtures from the inventory
+      id: icu-fixtures
+      shell: bash
+      run: |
+        write_paths() {
+          echo "$1<<EOF"
+          echo /LICENSE
+          awk -F '\t' -v pin="$2" '
+            NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+            $(col["disposition"]) == "adapter" && $(col["reference pin"]) == pin {
+              print "/" $(col["ICU path"])
+            }
+          ' internal/icutest/upstream-paths.tsv
+          echo EOF
+        }
+        write_paths unicode 78.3 >> "$GITHUB_OUTPUT"
+        write_paths cldr 79.1 >> "$GITHUB_OUTPUT"
+
+    - name: Checkout ICU conformance tests
+      uses: actions/checkout@v4
+      with:
+        repository: unicode-org/icu
+        ref: ${{ steps.suites.outputs.icu }}
+        path: .icu
+        sparse-checkout: ${{ steps.icu-fixtures.outputs.unicode }}
+        sparse-checkout-cone-mode: false
+
+    - name: Checkout CLDR locale and formatting tests
+      uses: actions/checkout@v4
+      with:
+        repository: unicode-org/icu
+        ref: ${{ steps.suites.outputs.icu-cldr }}
+        path: .icu-cldr
+        sparse-checkout: ${{ steps.icu-fixtures.outputs.cldr }}
+        sparse-checkout-cone-mode: false
+
+    - name: Fetch pinned zoneinfo for the ICU transition tests
+      shell: bash
+      run: |
+        curl --fail --location --retry 3 --output "$EKUMA_ICU_ZONEINFO" https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779  $EKUMA_ICU_ZONEINFO" | sha256sum -c -
+        else
+          echo "b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779  $EKUMA_ICU_ZONEINFO" | shasum -a 256 -c -
+        fi
+
+    - name: Checkout test262
+      uses: actions/checkout@v4
+      with:
+        repository: tc39/test262
+        ref: ${{ steps.suites.outputs.test262 }}
+        path: .test262
+
+    - name: Checkout V8 test suites
+      uses: actions/checkout@v4
+      with:
+        repository: v8/v8
+        ref: ${{ steps.suites.outputs.v8 }}
+        path: .v8
+        sparse-checkout: |
+          /DEPS
+          /test/intl/
+          /test/mjsunit/
+          /test/mozilla/
+          /test/test262/local-tests/test/
+          /test/webkit/
+          /tools/**/*.mjs
+          /tools/clusterfuzz/js_fuzzer/resources/differential_fuzz_library.js
+        sparse-checkout-cone-mode: false
+
+    - name: Checkout Mozilla test data
+      shell: bash
+      run: bash internal/jstest/checkout-mozilla.sh "$EKUMA_V8"

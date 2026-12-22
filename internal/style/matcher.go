@@ -27,9 +27,107 @@ type ruleIndex struct {
 	hasHas               bool
 	hasSiblingCombinator bool
 	hasScope             bool
+	hasContainerQuery    bool
 	useStyleSlab         bool
 	styleSlab            []ComputedStyle
 	styleSlabIdx         int
+
+	mpc    *[mpcSize]mpcEntry
+	mpcGen uint32
+}
+
+const (
+	mpcSize     = 4096
+	mpcMaxRules = 24
+)
+
+type mpcEntry struct {
+	gen      uint32
+	parent   *ComputedStyle
+	cs       *ComputedStyle
+	nMatched uint8
+	slots    [mpcMaxRules]int
+}
+
+func (ix *ruleIndex) resetMPC() {
+	if ix == nil {
+		return
+	}
+	if ix.mpc == nil {
+		ix.mpc = new([mpcSize]mpcEntry)
+	}
+	ix.mpcGen++
+	if ix.mpcGen == 0 {
+		clear(ix.mpc[:])
+		ix.mpcGen = 1
+	}
+}
+
+func mpcBucket(parent *ComputedStyle, matched []*indexedSelector) int {
+	var h uint32 = 2166136261
+	if parent != nil {
+		h ^= uint32(parent.Display)
+		h *= 16777619
+		h ^= uint32(parent.FontSize * 16)
+		h *= 16777619
+		h ^= uint32(parent.Color.R)<<24 | uint32(parent.Color.G)<<16 | uint32(parent.Color.B)<<8 | uint32(parent.Color.A)
+		h *= 16777619
+		h ^= uint32(parent.FontWeight)
+		h *= 16777619
+	}
+	h ^= uint32(len(matched))
+	h *= 16777619
+	for _, s := range matched {
+		h ^= uint32(s.slot)
+		h *= 16777619
+	}
+	return int(h & (mpcSize - 1))
+}
+
+func (ix *ruleIndex) lookupMPC(parent *ComputedStyle, matched []*indexedSelector) (*ComputedStyle, int) {
+	if ix == nil || ix.mpc == nil || len(matched) > mpcMaxRules {
+		return nil, -1
+	}
+	b := mpcBucket(parent, matched)
+	// 2-way probe (b and b^1) to minimize collisions.
+	for step := 0; step < 2; step++ {
+		idx := b ^ step
+		e := &ix.mpc[idx]
+		if e.gen != ix.mpcGen || e.parent != parent || int(e.nMatched) != len(matched) {
+			continue
+		}
+		same := true
+		for i, s := range matched {
+			if e.slots[i] != s.slot {
+				same = false
+				break
+			}
+		}
+		if same {
+			return e.cs, idx
+		}
+	}
+	if ix.mpc[b].gen != ix.mpcGen {
+		return nil, b
+	}
+	if ix.mpc[b^1].gen != ix.mpcGen {
+		return nil, b ^ 1
+	}
+	return nil, b
+}
+
+func (ix *ruleIndex) storeMPC(idx int, parent *ComputedStyle, matched []*indexedSelector, cs *ComputedStyle) {
+	if ix == nil || ix.mpc == nil || idx < 0 || len(matched) > mpcMaxRules {
+		return
+	}
+	e := &ix.mpc[idx]
+	e.gen = ix.mpcGen
+	e.parent = parent
+	e.cs = cs
+	e.nMatched = uint8(len(matched))
+	for i, s := range matched {
+		e.slots[i] = s.slot
+	}
 }
 
 func (ix *ruleIndex) workerClone() *ruleIndex {
@@ -49,7 +147,10 @@ func (ix *ruleIndex) workerClone() *ruleIndex {
 		hasHas:               ix.hasHas,
 		hasSiblingCombinator: ix.hasSiblingCombinator,
 		hasScope:             ix.hasScope,
+		hasContainerQuery:    ix.hasContainerQuery,
 		useStyleSlab:         true,
+		mpc:                  new([mpcSize]mpcEntry),
+		mpcGen:               1,
 	}
 }
 
@@ -69,16 +170,17 @@ func (ix *ruleIndex) allocStyle() *ComputedStyle {
 }
 
 type indexedSelector struct {
-	rule       *css.Rule
-	sel        css.Selector
-	origin     int
-	layerOrder int
-	a, b, c    int
-	rank       int
-	slot       int
-	pseudoMask uint8
-	hasPart    bool
-	hasHas     bool
+	rule         *css.Rule
+	sel          css.Selector
+	origin       int
+	layerOrder   int
+	a, b, c      int
+	rank         int
+	slot         int
+	ancestorMask uint64
+	pseudoMask   uint8
+	hasPart      bool
+	hasHas       bool
 }
 
 func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
@@ -130,6 +232,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 			if rule.ScopeRoot != "" || rule.ScopeLimit != "" {
 				ix.hasScope = true
 			}
+			if rule.ContainerQuery != "" {
+				ix.hasContainerQuery = true
+			}
 			for _, sel := range rule.Selectors {
 				ix.selectors = append(ix.selectors, sel)
 				a, b, c := sel.Specificity()
@@ -141,11 +246,12 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 					origin:     origin,
 					layerOrder: layerOrder,
 					a:          a, b: b, c: c,
-					rank:       ix.declCount,
-					slot:       slot,
-					pseudoMask: selectorPseudoMask(sel),
-					hasPart:    selectorHasPart(sel),
-					hasHas:     selectorHasHas(sel),
+					rank:         ix.declCount,
+					slot:         slot,
+					ancestorMask: selectorAncestorMask(sel),
+					pseudoMask:   selectorPseudoMask(sel),
+					hasPart:      selectorHasPart(sel),
+					hasHas:       selectorHasHas(sel),
 				}
 				if e.hasHas {
 					ix.hasHas = true
@@ -214,6 +320,92 @@ func selectorHasPart(sel css.Selector) bool {
 		}
 	}
 	return false
+}
+
+func bloomBits(kind byte, s string) uint64 {
+	var h uint64 = 14695981039346656037
+	h ^= uint64(kind)
+	h *= 1099511628211
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		h ^= uint64(c)
+		h *= 1099511628211
+	}
+	b1 := h & 63
+	b2 := (h >> 6) & 63
+	return (uint64(1) << b1) | (uint64(1) << b2)
+}
+
+func nodeBloomMask(n *dom.Node) uint64 {
+	if n == nil || !n.Element() {
+		return 0
+	}
+	m := bloomBits('t', n.Data)
+	if idx := strings.LastIndexByte(n.Data, ':'); idx >= 0 {
+		m |= bloomBits('t', n.Data[idx+1:])
+	}
+	if len(n.Attr) > 0 {
+		for _, cls := range n.ClassList() {
+			if cls != "" {
+				m |= bloomBits('c', cls)
+			}
+		}
+		if id := n.GetAttribute("id"); id != "" {
+			m |= bloomBits('i', id)
+		}
+	}
+	return m
+}
+
+func ancestorBloomMask(n *dom.Node) uint64 {
+	var m uint64
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Element() {
+			m |= nodeBloomMask(p)
+		}
+	}
+	return m
+}
+
+func selectorAncestorMask(sel css.Selector) uint64 {
+	if len(sel.Parts) < 2 {
+		return 0
+	}
+	var mask uint64
+	added := 0
+	for i := len(sel.Parts) - 1; i >= 1; i-- {
+		comb := sel.Parts[i].Combinator
+		if comb != ' ' && comb != '>' {
+			break
+		}
+		part := sel.Parts[i-1]
+		for _, cond := range part.Conditions {
+			switch cond.Type {
+			case css.CondType:
+				if cond.Namespace == "" && cond.Value != "" && !strings.ContainsRune(cond.Value, ':') {
+					mask |= bloomBits('t', cond.Value)
+					added++
+				}
+			case css.CondClass:
+				if !cond.ClassPrefix && cond.Value != "" {
+					mask |= bloomBits('c', cond.Value)
+					added++
+				}
+			case css.CondID:
+				if cond.Value != "" {
+					mask |= bloomBits('i', cond.Value)
+					added++
+				}
+			}
+			if added >= 6 {
+				return mask
+			}
+		}
+	}
+	return mask
 }
 
 func selectorHasSlotted(sel css.Selector) bool {

@@ -25,6 +25,7 @@ type Tab struct {
 	title           string
 	name            string
 	history         *toolbar.History
+	scrollX         int32
 	scrollY         int32
 	layer           *frame.Layer
 	session         *engine.Session
@@ -140,6 +141,18 @@ func (t *Tab) SetHistory(h *toolbar.History) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.history = h
+}
+
+func (t *Tab) ScrollX() int32 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.scrollX
+}
+
+func (t *Tab) SetScrollX(x int32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.scrollX = x
 }
 
 func (t *Tab) ScrollY() int32 {

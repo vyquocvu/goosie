@@ -56,11 +56,13 @@ func (r *Runtime) callBounded(fn func() (goja.Value, error)) (goja.Value, error)
 	defer func() { r.currentScript = previousScript }()
 
 	var fired atomic.Bool
-	t := time.AfterFunc(r.timeout(), func() {
-		fired.Store(true)
-		r.vm.Interrupt(ErrInterrupted)
-	})
-	defer t.Stop()
+	if r.scriptExecutionDepth == 0 {
+		t := time.AfterFunc(r.timeout(), func() {
+			fired.Store(true)
+			r.vm.Interrupt(ErrInterrupted)
+		})
+		defer t.Stop()
+	}
 	r.scriptExecutionDepth++
 	var v goja.Value
 	var err error
@@ -284,6 +286,8 @@ type Runtime struct {
 	nodeRegistry                       map[int]*dom.Node
 	genericEventTargets                map[*goja.Object][]*genericEventListener
 	currentEventStack                  []goja.Value
+	resizeSt                           *resizeState
+	intersectionSt                     *intersectionState
 	legacyWindowEvent                  goja.Value
 	popoverToggleTasks                 map[*dom.Node][]*popoverToggleTask
 	detailsToggleTasks                 map[*dom.Node]*detailsToggleTask

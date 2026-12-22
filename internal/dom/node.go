@@ -1873,6 +1873,18 @@ func (n *Node) ChildElements() []*Node {
 }
 
 func (n *Node) TextContent() string {
+	if n == nil {
+		return ""
+	}
+	if n.Type == NodeText || n.Type == NodeCDATASection {
+		return n.DataContent
+	}
+	if n.FirstChild == nil {
+		return ""
+	}
+	if n.FirstChild == n.LastChild && (n.FirstChild.Type == NodeText || n.FirstChild.Type == NodeCDATASection) {
+		return n.FirstChild.DataContent
+	}
 	var sb strings.Builder
 	n.collectText(&sb)
 	return sb.String()
@@ -1941,6 +1953,10 @@ type Document struct {
 	releasedPointerCapture   *Node
 	baseSeq                  atomic.Uint64
 	sheetSeq                 atomic.Uint64
+	sheetCandidatesInit      bool
+	sheetCandidatesSorted    bool
+	sheetCandidates          []*Node
+	sheetCandidateSet        map[*Node]struct{}
 	treeSeq                  atomic.Uint64
 	FullStyleDirty           bool
 	nodeSlab                 []Node
@@ -1986,6 +2002,111 @@ func (d *Document) MarkStylesheetDirty() {
 	}
 }
 
+func (d *Document) StyleSheetElements() []*Node {
+	if d == nil || d.IsXML {
+		return nil
+	}
+	if !d.sheetCandidatesInit {
+		d.sheetCandidateSet = make(map[*Node]struct{})
+		d.sheetCandidates = d.sheetCandidates[:0]
+		var walk func(*Node)
+		walk = func(parent *Node) {
+			for node := parent.FirstChild; node != nil; node = node.NextSibling {
+				if node.Element() && node.Namespace == NSHTML && (node.Data == "style" || node.Data == "link") {
+					d.sheetCandidateSet[node] = struct{}{}
+					d.sheetCandidates = append(d.sheetCandidates, node)
+				}
+				if node.IsHTMLTemplate() {
+					continue
+				}
+				walk(node)
+			}
+		}
+		walk(&d.Node)
+		d.sheetCandidatesInit = true
+		d.sheetCandidatesSorted = true
+		return d.sheetCandidates
+	}
+	n := 0
+	for _, node := range d.sheetCandidates {
+		if node != nil && node.Doc == d && node.IsConnected() && !insideHTMLTemplate(node) {
+			d.sheetCandidates[n] = node
+			n++
+		} else if node != nil {
+			delete(d.sheetCandidateSet, node)
+		}
+	}
+	for i := n; i < len(d.sheetCandidates); i++ {
+		d.sheetCandidates[i] = nil
+	}
+	d.sheetCandidates = d.sheetCandidates[:n]
+	if n > 1 && !d.sheetCandidatesSorted {
+		// Insertion sort is O(n) when nearly sorted (typical for head.appendChild).
+		for i := 1; i < n; i++ {
+			cur := d.sheetCandidates[i]
+			j := i - 1
+			for j >= 0 && compareDocumentOrder(d.sheetCandidates[j], cur) > 0 {
+				d.sheetCandidates[j+1] = d.sheetCandidates[j]
+				j--
+			}
+			d.sheetCandidates[j+1] = cur
+		}
+		d.sheetCandidatesSorted = true
+	}
+	return d.sheetCandidates
+}
+
+func insideHTMLTemplate(n *Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.IsHTMLTemplate() {
+			return true
+		}
+	}
+	return false
+}
+
+func compareDocumentOrder(a, b *Node) int {
+	if a == b {
+		return 0
+	}
+	var bufA, bufB [32]*Node
+	ancA, ancB := bufA[:0], bufB[:0]
+	for p := a; p != nil; p = p.Parent {
+		ancA = append(ancA, p)
+	}
+	for p := b; p != nil; p = p.Parent {
+		ancB = append(ancB, p)
+	}
+	// Reverse in place so index 0 is root.
+	for i, j := 0, len(ancA)-1; i < j; i, j = i+1, j-1 {
+		ancA[i], ancA[j] = ancA[j], ancA[i]
+	}
+	for i, j := 0, len(ancB)-1; i < j; i, j = i+1, j-1 {
+		ancB[i], ancB[j] = ancB[j], ancB[i]
+	}
+	limit := len(ancA)
+	if len(ancB) < limit {
+		limit = len(ancB)
+	}
+	i := 0
+	for i < limit && ancA[i] == ancB[i] {
+		i++
+	}
+	if i == len(ancA) {
+		return -1
+	}
+	if i == len(ancB) {
+		return 1
+	}
+	sibA, sibB := ancA[i], ancB[i]
+	for cur := sibA.NextSibling; cur != nil; cur = cur.NextSibling {
+		if cur == sibB {
+			return -1
+		}
+	}
+	return 1
+}
+
 func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	if d == nil {
 		return
@@ -2001,8 +2122,18 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 					hitBase = true
 				case "style", "link":
 					hitSheet = true
+					if d.sheetCandidatesInit && cur.Namespace == NSHTML && parent != nil {
+						if d.sheetCandidateSet == nil {
+							d.sheetCandidateSet = make(map[*Node]struct{})
+						}
+						if _, ok := d.sheetCandidateSet[cur]; !ok {
+							d.sheetCandidateSet[cur] = struct{}{}
+							d.sheetCandidates = append(d.sheetCandidates, cur)
+						}
+						d.sheetCandidatesSorted = false
+					}
 				}
-				if hitBase && hitSheet {
+				if hitBase && hitSheet && !d.sheetCandidatesInit {
 					break
 				}
 			}
@@ -2353,6 +2484,16 @@ func (n *Node) ElementsByClassName(class string) []*Node {
 		return nil
 	}
 	fold := n.Doc != nil && n.Doc.QuirksMode
+	if n.Doc != nil && n == &n.Doc.Node && !fold && len(want) == 1 && n.Doc.queryIntact() {
+		n.Doc.ensureQueryIndex()
+		matches := n.Doc.classIdx[want[0]]
+		if len(matches) == 0 {
+			return nil
+		}
+		out := make([]*Node, len(matches))
+		copy(out, matches)
+		return out
+	}
 	var result []*Node
 	var walk func(*Node)
 	walk = func(node *Node) {

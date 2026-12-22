@@ -54,6 +54,7 @@ type chromeWindow struct {
 	hitTestLinkInfo   func(contentX, contentY int32) linkActivation
 	onHoverCursor     func(contentX, contentY int32) surface.Cursor
 	onContentHover    func(contentX, contentY int32)
+	onContentScroll   func(ev surface.Event) bool
 	onContentActive   func(contentX, contentY int32, pressed bool) bool
 	onActiveStyle     func()
 	chromeBitmap      *frame.Bitmap
@@ -928,6 +929,11 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 				cw.notifyAccessibilityChanged()
 				return true
 			}
+		}
+		if ev.Pos.Y >= cw.chromeHeight() && cw.onContentScroll != nil {
+			adjusted := ev
+			adjusted.Pos.Y -= cw.chromeHeight()
+			return cw.onContentScroll(adjusted)
 		}
 		return false
 	case surface.EvResize:

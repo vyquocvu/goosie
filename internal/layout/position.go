@@ -54,6 +54,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 			shiftSubtree(a, id, dx, dy)
 			obj = a.Get(id)
 		case style.PositionSticky:
+			a.HasViewportDependentPos = true
 			dx, dy := stickyShift(a, id, obj, icb)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)
@@ -63,6 +64,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 			placeOutOfFlow(a, id, cb, anchors, anchorNodes, parent)
 			obj = a.Get(id)
 		case style.PositionFixed:
+			a.HasViewportDependentPos = true
 			placeOutOfFlow(a, id, icb, anchors, anchorNodes, nil)
 			obj = a.Get(id)
 		}

@@ -283,12 +283,15 @@ func (r *Runtime) setupPerfEntries(perfObj *goja.Object) {
 		return out
 	}
 	_ = perfObj.Set("getEntries", func(goja.FunctionCall) goja.Value {
+		r.drainPendingPerf()
 		return r.perfEntryArray(append([]perfEntry(nil), r.perfEntries...))
 	})
 	_ = perfObj.Set("getEntriesByType", func(call goja.FunctionCall) goja.Value {
+		r.drainPendingPerf()
 		return r.perfEntryArray(filterByType(call.Argument(0).String()))
 	})
 	_ = perfObj.Set("getEntriesByName", func(call goja.FunctionCall) goja.Value {
+		r.drainPendingPerf()
 		name := call.Argument(0).String()
 		typ := ""
 		if len(call.Arguments) >= 2 && !goja.IsUndefined(call.Argument(1)) {

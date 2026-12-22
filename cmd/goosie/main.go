@@ -121,6 +121,7 @@ type framePath struct {
 	restoredActiveURL     string
 	restoredScrollTabID   uint64
 	restoredScrollY       int32
+	lastSyncedScrollX     int32
 	lastSyncedScrollY     int32
 	scrollMu              sync.Mutex
 	storage               *js.OriginStorageRegistry
@@ -682,6 +683,7 @@ func (f *framePath) openWindow() error {
 		if cw, ok := f.window.(*chromeWindow); ok {
 			cw.setTick(f.config.vsyncPeriod(), f.pumpChrome)
 			cw.onContentHover = f.hoverContent
+			cw.onContentScroll = f.handleContentScroll
 			cw.onContentActive = f.setContentActive
 			cw.onActiveStyle = f.refreshActiveContent
 			cw.onMediaControl = f.handleMediaControl
@@ -881,6 +883,18 @@ func run(args []string) (runErr error) {
 				Layers:     []*frame.Layer{layer},
 				Background: bgColor,
 			})
+			if sess != nil {
+				sess.SetViewportScrollCallback(func(x, y float64) {
+					vp := f.sched.Viewport()
+					vp.Offset = f.cssScrollToDev(x, y)
+					f.sched.SetViewport(vp)
+				})
+				if sx, sy := sess.ViewportScroll(); sx != 0 || sy != 0 {
+					vp := f.sched.Viewport()
+					vp.Offset = f.cssScrollToDev(sx, sy)
+					f.sched.SetViewport(vp)
+				}
+			}
 			f.document, f.docHeight = c.url, docSpec.DocHeight
 		} else {
 			f.navigateTab(c.url)
@@ -939,7 +953,7 @@ func run(args []string) (runErr error) {
 					f.sched.SetViewport(vp)
 					if sess := f.pacedSession; sess != nil {
 						at := f.sched.Viewport().Offset
-						sess.SyncViewportScroll(float64(at.X), float64(at.Y))
+						f.syncSessionScroll(sess, at)
 					}
 				},
 				Offset: func() int32 { return f.sched.Viewport().Offset.Y },

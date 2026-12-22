@@ -1,0 +1,69 @@
+{
+  "test/intl/date-format/invalid-time.js": {
+    "comment": "The test compares formatting Date.now() with formatting the implicit current time. An hour or date change between those reads can make the results differ.",
+    "fixedTime": "2006-01-02T15:04:05Z"
+  },
+  "test/mjsunit/regress/regress-crbug-808192.js": {
+    "comment": "V8 marks this test SLOW. Its 2,048 class constructors run about 537 million property stores, which can exceed the ordinary retry deadline on 386 or with bytecode validation.",
+    "timeoutMultiplier": 12
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.1.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-1.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-2.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-3.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-4.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-5.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.2.2-6.js": {
+    "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
+    "fixedTime": "1800-01-01T00:00:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.8.js": {
+    "comment": "The shell adds US daylight saving time to the standard offset even in UTC. A mid-July clock keeps the monthly samples derived from TIME_NOW away from month boundaries.",
+    "timeZone": "America/Los_Angeles",
+    "fixedTime": "2024-07-15T23:30:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.14.js": {
+    "comment": "The shell computes expected local hours using US daylight saving rules. A July date keeps the sampled hours clear of transitions.",
+    "timeZone": "America/Los_Angeles",
+    "fixedTime": "2024-07-15T23:30:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.28-1.js": {
+    "comment": "The shell applies US daylight saving time when converting the overflowing minute value back to UTC.",
+    "timeZone": "America/Los_Angeles"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.29-1.js": {
+    "comment": "The shell applies US daylight saving time to the expected local time after the minutes overflow.",
+    "timeZone": "America/Los_Angeles"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.34-1.js": {
+    "comment": "Moving the July date to December 31 exercises the change from daylight to standard time in the shell's expected result.",
+    "timeZone": "America/Los_Angeles",
+    "fixedTime": "2024-07-15T23:30:00Z"
+  },
+  "test/mozilla/data/ecma/Date/15.9.5.35-1.js": {
+    "comment": "The shell applies US daylight saving time to the expected local time in June 1970.",
+    "timeZone": "America/Los_Angeles"
+  },
+  "test/webkit/dfg-int-overflow-in-loop.js": {
+    "comment": "V8 marks this test SLOW. Checking each bytecode instruction in its 160,097,152-iteration loop can exceed the ordinary retry deadline.",
+    "timeoutMultiplier": 12
+  }
+}

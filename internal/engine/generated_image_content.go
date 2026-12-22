@@ -50,5 +50,5 @@ func (s *Session) buildLayoutWithGeneratedImages(styles map[dom.NodeID]*style.Co
 	if s.Arena != nil {
 		hint = len(s.Arena.Objects)
 	}
-	return layout.BuildWithGeneratedImagesHint(s.Doc, styles, s.PseudoStyles, s.generatedImages, hint)
+	return layout.BuildIntoArena(s.takeSpareArena(), s.Doc, styles, s.PseudoStyles, s.generatedImages, hint)
 }

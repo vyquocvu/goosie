@@ -23,12 +23,23 @@ const (
 	faceMetricCap  = 1 << 12
 )
 
+type faceGlyphCache struct {
+	// ascii stores advance+1 for runes 0..127 (0 means uncached).
+	ascii      [128]int32
+	nonASCII   map[rune]int32
+	line       [3]int32
+	hasLine    bool
+	xheight    int32
+	hasXHeight bool
+}
+
 type cachedMetrics struct {
-	base     layout.Metrics
-	glyph    map[glyphMetricKey]int32
-	line     map[faceMetricKey][3]int32
-	xheight  map[faceMetricKey]int32
-	runeLine map[glyphMetricKey][4]int32
+	base       layout.Metrics
+	faces      map[faceMetricKey]*faceGlyphCache
+	lastKey    faceMetricKey
+	lastFace   *faceGlyphCache
+	runeLine   map[glyphMetricKey][4]int32
+	totalGlyph int
 }
 
 func isNilMetrics(m layout.Metrics) bool {
@@ -49,11 +60,27 @@ func newCachedMetrics(base layout.Metrics) layout.Metrics {
 	}
 	return &cachedMetrics{
 		base:     base,
-		glyph:    make(map[glyphMetricKey]int32, 1024),
-		line:     make(map[faceMetricKey][3]int32, 64),
-		xheight:  make(map[faceMetricKey]int32, 64),
+		faces:    make(map[faceMetricKey]*faceGlyphCache, 64),
 		runeLine: make(map[glyphMetricKey][4]int32, 64),
 	}
+}
+
+func (c *cachedMetrics) faceFor(sizePx int32, slot frame.FontSlot) *faceGlyphCache {
+	k := faceMetricKey{slot: slot, size: sizePx}
+	if c.lastFace != nil && c.lastKey == k {
+		return c.lastFace
+	}
+	f := c.faces[k]
+	if f == nil {
+		if len(c.faces) >= faceMetricCap {
+			clear(c.faces)
+		}
+		f = &faceGlyphCache{}
+		c.faces[k] = f
+	}
+	c.lastKey = k
+	c.lastFace = f
+	return f
 }
 
 func (c *cachedMetrics) GlyphAdvance(sizePx int32, r rune, slot frame.FontSlot) int32 {
@@ -61,28 +88,43 @@ func (c *cachedMetrics) GlyphAdvance(sizePx int32, r rune, slot frame.FontSlot) 
 }
 
 func (c *cachedMetrics) GlyphAdvanceFixed(sizePx int32, r rune, slot frame.FontSlot) int32 {
-	k := glyphMetricKey{slot: slot, size: sizePx, r: r}
-	if v, ok := c.glyph[k]; ok {
+	f := c.faceFor(sizePx, slot)
+	if uint32(r) < 128 {
+		if v := f.ascii[r]; v != 0 {
+			return v - 1
+		}
+		v := c.base.GlyphAdvanceFixed(sizePx, r, slot)
+		f.ascii[r] = v + 1
 		return v
 	}
-	v := c.base.GlyphAdvanceFixed(sizePx, r, slot)
-	if len(c.glyph) >= glyphMetricCap {
-		clear(c.glyph)
+	if f.nonASCII != nil {
+		if v, ok := f.nonASCII[r]; ok {
+			return v
+		}
 	}
-	c.glyph[k] = v
+	v := c.base.GlyphAdvanceFixed(sizePx, r, slot)
+	if c.totalGlyph >= glyphMetricCap {
+		clear(c.faces)
+		c.lastFace = nil
+		c.totalGlyph = 0
+		f = c.faceFor(sizePx, slot)
+	}
+	if f.nonASCII == nil {
+		f.nonASCII = make(map[rune]int32, 64)
+	}
+	f.nonASCII[r] = v
+	c.totalGlyph++
 	return v
 }
 
 func (c *cachedMetrics) LineMetrics(sizePx int32, slot frame.FontSlot) (int32, int32, int32) {
-	k := faceMetricKey{slot: slot, size: sizePx}
-	if v, ok := c.line[k]; ok {
-		return v[0], v[1], v[2]
+	f := c.faceFor(sizePx, slot)
+	if f.hasLine {
+		return f.line[0], f.line[1], f.line[2]
 	}
 	a, d, h := c.base.LineMetrics(sizePx, slot)
-	if len(c.line) >= faceMetricCap {
-		clear(c.line)
-	}
-	c.line[k] = [3]int32{a, d, h}
+	f.line = [3]int32{a, d, h}
+	f.hasLine = true
 	return a, d, h
 }
 
@@ -108,14 +150,12 @@ func (c *cachedMetrics) RuneLineMetrics(sizePx int32, r rune, slot frame.FontSlo
 }
 
 func (c *cachedMetrics) XHeightFixed(sizePx int32, slot frame.FontSlot) int32 {
-	k := faceMetricKey{slot: slot, size: sizePx}
-	if v, ok := c.xheight[k]; ok {
-		return v
+	f := c.faceFor(sizePx, slot)
+	if f.hasXHeight {
+		return f.xheight
 	}
 	v := c.base.XHeightFixed(sizePx, slot)
-	if len(c.xheight) >= faceMetricCap {
-		clear(c.xheight)
-	}
-	c.xheight[k] = v
+	f.xheight = v
+	f.hasXHeight = true
 	return v
 }

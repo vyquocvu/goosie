@@ -90,6 +90,30 @@ func (f *framePath) syncViewportScroll(tab *tabs.Tab) bool {
 	return f.syncViewportScrollLocked(tab)
 }
 
+func (f *framePath) scrollScale() float64 {
+	s := float64(f.effectiveScale())
+	if s <= 0 {
+		return 1
+	}
+	return s
+}
+
+func (f *framePath) syncSessionScroll(sess *engine.Session, offset frame.Point) {
+	if sess == nil {
+		return
+	}
+	scale := f.scrollScale()
+	sess.SyncViewportScroll(float64(offset.X)/scale, float64(offset.Y)/scale)
+}
+
+func (f *framePath) cssScrollToDev(x, y float64) frame.Point {
+	scale := f.scrollScale()
+	return frame.Point{
+		X: int32(math.Round(x * scale)),
+		Y: int32(math.Round(y * scale)),
+	}
+}
+
 func (f *framePath) syncViewportScrollLocked(tab *tabs.Tab) bool {
 	if f.sched == nil || tab == nil || tab.Session() == nil || f.tabMgr == nil {
 		return false
@@ -98,24 +122,30 @@ func (f *framePath) syncViewportScrollLocked(tab *tabs.Tab) bool {
 		return false
 	}
 	vp := f.sched.Viewport()
-	tabY := tab.ScrollY()
-	if tabY == vp.Offset.Y {
+	tabX, tabY := tab.ScrollX(), tab.ScrollY()
+	if tabX == vp.Offset.X && tabY == vp.Offset.Y {
+		f.lastSyncedScrollX = vp.Offset.X
 		f.lastSyncedScrollY = vp.Offset.Y
 		return false
 	}
-	if f.sched.ScrollOffset().Y == tabY {
+	raw := f.sched.ScrollOffset()
+	if raw.X == tabX && raw.Y == tabY {
 		return false
 	}
-	if vp.Offset.Y == f.lastSyncedScrollY {
+	if vp.Offset.X == f.lastSyncedScrollX && vp.Offset.Y == f.lastSyncedScrollY {
+		vp.Offset.X = tabX
 		vp.Offset.Y = tabY
 		f.sched.SetViewport(vp)
-		tab.Session().SyncViewportScroll(float64(vp.Offset.X), float64(tabY))
+		f.syncSessionScroll(tab.Session(), frame.Point{X: tabX, Y: tabY})
+		f.lastSyncedScrollX = tabX
 		f.lastSyncedScrollY = tabY
 		return true
 	}
+	tab.SetScrollX(vp.Offset.X)
 	tab.SetScrollY(vp.Offset.Y)
 	f.sched.SetViewport(vp)
-	tab.Session().SyncViewportScroll(float64(vp.Offset.X), float64(vp.Offset.Y))
+	f.syncSessionScroll(tab.Session(), vp.Offset)
+	f.lastSyncedScrollX = vp.Offset.X
 	f.lastSyncedScrollY = vp.Offset.Y
 	return true
 }
@@ -126,11 +156,15 @@ func (f *framePath) pumpJS() bool {
 	}
 	f.scrollMu.Lock()
 	tab := f.tabMgr.Active()
-	var changed bool
+	var scrollSynced bool
 	if tab != nil {
-		changed = f.syncViewportScrollLocked(tab)
+		scrollSynced = f.syncViewportScrollLocked(tab)
 	}
 	f.scrollMu.Unlock()
+	var changed bool
+	if scrollSynced && tab != nil && tab.Session() != nil && tab.Session().HasViewportDependentPositioning() {
+		changed = true
+	}
 	if tab == nil {
 		return false
 	}

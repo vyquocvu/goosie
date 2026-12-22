@@ -1,0 +1,49 @@
+# Non-test terminal callers that intentionally pass nil to a poll.Poller parameter.
+# Format: <symbol>\t<justification> (sorted lexicographically).
+builtin/intl.calendarsOf	bounded resolved CLDR available locale
+builtin/intl.sortCollationTypes	bounded resolved CLDR available locale
+bytecode.disassembler.position	debug bytecode disassembler
+ekuma.VM.SetLocale	context-free public Go API (VM.SetLocale)
+intl/collate.rootShiftedQuaternaries	used only by ICU conformance harness
+intl/date.Formatter.field	bounded fractional second digits
+intl/date.Formatter.signedNum	bounded formatted date/time numeric field
+intl/date.NewFormatter	bounded resolved CLDR locale tag
+intl/date.NewStyleFormat	bounded resolved CLDR locale tag
+intl/date.dayPeriodRulesOf	bounded resolved CLDR locale tag
+intl/date.makeGeneratorKey	bounded resolved CLDR locale tag
+intl/date.newGenerator	bounded resolved CLDR locale tag
+intl/date.parseLocale	bounded resolved CLDR locale identifier
+intl/date.zoneFormatter.wrapGMT	bounded GMT offset string
+intl/displaynames.Names.Calendar	bounded to the longest CLDR calendar alias (19 bytes)
+intl/duration.Formatter.Format	bounded duration numeric field
+intl/duration.Formatter.formatNumeric	bounded duration numeric field
+intl/duration.Formatter.listParts	bounded duration fields (<= 10 units)
+intl/duration.decimal	bounded duration decimal value
+intl/locale.fromHost	bounded host environment locale name
+intl/locale.likelyIndex.add	bounded CLDR available locale identifier
+intl/locale.likelyIndex.matchLanguage	bounded CLDR available locale prefix
+intl/locale.lookupLikelySubtags	bounded CLDR likely-subtags entry
+intl/locale.newRegionalLocale	bounded CLDR available locale without variants
+intl/locale.parent	bounded CLDR locale identifier
+intl/locale.parseReplacement	bounded CLDR alias replacement entry
+intl/locale.regionOfSubdivision	bounded subdivision identifier
+intl/number.Formatter.exponentParts	bounded int exponent string
+intl/number.FromFloat	bounded float decimal value
+intl/number.PluralFormatter.formatWithIdentity	bounded plural number format
+runtime/engine.ExecutionContext.BindModule	context-free public Go API (BindModule) must run to completion without throwing InterruptSignal outside enter
+runtime/engine.ExecutionContext.linkShared	context-free public Go API (BindScript) must run to completion without throwing InterruptSignal outside enter
+runtime/engine.ExecutionContext.trimShortString	bounded to shortstrings.MaxBytes (8 bytes)
+runtime/engine.GoString	context-free public Go API (Value.String)
+runtime/engine.HostBigIntValue	context-free ValueOf copies at most MaxBigIntBits into a fresh big.Int with at most four spare words
+runtime/engine.HostStringText	context-free public Go API (NewFunction, ValueOf)
+runtime/internal/heap.Error.Error	context-free public Go API (ScriptError.Error)
+runtime/internal/heap.ErrorData.stackStringUnpolled	context-free public Go API (Error.Error)
+runtime/internal/heap.IsCanonicalNumericString	bounded numeric property key string
+runtime/internal/heap.Object.shareShape	FinishBuiltins realm initialization on bounded built-in shapes
+runtime/internal/heap.ObjectStringLength	lazy scans are bounded to poll.Chunk bytes; larger strings cache ASCII and UTF-16 length on construction and extension
+runtime/internal/heap.displayBigInt	bounded to maxDisplayBigIntBits
+runtime/quiet.findLiteral	bounded to maxRegExpKernelBytes (64 KiB)
+runtime/quiet.isWellFormedBounded	bounded to maxRegExpKernelBytes (64 KiB)
+temporal.CanonicalizeCalendar	bounded to maxCalendarIDLen (32 bytes)
+temporal.SystemTimeZone	bounded host time zone identifier
+wtf8.DisplayUTF8	bounded to maxDisplayBytes (1 KiB)

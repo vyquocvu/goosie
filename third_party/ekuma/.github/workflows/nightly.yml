@@ -1,0 +1,178 @@
+name: Nightly
+
+on:
+  schedule:
+    # 17:00 UTC is 02:00 in Japan, so that the results are ready in the morning there. The minute is arbitrary, but away
+    # from the start of an hour, when GitHub is the most likely to delay or drop scheduled runs.
+    - cron: "23 17 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Time to run each fuzz function for, at most 45m
+        default: 5m
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    name: List the fuzz functions
+    # The schedule is for this repository only, not for its forks.
+    if: github.event_name != 'schedule' || github.repository == 'hajimehoshi/ekuma'
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: List
+        id: list
+        run: |
+          targets=$(git grep -E '^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\(' -- '*_test.go' |
+            sed -E 's|^([^/:]*):|./\1:|; s|^(.*)/[^/]*:func (Fuzz[A-Za-z0-9_]*).*|\1 \2|' |
+            jq -cRn '[inputs | split(" ") | {package: .[0], func: .[1]}]')
+          echo "$targets"
+          if [ "$(jq length <<< "$targets")" -eq 0 ]; then
+            echo "No fuzz function was found"
+            exit 1
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: ${{ matrix.package }} ${{ matrix.func }}
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.targets) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FUZZTIME: ${{ inputs.fuzztime || '5m' }}
+      PACKAGE: ${{ matrix.package }}
+      FUNC: ${{ matrix.func }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          # The cache of the corpus is separate.
+          cache: false
+
+      - name: Find the corpus and its cache key
+        id: corpus
+        run: |
+          if [ "$PACKAGE" = "." ]; then
+            pkg_key="root"
+          else
+            pkg_key="${PACKAGE//\//-}"
+          fi
+          echo "path=$(go env GOCACHE)/fuzz/$(go list -m)/$PACKAGE/$FUNC" >> "$GITHUB_OUTPUT"
+          echo "key=fuzz-$pkg_key-$FUNC-" >> "$GITHUB_OUTPUT"
+          echo "artifact=fuzz-$pkg_key-$FUNC" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.corpus.outputs.path }}
+          key: ${{ steps.corpus.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.corpus.outputs.key }}
+
+      - name: Build
+        run: go test -c -o /dev/null "./$PACKAGE"
+
+      - name: Fuzz
+        run: |
+          # The kernel kills a worker that reaches the memory limit, which fails the run without recording the input.
+          # OOMPolicy=continue keeps the scope running after the kill, so the run reports the failure.
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
+            env HOME="$HOME" PATH="$PATH" go test -run='^$' -fuzz="^$FUNC\$" -fuzztime="$FUZZTIME" "./$PACKAGE"
+
+      - name: Build (bytecode validation)
+        run: go test -tags=ekumavalidate -c -o /dev/null "./$PACKAGE"
+
+      - name: Fuzz (bytecode validation)
+        run: |
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
+            env HOME="$HOME" PATH="$PATH" go test -tags=ekumavalidate -run='^$' -fuzz="^$FUNC\$" -fuzztime="1m" "./$PACKAGE"
+
+      - name: Save the corpus
+        if: always() && steps.corpus.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.corpus.outputs.path }}
+          key: ${{ steps.corpus.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.corpus.outputs.artifact }}
+          path: ${{ matrix.package }}/testdata/fuzz/
+          if-no-files-found: ignore
+
+  validate:
+    name: Test with bytecode validation
+    # The schedule is for this repository only, not for its forks.
+    if: github.event_name != 'schedule' || github.repository == 'hajimehoshi/ekuma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout test suites
+        uses: ./.github/actions/checkout-suites
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify ICU inventory
+        run: go run internal/icutest/verifyinventory.go "$EKUMA_ICU" "$EKUMA_ICU_CLDR"
+
+      - name: go test
+        env:
+          GOFLAGS: -tags=ekumavalidate
+        run: |
+          # Only the root package's tests use the suite flags.
+          go test -v -shuffle=on -timeout 60m . -test262.shuffle=on -v8.shuffle=on
+          go test -v -shuffle=on -timeout 60m $(go list ./... | grep -vx github.com/hajimehoshi/ekuma)
+
+  intl-diff:
+    name: Differential Intl tests against Node.js
+    # The schedule is for this repository only, not for its forks.
+    if: github.event_name != 'schedule' || github.repository == 'hajimehoshi/ekuma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Differential Intl tests against Node.js
+        env:
+          EKUMA_NODE_DIFF: "1"
+        run: go test -count=1 ./intl -run '^TestIntlDiff'

@@ -339,6 +339,10 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	if !s.layoutDirty.Load() || s.Doc == nil {
 		return
 	}
+	if s.focusStylePending {
+		s.focusStylePending = false
+		s.styleDirty.Store(true)
+	}
 	treeSeq := s.Doc.TreeSeq()
 	layoutStyleChanged := true
 	if s.styleDirty.Swap(false) && s.styleResolver != nil {
@@ -380,7 +384,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	s.applyImplicitPopoverAnchors(candidate)
 	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
-	s.Arena = candidate
+	s.commitArena(candidate)
 	s.arenaTreeSeq = treeSeq
 	s.workCounts.layoutBuilds.Add(1)
 	s.layoutDirty.Store(false)

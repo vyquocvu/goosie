@@ -880,31 +880,41 @@ func (r *Runtime) customElementRegistryForNode(node *dom.Node) *CustomElementReg
 		}
 		return nil
 	}
-	for _, host := range r.nodeRegistry {
-		if host != nil && host.ShadowRoot != nil && shadowRootContains(host.ShadowRoot, node) {
-			return r.customElementRegistryForShadowRoot(host.ShadowRoot)
-		}
-	}
+	inLightDOM := false
 	if node.Doc != nil {
-		var findShadowRoot func(*dom.Node) *dom.ShadowRoot
-		findShadowRoot = func(current *dom.Node) *dom.ShadowRoot {
-			for child := current; child != nil; child = child.NextSibling {
-				if child.ShadowRoot != nil {
-					if shadowRootContains(child.ShadowRoot, node) {
-						return child.ShadowRoot
+		root := node
+		for root.Parent != nil {
+			root = root.Parent
+		}
+		inLightDOM = (root == &node.Doc.Node)
+	}
+	if !inLightDOM {
+		for _, host := range r.nodeRegistry {
+			if host != nil && host.ShadowRoot != nil && shadowRootContains(host.ShadowRoot, node) {
+				return r.customElementRegistryForShadowRoot(host.ShadowRoot)
+			}
+		}
+		if node.Doc != nil {
+			var findShadowRoot func(*dom.Node) *dom.ShadowRoot
+			findShadowRoot = func(current *dom.Node) *dom.ShadowRoot {
+				for child := current; child != nil; child = child.NextSibling {
+					if child.ShadowRoot != nil {
+						if shadowRootContains(child.ShadowRoot, node) {
+							return child.ShadowRoot
+						}
+						if found := findShadowRoot(child.ShadowRoot.FirstChild); found != nil {
+							return found
+						}
 					}
-					if found := findShadowRoot(child.ShadowRoot.FirstChild); found != nil {
+					if found := findShadowRoot(child.FirstChild); found != nil {
 						return found
 					}
 				}
-				if found := findShadowRoot(child.FirstChild); found != nil {
-					return found
-				}
+				return nil
 			}
-			return nil
-		}
-		if root := findShadowRoot(node.Doc.Node.FirstChild); root != nil {
-			return r.customElementRegistryForShadowRoot(root)
+			if root := findShadowRoot(node.Doc.Node.FirstChild); root != nil {
+				return r.customElementRegistryForShadowRoot(root)
+			}
 		}
 	}
 	for current := node.Parent; current != nil; current = current.Parent {

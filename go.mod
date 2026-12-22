@@ -1,8 +1,8 @@
 module github.com/vyquocvu/goosie
 
-go 1.26.11
+go 1.27
 
-replace github.com/dop251/goja => ./third_party/goja
+replace github.com/dop251/goja => ./third_party/ekumagoja
 
 require (
 	github.com/andybalholm/brotli v1.2.7
@@ -13,8 +13,8 @@ require (
 )
 
 require (
-	github.com/dlclark/regexp2/v2 v2.5.2 // indirect
-	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
-	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
+	github.com/hajimehoshi/ekuma v0.6.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 )
+
+replace github.com/hajimehoshi/ekuma => ./third_party/ekuma

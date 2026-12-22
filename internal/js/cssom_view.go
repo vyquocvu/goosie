@@ -103,6 +103,31 @@ func (r *Runtime) SetWindowScrollY(y float64) {
 	}
 }
 
+func (r *Runtime) SyncWindowScroll(x, y float64) {
+	if r == nil {
+		return
+	}
+	r.cancelViewportScrollAnimation()
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	r.scrollMu.Lock()
+	moved := x != r.windowScrollX || y != r.windowScrollY
+	r.windowScrollX = x
+	r.windowScrollY = y
+	r.scrollMu.Unlock()
+	if moved {
+		r.queueViewportScrollEvent()
+	}
+}
+
+func (r *Runtime) IsDocumentScrollingElement(node *dom.Node) bool {
+	return r.isDocumentScrollingElement(node)
+}
+
 func (r *Runtime) QueueViewportScroll() {
 	r.queueViewportScrollEvent()
 }
@@ -2196,6 +2221,23 @@ func (r *Runtime) ScrollChainByTouch(node *dom.Node, dx, dy float64) {
 
 func (r *Runtime) ScrollChainBy(node *dom.Node, dx, dy float64) {
 	r.scrollChainBy(node, dx, dy)
+}
+
+func (r *Runtime) ConsumeElementScrollChain(node *dom.Node, dx, dy float64) (float64, float64, bool) {
+	if r == nil || node == nil || (dx == 0 && dy == 0) {
+		return dx, dy, false
+	}
+	remX, remY := dx, dy
+	for cur := node; cur != nil && (remX != 0 || remY != 0); cur = cur.Parent {
+		if !cur.Element() {
+			continue
+		}
+		if r.isDocumentScrollingElement(cur) {
+			break
+		}
+		remX, remY = r.consumeElementScroll(cur, remX, remY)
+	}
+	return remX, remY, remX != dx || remY != dy
 }
 
 func (r *Runtime) consumeElementScroll(cur *dom.Node, remX, remY float64) (float64, float64) {

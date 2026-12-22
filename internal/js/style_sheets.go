@@ -470,27 +470,18 @@ func styleSheetOwners(doc *dom.Document) []*dom.Node {
 	if doc == nil || doc.IsXML {
 		return nil
 	}
-	var nodes []*dom.Node
-	var walk func(*dom.Node)
-	walk = func(parent *dom.Node) {
-		for node := parent.FirstChild; node != nil; node = node.NextSibling {
-			if node.Element() && node.Namespace == dom.NSHTML {
-				switch node.Data {
-				case "style":
-					nodes = append(nodes, node)
-				case "link":
-					if _, ok := linkedSheetReference(node); ok {
-						nodes = append(nodes, node)
-					}
-				}
-			}
-			if node.IsHTMLTemplate() {
-				continue
-			}
-			walk(node)
+	candidates := doc.StyleSheetElements()
+	if len(candidates) == 0 {
+		return nil
+	}
+	nodes := make([]*dom.Node, 0, len(candidates))
+	for _, node := range candidates {
+		if node.Data == "style" {
+			nodes = append(nodes, node)
+		} else if _, ok := linkedSheetReference(node); ok {
+			nodes = append(nodes, node)
 		}
 	}
-	walk(&doc.Node)
 	return nodes
 }
 
@@ -498,12 +489,7 @@ func linkedSheetReference(node *dom.Node) (string, bool) {
 	if node == nil || node.HasAttribute("disabled") {
 		return "", false
 	}
-	isCSS := false
-	for _, tok := range strings.Fields(node.GetAttribute("rel")) {
-		if strings.EqualFold(tok, "stylesheet") {
-			isCSS = true
-		}
-	}
+	isCSS := hasASCIITokenFold(node.GetAttribute("rel"), "stylesheet")
 	if !isCSS {
 		return "", false
 	}
@@ -2291,4 +2277,22 @@ func normalizeSelectorFunctionWhitespace(selector string) string {
 		buf = append(buf, ch)
 	}
 	return string(buf)
+}
+
+func hasASCIITokenFold(s, target string) bool {
+	n := len(s)
+	i := 0
+	for i < n {
+		for i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '\f') {
+			i++
+		}
+		start := i
+		for i < n && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != '\f' {
+			i++
+		}
+		if i > start && len(target) == i-start && strings.EqualFold(s[start:i], target) {
+			return true
+		}
+	}
+	return false
 }

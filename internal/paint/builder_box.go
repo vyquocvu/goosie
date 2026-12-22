@@ -1,6 +1,7 @@
 package paint
 
 import (
+	"math"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -78,7 +79,8 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if obj.Style != nil && (obj.Style.Display == style.DisplayNone || obj.Style.ContentVisibility == "hidden") {
 		return
 	}
-	if obj.Style != nil && obj.Style.Position == style.PositionFixed && !fixedCB {
+	isViewportFixed := obj.Style != nil && obj.Style.Position == style.PositionFixed && !fixedCB
+	if isViewportFixed {
 		inheritedClip = nil
 	}
 
@@ -144,7 +146,7 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
 	}
 	if !cvAutoSkipped {
-		b.paintChildren(obj, childClip, effective, fixedCB || establishesFixedContainingBlock(obj.Style))
+		b.paintChildren(obj, childClip, effective, fixedCB || isViewportFixed || establishesFixedContainingBlock(obj.Style))
 	}
 	if recordThis {
 		b.groupHeadStack = b.groupHeadStack[:len(b.groupHeadStack)-1]
@@ -152,6 +154,32 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	}
 	if hasBox {
 		b.applyTransform(obj, commandStart, box.x0, box.y0, box.x1, box.y1)
+	}
+	if isViewportFixed && (b.rootScrollX != 0 || b.rootScrollY != 0) {
+		fixedDX := int32(math.Round(float64(b.rootScrollX) * float64(b.scale)))
+		fixedDY := int32(math.Round(float64(b.rootScrollY) * float64(b.scale)))
+		if fixedDX != 0 || fixedDY != 0 {
+			cmds := b.list.All()
+			for i := commandStart; i < len(cmds); i++ {
+				cmds[i].Rect.X0 += fixedDX
+				cmds[i].Rect.X1 += fixedDX
+				cmds[i].Rect.Y0 += fixedDY
+				cmds[i].Rect.Y1 += fixedDY
+				if !cmds[i].Clip.Empty() {
+					cmds[i].Clip.X0 += fixedDX
+					cmds[i].Clip.X1 += fixedDX
+					cmds[i].Clip.Y0 += fixedDY
+					cmds[i].Clip.Y1 += fixedDY
+				}
+				if cmds[i].Kind == CmdText {
+					glyphs := cmds[i].Text.Glyphs
+					for j := range glyphs {
+						glyphs[j].X += fixedDX
+						glyphs[j].Y += fixedDY
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -425,12 +453,8 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 		isScrollContainer := s.Overflow == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowHidden ||
 			s.OverflowX == style.OverflowScroll || s.OverflowX == style.OverflowAuto || s.OverflowX == style.OverflowHidden ||
 			s.OverflowY == style.OverflowScroll || s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowHidden
-		if isScrollContainer {
-			scrollX := b.scrollOffset(obj, "scrollLeft")
-			scrollY := b.scrollOffset(obj, "scrollTop")
-			scrollDX = int32(-scrollX * float64(b.scale))
-			scrollDY = int32(-scrollY * float64(b.scale))
-		} else if obj.Parent == 0 || (obj.Node != nil && obj.Node.Element() && obj.Node.Data == "html") {
+		isDocRoot := obj.Parent == 0 || (obj.Node != nil && obj.Node.Element() && obj.Node.Data == "html")
+		if isScrollContainer && !isDocRoot {
 			scrollX := b.scrollOffset(obj, "scrollLeft")
 			scrollY := b.scrollOffset(obj, "scrollTop")
 			scrollDX = int32(-scrollX * float64(b.scale))
@@ -468,6 +492,13 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 			cmds[i].Rect.X1 += scrollDX
 			cmds[i].Rect.Y0 += scrollDY
 			cmds[i].Rect.Y1 += scrollDY
+			if cmds[i].Kind == CmdText {
+				glyphs := cmds[i].Text.Glyphs
+				for j := range glyphs {
+					glyphs[j].X += scrollDX
+					glyphs[j].Y += scrollDY
+				}
+			}
 		}
 	}
 }

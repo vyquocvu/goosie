@@ -1,0 +1,193 @@
+name: Test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Git
+        run: |
+          # The conformance tests depend on the line terminators of their sources.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout test suites
+        uses: ./.github/actions/checkout-suites
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        # gofmt gives the same result on every platform, so one of them is enough.
+        if: runner.os == 'Linux'
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$files" ]; then
+            echo "These files are not formatted with gofmt:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go vet (cross-target)
+        if: runner.os == 'Linux'
+        run: |
+          env GOOS=wasip1 GOARCH=wasm go vet ./...
+          env GOOS=linux GOARCH=arm64 go vet ./...
+          # Vet loads test mains, which require external linking on iOS arm64.
+          env CGO_ENABLED=0 GOOS=ios GOARCH=arm64 go build ./...
+          env CGO_ENABLED=0 GOOS=android GOARCH=arm64 go vet ./...
+
+      - name: go vet (iOS)
+        if: runner.os == 'macOS'
+        run: env CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(go env GOROOT)/misc/ios/clangwrap.sh" go vet ./...
+
+      - name: Setup Node.js (WASI)
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: go test (wasip1/wasm)
+        if: runner.os == 'Linux'
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/wasi_exec.js"
+          const fs = require("node:fs");
+          const { WASI } = require("node:wasi");
+
+          const [, , wasmPath, ...args] = process.argv;
+          const env = { ...process.env };
+          delete env.GOMAXPROCS;
+          const wasi = new WASI({
+            version: "preview1",
+            args: [wasmPath, ...args],
+            env,
+            preopens: { "/": "/" },
+            returnOnExit: true,
+          });
+
+          (async () => {
+            const bytes = fs.readFileSync(wasmPath);
+            const { instance } = await WebAssembly.instantiate(bytes, wasi.getImportObject());
+            process.exit(wasi.start(instance));
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+          env GOOS=wasip1 GOARCH=wasm go test -v -short -exec "node $RUNNER_TEMP/wasi_exec.js" ./internal/datetime
+          env GOOS=wasip1 GOARCH=wasm go test -v -exec "node $RUNNER_TEMP/wasi_exec.js" . -run '^(TestTimeZone|TestTemporalTimeZone|TestTemporalZonedFallbackNudge)$'
+
+      - name: go test (_bench)
+        if: runner.os == 'Linux'
+        run: (cd _bench && go test ./cmd/... ./internal/...)
+
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: go test -race -short -timeout 30m ./...
+
+      - name: go test
+        run: &native-tests |
+          # Only the root package's tests use the suite flags.
+          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
+          # The full architecture checks cover all representative targets on Linux.
+          exclude='github.com/hajimehoshi/ekuma(/internal/archtest)?'
+          if [[ "$RUNNER_OS" == Linux && "$(go env GOARCH)" == amd64 ]]; then
+            exclude='github.com/hajimehoshi/ekuma'
+          fi
+          go list ./... | grep -vxE "$exclude" | xargs go test -v -shuffle=on -timeout 30m
+
+      - name: go test (bytecode validation)
+        if: runner.os == 'Linux'
+        env:
+          # The external suites take several times as long with the validation, so nightly.yml runs them.
+          GOFLAGS: -tags=ekumavalidate -short
+        run: *native-tests
+
+      - name: go vet (386)
+        # The amd64 runners run 386 binaries natively. macOS has no 32-bit target.
+        if: runner.os != 'macOS'
+        run: env GOARCH=386 go vet ./...
+
+      - name: go test (386)
+        if: runner.os != 'macOS'
+        run: |
+          export GOARCH=386
+          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
+          go list ./... | grep -vxE 'github.com/hajimehoshi/ekuma(/internal/archtest)?' |
+            xargs go test -v -shuffle=on -timeout 30m
+
+  wasm:
+    name: Test WebAssembly in Chrome
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@v2
+
+      - name: Install wasmbrowsertest
+        run: |
+          wasmbrowsertest_version=eec8f6b3828fd793968ed35171566ab20de7b4cc
+          go install github.com/agnivade/wasmbrowsertest@${wasmbrowsertest_version}
+          mv "$(go env GOPATH)/bin/wasmbrowsertest" "$(go env GOPATH)/bin/go_js_wasm_exec"
+          go install github.com/agnivade/wasmbrowsertest/cmd/cleanenv@${wasmbrowsertest_version}
+
+      - name: go vet
+        run: env GOOS=js GOARCH=wasm go vet ./...
+
+      - name: go test
+        env:
+          # A zone with daylight saving time, so that TestDateHostTimeZone compares offset changes with Chrome.
+          TZ: America/Los_Angeles
+        run: |
+          # Disable AppArmor for Ubuntu 23.10+.
+          # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+          echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          # Large environment variables are removed since they are passed to the browser.
+          # Chrome sometimes fails to start in time ("websocket url timeout reached"), so only that failure is retried.
+          max_attempts=3
+          for i in $(seq 1 $max_attempts); do
+            log="$RUNNER_TEMP/wasm-test-$i.log"
+            set -o pipefail
+            if env GOOS=js GOARCH=wasm cleanenv -remove-prefix GITHUB_ -remove-prefix JAVA_ -remove-prefix PSModulePath -remove-prefix STATS_ -remove-prefix RUNNER_ -- go test -v -shuffle=on -timeout 30m ./... 2>&1 | tee "$log"; then
+              break
+            fi
+            if ! grep -q "websocket url timeout reached" "$log"; then
+              exit 1
+            fi
+            if [ "$i" -eq "$max_attempts" ]; then
+              echo "All $max_attempts attempts failed."
+              exit 1
+            fi
+            echo "Attempt $i failed with Chrome startup timeout. Retrying in 10 seconds..."
+            sleep 10
+          done

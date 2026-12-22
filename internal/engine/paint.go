@@ -46,6 +46,9 @@ func (s *Session) Paint(scale float32) *paint.List {
 			if obj == nil || obj.Node == nil {
 				return 0
 			}
+			if s.jsRT.IsDocumentScrollingElement(obj.Node) {
+				return 0
+			}
 			return s.jsRT.ElementScrollOffset(obj.Node, prop)
 		})
 	}
