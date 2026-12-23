@@ -639,11 +639,19 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		removal = childRemovalSnapshot{parent: oldParent, node: moved, previous: moved.PrevSibling, next: moved.NextSibling}
 		r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
 	}
-	if shadowRoot != nil {
-		shadowRoot.InsertBefore(moved, reference)
-	} else {
-		parent.InsertBefore(moved, reference)
+	moveDoc := moved.Doc
+	if moveDoc == nil {
+		moveDoc = parent.Doc
 	}
+	moveDoc.BeginAtomicMove()
+	func() {
+		defer moveDoc.EndAtomicMove()
+		if shadowRoot != nil {
+			shadowRoot.InsertBefore(moved, reference)
+		} else {
+			parent.InsertBefore(moved, reference)
+		}
+	}()
 	if wasModal {
 		moved.IsModal = true
 	}

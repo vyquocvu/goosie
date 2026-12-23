@@ -1809,6 +1809,14 @@ func attributeMatchLocalName(a *dom.Attribute) string {
 	return a.Name
 }
 
+func attributeLocalNameMatches(n *dom.Node, local, name string) bool {
+	if local == name {
+		return true
+	}
+	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
+	return html && local == asciiLower(name)
+}
+
 func lookupCSSAttributes(n *dom.Node, namespaceURI, name string) []attrMatchValue {
 	if n == nil || len(n.Attr) == 0 {
 		return nil
@@ -1817,7 +1825,7 @@ func lookupCSSAttributes(n *dom.Node, namespaceURI, name string) []attrMatchValu
 	for i := range n.Attr {
 		a := &n.Attr[i]
 		if namespaceURI == "*" {
-			if attributeMatchLocalName(a) == name {
+			if attributeLocalNameMatches(n, attributeMatchLocalName(a), name) {
 				values = append(values, attrMatchValue{value: a.Value, namespace: a.NamespaceURI})
 			}
 			continue
@@ -1829,7 +1837,7 @@ func lookupCSSAttributes(n *dom.Node, namespaceURI, name string) []attrMatchValu
 		if namespaceURI != "" {
 			local = attributeMatchLocalName(a)
 		}
-		if local == name {
+		if attributeLocalNameMatches(n, local, name) {
 			values = append(values, attrMatchValue{value: a.Value, namespace: a.NamespaceURI})
 		}
 	}

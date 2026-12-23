@@ -1982,6 +1982,7 @@ type Document struct {
 	releasedPointerCapture   *Node
 	baseSeq                  atomic.Uint64
 	sheetSeq                 atomic.Uint64
+	atomicMoveSeq            atomic.Int32
 	sheetCandidatesInit      bool
 	sheetCandidatesSorted    bool
 	sheetCandidates          []*Node
@@ -2295,6 +2296,22 @@ func (d *Document) RegisterBeforeNodeRemovalCallback(callback func(parent, child
 		delete(d.beforeNodeRemoval, id)
 		d.removalCallbacksMu.Unlock()
 	}
+}
+
+func (d *Document) BeginAtomicMove() {
+	if d != nil {
+		d.atomicMoveSeq.Add(1)
+	}
+}
+
+func (d *Document) EndAtomicMove() {
+	if d != nil {
+		d.atomicMoveSeq.Add(-1)
+	}
+}
+
+func (d *Document) InAtomicMove() bool {
+	return d != nil && d.atomicMoveSeq.Load() > 0
 }
 
 func (d *Document) runBeforeNodeRemoval(parent, child *Node) {

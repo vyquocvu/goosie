@@ -569,6 +569,15 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 		}
 		return ""
 	}
+	if owner.Element() && owner.Data == "style" {
+		var text strings.Builder
+		for child := owner.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == dom.NodeText || child.Type == dom.NodeCDATASection {
+				text.WriteString(child.DataContent)
+			}
+		}
+		return text.String()
+	}
 	return owner.TextContent()
 }
 

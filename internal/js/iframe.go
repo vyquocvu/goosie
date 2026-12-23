@@ -539,7 +539,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 						return r.wrapIFrameDocument(frame)
 					}
 				}
-				if property == "customElements" || property == "CustomElementRegistry" || property == "TypeError" || r.ifaceCtors[property] != nil {
+				if property == "customElements" || property == "CustomElementRegistry" || property == "DOMException" || property == "TypeError" || r.ifaceCtors[property] != nil {
 					if childValue := child.vm.GlobalObject().Get(property); childValue != nil && !goja.IsUndefined(childValue) {
 						return r.importChildValue(child, childValue, make(map[*goja.Object]*goja.Object), 0)
 					}

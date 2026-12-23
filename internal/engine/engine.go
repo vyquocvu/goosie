@@ -722,6 +722,9 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 	if doc != nil && s.removalObservedDoc != doc {
 		s.removalObservedDoc = doc
 		doc.RegisterBeforeNodeRemovalCallback(func(_, child *dom.Node) {
+			if child != nil && child.Doc != nil && child.Doc.InAtomicMove() {
+				return
+			}
 			s.focusRemovalFixup(child)
 		})
 	}

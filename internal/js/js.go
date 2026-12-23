@@ -2049,6 +2049,9 @@ func (r *Runtime) setupDOM() {
 
 	r.domDoc = r.opts.DOM
 	r.domDoc.RegisterBeforeNodeRemovalCallback(func(_, child *dom.Node) {
+		if child != nil && child.Doc != nil && child.Doc.InAtomicMove() {
+			return
+		}
 		fullscreen := r.domDoc.FullscreenElement
 		if fullscreen == nil || child == nil {
 			return
