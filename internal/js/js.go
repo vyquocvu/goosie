@@ -618,6 +618,7 @@ type Runtime struct {
 	locObj                *goja.Object
 	navigationSink        func(NavigationRequest)
 	collectionProto       *goja.Object
+	collectionLengthKey   *goja.Symbol
 
 	windowHandle         WindowHandle
 	windowName           string
@@ -4545,7 +4546,9 @@ func (r *Runtime) Run(src, sourceURL string) error {
 		}
 		return drainErr
 	}
-	r.flushIFrameLoads()
+	if r.parserWriteDepth == 0 {
+		r.flushIFrameLoads()
+	}
 
 	return nil
 }

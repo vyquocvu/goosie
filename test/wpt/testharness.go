@@ -567,6 +567,15 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		var doc *dom.Document
 		if isWPTXMLDocumentType(contentType) {
 			doc, err = js.ParseXMLDocumentBounded(text, contentType, limits)
+			if err != nil {
+				doc = dom.NewDocument()
+				doc.IsXML = true
+				doc.ContentType = contentType
+				root := doc.NewElement("parsererror")
+				root.AppendChild(doc.NewText(err.Error()))
+				doc.Node.AppendChild(root)
+				err = nil
+			}
 			if doc != nil {
 				doc.ParserInput = text
 			}

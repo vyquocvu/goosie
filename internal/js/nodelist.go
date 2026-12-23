@@ -58,6 +58,38 @@ func (r *Runtime) liveFns(value goja.Value) *liveCollectionFns {
 	return r.liveCollections[obj]
 }
 
+func (r *Runtime) collectionLengthSymbol() *goja.Symbol {
+	if r.collectionLengthKey != nil {
+		return r.collectionLengthKey
+	}
+	value, err := r.vm.RunString(`Symbol("goosieCollectionLength")`)
+	if err != nil {
+		return nil
+	}
+	sym, _ := value.(*goja.Symbol)
+	r.collectionLengthKey = sym
+	return sym
+}
+
+func (r *Runtime) collectionLengthGetter() goja.Value {
+	if r.collectionLengthSymbol() == nil {
+		return goja.Undefined()
+	}
+	_ = r.vm.Set("__goosieCollectionLengthKey__", r.vm.ToValue(r.collectionLengthKey))
+	getter, err := r.vm.RunString(`(function() {
+		var key = __goosieCollectionLengthKey__;
+		return function() {
+			var value = this[key];
+			return typeof value === "function" ? value() : value;
+		};
+	})()`)
+	_ = r.vm.Set("__goosieCollectionLengthKey__", nil)
+	if err != nil {
+		return goja.Undefined()
+	}
+	return getter
+}
+
 func (r *Runtime) installLiveCollectionProto(proto *goja.Object) {
 	_ = proto.Set("item", func(call goja.FunctionCall) goja.Value {
 		fns := r.liveFns(call.This)
@@ -66,13 +98,7 @@ func (r *Runtime) installLiveCollectionProto(proto *goja.Object) {
 		}
 		return fns.item(int(uint32(call.Argument(0).ToInteger())))
 	})
-	_ = proto.DefineAccessorProperty("length", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		fns := r.liveFns(call.This)
-		if fns == nil || fns.length == nil {
-			return r.vm.ToValue(0)
-		}
-		return r.vm.ToValue(fns.length())
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = proto.DefineAccessorProperty("length", r.collectionLengthGetter(), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) newStaticNodeList(nodes []*dom.Node) goja.Value {
@@ -82,7 +108,9 @@ func (r *Runtime) newStaticNodeList(nodes []*dom.Node) goja.Value {
 	for i, node := range nodes {
 		_ = obj.Set(strconv.Itoa(i), r.wrapNode(node))
 	}
-	_ = obj.DefineDataProperty("length", r.vm.ToValue(len(nodes)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	if sym := r.collectionLengthSymbol(); sym != nil {
+		_ = obj.DefineDataPropertySymbol(sym, r.vm.ToValue(len(nodes)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	r.registerLiveCollection(obj, &liveCollectionFns{
 		length: func() int { return len(nodes) },
 		item: func(index int) goja.Value {
@@ -175,6 +203,7 @@ func (r *Runtime) newLiveNodeListMatching(matches func() []*dom.Node) goja.Value
 }
 
 func (r *Runtime) newLiveHTMLCollection(root *dom.Node, tag, class string) goja.Value {
+	htmlDocument := root == nil || root.Doc == nil || !root.Doc.IsXML
 	matches := func() []*dom.Node {
 		if root == nil {
 			return nil
@@ -189,7 +218,7 @@ func (r *Runtime) newLiveHTMLCollection(root *dom.Node, tag, class string) goja.
 			return nil
 		}
 		if tag != "" {
-			return collectByTagInSubtree(root, tag)
+			return collectByTagInSubtreeForDocument(root, tag, htmlDocument)
 		}
 		if class != "" {
 			return collectByClassInSubtree(root, class)
@@ -547,6 +576,9 @@ func (r *Runtime) newLiveRadioNodeList(matches func() []*dom.Node) goja.Value {
 func (r *Runtime) newLiveCollectionMatching(matches func() []*dom.Node, proto *goja.Object) goja.Value {
 	obj := r.vm.NewObject()
 	_ = obj.SetPrototype(proto)
+	if sym := r.collectionLengthSymbol(); sym != nil {
+		_ = obj.DefineDataPropertySymbol(sym, r.vm.ToValue(func() int { return len(matches()) }), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	r.registerLiveCollection(obj, &liveCollectionFns{
 		length: func() int { return len(matches()) },
 		item: func(index int) goja.Value {
@@ -561,32 +593,45 @@ func (r *Runtime) newLiveCollectionMatching(matches func() []*dom.Node, proto *g
 }
 
 func collectByTagInSubtree(root *dom.Node, tag string) []*dom.Node {
+	htmlDocument := root.Doc == nil || !root.Doc.IsXML
+	return collectByTagInSubtreeForDocument(root, tag, htmlDocument)
+}
+
+func collectByTagInSubtreeForDocument(root *dom.Node, tag string, htmlDocument bool) []*dom.Node {
 	var result []*dom.Node
 	for c := root.FirstChild; c != nil; c = c.NextSibling {
-		collectByTagRecur(c, tag, &result)
+		collectByTagRecurForDocument(c, tag, htmlDocument, &result)
 	}
 	return result
 }
 
 func collectByTagRecur(n *dom.Node, tag string, result *[]*dom.Node) {
+	collectByTagRecurForDocument(n, tag, n.Doc == nil || !n.Doc.IsXML, result)
+}
+
+func collectByTagRecurForDocument(n *dom.Node, tag string, htmlDocument bool, result *[]*dom.Node) {
 	if n.Element() {
-		if matchesDOMTagName(n, tag) {
+		if matchesDOMTagNameInDocument(n, tag, htmlDocument) {
 			*result = append(*result, n)
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		collectByTagRecur(c, tag, result)
+		collectByTagRecurForDocument(c, tag, htmlDocument, result)
 	}
 }
 
 func matchesDOMTagName(node *dom.Node, tag string) bool {
+	return matchesDOMTagNameInDocument(node, tag, node == nil || node.Doc == nil || !node.Doc.IsXML)
+}
+
+func matchesDOMTagNameInDocument(node *dom.Node, tag string, htmlDocument bool) bool {
 	if node == nil || !node.Element() {
 		return false
 	}
 	if tag == "*" {
 		return true
 	}
-	if node.Doc != nil && node.Doc.IsXML {
+	if !htmlDocument {
 		return node.Data == tag
 	}
 	if node.Namespace == dom.NSHTML {

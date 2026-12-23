@@ -310,6 +310,7 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	if s == "" {
 		return nil, errors.New("css: the provided selector is empty")
 	}
+	s = strings.ReplaceAll(s, "\x00", "\uFFFD")
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
 		return nil, fmt.Errorf("css: %q is not a valid selector list", s)
@@ -344,11 +345,15 @@ func ParseSelectorListStrict(s string) ([]Selector, error) {
 	return out, nil
 }
 
+func trimSelectorWhitespace(s string) string {
+	return strings.Trim(s, " \t\n\r\f")
+}
+
 func parseSelector(s string, b *selBudget) (Selector, bool) {
 	if !b.spend(len(s)) {
 		return Selector{}, false
 	}
-	s = strings.TrimSpace(s)
+	s = trimSelectorWhitespace(s)
 	if s == "" {
 		return Selector{}, false
 	}
@@ -3267,7 +3272,7 @@ func splitSelectorListExact(s string) ([]string, bool) {
 			current.WriteByte(ch)
 		case ',':
 			if depth == 0 {
-				result = append(result, strings.TrimSpace(current.String()))
+				result = append(result, trimSelectorWhitespace(current.String()))
 				current.Reset()
 			} else {
 				current.WriteByte(ch)
@@ -3277,7 +3282,7 @@ func splitSelectorListExact(s string) ([]string, bool) {
 		}
 	}
 
-	result = append(result, strings.TrimSpace(current.String()))
+	result = append(result, trimSelectorWhitespace(current.String()))
 	return result, ok
 }
 

@@ -884,7 +884,7 @@ func (n *Node) CloneNode(deep bool) *Node {
 		DataContent:            n.DataContent,
 		DataUTF16:              append([]uint16(nil), n.DataUTF16...),
 		SVGScriptReady:         n.SVGScriptReady,
-		ScriptAlreadyStarted:   n.ScriptAlreadyStarted || (n.Type == NodeElement && n.Namespace == NSHTML && n.Data == "script"),
+		ScriptAlreadyStarted:   n.ScriptAlreadyStarted,
 		CustomElementUndefined: n.CustomElementUndefined,
 		Doc:                    n.Doc,
 		SelectNoSelection:      n.SelectNoSelection,

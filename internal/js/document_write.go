@@ -377,6 +377,9 @@ func (r *Runtime) RunParserScriptForNode(src, sourceURL string, node *dom.Node) 
 			return err
 		}
 	}
+	if node != nil && node.Element() {
+		node.ScriptAlreadyStarted = true
+	}
 	r.parserWriteDepth++
 	err := r.runClassicScript(stripHTMLScriptComments(src), sourceURL, node)
 	r.parserWriteDepth--

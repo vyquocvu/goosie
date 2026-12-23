@@ -1061,6 +1061,11 @@ func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
 		return r.protoForTag(localName)
 	}
 	if node.Element() && (node.Namespace != dom.NSHTML || node.Doc != nil && node.Doc.IsXML) {
+		if node.Doc != nil {
+			if prototype := r.iframeInterfacePrototype(node.Doc, "Element"); prototype != nil {
+				return prototype
+			}
+		}
 		return r.elementProto
 	}
 	if node.Type == dom.NodeDocument {
@@ -1104,6 +1109,20 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installBoolReflection(p, "async", "async")
 		r.installBoolReflection(p, "defer", "defer")
 		r.installBoolReflection(p, "noModule", "nomodule")
+		_ = p.DefineAccessorProperty("text", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil || !node.Element() || node.Data != "script" {
+				return r.vm.ToValue("")
+			}
+			return r.vm.ToValue(scriptChildText(node))
+		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil || !node.Element() || node.Data != "script" {
+				return goja.Undefined()
+			}
+			r.setNodeTextContent(node, call.Argument(0).String())
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	case "HTMLBodyElement", "HTMLFrameSetElement":
 		r.installWindowReflectingBodyHandlers(p)
 	case "HTMLAnchorElement":
@@ -1934,6 +1953,16 @@ func asciiLowerString(value string) string {
 	return string(bytes)
 }
 
+func asciiUpperString(value string) string {
+	bytes := []byte(value)
+	for i, b := range bytes {
+		if b >= 'a' && b <= 'z' {
+			bytes[i] = b - ('a' - 'A')
+		}
+	}
+	return string(bytes)
+}
+
 func (r *Runtime) installURLReflection(p *goja.Object, prop, attr string) {
 	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -2456,7 +2485,7 @@ func (r *Runtime) installNodeAccessors() {
 			if (node.Doc != nil && node.Doc.IsXML) || node.Namespace != dom.NSHTML {
 				return r.vm.ToValue(node.Data)
 			}
-			return r.vm.ToValue(strings.ToUpper(node.Data))
+			return r.vm.ToValue(asciiUpperString(node.Data))
 		}
 		return r.vm.ToValue(nodeStaticName(node))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
@@ -2656,7 +2685,7 @@ func (r *Runtime) installElementAccessors() {
 		if (node.Doc != nil && node.Doc.IsXML) || node.Namespace != dom.NSHTML {
 			return r.vm.ToValue(node.Data)
 		}
-		return r.vm.ToValue(strings.ToUpper(node.Data))
+		return r.vm.ToValue(asciiUpperString(node.Data))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.elementProto.DefineAccessorProperty("namespaceURI", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)

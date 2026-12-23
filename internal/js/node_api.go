@@ -1515,6 +1515,48 @@ func nodeStaticName(node *dom.Node) string {
 	return ""
 }
 
+func (r *Runtime) prepareConnectedScript(node *dom.Node) {
+	if node == nil || !node.Element() || node.Data != "script" || node.Namespace != dom.NSHTML || node.ScriptAlreadyStarted {
+		return
+	}
+	if !node.IsConnected() {
+		return
+	}
+	doc := node.Doc
+	if doc == nil {
+		for current := node.Parent; current != nil; current = current.Parent {
+			if current.Type == dom.NodeDocument {
+				doc = current.Doc
+				break
+			}
+		}
+	}
+	if !r.documentHasBrowsingContext(doc) {
+		return
+	}
+	node.ScriptAlreadyStarted = true
+	hasSrc := node.HasAttribute("src")
+	typeName := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
+	hasType := node.HasAttribute("type")
+	classic := !hasType || typeName == "" || typeName == "text/javascript" || typeName == "application/javascript"
+	if !hasSrc && classic {
+		_ = r.Run(scriptChildText(node), "")
+	}
+}
+
+func scriptChildText(node *dom.Node) string {
+	if node == nil {
+		return ""
+	}
+	var builder strings.Builder
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == dom.NodeText {
+			builder.WriteString(child.DataContent)
+		}
+	}
+	return builder.String()
+}
+
 func (r *Runtime) notifyConnected(newChild *dom.Node) {
 	if newChild == nil {
 		return
@@ -1533,18 +1575,12 @@ func (r *Runtime) notifyConnected(newChild *dom.Node) {
 			return
 		}
 		connected := node.IsConnected()
+		if connected && node.Parent != nil {
+			r.prepareConnectedScript(node.Parent)
+		}
 		if connected && node.Element() && node.Namespace == dom.NSHTML {
 			r.maybeLoadImageInput(node, false)
-			if r.documentHasBrowsingContext(node.Doc) && node.Data == "script" && !node.ScriptAlreadyStarted {
-				node.ScriptAlreadyStarted = true
-				hasSrc := node.HasAttribute("src")
-				typeName := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
-				hasType := node.HasAttribute("type")
-				classic := !hasType || typeName == "" || typeName == "text/javascript" || typeName == "application/javascript"
-				if !hasSrc && classic {
-					_ = r.Run(node.TextContent(), "")
-				}
-			}
+			r.prepareConnectedScript(node)
 			r.mu.Lock()
 			def := r.customElementInstances[node]
 			r.mu.Unlock()
