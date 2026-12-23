@@ -18,6 +18,8 @@ type Builder struct {
 	scrollOffset   func(obj *layout.Object, prop string) float64
 	rootScrollX    float32
 	rootScrollY    float32
+	canvasOwner    layout.ObjectID
+	bgClip         *[4]float32
 	groupHeadStack []int32
 	zBase          string
 	firstLineBands map[layout.ObjectID]firstLineBand
@@ -87,6 +89,7 @@ func (b *Builder) SetRootScroll(x, y float64) {
 }
 
 func (b *Builder) Build(root layout.ObjectID) {
+	b.canvasOwner = b.canvasBackgroundOwner()
 	b.paintBox(root, nil, 0, 1, false)
 	b.paintValidationBubble()
 	b.paintSelectListBox()

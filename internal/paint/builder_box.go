@@ -130,7 +130,7 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		box = b.paintContextFor(obj, effective)
 		start := b.list.Len()
 		if !box.hidden && !visibilityHidden {
-			b.paintBoxDecoration(obj, box, ordinal)
+			b.paintBoxDecoration(obj, box, ordinal, id)
 			if !cvAutoSkipped {
 				b.paintBoxContents(obj, box, inheritedClip)
 			}
@@ -250,7 +250,7 @@ func (b *Builder) paintContextFor(obj *layout.Object, opacity float32) boxPaintC
 	}
 }
 
-func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, ordinal int) {
+func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, ordinal int, id layout.ObjectID) {
 	computed := obj.Style
 	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
 		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
@@ -265,7 +265,7 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 		}
 		if owns {
 			if !solidTextClip(computed) {
-				b.paintBoxBackground(obj, paint)
+				b.paintOwnBackground(obj, paint, id)
 			}
 			b.paintInsetBoxShadow(obj, paint)
 		} else if obj.Node != nil && obj.Node.Text() {
@@ -307,6 +307,14 @@ func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) 
 		b.paintGradientTiles(obj, paint.backgroundClip, paint.clipRadius, nil, &computed.BackgroundRadialGradient, paint.opacity)
 	}
 	b.paintBackground(obj, paint.opacity)
+}
+
+func (b *Builder) paintOwnBackground(obj *layout.Object, paint boxPaintContext, id layout.ObjectID) {
+	if id == b.canvasOwner {
+		b.bgClip = b.canvasBackgroundClip()
+		defer func() { b.bgClip = nil }()
+	}
+	b.paintBoxBackground(obj, paint)
 }
 
 func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip *frame.Rect) {

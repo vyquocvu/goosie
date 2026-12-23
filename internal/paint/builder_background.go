@@ -283,23 +283,66 @@ type bgTile struct {
 }
 
 func fixedAttachment(s *style.ComputedStyle) bool {
-	return s != nil && strings.Contains(strings.ToLower(s.BackgroundAttachment), "fixed")
+	return firstBackgroundAttachment(s) == "fixed"
 }
 
 func localAttachment(s *style.ComputedStyle) bool {
+	return firstBackgroundAttachment(s) == "local"
+}
+
+func firstBackgroundAttachment(s *style.ComputedStyle) string {
 	if s == nil {
-		return false
+		return ""
 	}
 	a := strings.ToLower(strings.TrimSpace(s.BackgroundAttachment))
-	if a == "" {
-		return false
+	if i := strings.IndexByte(a, ','); i >= 0 {
+		a = strings.TrimSpace(a[:i])
 	}
-	for _, part := range strings.Split(a, ",") {
-		if strings.TrimSpace(part) != "local" {
-			return false
+	return a
+}
+
+func (b *Builder) canvasBackgroundOwner() layout.ObjectID {
+	if b.arena == nil {
+		return 0
+	}
+	html := b.firstArenaElement("html")
+	if html != 0 && objectHasBackground(b.arena.Get(html)) {
+		return html
+	}
+	return 0
+}
+
+func (b *Builder) firstArenaElement(name string) layout.ObjectID {
+	if b.arena == nil {
+		return 0
+	}
+	for i := 1; i < len(b.arena.Objects); i++ {
+		obj := &b.arena.Objects[i]
+		if obj.Node != nil && obj.Node.Element() && obj.Node.Data == name {
+			return layout.ObjectID(i)
 		}
 	}
-	return true
+	return 0
+}
+
+func objectHasBackground(obj *layout.Object) bool {
+	if obj == nil || obj.Style == nil {
+		return false
+	}
+	s := obj.Style
+	if s.BackgroundColor.A > 0 || !s.BackgroundGradient.Empty() || !s.BackgroundRadialGradient.Empty() {
+		return true
+	}
+	_, ok := obj.BgImage.(image.Image)
+	return ok
+}
+
+func (b *Builder) canvasBackgroundClip() *[4]float32 {
+	if b.arena == nil || b.arena.ViewportW <= 0 || b.arena.ViewportH <= 0 {
+		return nil
+	}
+	x0, y0 := b.rootScrollX, b.rootScrollY
+	return &[4]float32{x0, y0, x0 + b.arena.ViewportW, y0 + b.arena.ViewportH}
 }
 
 func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
@@ -308,10 +351,10 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 			ancestor := b.arena.Get(pid)
 			if ancestor.Style != nil && len(ancestor.Style.Transform) > 0 {
 				ax0, ay0, ax1, ay1 := ancestor.BgAreaRect(style.BgBoxPadding)
-				return bgLayerTilesInArea(s, obj, ax0, ay0, ax1, ay1, natW, natH, noRatio)
+				return bgLayerTilesInArea(s, obj, ax0, ay0, ax1, ay1, b.bgClip, natW, natH, noRatio)
 			}
 		}
-		return bgLayerTilesInArea(s, obj, b.rootScrollX, b.rootScrollY, b.rootScrollX+b.arena.ViewportW, b.rootScrollY+b.arena.ViewportH, natW, natH, noRatio)
+		return bgLayerTilesInArea(s, obj, b.rootScrollX, b.rootScrollY, b.rootScrollX+b.arena.ViewportW, b.rootScrollY+b.arena.ViewportH, b.bgClip, natW, natH, noRatio)
 	}
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
 	if localAttachment(s) && b.scrollOffset != nil && obj.Node != nil {
@@ -322,16 +365,19 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 		py0 -= sy
 		py1 -= sy
 	}
-	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, natW, natH, noRatio)
+	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, b.bgClip, natW, natH, noRatio)
 }
 
 func bgLayerTiles(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
-	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, natW, natH, noRatio)
+	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, nil, natW, natH, noRatio)
 }
 
-func bgLayerTilesInArea(s *style.ComputedStyle, obj *layout.Object, px0, py0, px1, py1 float32, natW, natH float32, noRatio bool) []bgTile {
+func bgLayerTilesInArea(s *style.ComputedStyle, obj *layout.Object, px0, py0, px1, py1 float32, clip *[4]float32, natW, natH float32, noRatio bool) []bgTile {
 	cx0, cy0, cx1, cy1 := obj.BgAreaRect(s.BackgroundClip)
+	if clip != nil {
+		cx0, cy0, cx1, cy1 = clip[0], clip[1], clip[2], clip[3]
+	}
 	if px1 < px0 {
 		px0, px1 = px1, px0
 	}
