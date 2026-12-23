@@ -370,6 +370,13 @@ func hasContextCalcUnit(token string) bool {
 	return false
 }
 
+func CanonicalContextCalc(token string) (string, bool) {
+	if !hasContextCalcUnit(token) {
+		return "", false
+	}
+	return swapSignProductCalc(token), true
+}
+
 func canonicalSpecifiedCalcToken(token string) string {
 	if hasContextCalcUnit(token) {
 		return swapSignProductCalc(token)

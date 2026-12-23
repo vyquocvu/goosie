@@ -813,7 +813,7 @@ var uaCSS = `
 table {
 	box-sizing: border-box;
 }
-html { display: block; }
+html { display: block; color: light-dark(#000000, #ffffff); }
 :focus-visible { outline-style: auto; }
 head { display: none; }
 style, script, title, meta, link, template, noscript { display: none; }
@@ -908,7 +908,7 @@ msqrt { display: inline-block; }
    picker behind them: keeping them inline collapsed each one to 0x0, so the
    border and padding a page sets on it painted nothing and the row it sat in
    lost its height (five blank bands in forms/04-advanced-inputs). */
-input { display: inline-block; background-color: #ffffff; }
+input { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); }
 /* Chromium lays every control out in its own font rather than the document's.
    Measured with getComputedStyle 2026-11-12 (standards mode, body at 16px
    sans-serif): 13.3333px weight 400 in Arial for the fields, buttons,
@@ -944,11 +944,11 @@ input[type=checkbox], input[type=radio], input[type=color], select, button { box
 input[type=file], input[type=range], input[type=checkbox],
 input[type=radio], input[type=image] { border: 0; padding: 0; }
 input[type=file], input[type=checkbox], input[type=radio], input[type=image] { background-color: transparent; }
-input[type=button], input[type=submit], input[type=reset], button { background-color: #efefef; padding: 1px 6px; border: 2px outset #767676; }
-input[type=color] { background-color: #efefef; border: 1px solid; padding: 1px 2px; }
-textarea { display: inline-block; background-color: #ffffff; border: 1px solid rgb(118, 118, 118); padding: 2px; white-space: pre-wrap; }
+input[type=button], input[type=submit], input[type=reset], button { background-color: light-dark(#efefef, #3b3b3b); padding: 1px 6px; border: 2px outset #767676; }
+input[type=color] { background-color: light-dark(#efefef, #3b3b3b); border: 1px solid #767676; padding: 1px 2px; }
+textarea { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); border: 1px solid rgb(118, 118, 118); padding: 2px; white-space: pre-wrap; }
 textarea[wrap="off" i] { white-space: pre; }
-select { display: inline-block; background-color: #ffffff; border: 1px solid rgb(118, 118, 118); padding: 0; }
+select { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); border: 1px solid rgb(118, 118, 118); padding: 0; }
 /* Chrome lays button-like inputs out as inline-level boxes that shrink-wrap
    their value label. display:inline would send them down the generic inline
    descent with no children to measure, collapsing every submit button to 0x0,
@@ -7438,6 +7438,13 @@ func resolveCurrentColor(cs *ComputedStyle, matched []*indexedSelector, inline, 
 		decls := matched[i].rule.Declarations
 		for j := len(decls) - 1; j >= 0; j-- {
 			visit(decls[j].Property, decls[j].Value)
+		}
+	}
+	if strings.Contains(strings.ToLower(cs.BackgroundColorRaw), "currentcolor") {
+		cur := "rgba(" + strconv.Itoa(int(cs.Color.R)) + "," + strconv.Itoa(int(cs.Color.G)) + "," + strconv.Itoa(int(cs.Color.B)) + "," + strconv.FormatFloat(float64(cs.Color.A)/255.0, 'f', -1, 64) + ")"
+		resolved := strings.ReplaceAll(strings.ToLower(cs.BackgroundColorRaw), "currentcolor", cur)
+		if c, ok := css.ParseColorWithScheme(resolved, cs.scheme()); ok {
+			cs.BackgroundColor = c
 		}
 	}
 }

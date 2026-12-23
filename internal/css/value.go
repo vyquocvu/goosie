@@ -279,7 +279,7 @@ func parseSystemColor(name, colorScheme string) (Color, bool) {
 		if dark {
 			return Color{R: 59, G: 59, B: 59, A: 255}, true
 		}
-		return Color{R: 240, G: 240, B: 240, A: 255}, true
+		return Color{R: 239, G: 239, B: 239, A: 255}, true
 	case "canvas", "field", "menu", "window", "infobackground", "background", "appworkspace", "scrollbar":
 		if dark {
 			return Color{R: 28, G: 28, B: 28, A: 255}, true
@@ -292,7 +292,7 @@ func parseSystemColor(name, colorScheme string) (Color, bool) {
 		return Color{R: 109, G: 109, B: 109, A: 255}, true
 	case "linktext":
 		if dark {
-			return Color{R: 158, G: 195, B: 255, A: 255}, true
+			return Color{R: 158, G: 203, B: 255, A: 255}, true
 		}
 		return Color{R: 0, G: 0, B: 238, A: 255}, true
 	case "visitedtext":

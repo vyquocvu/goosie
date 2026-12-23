@@ -266,12 +266,24 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 			names = append(names, name)
 		}
 	}
+	var cache *computedStyleCache
+	if node != nil {
+		cache = &computedStyleCache{node: node, sig: computedStyleSignature(node), values: values}
+	}
 	sort.Strings(names)
 	for _, name := range names {
 		value := values[name]
-		_ = obj.Set(name, value)
+		if cache == nil {
+			_ = obj.Set(name, value)
+			if camel := camelCSSName(name); camel != "" && camel != name {
+				_ = obj.Set(camel, value)
+			}
+			continue
+		}
+		getter := r.liveComputedProperty(cache, name)
+		_ = obj.DefineAccessorProperty(name, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		if camel := camelCSSName(name); camel != "" && camel != name {
-			_ = obj.Set(camel, value)
+			_ = obj.DefineAccessorProperty(camel, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 	}
 	if _, ok := values["font-stretch"]; !ok {
@@ -301,8 +313,8 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 		}
 		name := cssNameFromJS(call.Arguments[0].String())
 		current := values
-		if node != nil {
-			current = r.computedValues(node)
+		if cache != nil {
+			current = r.cachedComputedValues(cache)
 		}
 		if v, ok := current[name]; ok {
 			return r.vm.ToValue(v)
@@ -321,6 +333,39 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 		return r.vm.ToValue("")
 	})
 	return obj
+}
+
+type computedStyleCache struct {
+	node   *dom.Node
+	sig    string
+	values map[string]string
+}
+
+func computedStyleSignature(node *dom.Node) string {
+	return node.GetAttribute("style") + "\x00" + node.GetAttribute("class")
+}
+
+func (r *Runtime) cachedComputedValues(cache *computedStyleCache) map[string]string {
+	if sig := computedStyleSignature(cache.node); sig != cache.sig {
+		cache.values = r.computedValues(cache.node)
+		cache.sig = sig
+	}
+	return cache.values
+}
+
+func (r *Runtime) liveComputedProperty(cache *computedStyleCache, name string) goja.Value {
+	return r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		current := r.cachedComputedValues(cache)
+		if v, ok := current[name]; ok {
+			return r.vm.ToValue(v)
+		}
+		if name == "font-stretch" {
+			if v, ok := current["font-width"]; ok {
+				return r.vm.ToValue(v)
+			}
+		}
+		return r.vm.ToValue("")
+	})
 }
 
 func camelCSSName(name string) string {

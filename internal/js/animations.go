@@ -374,7 +374,7 @@ func parseTimingOptions(r *Runtime, v goja.Value) (duration, delay, endDelay tim
 	iterCount = 1
 	direction = css.AnimNormal
 	fill = css.FillNone
-	easing = css.TimingEase
+	easing = css.TimingLinear
 
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return
@@ -429,6 +429,17 @@ func parseTimingOptions(r *Runtime, v goja.Value) (duration, delay, endDelay tim
 
 func (r *Runtime) createAnimationObject(reg *animRegistry, nid int, kf []css.KeyframeStop, optionsVal goja.Value) goja.Value {
 	duration, delay, endDelay, iterCount, direction, fill, easing := parseTimingOptions(r, optionsVal)
+	if node := r.nodeRegistry[nid]; node != nil {
+		if current, ok := r.computedValues(node)["color"]; ok && current != "" {
+			for i := range kf {
+				for prop, val := range kf[i].Declarations {
+					if strings.Contains(strings.ToLower(val), "currentcolor") {
+						kf[i].Declarations[prop] = replaceCurrentColorInValue(val, current)
+					}
+				}
+			}
+		}
+	}
 
 	anim := &jsAnimation{
 		r:            r,
@@ -975,6 +986,23 @@ func (r *Runtime) installKeyframeEffectConstructor() {
 	if err == nil && v != nil {
 		_ = r.vm.Set("KeyframeEffect", v)
 	}
+}
+
+func replaceCurrentColorInValue(value, current string) string {
+	lower := strings.ToLower(value)
+	var b strings.Builder
+	for {
+		idx := strings.Index(lower, "currentcolor")
+		if idx < 0 {
+			b.WriteString(value)
+			break
+		}
+		b.WriteString(value[:idx])
+		b.WriteString(current)
+		value = value[idx+len("currentcolor"):]
+		lower = lower[idx+len("currentcolor"):]
+	}
+	return b.String()
 }
 
 func animatedProperties(stops []css.KeyframeStop) []string {

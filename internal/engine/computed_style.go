@@ -80,7 +80,12 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if cs == nil {
 		return nil
 	}
-	if display, applied := s.inFlightStyle(n.ID, cs, time.Now()); applied {
+	now := time.Now()
+	s.syncNodeAnimations(n.ID, cs, now)
+	if s.Animations != nil {
+		s.Animations.Update(now)
+	}
+	if display, applied := s.inFlightStyle(n.ID, cs, now); applied {
 		cs = display
 		if hasBox && s.inFlightSize(n.ID) {
 			hasBox = false
@@ -3042,11 +3047,11 @@ func canonicalGradientStops(part string, color css.Color, fontSize, lineHeight f
 				}
 			}
 			if allPos {
-			expanded := make([]string, 0, len(out)-1)
-			for _, p := range out[1:] {
-				expanded = append(expanded, colorField+" "+p)
-			}
-			return expanded
+				expanded := make([]string, 0, len(out)-1)
+				for _, p := range out[1:] {
+					expanded = append(expanded, colorField+" "+p)
+				}
+				return expanded
 			}
 		}
 	}
@@ -3992,6 +3997,11 @@ func canonicalContrastColor(value string) string {
 			break
 		}
 		expr := out[idx:end]
+		if swapped, ok := css.CanonicalContextCalc(expr); ok {
+			out = out[:idx] + swapped + out[end:]
+			pos = idx + len(swapped)
+			continue
+		}
 		parsed := css.ParseValue(expr)
 		if parsed.Type != css.ValueFunc {
 			pos = end
@@ -6244,6 +6254,15 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		for _, part := range strings.Split(normalized, ",") {
 			switch strings.TrimSpace(part) {
 			case "border-box", "padding-box", "content-box", "text", "border-area":
+			default:
+				return false
+			}
+		}
+		return true
+	case "transition-behavior":
+		for _, part := range strings.Split(normalized, ",") {
+			switch strings.TrimSpace(part) {
+			case "normal", "allow-discrete":
 			default:
 				return false
 			}

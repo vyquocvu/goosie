@@ -58,9 +58,12 @@ func Decode(data []byte) (gimage.Image, error) {
 		return decodeSVG(data)
 	}
 	r := bytes.NewReader(data)
-	img, _, err := gimage.Decode(r)
+	img, format, err := gimage.Decode(r)
 	if err != nil {
 		return nil, fmt.Errorf("image: decode: %w", err)
+	}
+	if format == "png" {
+		img = pngColorManaged(data, img)
 	}
 	b := img.Bounds()
 	if b.Dx() > MaxImageDimension || b.Dy() > MaxImageDimension {
@@ -96,7 +99,7 @@ func DecodePNG(r io.Reader) (gimage.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("image: png decode: %w", err)
 	}
-	return img, nil
+	return pngColorManaged(data, img), nil
 }
 
 func DecodeJPEG(r io.Reader) (gimage.Image, error) {
