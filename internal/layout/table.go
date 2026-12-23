@@ -1029,12 +1029,8 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 	if collapse {
 		chrome = pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) + ubw[3]
 	}
-	if minW > 0 {
-		minW += chrome
-	}
-	if maxW > 0 {
-		maxW += chrome
-	}
+	minW += chrome
+	maxW += chrome
 	widthChrome := chrome
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		widthChrome = 0

@@ -4108,8 +4108,11 @@ func (e *varExpander) resolve(name string) (string, bool) {
 }
 
 func clampFontSize(f float32) float32 {
-	if f < 0 {
+	if !(f >= 0) {
 		return 0
+	}
+	if f > 512 {
+		return 512
 	}
 	return f
 }

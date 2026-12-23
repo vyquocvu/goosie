@@ -301,13 +301,19 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						}
 						k = a.Get(kid)
 						var w float32
-						if sx, right, ok := inlineExtent(a, kid); ok && right > sx {
+						hasExtent := false
+						if sx, right, ok := inlineExtent(a, kid); ok {
 							w = right - sx
+							if w < 0 {
+								w = 0
+							}
+							hasExtent = true
 						} else if mw := itemMaxContentW(a, kid); mw > 0 {
 							w = mw
+							hasExtent = true
 						}
 						clearInlineLaidOut(a, kid)
-						if w > 0 {
+						if hasExtent {
 							k.W = w
 							k = a.Get(kid)
 							clampWidth(a, k, contentW)
@@ -427,8 +433,12 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							k.W = k.H * k.Style.AspectRatio
 							clampWidth(a, k, contentW)
 							k = a.Get(kid)
-						} else if sx, right, ok := inlineExtent(a, kid); ok && right > sx {
-							srcX, contentExtent, measured = sx, right-sx, true
+						} else if sx, right, ok := inlineExtent(a, kid); ok {
+							contentExtent = right - sx
+							if contentExtent < 0 {
+								contentExtent = 0
+							}
+							srcX, measured = sx, true
 							k.W = contentExtent
 							k = a.Get(kid)
 							clampWidth(a, k, contentW)
@@ -2970,7 +2980,7 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 		x0, _, x1, _ := k.BorderRect()
 		x0 -= k.MarginLeft
 		x1 += k.MarginRight
-		if atomic || x1 > x0 {
+		if atomic || text || x1 > x0 {
 			if !ok || x0 < minX {
 				minX = x0
 			}

@@ -613,22 +613,28 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 	if shrinkW {
 		state := setPctBase(a, pctBase(a, cb.w), cb.h)
-		blockInto(a, id, measureW)
+		blockIntoSized(a, id, measureW)
 		restorePctBase(a, state)
 	} else {
-		blockInto(a, id, measureW)
+		blockIntoSized(a, id, measureW)
 	}
 	obj = a.Get(id)
 	if explicitH {
-		obj.H = h
-		if obj.DefiniteH < 0 {
-			obj.DefiniteH = h
-			if imposedHeightAffectsContent(a, id) {
-				clearInlineLaidOut(a, id)
-				blockIntoSized(a, id, measureW)
-				obj = a.Get(id)
+		if s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable {
+			if obj.H < h {
 				obj.H = h
+			}
+		} else {
+			obj.H = h
+			if obj.DefiniteH < 0 {
 				obj.DefiniteH = h
+				if imposedHeightAffectsContent(a, id) {
+					clearInlineLaidOut(a, id)
+					blockIntoSized(a, id, measureW)
+					obj = a.Get(id)
+					obj.H = h
+					obj.DefiniteH = h
+				}
 			}
 		}
 	}
@@ -641,56 +647,77 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		obj.H = h
 	}
 
+	if !shrinkW && obj.W != w && s.HasRight && !s.HasLeft && !stretched && s.WidthAnchor == "" {
+		shiftSubtree(a, id, cb.x0+cb.w-obj.MarginRight-insetR-(obj.W+extra)-obj.X, 0)
+		obj = a.Get(id)
+	}
+
 	if shrinkW {
-		srcX, right, ok := inlineExtent(a, id)
-		if ok {
-			contentW := right - srcX
-			if contentW < 0 {
-				contentW = 0
-			}
-			obj.W = contentW
-			if s.HasRight {
-				obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (contentW + extra)
-			}
-			shiftInlineContent(a, id, obj.X+obj.BorderLeft+obj.PaddingLeft-srcX, 0)
-			obj = a.Get(id)
-		} else {
-			bw, _ := absposContentW(a, id)
-			avail := cb.w - obj.MarginLeft - obj.MarginRight
-			if s.HasLeft {
-				avail -= insetL
-			}
-			if s.HasRight {
-				avail -= insetR
-			}
-			if avail < 0 {
-				avail = 0
-			}
-			if bw > avail {
-				bw = avail
-			}
-			obj.W = clampFlexBasis(a, obj, bw, cb.w)
+		if s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable {
 			if s.HasRight && !s.HasLeft {
-				obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
+				dx := cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra) - obj.X
+				if dx != 0 {
+					shiftSubtree(a, id, dx, 0)
+					obj = a.Get(id)
+				}
 			}
-			obj = a.Get(id)
-			wantW := obj.W
-			if finalW := wantW + obj.MarginLeft + obj.MarginRight + extra; finalW != measureW && finalW > 0 {
-				clearInlineLaidOut(a, id)
-				state := setPctBase(a, pctBase(a, cb.w), cb.h)
-				blockInto(a, id, finalW)
-				restorePctBase(a, state)
-				inlineInto(a, id)
+		} else {
+			srcX, right, ok := inlineExtent(a, id)
+			if ok {
+				contentW := right - srcX
+				if contentW < 0 {
+					contentW = 0
+				}
+				obj.W = contentW
+				if s.HasRight {
+					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (contentW + extra)
+				}
+				shiftInlineContent(a, id, obj.X+obj.BorderLeft+obj.PaddingLeft-srcX, 0)
 				obj = a.Get(id)
-				obj.W = wantW
+			} else {
+				bw, _ := absposContentW(a, id)
+				avail := cb.w - obj.MarginLeft - obj.MarginRight
+				if s.HasLeft {
+					avail -= insetL
+				}
+				if s.HasRight {
+					avail -= insetR
+				}
+				if avail < 0 {
+					avail = 0
+				}
+				if bw > avail {
+					bw = avail
+				}
+				obj.W = clampFlexBasis(a, obj, bw, cb.w)
 				if s.HasRight && !s.HasLeft {
 					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
+				}
+				obj = a.Get(id)
+				wantW := obj.W
+				if finalW := wantW + obj.MarginLeft + obj.MarginRight + extra; finalW != measureW && finalW > 0 {
+					clearInlineLaidOut(a, id)
+					state := setPctBase(a, pctBase(a, cb.w), cb.h)
+					blockIntoSized(a, id, finalW)
+					restorePctBase(a, state)
+					inlineInto(a, id)
+					obj = a.Get(id)
+					obj.W = wantW
+					if s.HasRight && !s.HasLeft {
+						obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
+					}
 				}
 			}
 		}
 	}
 	if explicitH {
-		obj.H = h
+		if s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable {
+			if obj.H < h {
+				obj.H = h
+			}
+		} else {
+			obj.H = h
+		}
 	} else if s.HasBottom {
 		shiftSubtree(a, id, 0, cb.y0+cb.h-obj.MarginBottom-insetB-obj.BorderH()-obj.Y)
 		obj = a.Get(id)
