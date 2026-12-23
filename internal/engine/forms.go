@@ -55,7 +55,7 @@ func collectFromNode(n, form, submitter *dom.Node, files FileSource, data *[]For
 		return
 	}
 	if n == submitter {
-		if isSubmitButton(n, form) && n.GetAttribute("name") != "" {
+		if isSubmitButton(n, form) && !n.CustomSubmitBehavior && n.GetAttribute("name") != "" {
 			*data = append(*data, FormData{Name: n.GetAttribute("name"), Value: controlSubmissionValue(n)})
 		}
 	} else if n.Element() && isSuccessfulControl(n, form) {
@@ -105,6 +105,9 @@ func isSubmitButton(n, form *dom.Node) bool {
 func isSubmitButtonInAnyState(n, form *dom.Node) bool {
 	if n == nil || !n.Element() || formForControl(n) != form {
 		return false
+	}
+	if n.CustomSubmitBehavior {
+		return n.FormAssociatedCustomElement
 	}
 	switch n.Data {
 	case "input":

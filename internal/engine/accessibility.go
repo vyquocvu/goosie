@@ -102,9 +102,12 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 			return
 		}
 		if node.Element() && !known[uint64(node.ID)] && node.GetAttribute("aria-hidden") != "true" {
-			roleValue := s.jsRT.ElementInternalsARIA(node, "role")
+			roleValue := node.GetAttribute("role")
 			if strings.TrimSpace(roleValue) == "" {
-				roleValue = node.GetAttribute("role")
+				roleValue = s.jsRT.ElementInternalsARIA(node, "role")
+			}
+			if strings.TrimSpace(roleValue) == "" && node.CustomSubmitBehavior {
+				roleValue = "button"
 			}
 			role, standardName, hasRole := elementInternalsAXRole(roleValue)
 			name, hasName := s.jsRT.ElementInternalsAccessibleName(node)
@@ -261,13 +264,16 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 
 	n := obj.Node
 	if b.session.jsRT != nil {
-		roleName := b.session.jsRT.ElementInternalsARIA(n, "role")
+		roleName := n.GetAttribute("role")
 		if strings.TrimSpace(roleName) == "" {
-			roleName = n.GetAttribute("role")
+			roleName = b.session.jsRT.ElementInternalsARIA(n, "role")
+		}
+		if strings.TrimSpace(roleName) == "" && n.CustomSubmitBehavior {
+			roleName = "button"
 		}
 		if role, standardName, ok := elementInternalsAXRole(roleName); ok {
 			name, authorName := b.nameFor(n, role, standardName)
-			if n.GetAttribute("aria-hidden") == "true" || obj.Style != nil && obj.Style.Visibility != "visible" || !visible && !authorName {
+			if n.GetAttribute("aria-hidden") == "true" || obj.Style != nil && obj.Style.Visibility != "visible" || !visible && !authorName && !n.CustomSubmitBehavior {
 				return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
 			}
 			accessible := emit(role, name, axExplicitValue(n, role, label), "")

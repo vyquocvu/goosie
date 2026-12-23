@@ -306,6 +306,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 	}
 	runtime, err := js.New(js.Options{
 		URL:                 testURL,
+		Timeout:             time.Duration(r.cfg.Timeout) * time.Second,
 		WorkerScriptFetcher: fetchWorkerScript,
 		OnUserInput: func(*dom.Node) bool {
 			return false
@@ -1585,7 +1586,8 @@ const wptTestDriverInputShim = `(function () {
           const control = element.form.elements[i];
           const type = String(control.type || "").toLowerCase();
           const isSubmit = (control.localName === "button" && type !== "button" && type !== "reset") ||
-            (control.localName === "input" && (type === "submit" || type === "image"));
+            (control.localName === "input" && (type === "submit" || type === "image")) ||
+            (control.localName.includes("-") && typeof control.matches === "function" && control.matches(":default"));
           if (isSubmit) {
             hasSubmitButton = true;
             if (!control.disabled) submitButton = control;

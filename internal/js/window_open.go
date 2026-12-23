@@ -40,7 +40,7 @@ func (r *Runtime) openWindowCall(call goja.FunctionCall) goja.Value {
 	}
 	noOpener := windowFeatureEnabled(features, "noopener") || windowFeatureEnabled(features, "noreferrer")
 	if noOpener {
-		hostPath := r.navigationSinkAvailable() && r.iframeParent == nil && r.iframeParentFrame == nil
+		hostPath := r.hostWindowOpening()
 		if !hostPath {
 			name = ""
 		}
@@ -51,6 +51,10 @@ func (r *Runtime) openWindowCall(call goja.FunctionCall) goja.Value {
 		return goja.Null()
 	}
 	return r.openBrowsingContext(url, name, r.vm.GlobalObject())
+}
+
+func (r *Runtime) hostWindowOpening() bool {
+	return r.navigationSinkAvailable() && r.iframeParent == nil && r.iframeParentFrame == nil && r.opts.WindowHandle != ""
 }
 
 func (r *Runtime) openExistingBrowsingContext(target, url string) goja.Value {
@@ -150,7 +154,7 @@ func (r *Runtime) openBrowsingContext(url, name string, opener goja.Value) goja.
 	if strings.EqualFold(name, "_blank") {
 		name = ""
 	}
-	if r.navigationSinkAvailable() && r.iframeParent == nil && r.iframeParentFrame == nil {
+	if r.navigationSinkAvailable() && r.iframeParent == nil && r.iframeParentFrame == nil && r.opts.WindowHandle != "" {
 		handle, ok := r.allocateWindowHandle()
 		if !ok {
 			return goja.Null()

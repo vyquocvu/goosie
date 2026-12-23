@@ -208,6 +208,9 @@ func (s *Session) focusNode(n *dom.Node, scroll bool) bool {
 			focusTarget = delegate
 		}
 	}
+	if focusTarget != nil && focusTarget.CustomSubmitBehavior && s.customSubmitBehaviorDisabled(focusTarget) {
+		return false
+	}
 	if !programmaticallyFocusable(focusTarget) && !(focusTarget != nil && s.Doc != nil && focusTarget == s.Doc.Body) && !(focusTarget != nil && focusTarget.Element() && focusTarget.Data == "dialog" && focusTarget.HasAttribute("open")) {
 		return false
 	}
@@ -234,6 +237,16 @@ func (s *Session) focusNode(n *dom.Node, scroll bool) bool {
 		rt.EnsureContentEditableSelection(focusTarget)
 	}
 	return changed
+}
+
+func (s *Session) customSubmitBehaviorDisabled(n *dom.Node) bool {
+	if s == nil || n == nil {
+		return false
+	}
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	return rt != nil && rt.SubmitBehaviorDisabled(n)
 }
 
 func (s *Session) fixupDisabledFocus() {
@@ -553,6 +566,9 @@ func programmaticallyFocusable(n *dom.Node) bool {
 	if n.HasAttribute("tabindex") {
 		_, err := strconv.Atoi(strings.TrimSpace(n.GetAttribute("tabindex")))
 		return err == nil
+	}
+	if n.CustomSubmitBehavior {
+		return true
 	}
 	switch n.Data {
 	case "input":
@@ -1158,6 +1174,9 @@ func (s *Session) EditWithShift(action EditAction, r rune, shift bool) bool {
 	case EditRune, EditEnter, EditBackspace, EditDelete, EditEscape:
 		s.dismissValidationBubble()
 	}
+	if s.activateFocusedSubmitBehavior(action, r) {
+		return true
+	}
 	if action == EditRune || action == EditEnter || action == EditBackspace || action == EditDelete || action == EditLeft || action == EditRight || action == EditHome || action == EditEnd {
 		s.opMu.Lock()
 		editable := dom.IsContentEditable(s.focus)
@@ -1228,6 +1247,15 @@ func (s *Session) EditWithShift(action EditAction, r rune, shift bool) bool {
 			if submitter != nil && dom.IsFormControlDisabled(submitter) {
 				return true
 			}
+			if submitter != nil && submitter.CustomSubmitBehavior {
+				s.opMu.Lock()
+				rt := s.jsRT
+				s.opMu.Unlock()
+				if rt != nil {
+					rt.ActivateSubmitBehavior(submitter)
+				}
+				return true
+			}
 			s.submitForm(form, submitter)
 			return true
 		}
@@ -1244,6 +1272,20 @@ func (s *Session) EditWithShift(action EditAction, r rune, shift bool) bool {
 		s.revealTextControlCaret()
 	}
 	return changed
+}
+
+func (s *Session) activateFocusedSubmitBehavior(action EditAction, r rune) bool {
+	if action != EditEnter && !(action == EditRune && r == ' ') {
+		return false
+	}
+	s.opMu.Lock()
+	focused := s.focus
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if focused == nil || !focused.CustomSubmitBehavior || rt == nil {
+		return false
+	}
+	return rt.ActivateSubmitBehavior(focused)
 }
 
 func (s *Session) editEscape() bool {
@@ -2816,6 +2858,9 @@ func IsActivatable(n *dom.Node) bool {
 	if n == nil || !n.Element() {
 		return false
 	}
+	if n.CustomSubmitBehavior {
+		return true
+	}
 	switch n.Data {
 	case "button", "summary":
 		return true
@@ -3217,6 +3262,9 @@ func isTabbable(n *dom.Node) bool {
 	if n.HasAttribute("tabindex") {
 		tabIndex, err := strconv.Atoi(strings.TrimSpace(n.GetAttribute("tabindex")))
 		return err == nil && tabIndex >= 0
+	}
+	if n.CustomSubmitBehavior {
+		return true
 	}
 	switch n.Data {
 	case "input":

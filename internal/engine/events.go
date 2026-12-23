@@ -375,6 +375,9 @@ func IsSpaceActivatable(n *dom.Node) bool {
 	if n == nil || !n.Element() || dom.IsFormControlDisabled(n) {
 		return false
 	}
+	if n.CustomSubmitBehavior {
+		return true
+	}
 	switch n.Data {
 	case "button", "summary":
 		return true
@@ -433,6 +436,15 @@ func (s *Session) clearKeyboardActiveLocked() {
 }
 
 func (s *Session) activateKeyboardTarget(n *dom.Node) bool {
+	if n != nil && n.CustomSubmitBehavior {
+		s.opMu.Lock()
+		rt := s.jsRT
+		s.opMu.Unlock()
+		if rt != nil {
+			return rt.ActivateSubmitBehavior(n)
+		}
+		return false
+	}
 	click := dom.NewTrustedEvent("click", true, true)
 	if !dom.DispatchEvent(n, click) {
 		return false

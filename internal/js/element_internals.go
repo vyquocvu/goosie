@@ -318,6 +318,18 @@ func (r *Runtime) hasSubmitBehavior(node *dom.Node) bool {
 	return state != nil
 }
 
+func (r *Runtime) SubmitBehaviorDisabled(node *dom.Node) bool {
+	return r != nil && r.submitBehaviorDisabled(node)
+}
+
+func (r *Runtime) ActivateSubmitBehavior(node *dom.Node) bool {
+	if r == nil || node == nil {
+		return false
+	}
+	r.clickHTMLElement(goja.FunctionCall{This: r.wrapNode(node)})
+	return true
+}
+
 func (r *Runtime) submitBehaviorDisabled(node *dom.Node) bool {
 	obj, _ := r.submitBehaviorForNode(node)
 	if obj == nil {
@@ -367,7 +379,6 @@ func (r *Runtime) isCustomSubmitButtonEnabled(node *dom.Node) bool {
 	}
 	return true
 }
-
 
 func (r *Runtime) frozenBehaviorArray(values []goja.Value) goja.Value {
 	items := make([]interface{}, len(values))
