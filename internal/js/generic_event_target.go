@@ -422,7 +422,7 @@ func (r *Runtime) dispatchGenericEvent(call goja.FunctionCall) goja.Value {
 								if ex, ok := rec.(*goja.Exception); ok {
 									getErr = ex
 								} else {
-									panic(rec)
+									_, getErr = realm.vm.RunString("throw new TypeError('EventListener.handleEvent is not a function')")
 								}
 							}
 						}()
@@ -441,7 +441,11 @@ func (r *Runtime) dispatchGenericEvent(call goja.FunctionCall) goja.Value {
 				}
 			})
 		})
-		listener.realm.reportWindowExceptionFrom(r, callbackErr)
+		reportRealm := listener.realm
+		if reportRealm == nil {
+			reportRealm = r
+		}
+		reportRealm.reportWindowExceptionFrom(r, callbackErr)
 		_ = event.Set("__passiveListener", false)
 		if value := event.Get("__immediateStopped"); value != nil && value.ToBoolean() {
 			break

@@ -97,13 +97,19 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if n.Data == "dialog" && n.IsModal && values["position"] == "sticky" {
 		values["position"] = "absolute"
 	}
-	if src := values["border-image-source"]; strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "url(") && s.Doc != nil {
+	if s.Doc != nil {
 		base := s.Doc.FinalURL
 		if base == "" {
 			base = s.documentURL
 		}
-		if resolved := resolveComputedCSSURL(src, base); resolved != "" {
-			values["border-image-source"] = resolved
+		if base != "" {
+			for _, prop := range []string{"background-image", "list-style-image", "border-image-source", "content", "background"} {
+				if v := values[prop]; strings.Contains(strings.ToLower(v), "url(") {
+					if resolved := resolveComputedCSSURLs(v, base); resolved != v {
+						values[prop] = resolved
+					}
+				}
+			}
 		}
 	}
 	if s.withinDisplayNone(n) {
@@ -115,6 +121,66 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	return values
+}
+
+func resolveComputedCSSURLs(value, base string) string {
+	if base == "" || !strings.Contains(strings.ToLower(value), "url(") {
+		return value
+	}
+	lower := strings.ToLower(value)
+	var b strings.Builder
+	changed := false
+	for i := 0; i < len(value); {
+		if i+4 <= len(value) && lower[i:i+4] == "url(" {
+			j := i + 4
+			depth := 1
+			quote := byte(0)
+			for j < len(value) && depth > 0 {
+				c := value[j]
+				if quote != 0 {
+					if c == '\\' && j+1 < len(value) {
+						j += 2
+						continue
+					}
+					if c == quote {
+						quote = 0
+					}
+					j++
+					continue
+				}
+				if c == '"' || c == '\'' {
+					quote = c
+					j++
+					continue
+				}
+				if c == '(' {
+					depth++
+				} else if c == ')' {
+					depth--
+					if depth == 0 {
+						j++
+						break
+					}
+				}
+				j++
+			}
+			token := value[i:j]
+			if resolved := resolveComputedCSSURL(token, base); resolved != "" {
+				b.WriteString(resolved)
+				changed = true
+			} else {
+				b.WriteString(token)
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(value[i])
+		i++
+	}
+	if !changed {
+		return value
+	}
+	return b.String()
 }
 
 func resolveComputedCSSURL(value, base string) string {
@@ -3135,7 +3201,12 @@ func gradientLengthToken(token string, fontSize, lineHeight float32, clampZero b
 		}
 		return px(value)
 	case css.ValueFunc:
-		if strings.Contains(lower, "%") {
+		hasPct := strings.Contains(lower, "%")
+		hasLen := strings.Contains(lower, "px") || strings.Contains(lower, "em") || strings.Contains(lower, "rem") || strings.Contains(lower, "vw") || strings.Contains(lower, "vh") || strings.Contains(lower, "vmin") || strings.Contains(lower, "vmax") || strings.Contains(lower, "cm") || strings.Contains(lower, "mm") || strings.Contains(lower, "in") || strings.Contains(lower, "pt") || strings.Contains(lower, "pc") || strings.Contains(lower, "q") || strings.Contains(lower, "lh") || strings.Contains(lower, "ch") || strings.Contains(lower, "ex")
+		if hasPct && hasLen {
+			return token
+		}
+		if hasPct {
 			if v, ok := css.EvalFuncWithBase(parsed.Func, parsed.Str, fontSize, 1440, 900, 100); ok {
 				return formatCSSNumber(float64(v)) + "%"
 			}
