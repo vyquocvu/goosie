@@ -383,6 +383,14 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	if align == "" || align == "auto" {
 		align = strings.ToLower(strings.TrimSpace(s.AlignItems))
 	}
+	switch align {
+	case "", "auto", "normal", "stretch":
+		align = "flex-start"
+	case "baseline", "first baseline":
+		align = "start"
+	case "last baseline":
+		align = "end"
+	}
 	crossReverse := s.FlexWrap == style.FlexWrapReverse
 	if vertical && !row && s.WritingMode == "vertical-rl" {
 		crossReverse = !crossReverse
@@ -393,19 +401,55 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	case "center", "safe center", "unsafe center":
 		crossLead = crossFree / 2
 	case "flex-start":
-		if crossReverse {
-			crossLead = crossFree
+		if row || vertical {
+			if crossReverse {
+				crossLead = crossFree
+			}
+		} else {
+			startRight := s.Direction == "rtl"
+			if crossReverse {
+				startRight = !startRight
+			}
+			if startRight {
+				crossLead = crossFree
+			}
 		}
 	case "flex-end":
-		if !crossReverse {
-			crossLead = crossFree
+		if row || vertical {
+			if !crossReverse {
+				crossLead = crossFree
+			}
+		} else {
+			startRight := s.Direction == "rtl"
+			if crossReverse {
+				startRight = !startRight
+			}
+			if !startRight {
+				crossLead = crossFree
+			}
 		}
 	case "start":
-		if alignReverse {
+		rev := false
+		if !row {
+			if !vertical && s.Direction == "rtl" {
+				rev = true
+			} else if vertical && s.WritingMode == "vertical-rl" {
+				rev = true
+			}
+		}
+		if rev {
 			crossLead = crossFree
 		}
 	case "end":
-		if !alignReverse {
+		rev := false
+		if !row {
+			if !vertical && s.Direction == "rtl" {
+				rev = true
+			} else if vertical && s.WritingMode == "vertical-rl" {
+				rev = true
+			}
+		}
+		if !rev {
 			crossLead = crossFree
 		}
 	case "self-start":
@@ -418,6 +462,10 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 			if alignReverse {
 				crossLead = crossFree
 			}
+		case !row && !vertical:
+			if child.Style.Direction == "rtl" {
+				crossLead = crossFree
+			}
 		}
 	case "self-end":
 		crossLead = crossFree
@@ -425,6 +473,10 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 			crossLead = 0
 		} else if child.Style.WritingMode == s.WritingMode && vertical && alignReverse {
 			crossLead = 0
+		} else if !row && !vertical {
+			if child.Style.Direction == "rtl" {
+				crossLead = 0
+			}
 		}
 	case "left", "right":
 		crossLead = 0
