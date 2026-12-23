@@ -92,6 +92,15 @@ func (ac *AnimationController) Add(nodeID dom.NodeID, name string, keyframes []c
 	ac.active = append(ac.active, anim)
 }
 
+func (ac *AnimationController) Has(nodeID dom.NodeID, name string) bool {
+	for i := range ac.active {
+		if ac.active[i].NodeID == nodeID && ac.active[i].Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (ac *AnimationController) SetPlayState(nodeID dom.NodeID, name, state string) {
 	for i := range ac.active {
 		if ac.active[i].NodeID == nodeID && ac.active[i].Name == name {

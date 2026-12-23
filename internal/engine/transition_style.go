@@ -48,6 +48,59 @@ func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedS
 			}
 			s.Transitions.Add(at)
 		}
+		s.syncDiscreteTransitions(id, oldCS, newCS, now)
+	}
+}
+
+var discreteTransitionProperties = []string{
+	"counter-increment", "counter-reset", "counter-set",
+	"list-style-position", "list-style-type",
+}
+
+func (s *Session) syncDiscreteTransitions(id dom.NodeID, oldCS, newCS *style.ComputedStyle, now time.Time) {
+	if len(newCS.Transitions) == 0 {
+		return
+	}
+	var oldValues, newValues map[string]string
+	valueOf := func(cs *style.ComputedStyle, cache *map[string]string, property string) string {
+		if *cache == nil {
+			*cache = styleValuesFrom(cs, 0, 0, false)
+		}
+		return (*cache)[property]
+	}
+	started := make(map[string]bool, len(discreteTransitionProperties))
+	for _, tr := range newCS.Transitions {
+		if !tr.AllowDiscrete || tr.Duration <= 0 {
+			continue
+		}
+		for _, property := range discreteTransitionProperties {
+			if started[property] {
+				continue
+			}
+			if tr.Property != "all" && tr.Property != property {
+				continue
+			}
+			from := valueOf(oldCS, &oldValues, property)
+			to := valueOf(newCS, &newValues, property)
+			if from == to {
+				continue
+			}
+			started[property] = true
+			if s.Transitions == nil {
+				s.Transitions = NewTransitionTracker()
+			}
+			s.Transitions.Add(&ActiveTransition{
+				NodeID:     id,
+				Property:   property,
+				StartTime:  now,
+				Duration:   time.Duration(tr.Duration * float64(time.Second)),
+				Delay:      time.Duration(tr.Delay * float64(time.Second)),
+				Timing:     tr.Timing,
+				Discrete:   true,
+				StartValue: from,
+				EndValue:   to,
+			})
+		}
 	}
 }
 
@@ -127,6 +180,16 @@ func (s *Session) inFlightStyle(id dom.NodeID, cs *style.ComputedStyle, now time
 		for _, at := range s.Transitions.ForNode(id) {
 			p := at.Progress(now)
 			target := ensure()
+			if at.Discrete {
+				value := at.StartValue
+				if p >= 0.5 {
+					value = at.EndValue
+				}
+				if applyAnimatedProperty(target, at.Property, value) {
+					applied = true
+				}
+				continue
+			}
 			if at.IsColor {
 				ApplyTransitionValue(target, at.Property, InterpolateColor(at.StartColor, at.EndColor, p), 0, true)
 				clearRawColor(target, at.Property)

@@ -130,6 +130,43 @@ func (s *Session) animatedLayoutStyles() map[dom.NodeID]*style.ComputedStyle {
 	return out
 }
 
+func (s *Session) animationKeyframes(name string) []css.KeyframeStop {
+	for _, sheet := range s.sheets {
+		for _, kf := range sheet.Keyframes {
+			if kf.Name == name {
+				return kf.Stops
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Session) syncNodeAnimations(id dom.NodeID, cs *style.ComputedStyle, now time.Time) {
+	if s == nil || cs == nil || cs.Animations.Count() == 0 {
+		return
+	}
+	for i := 0; i < cs.Animations.Count(); i++ {
+		a := cs.Animations.At(i)
+		if a.Name == "" || strings.EqualFold(a.Name, "none") {
+			continue
+		}
+		if s.Animations != nil && s.Animations.Has(id, a.Name) {
+			continue
+		}
+		stops := s.animationKeyframes(a.Name)
+		if len(stops) == 0 {
+			continue
+		}
+		if s.Animations == nil {
+			s.Animations = &AnimationController{}
+		}
+		s.Animations.Add(id, a.Name, stops, a.Duration, a.Delay, a.Timing, a.IterCount, a.Direction, a.FillMode, now)
+		if strings.EqualFold(a.PlayState, "paused") {
+			s.Animations.SetPlayState(id, a.Name, "paused")
+		}
+	}
+}
+
 func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool {
 	switch property {
 	case "background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color":

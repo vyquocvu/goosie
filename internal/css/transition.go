@@ -216,10 +216,11 @@ func abs64(x float64) float64 {
 }
 
 type Transition struct {
-	Property string
-	Duration float64
-	Timing   TimingFunc
-	Delay    float64
+	Property      string
+	Duration      float64
+	Timing        TimingFunc
+	Delay         float64
+	AllowDiscrete bool
 }
 
 func ParseTransitionShorthand(value string) []Transition {
@@ -282,6 +283,13 @@ func parseOneTransition(s string) Transition {
 		}
 		if isTimingFuncKeyword(lower) {
 			tr.Timing = ParseTimingFunc(lower)
+			continue
+		}
+		if lower == "allow-discrete" {
+			tr.AllowDiscrete = true
+			continue
+		}
+		if lower == "normal" {
 			continue
 		}
 		tr.Property = lower
@@ -412,7 +420,7 @@ func ParseTransitionDuration(value string) []float64 {
 
 func ParseTransitionTimingFunction(value string) []TimingFunc {
 	var funcs []TimingFunc
-	for _, part := range strings.Split(value, ",") {
+	for _, part := range splitCommaList(value) {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			funcs = append(funcs, ParseTimingFunc(part))
@@ -430,4 +438,17 @@ func ParseTransitionDelay(value string) []float64 {
 		}
 	}
 	return delays
+}
+
+func ParseTransitionBehavior(value string) []bool {
+	var behaviors []bool
+	for _, part := range strings.Split(value, ",") {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "normal":
+			behaviors = append(behaviors, false)
+		case "allow-discrete":
+			behaviors = append(behaviors, true)
+		}
+	}
+	return behaviors
 }

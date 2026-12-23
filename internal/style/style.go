@@ -6210,6 +6210,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		applyTransitionTimingFunction(cs, value)
 	case "transition-delay":
 		applyTransitionDelay(cs, value)
+	case "transition-behavior":
+		applyTransitionBehavior(cs, value)
 
 	case "transform":
 		cs.Transform = css.ParseTransform(value)
@@ -8729,6 +8731,12 @@ func applyTransitionDuration(cs *ComputedStyle, value string) {
 
 func applyTransitionTimingFunction(cs *ComputedStyle, value string) {
 	funcs := css.ParseTransitionTimingFunction(value)
+	if len(cs.Transitions) == 0 && len(funcs) > 0 {
+		cs.Transitions = append(cs.Transitions, css.Transition{
+			Property: "all",
+			Timing:   css.TimingEase,
+		})
+	}
 	for i := range cs.Transitions {
 		if i < len(funcs) {
 			cs.Transitions[i].Timing = funcs[i]
@@ -8738,9 +8746,30 @@ func applyTransitionTimingFunction(cs *ComputedStyle, value string) {
 
 func applyTransitionDelay(cs *ComputedStyle, value string) {
 	delays := css.ParseTransitionDelay(value)
+	if len(cs.Transitions) == 0 && len(delays) > 0 {
+		cs.Transitions = append(cs.Transitions, css.Transition{
+			Property: "all",
+			Timing:   css.TimingEase,
+		})
+	}
 	for i := range cs.Transitions {
 		if i < len(delays) {
 			cs.Transitions[i].Delay = delays[i]
+		}
+	}
+}
+
+func applyTransitionBehavior(cs *ComputedStyle, value string) {
+	behaviors := css.ParseTransitionBehavior(value)
+	if len(cs.Transitions) == 0 && len(behaviors) > 0 {
+		cs.Transitions = append(cs.Transitions, css.Transition{
+			Property: "all",
+			Timing:   css.TimingEase,
+		})
+	}
+	for i := range cs.Transitions {
+		if i < len(behaviors) {
+			cs.Transitions[i].AllowDiscrete = behaviors[i]
 		}
 	}
 }

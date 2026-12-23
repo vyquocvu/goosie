@@ -22,6 +22,10 @@ type ActiveTransition struct {
 	EndNum     float64
 	IsColor    bool
 
+	Discrete   bool
+	StartValue string
+	EndValue   string
+
 	lastProgress float64
 	hasProgress  bool
 }

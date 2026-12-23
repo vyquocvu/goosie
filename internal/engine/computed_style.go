@@ -81,6 +81,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		return nil
 	}
 	now := time.Now()
+	s.syncNodeAnimations(n.ID, cs, now)
 	if s.Animations != nil {
 		s.Animations.Update(now)
 	}
