@@ -590,7 +590,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-synthesis-style", fontInitial(rare.FontSynthesisStyle, "auto"))
 	put("font-synthesis-small-caps", fontInitial(rare.FontSynthesisSmallCaps, "auto"))
 	put("font-synthesis-position", fontInitial(rare.FontSynthesisPosition, "auto"))
-	put("font-width", canonicalFontWidthComputed(rare.FontWidth))
+	fontWidth := canonicalFontWidthComputed(rare.FontWidth)
+	put("font-width", fontWidth)
 	_ = cs.FontStretchSpecified
 	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
 	put("math-style", defaultKeyword(rare.MathStyle, "normal"))
@@ -6835,17 +6836,24 @@ var calcPlainSum = regexp.MustCompile(`^calc\(\s*(-?[\d.]+)(%|px|em|rem)?\s*\+\s
 var calcFunctionProduct = regexp.MustCompile(`^calc\((.+?) \+ \(([a-z-]+\([^()]*\)) \* ([^()]+)\)\)$`)
 
 func canonicalFontWidthSpecified(value string) string {
-	if m := calcPlainSum.FindStringSubmatch(value); m != nil {
+	trimmed := strings.TrimSpace(value)
+	if m := calcPlainSum.FindStringSubmatch(trimmed); m != nil {
 		left, err1 := strconv.ParseFloat(m[1], 64)
 		right, err2 := strconv.ParseFloat(m[3], 64)
 		if err1 == nil && err2 == nil && m[2] == m[4] {
 			return "calc(" + strconv.FormatFloat(left+right, 'f', -1, 64) + m[2] + ")"
 		}
 	}
-	if m := calcFunctionProduct.FindStringSubmatch(value); m != nil {
+	if m := calcFunctionProduct.FindStringSubmatch(trimmed); m != nil {
 		return "calc(" + m[1] + " + (" + m[3] + " * " + m[2] + "))"
 	}
-	return value
+	if strings.HasSuffix(trimmed, "%") && !strings.HasPrefix(strings.ToLower(trimmed), "calc(") {
+		num := strings.TrimSpace(trimmed[:len(trimmed)-1])
+		if n, err := strconv.ParseFloat(num, 64); err == nil {
+			return strconv.FormatFloat(n, 'f', -1, 64) + "%"
+		}
+	}
+	return trimmed
 }
 
 var fontWidthCQW = regexp.MustCompile(`\d+(?:\.\d+)?cqw`)

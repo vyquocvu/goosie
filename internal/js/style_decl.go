@@ -291,6 +291,67 @@ func collapseInlineBox(values []string) string {
 	return top + " " + right + " " + bottom + " " + left
 }
 
+func fontStretchKeywordForShorthand(value string) (string, bool) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", "normal", "100%":
+		return "", true
+	case "ultra-condensed", "50%", "50.0%", "50.00%", "50.000%", "50.0000%", "50.00000%":
+		return "ultra-condensed", true
+	case "extra-condensed", "62.5%":
+		return "extra-condensed", true
+	case "condensed", "75%":
+		return "condensed", true
+	case "semi-condensed", "87.5%":
+		return "semi-condensed", true
+	case "semi-expanded", "112.5%":
+		return "semi-expanded", true
+	case "expanded", "125%":
+		return "expanded", true
+	case "extra-expanded", "150%":
+		return "extra-expanded", true
+	case "ultra-expanded", "200%":
+		return "ultra-expanded", true
+	}
+	if strings.HasPrefix(v, "calc(") && strings.HasSuffix(v, ")") {
+		inner := strings.TrimSpace(v[len("calc(") : len(v)-1])
+		if strings.HasSuffix(inner, "%") {
+			num := strings.TrimSpace(strings.TrimSuffix(inner, "%"))
+			if n, err := strconv.ParseFloat(num, 64); err == nil {
+				return fontStretchKeywordForShorthand(strconv.FormatFloat(n, 'f', -1, 64) + "%")
+			}
+		}
+		return "", false
+	}
+	if strings.HasSuffix(v, "%") {
+		if n, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "%")), 64); err == nil {
+			switch n {
+			case 50:
+				return "ultra-condensed", true
+			case 62.5:
+				return "extra-condensed", true
+			case 75:
+				return "condensed", true
+			case 87.5:
+				return "semi-condensed", true
+			case 100:
+				return "", true
+			case 112.5:
+				return "semi-expanded", true
+			case 125:
+				return "expanded", true
+			case 150:
+				return "extra-expanded", true
+			case 200:
+				return "ultra-expanded", true
+			default:
+				return "", false
+			}
+		}
+	}
+	return "", false
+}
+
 func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 	if name == "background" {
 		return inlineBackgroundShorthandValue(node)
@@ -356,14 +417,23 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 			return "", false
 		}
 		variant := strings.ToLower(strings.TrimSpace(inlineProperty(node, "font-variant").value))
+		stretchValue := inlineProperty(node, "font-stretch").value
+		stretchKeyword, stretchOK := fontStretchKeywordForShorthand(stretchValue)
+		if stretchValue != "" && !stretchOK {
+			return "", true
+		}
+		prefix := ""
+		if stretchKeyword != "" {
+			prefix = stretchKeyword + " "
+		}
 		switch variant {
 		case "", "normal":
-			return base, true
+			return prefix + base, true
 		case "small-caps":
 			if strings.HasPrefix(strings.ToLower(base), "small-caps ") {
-				return base, true
+				return prefix + base, true
 			}
-			return "small-caps " + base, true
+			return prefix + "small-caps " + base, true
 		default:
 			return "", true
 		}

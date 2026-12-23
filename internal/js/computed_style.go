@@ -274,6 +274,12 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 			_ = obj.Set(camel, value)
 		}
 	}
+	if _, ok := values["font-stretch"]; !ok {
+		if fw, ok := values["font-width"]; ok {
+			_ = obj.Set("font-stretch", fw)
+			_ = obj.Set("fontStretch", fw)
+		}
+	}
 	for i, name := range names {
 		_ = obj.Set(strconv.Itoa(i), name)
 	}
@@ -300,6 +306,11 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 		}
 		if v, ok := current[name]; ok {
 			return r.vm.ToValue(v)
+		}
+		if name == "font-stretch" {
+			if v, ok := current["font-width"]; ok {
+				return r.vm.ToValue(v)
+			}
 		}
 		if v, ok := derivedRadiusValue(node, name); ok {
 			return r.vm.ToValue(v)
