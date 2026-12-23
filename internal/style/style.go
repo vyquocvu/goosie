@@ -7570,18 +7570,48 @@ func parseBackgroundShorthandExtras(cs *ComputedStyle, v string) {
 	}
 	switch len(boxes) {
 	case 1:
-		cs.ensureRare().BackgroundOriginRaw = boxes[0]
-		cs.ensureRare().BackgroundClipRaw = boxes[0]
+		b := boxes[0]
+		if b == "text" || b == "border-area" {
+			cs.BackgroundOrigin = BgBoxBorder
+			cs.BackgroundClip = parseBackgroundBox(b, true)
+			cs.ensureRare().BackgroundOriginRaw = "border-box"
+			cs.ensureRare().BackgroundClipRaw = b
+		} else {
+			box := parseBackgroundBox(b, false)
+			cs.BackgroundOrigin = box
+			cs.BackgroundClip = box
+			cs.ensureRare().BackgroundOriginRaw = b
+			cs.ensureRare().BackgroundClipRaw = b
+		}
 	case 2:
-		if boxes[0] == "text" || boxes[0] == "border-area" || boxes[1] == "text" || boxes[1] == "border-area" {
-			sorted := append([]string(nil), boxes...)
+		b0, b1 := boxes[0], boxes[1]
+		clipOnly0 := b0 == "text" || b0 == "border-area"
+		clipOnly1 := b1 == "text" || b1 == "border-area"
+		switch {
+		case clipOnly0 && clipOnly1:
+			sorted := []string{b0, b1}
 			if sorted[0] > sorted[1] {
 				sorted[0], sorted[1] = sorted[1], sorted[0]
 			}
+			cs.BackgroundOrigin = BgBoxBorder
+			cs.BackgroundClip = parseBackgroundBox(sorted[0], true)
+			cs.ensureRare().BackgroundOriginRaw = "border-box"
 			cs.ensureRare().BackgroundClipRaw = strings.Join(sorted, " ")
-		} else {
-			cs.ensureRare().BackgroundOriginRaw = boxes[0]
-			cs.ensureRare().BackgroundClipRaw = boxes[1]
+		case clipOnly0:
+			cs.BackgroundOrigin = parseBackgroundBox(b1, false)
+			cs.BackgroundClip = parseBackgroundBox(b0, true)
+			cs.ensureRare().BackgroundOriginRaw = b1
+			cs.ensureRare().BackgroundClipRaw = b0
+		case clipOnly1:
+			cs.BackgroundOrigin = parseBackgroundBox(b0, false)
+			cs.BackgroundClip = parseBackgroundBox(b1, true)
+			cs.ensureRare().BackgroundOriginRaw = b0
+			cs.ensureRare().BackgroundClipRaw = b1
+		default:
+			cs.BackgroundOrigin = parseBackgroundBox(b0, false)
+			cs.BackgroundClip = parseBackgroundBox(b1, true)
+			cs.ensureRare().BackgroundOriginRaw = b0
+			cs.ensureRare().BackgroundClipRaw = b1
 		}
 	}
 }

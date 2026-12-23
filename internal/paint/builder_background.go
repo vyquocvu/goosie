@@ -286,6 +286,22 @@ func fixedAttachment(s *style.ComputedStyle) bool {
 	return s != nil && strings.Contains(strings.ToLower(s.BackgroundAttachment), "fixed")
 }
 
+func localAttachment(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	a := strings.ToLower(strings.TrimSpace(s.BackgroundAttachment))
+	if a == "" {
+		return false
+	}
+	for _, part := range strings.Split(a, ",") {
+		if strings.TrimSpace(part) != "local" {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
 	if fixedAttachment(s) && b.arena != nil {
 		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
@@ -298,6 +314,14 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 		return bgLayerTilesInArea(s, obj, b.rootScrollX, b.rootScrollY, b.rootScrollX+b.arena.ViewportW, b.rootScrollY+b.arena.ViewportH, natW, natH, noRatio)
 	}
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
+	if localAttachment(s) && b.scrollOffset != nil && obj.Node != nil {
+		sx := float32(b.scrollOffset(obj, "scrollLeft"))
+		sy := float32(b.scrollOffset(obj, "scrollTop"))
+		px0 -= sx
+		px1 -= sx
+		py0 -= sy
+		py1 -= sy
+	}
 	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, natW, natH, noRatio)
 }
 

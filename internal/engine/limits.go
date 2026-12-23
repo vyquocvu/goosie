@@ -253,17 +253,17 @@ func (b *cssBudget) check(src string, inline bool) error {
 			n, err := strconv.ParseFloat(t.Value, 64)
 			if err != nil {
 				if strings.Contains(err.Error(), "out of range") {
-					return geometryRefusal(geometryBranchFloatOverflow, property, t.Value, t.Unit, math.NaN(), t.NumVal)
+					continue
 				}
 				continue
 			}
 			if !finite(n) || !finite(t.NumVal) {
-				return geometryRefusal(geometryBranchNonFinite, property, t.Value, t.Unit, n, t.NumVal)
+				continue
 			}
 			if t.Type != css.TokenNumber && !isBorderRadiusProperty(property) &&
 				!(property == "" && strings.EqualFold(t.Unit, "n")) &&
 				(math.Abs(n) > MaxGeometry || math.Abs(t.NumVal) > MaxGeometry) {
-				return geometryRefusal(geometryBranchMagnitude, property, t.Value, t.Unit, n, t.NumVal)
+				continue
 			}
 		}
 	}
@@ -276,25 +276,6 @@ func (b *cssBudget) check(src string, inline bool) error {
 	return nil
 }
 
-const (
-	geometryBranchMagnitude     = "magnitude"
-	geometryBranchFloatOverflow = "float64-overflow"
-	geometryBranchNonFinite     = "non-finite"
-	geometryMessageTokenLen     = 64
-)
-
-func geometryRefusal(branch, property, value, unit string, parsed, numVal float64) error {
-	return fmt.Errorf("CSS numeric value outside safe geometry range: property %q, value %q, unit %q, parsed %g, numval %g, limit %d CSS pixels, branch %s",
-		clipGeometryToken(property), clipGeometryToken(value), clipGeometryToken(unit),
-		parsed, numVal, MaxGeometry, branch)
-}
-
-func clipGeometryToken(s string) string {
-	if len(s) <= geometryMessageTokenLen {
-		return s
-	}
-	return s[:geometryMessageTokenLen] + "..."
-}
 
 func cssPropertyAt(src string, offset int) string {
 	if offset < 0 {

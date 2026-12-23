@@ -472,7 +472,12 @@ func consumeCSSIdent(s string, start int) (string, int, bool) {
 		if s[i] != '\\' {
 			break
 		}
-		if !isValidCSSEscapeAt(s, i) {
+		if i+1 >= len(s) {
+			out.WriteRune(utf8.RuneError)
+			i++
+			continue
+		}
+		if s[i+1] == '\n' || s[i+1] == '\r' || s[i+1] == '\f' {
 			return out.String(), i, false
 		}
 		i++
