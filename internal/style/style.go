@@ -6711,7 +6711,7 @@ func resolveLength(v css.Value, auto float32) float32 {
 }
 
 func clampStyleGeometry(v float32) float32 {
-	const maxStyleGeometry = 1 << 20
+	const maxStyleGeometry = 1 << 19
 	if v > maxStyleGeometry {
 		return maxStyleGeometry
 	}

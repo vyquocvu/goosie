@@ -5372,7 +5372,7 @@ func resolvePct(val, containingW float32) float32 {
 		if math.IsNaN(float64(resolved)) || math.IsInf(float64(resolved), 0) {
 			return 0
 		}
-		const maxGeometry = float32(1 << 20)
+		const maxGeometry = float32(1 << 19)
 		if resolved > maxGeometry {
 			return maxGeometry
 		}
