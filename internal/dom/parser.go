@@ -563,6 +563,9 @@ func (tb *treeBuilder) mergeAttrs(n *Node, attrs []Attribute) {
 				return
 			}
 			n.Attr = append(n.Attr, a)
+			if tb.onParserAttribute != nil {
+				tb.onParserAttribute(n, a)
+			}
 		}
 	}
 }
