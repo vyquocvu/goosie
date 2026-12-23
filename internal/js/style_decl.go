@@ -1587,7 +1587,6 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 	return "", false
 }
 
-
 func inlineStyleAttributeValue(node *dom.Node) string {
 	if node == nil {
 		return ""

@@ -328,7 +328,6 @@ func eventPorts(value goja.Value, vm *goja.Runtime) []any {
 	return ports
 }
 
-
 func (r *Runtime) jsToString(v goja.Value) string {
 	if v == nil {
 		return ""

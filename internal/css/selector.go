@@ -1099,9 +1099,9 @@ func consumeCSSEscape(s string, i int) (rune, int, bool) {
 			case h >= '0' && h <= '9':
 				hex += int(h - '0')
 			case h >= 'a' && h <= 'f':
-				hex += int(h - 'a') + 10
+				hex += int(h-'a') + 10
 			default:
-				hex += int(h - 'A') + 10
+				hex += int(h-'A') + 10
 			}
 			k++
 		}

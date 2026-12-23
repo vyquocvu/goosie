@@ -373,7 +373,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 					cell.Style.HeightCalc.Set = savedCalcSet
 					if cell.H < minCellH {
 						cell.H = minCellH
-				}
+					}
 					cell.DefiniteH = minCellH
 				}
 			}
@@ -1484,4 +1484,3 @@ func cellContentBottom(a *Arena, cellID ObjectID) float32 {
 	}
 	return bottom
 }
-
