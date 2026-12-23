@@ -576,7 +576,38 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 	centerX := normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight
 	stretched := false
+	ltr := s.Direction != "rtl"
 	if !shrinkW {
+		ml, mr := obj.MarginLeft, obj.MarginRight
+		if s.HasLeft && s.HasRight {
+			if s.MarginLeftAuto || s.MarginRightAuto {
+				rem := cb.w - insetL - insetR - (w + extra)
+				if s.MarginLeftAuto && s.MarginRightAuto {
+					if rem < 0 {
+						if ltr {
+							ml, mr = 0, rem
+						} else {
+							ml, mr = rem, 0
+						}
+					} else {
+						ml = rem / 2
+						mr = rem - ml
+					}
+				} else if s.MarginLeftAuto {
+					ml = rem - mr
+				} else {
+					mr = rem - ml
+				}
+			}
+		} else {
+			if s.MarginLeftAuto {
+				ml = 0
+			}
+			if s.MarginRightAuto {
+				mr = 0
+			}
+		}
+		obj.MarginLeft, obj.MarginRight = ml, mr
 		switch {
 		case s.HasLeft:
 			x = cb.x0 + obj.MarginLeft + insetL
@@ -584,17 +615,50 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			x = cb.x0 + cb.w - obj.MarginRight - insetR - (w + extra)
 		}
 	} else if s.HasLeft && s.HasRight && !centerX {
-		w = cb.w - insetL - insetR - extra - obj.MarginLeft - obj.MarginRight
+		ml, mr := float32(0), float32(0)
+		if !s.MarginLeftAuto {
+			ml = obj.MarginLeft
+		}
+		if !s.MarginRightAuto {
+			mr = obj.MarginRight
+		}
+		w = cb.w - insetL - insetR - extra - ml - mr
 		if w < 0 {
 			w = 0
 		}
+		rem := cb.w - insetL - insetR - (w + extra)
+		if s.MarginLeftAuto && s.MarginRightAuto {
+			if rem < 0 {
+				if ltr {
+					ml, mr = 0, rem
+				} else {
+					ml, mr = rem, 0
+				}
+			} else {
+				ml = rem / 2
+				mr = rem - ml
+			}
+		} else if s.MarginLeftAuto {
+			ml = rem - mr
+		} else if s.MarginRightAuto {
+			mr = rem - ml
+		}
+		obj.MarginLeft, obj.MarginRight = ml, mr
 		shrinkW = false
 		stretched = true
 		x = cb.x0 + obj.MarginLeft + insetL
-	} else if s.HasLeft {
-		x = cb.x0 + obj.MarginLeft + insetL
-	} else if s.HasRight {
-		x = obj.StaticX
+	} else {
+		if s.MarginLeftAuto {
+			obj.MarginLeft = 0
+		}
+		if s.MarginRightAuto {
+			obj.MarginRight = 0
+		}
+		if s.HasLeft {
+			x = cb.x0 + obj.MarginLeft + insetL
+		} else if s.HasRight {
+			x = obj.StaticX
+		}
 	}
 
 	y := obj.StaticY
@@ -605,6 +669,28 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	explicitH := pctLenV(a, s.Height, sizeH) >= 0
 	centerY := normalizeAxis(s.AlignSelf) == "center" && s.HasTop && s.HasBottom
 	if explicitH {
+		mt, mb := obj.MarginTop, obj.MarginBottom
+		if s.HasTop && s.HasBottom {
+			if s.MarginTopAuto || s.MarginBottomAuto {
+				rem := cb.h - insetT - insetB - (h + vExtra)
+				if s.MarginTopAuto && s.MarginBottomAuto {
+					mt = rem / 2
+					mb = rem - mt
+				} else if s.MarginTopAuto {
+					mt = rem - mb
+				} else {
+					mb = rem - mt
+				}
+			}
+		} else {
+			if s.MarginTopAuto {
+				mt = 0
+			}
+			if s.MarginBottomAuto {
+				mb = 0
+			}
+		}
+		obj.MarginTop, obj.MarginBottom = mt, mb
 		switch {
 		case s.HasTop:
 			y = cb.y0 + obj.MarginTop + insetT
@@ -612,14 +698,39 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			y = cb.y0 + cb.h - obj.MarginBottom - insetB - (h + vExtra)
 		}
 	} else if s.HasTop && s.HasBottom && !centerY {
-		h = cb.h - insetT - insetB - vExtra - obj.MarginTop - obj.MarginBottom
+		mt, mb := float32(0), float32(0)
+		if !s.MarginTopAuto {
+			mt = obj.MarginTop
+		}
+		if !s.MarginBottomAuto {
+			mb = obj.MarginBottom
+		}
+		h = cb.h - insetT - insetB - vExtra - mt - mb
 		if h < 0 {
 			h = 0
 		}
+		rem := cb.h - insetT - insetB - (h + vExtra)
+		if s.MarginTopAuto && s.MarginBottomAuto {
+			mt = rem / 2
+			mb = rem - mt
+		} else if s.MarginTopAuto {
+			mt = rem - mb
+		} else if s.MarginBottomAuto {
+			mb = rem - mt
+		}
+		obj.MarginTop, obj.MarginBottom = mt, mb
 		explicitH = true
 		y = cb.y0 + obj.MarginTop + insetT
-	} else if s.HasTop {
-		y = cb.y0 + obj.MarginTop + insetT
+	} else {
+		if s.MarginTopAuto {
+			obj.MarginTop = 0
+		}
+		if s.MarginBottomAuto {
+			obj.MarginBottom = 0
+		}
+		if s.HasTop {
+			y = cb.y0 + obj.MarginTop + insetT
+		}
 	}
 
 	if parent != nil && parent.Style != nil && (parent.Style.Display == style.DisplayFlex || parent.Style.Display == style.DisplayInlineFlex) {

@@ -1577,6 +1577,16 @@ func matchConditionsPseudo(conds []Condition, n *dom.Node, pseudo string, isKey 
 		if isKey && c.Type == CondPseudoElement && c.Value == pseudo {
 			continue
 		}
+		if c.Type == CondPseudoElement && c.Value == "slotted" {
+			if n == nil || n.AssignedSlot() == nil {
+				return false
+			}
+			arg := ParseSelector(strings.TrimSpace(c.Pseudo))
+			if len(arg.Parts) != 1 || !arg.MatchesIndexed(n, ix) {
+				return false
+			}
+			continue
+		}
 		if !matchCondition(c, n, ix) {
 			return false
 		}
