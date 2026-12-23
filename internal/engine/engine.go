@@ -75,6 +75,7 @@ type Session struct {
 	bgVectorRef             map[dom.NodeID]string
 	bgNoRatio               map[string]bool
 	imageCache              map[string]stdimage.Image
+	svgFallback             map[string]bool
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
@@ -1416,6 +1417,7 @@ func (s *Session) initImageMaps() {
 	s.bgVectorRef = make(map[dom.NodeID]string)
 	s.bgNoRatio = make(map[string]bool)
 	s.imageCache = make(map[string]stdimage.Image)
+	s.svgFallback = make(map[string]bool)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -1618,9 +1620,17 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 				reservation.release(pixels)
 				return
 			}
+			fallback := false
+			if imgdec.IsSVG(data) {
+				hasDims, hasRatio := imgdec.SVGIntrinsicKind(data)
+				fallback = !hasDims && !hasRatio
+			}
 			mu.Lock()
 			loaded++
 			byURL[u] = img
+			if fallback {
+				s.svgFallback[u] = true
+			}
 			mu.Unlock()
 		}()
 	}
@@ -1706,7 +1716,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			continue
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
-			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy())}
+			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy()), Fallback: s.svgFallback[r.abs]}
 			s.syncNaturalSizeLocked(r.id)
 			s.images[r.id] = img
 		}
@@ -1731,8 +1741,18 @@ func (s *Session) attachVectorBackground(candidate *layout.Arena, i int, abs str
 	if cfg, err := imgdec.Probe(data); err == nil {
 		natW, natH = float32(cfg.Width), float32(cfg.Height)
 	}
-	if obj.Style.BackgroundSize == style.BgSizeAuto && imgdec.SVGDefersBothSides(data) {
-		natW, natH = areaW, areaH
+	if obj.Style.BackgroundSize == style.BgSizeAuto {
+		if hasDims, _ := imgdec.SVGIntrinsicKind(data); !hasDims {
+			if rw, rh, ok := imgdec.SVGRatio(data); ok {
+				scale := areaW / float32(rw)
+				if s := areaH / float32(rh); s < scale {
+					scale = s
+				}
+				natW, natH = float32(rw)*scale, float32(rh)*scale
+			} else if imgdec.SVGDefersBothSides(data) {
+				natW, natH = areaW, areaH
+			}
+		}
 	}
 	if bs := obj.Style.BackgroundSize; bs == style.BgSizeCover || bs == style.BgSizeContain {
 		if hasDims, _ := imgdec.SVGIntrinsicKind(data); !hasDims {

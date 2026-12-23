@@ -145,7 +145,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
 	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
 	contentW := obj.W
-	if contentW <= 0 {
+	if contentW <= 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 		contentW = containingW - obj.BorderLeft - obj.PaddingLeft - obj.PaddingRight - obj.BorderRight
 	}
 	if contentW < 0 {
@@ -843,7 +843,7 @@ func layoutVerticalBlockFlow(a *Arena, id ObjectID, containingW, childH float32)
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
 	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
 	contentW := obj.W
-	if contentW <= 0 {
+	if contentW <= 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 		contentW = containingW - obj.BorderLeft - obj.PaddingLeft - obj.PaddingRight - obj.BorderRight
 	}
 	if contentW < 0 {
@@ -1072,7 +1072,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
 	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
 	contentW := obj.W
-	if contentW <= 0 {
+	if contentW <= 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 		contentW = containingW - obj.BorderLeft - obj.PaddingLeft - obj.PaddingRight - obj.BorderRight
 	}
 	if contentW < 0 {
@@ -1166,8 +1166,8 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		var floor float32
 		if it.Style.MinWidthAuto {
-			floor = inlineMinWidth(a, items[i].id) + extra
-			if items[i].basis < floor {
+			floor = inlineMinWidth(a, items[i].id, contentW) + extra
+			if items[i].basis < floor && it.Style.Width >= 0 {
 				floor = items[i].basis
 			}
 		} else {
@@ -1185,8 +1185,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	obj = a.Get(id)
 	contentH := obj.H
 	alignItems := obj.Style.AlignItems
+	definiteCross := flexDefiniteCross(a, obj, contentH)
 	crossBase := float32(-1)
-	if flexDefiniteCross(a, obj, contentH) {
+	if definiteCross {
 		crossBase = contentH
 	}
 
@@ -1210,21 +1211,41 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if ok {
 			contentWidth = right - srcX
 		}
-		if !ok {
+		if !ok || contentWidth <= 0 {
 			if blockW := itemMaxContentW(a, items[i].id); blockW > 0 {
 				contentWidth = blockW
 				items[i].blockKids = true
 			}
 		}
-		if contentWidth == 0 && it.W > 0 && isReplacedElement(it) {
-			contentWidth = it.W
+		if contentWidth == 0 && isReplacedElement(it) {
+			rw, _, rok := replacedSize(a, it, contentW)
+			if rok && rw > 0 {
+				contentWidth = rw
+			} else if it.W > 0 {
+				contentWidth = it.W
+			}
 		}
-		lo, hi := flexContentBounds(a, it, contentW)
-		if lo > 0 && contentWidth < lo {
-			contentWidth = lo
+		transferredW := float32(-1)
+		crossSizeDefinite := obj.DefiniteH >= 0 || resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent)) >= 0
+		useTransferred := isReplacedElement(it) && flexIsStretch(it.Style, alignItems) && crossSizeDefinite &&
+			it.Style.Height < 0 && !it.Style.HeightCalc.Set && !isPctLength(it.Style.Height)
+		if useTransferred {
+			if w, h, ok := flexRowTransferredMainW(a, it, contentH, definiteCross, alignItems, contentH, contentW); ok {
+				contentWidth = w
+				transferredW = w
+				it.H = h
+			} else {
+				useTransferred = false
+			}
 		}
-		if hi >= 0 && contentWidth > hi {
-			contentWidth = hi
+		if !useTransferred {
+			lo, hi := flexContentBounds(a, it, contentW)
+			if lo > 0 && contentWidth < lo {
+				contentWidth = lo
+			}
+			if hi >= 0 && contentWidth > hi {
+				contentWidth = hi
+			}
 		}
 		it.W = contentWidth
 		items[i].basis = contentWidth + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
@@ -1234,15 +1255,21 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		minW := float32(0)
 		if it.Style.MinWidthAuto {
-			minW = inlineMinWidth(a, items[i].id) + extra
+			minW = inlineMinWidth(a, items[i].id, contentW) + extra
 		} else {
 			minW = resolveBoxMinWidth(a, it.Style, contentW)
 			if it.Style.BoxSizing != style.BoxSizingBorderBox {
 				minW += extra
 			}
 		}
-		if floor := lo + extra; floor > minW {
-			minW = floor
+		if transferredW >= 0 && it.Style.MinWidthAuto {
+			if transferredW+extra < minW {
+				minW = transferredW + extra
+			}
+		} else {
+			if lo, _ := flexContentBounds(a, it, contentW); lo > 0 && lo+extra > minW {
+				minW = lo + extra
+			}
 		}
 		items[i].minW = minW
 	}
@@ -1369,6 +1396,23 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 		}
+		for i := range items {
+			if lineOf[i] != l {
+				continue
+			}
+			if items[i].minW > 0 && items[i].basis < items[i].minW {
+				items[i].basis = items[i].minW
+			}
+		}
+	}
+
+	for i := range items {
+		it := a.Get(items[i].id)
+		mainContentW := items[i].basis - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
+		h, ok := flexReplacedCrossH(a, it, mainContentW, contentH)
+		if ok {
+			it.H = h
+		}
 	}
 
 	justify := a.Get(id).Style.JustifyContent
@@ -1414,7 +1458,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	lineCross := make([]float32, lineCount)
-	definiteCross := flexDefiniteCross(a, obj, contentH)
 	for l := 0; l < lineCount; l++ {
 		for i := range items {
 			if lineOf[i] != l {
@@ -1479,10 +1522,13 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	if lineCount > 1 {
 		crossUsed += crossGap * float32(lineCount-1)
 	}
+	crossExact := obj.DefiniteH >= 0 || resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent)) >= 0
 	if definiteCross && normalizeAxis(obj.Style.AlignContent) == "" {
 		if lineCount == 1 {
-			lineCross[0] = contentH
-			crossUsed = contentH
+			if crossExact || contentH > lineCross[0] {
+				lineCross[0] = contentH
+			}
+			crossUsed = lineCross[0]
 		} else if remaining := contentH - crossUsed; remaining > 0 && lineCount > 0 {
 			share := remaining / float32(lineCount)
 			for l := range lineCross {
@@ -1590,6 +1636,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					if h < 0 {
 						h = 0
 					}
+					h = flexClampContentH(a, it, h, contentH)
 					it.H = h
 					it.DefiniteH = h
 					it = a.Get(items[i].id)
@@ -1706,6 +1753,11 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it = a.Get(items[i].id)
 				}
 			}
+			if !flexIsStretch(it.Style, alignItems) {
+				if h, ok := flexReplacedCrossH(a, it, it.W, contentH); ok {
+					it.H = h
+				}
+			}
 			cursor += mLeft + items[i].basis + mRight + trackGap
 		}
 		placedLine[l] = true
@@ -1774,6 +1826,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if cross > pb {
 					stretchedH = cross - pb
 				}
+				stretchedH = flexClampContentH(a, it, stretchedH, contentH)
 				if stretchedH != it.H || it.DefiniteH != stretchedH {
 					it.H = stretchedH
 					it.DefiniteH = stretchedH
@@ -1795,6 +1848,14 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 						it = a.Get(items[i].id)
 						it.W = w
 						it.flags |= flagFlexSized
+					}
+				} else if !isReplacedElement(it) && !items[i].declared && it.Style.Width < 0 && !it.Style.WidthCalc.Set && !isPctLength(it.Style.Width) {
+					if ratio := flexRatio(a, it); ratio > 0 {
+						w := flexClampContentW(a, it, it.H*ratio, contentW)
+						if w != it.W {
+							it.W = w
+							it.flags |= flagFlexSized
+						}
 					}
 				}
 			}
@@ -1932,6 +1993,349 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 	return maxBottom
+}
+
+func flexRatio(a *Arena, it *Object) float32 {
+	if it == nil || it.Style == nil {
+		return 0
+	}
+	if it.Style.AspectRatio > 0 {
+		return it.Style.AspectRatio
+	}
+	if it.Node == nil || !it.Node.Element() {
+		return 0
+	}
+	if it.GeneratedImage {
+		if src, ok := it.Image.(image.Image); ok {
+			bounds := src.Bounds()
+			if bounds.Dx() > 0 && bounds.Dy() > 0 {
+				return float32(bounds.Dx()) / float32(bounds.Dy())
+			}
+		}
+	}
+	var w, h float32
+	if a.NaturalSizes != nil {
+		if ns, ok := a.NaturalSizes[it.Node.ID]; ok && !ns.Fallback {
+			w, h = ns.W, ns.H
+		}
+	}
+	if w <= 0 || h <= 0 {
+		aw := attrPx(it.Node.GetAttribute("width"))
+		ah := attrPx(it.Node.GetAttribute("height"))
+		if aw > 0 && ah > 0 {
+			w, h = aw, ah
+		}
+	}
+	if (w <= 0 || h <= 0) && it.Node.Data == "svg" {
+		if sw, sh, ok := svgContentSize(a, it, a.ViewportW); ok && sw > 0 && sh > 0 {
+			w, h = sw, sh
+		}
+	}
+	if w > 0 && h > 0 {
+		return w / h
+	}
+	return 0
+}
+
+func flexIntrinsicContentH(a *Arena, it *Object) float32 {
+	if it == nil || it.Node == nil || !it.Node.Element() {
+		return 0
+	}
+	if it.GeneratedImage {
+		if src, ok := it.Image.(image.Image); ok {
+			bounds := src.Bounds()
+			if bounds.Dy() > 0 {
+				return float32(bounds.Dy())
+			}
+		}
+	}
+	if a.NaturalSizes != nil {
+		if ns, ok := a.NaturalSizes[it.Node.ID]; ok && !ns.Fallback && ns.H > 0 {
+			return ns.H
+		}
+	}
+	if ah := attrPx(it.Node.GetAttribute("height")); ah > 0 {
+		return ah
+	}
+	if it.Node.Data == "svg" {
+		if _, sh, ok := svgContentSize(a, it, a.ViewportW); ok && sh > 0 {
+			return sh
+		}
+	}
+	switch it.Node.Data {
+	case "img", "svg", "video", "canvas", "iframe":
+		return 150
+	}
+	return 0
+}
+
+func flexClampContentH(a *Arena, it *Object, h, containingH float32) float32 {
+	s := it.Style
+	if s == nil {
+		return h
+	}
+	minH := resolveBoxMinHeight(a, s, containingH)
+	maxH := resolveBoxMaxHeight(a, s, containingH)
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		extra := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+		if minH >= 0 {
+			minH -= extra
+		}
+		if maxH >= 0 {
+			maxH -= extra
+		}
+	}
+	if maxH >= 0 && h > maxH {
+		h = maxH
+	}
+	if minH > 0 && h < minH {
+		h = minH
+	}
+	if h < 0 {
+		h = 0
+	}
+	return h
+}
+
+func flexClampContentW(a *Arena, it *Object, w, containingW float32) float32 {
+	s := it.Style
+	if s == nil {
+		return w
+	}
+	minW := resolveBoxMinWidth(a, s, containingW)
+	maxW := resolveBoxMaxWidth(a, s, containingW)
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+		if minW >= 0 {
+			minW -= extra
+		}
+		if maxW >= 0 {
+			maxW -= extra
+		}
+	}
+	if maxW >= 0 && w > maxW {
+		w = maxW
+	}
+	if minW > 0 && w < minW {
+		w = minW
+	}
+	if w < 0 {
+		w = 0
+	}
+	return w
+}
+
+func flexReplacedCrossH(a *Arena, it *Object, mainContentW, containingH float32) (float32, bool) {
+	if it == nil || it.Style == nil {
+		return 0, false
+	}
+	s := it.Style
+	if s.Height >= 0 || s.HeightCalc.Set || isPctLength(s.Height) {
+		return 0, false
+	}
+	ratio := flexRatio(a, it)
+	if ratio <= 0 {
+		return 0, false
+	}
+	if mainContentW < 0 {
+		mainContentW = 0
+	}
+	return flexClampContentH(a, it, mainContentW/ratio, containingH), true
+}
+
+func flexReplacedCrossW(a *Arena, it *Object, mainContentH, containingW float32) (float32, bool) {
+	if it == nil || it.Style == nil {
+		return 0, false
+	}
+	s := it.Style
+	if s.Width >= 0 || s.WidthCalc.Set || isPctLength(s.Width) {
+		return 0, false
+	}
+	ratio := flexRatio(a, it)
+	if ratio <= 0 {
+		return 0, false
+	}
+	if mainContentH < 0 {
+		mainContentH = 0
+	}
+	return flexClampContentW(a, it, mainContentH*ratio, containingW), true
+}
+
+func clampFlexMainH(a *Arena, it *Object, basis, containingH float32) float32 {
+	if it == nil || it.Style == nil {
+		return basis
+	}
+	s := it.Style
+	maxH := resolveBoxMaxHeight(a, s, containingH)
+	minH := resolveBoxMinHeight(a, s, containingH)
+	if s.BoxSizing != style.BoxSizingBorderBox {
+		extra := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+		if maxH >= 0 {
+			maxH += extra
+		}
+		if minH >= 0 {
+			minH += extra
+		}
+	}
+	if maxH >= 0 && basis > maxH {
+		basis = maxH
+	}
+	if minH > 0 && basis < minH {
+		basis = minH
+	}
+	if basis < 0 {
+		basis = 0
+	}
+	return basis
+}
+
+func flexIsStretch(s *style.ComputedStyle, alignItems string) bool {
+	if s == nil {
+		return false
+	}
+	align := s.AlignSelf
+	if align == "" {
+		align = alignItems
+	}
+	n := normalizeAxis(align)
+	return n == "" || n == "stretch"
+}
+
+func flexRowCrossContentH(a *Arena, it *Object, contentH float32, definiteCross bool, alignItems string, containingH float32) (float32, bool) {
+	s := it.Style
+	if s == nil {
+		return 0, false
+	}
+	var h float32
+	ok := false
+	switch {
+	case s.HeightCalc.Set:
+		if v, resolved := s.HeightCalc.Resolve(pctBaseV(a, containingH), a.ViewportW, a.ViewportH); resolved {
+			h, ok = v, true
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				h -= it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+			}
+		}
+	case s.Height >= 0 || isPctLength(s.Height):
+		if v := resolveBoxHeight(a, s, containingH); v >= 0 {
+			h, ok = v, true
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				h -= it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+			}
+		}
+	}
+	if !ok && flexIsStretch(s, alignItems) && definiteCross {
+		mTop := flexMarginTop(a, s, a.ViewportW)
+		mBottom := flexMarginBottom(a, s, a.ViewportW)
+		h = contentH - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom - mTop - mBottom
+		if h < 0 {
+			h = 0
+		}
+		ok = true
+	}
+	if !ok {
+		if nat := flexIntrinsicContentH(a, it); nat > 0 {
+			h, ok = nat, true
+		}
+	}
+	if !ok {
+		return 0, false
+	}
+	return flexClampContentH(a, it, h, containingH), true
+}
+
+func flexRowTransferredMainW(a *Arena, it *Object, contentH float32, definiteCross bool, alignItems string, containingH, contentW float32) (float32, float32, bool) {
+	if it == nil || it.Style == nil {
+		return 0, 0, false
+	}
+	s := it.Style
+	if s.Width >= 0 || s.WidthCalc.Set || isPctLength(s.Width) {
+		return 0, 0, false
+	}
+	ratio := flexRatio(a, it)
+	if ratio <= 0 {
+		return 0, 0, false
+	}
+	h, ok := flexRowCrossContentH(a, it, contentH, definiteCross, alignItems, containingH)
+	if !ok {
+		return 0, 0, false
+	}
+	w := flexClampContentW(a, it, h*ratio, contentW)
+	return w, h, true
+}
+
+func flexColumnCrossContentW(a *Arena, it *Object, contentW float32, alignItems string) (float32, bool) {
+	s := it.Style
+	if s == nil {
+		return 0, false
+	}
+	var w float32
+	ok := false
+	switch {
+	case s.WidthCalc.Set:
+		if v, resolved := s.WidthCalc.Resolve(pctBase(a, contentW), a.ViewportW, a.ViewportH); resolved {
+			w, ok = v, true
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				w -= it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+			}
+		}
+	case s.Width >= 0 || isPctLength(s.Width):
+		if v := resolveBoxWidth(a, s, contentW); v >= 0 {
+			w, ok = v, true
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				w -= it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+			}
+		}
+	}
+	if !ok && flexIsStretch(s, alignItems) {
+		w = contentW - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
+		if w < 0 {
+			w = 0
+		}
+		ok = true
+	}
+	if !ok {
+		return 0, false
+	}
+	return flexClampContentW(a, it, w, contentW), true
+}
+
+func flexColumnReplacedContentH(a *Arena, it *Object, contentW float32, alignItems string) (float32, bool) {
+	if it == nil || it.Style == nil {
+		return 0, false
+	}
+	if ratio := flexRatio(a, it); ratio > 0 {
+		if crossW, ok := flexColumnCrossContentW(a, it, contentW, alignItems); ok {
+			return flexClampContentH(a, it, crossW/ratio, -1), true
+		}
+	}
+	if nat := flexIntrinsicContentH(a, it); nat > 0 {
+		return flexClampContentH(a, it, nat, -1), true
+	}
+	if it.Style.AspectRatio > 0 {
+		return 0, true
+	}
+	return 0, false
+}
+
+func flexColumnTransferredMainH(a *Arena, it *Object, contentW float32, alignItems string) (float32, float32, bool) {
+	if it == nil || it.Style == nil {
+		return 0, 0, false
+	}
+	s := it.Style
+	if s.Height >= 0 || s.HeightCalc.Set || isPctLength(s.Height) {
+		return 0, 0, false
+	}
+	crossW, ok := flexColumnCrossContentW(a, it, contentW, alignItems)
+	if !ok {
+		return 0, 0, false
+	}
+	ratio := flexRatio(a, it)
+	if ratio <= 0 {
+		return 0, 0, false
+	}
+	h := flexClampContentH(a, it, crossW/ratio, -1)
+	return h, crossW, true
 }
 
 func flexStretchTransferW(a *Arena, it *Object, containingW, contentW, defH float32) (float32, bool) {
@@ -2164,7 +2568,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
 	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
 	contentW := obj.W
-	if contentW <= 0 {
+	if contentW <= 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 		contentW = containingW - obj.BorderLeft - obj.PaddingLeft - obj.PaddingRight - obj.BorderRight
 	}
 	if contentW < 0 {
@@ -2260,6 +2664,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				it.basis += pctLen(a, s.PaddingTop, contentW) + pctLen(a, s.PaddingBottom, contentW) + ubw[0] + ubw[2]
 			}
 			it.declared = true
+			it.basis = clampFlexMainH(a, k, it.basis, containerH)
 		}
 		items = append(items, it)
 		vMargins += it.mTop + it.mBottom
@@ -2336,6 +2741,52 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				items[i].crossW = desired + extra
 			}
 		}
+		heightDeclared := false
+		if s := it.Style; s != nil {
+			switch {
+			case s.Height >= 0:
+				heightDeclared = true
+			case isPctLength(s.Height):
+				heightDeclared = pctLenV(a, s.Height, containerH) >= 0
+			case s.HeightCalc.Set:
+				heightDeclared = resolveBoxHeight(a, s, containerH) >= 0
+			}
+		}
+		transferredMain := false
+		if !items[i].declared && !heightDeclared {
+			if ratio := flexRatio(a, it); ratio > 0 {
+				if h, _, ok := flexColumnTransferredMainH(a, it, contentW, alignItems); ok {
+					extraY := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+					items[i].basis = h + extraY
+					transferredMain = true
+				}
+			}
+		}
+		if it.Style.MinHeightAuto && (isReplacedElement(it) || flexRatio(a, it) > 0) {
+			if content, ok := flexColumnReplacedContentH(a, it, contentW, alignItems); ok {
+				minMain := content
+				if heightDeclared {
+					if specified := resolveBoxHeight(a, it.Style, containerH); specified >= 0 {
+						if it.Style.BoxSizing == style.BoxSizingBorderBox {
+							specified -= it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+						}
+						if specified < minMain {
+							minMain = specified
+						}
+					}
+				}
+				if minMain < 0 {
+					minMain = 0
+				}
+				items[i].minAutoMain = minMain
+			}
+		}
+		if !heightDeclared && it.Style.MinHeightAuto && !isReplacedElement(it) && it.Style.Overflow == style.OverflowVisible &&
+			it.Style.OverflowX == style.OverflowVisible && it.Style.OverflowY == style.OverflowVisible {
+			if minMain := it.BorderH(); minMain > items[i].minAutoMain {
+				items[i].minAutoMain = minMain
+			}
+		}
 		if items[i].declared {
 			s := it.Style
 			if items[i].basis == 0 && items[i].grow > 0 && s != nil && s.Height == -1 && !s.HeightCalc.Set &&
@@ -2345,7 +2796,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			continue
 		}
-		items[i].basis = it.BorderH()
+		if !transferredMain {
+			items[i].basis = it.BorderH()
+		}
 	}
 	for i := range items {
 		it := a.Get(items[i].id)
@@ -2382,6 +2835,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	lineOf := make([]int, n)
 	lineCount := 1
 	effMainH := contentH
+	mainConstrained := false
 	if !mainDefinite {
 		effMainH = 0
 	}
@@ -2391,8 +2845,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			natural += items[i].basis + items[i].mTop + items[i].mBottom
 		}
 		effMainH = natural
-		if maxH := resolveBoxMaxHeight(a, obj.Style, definiteH(a, obj.Parent)); maxH >= 0 && effMainH > maxH {
+		if maxH := resolveBoxMaxHeight(a, obj.Style, definiteH(a, obj.Parent)); maxH >= 0 && natural > maxH {
 			effMainH = maxH
+			mainConstrained = true
 		}
 		if minH := resolveBoxMinHeight(a, obj.Style, definiteH(a, obj.Parent)); minH >= 0 && effMainH < minH {
 			effMainH = minH
@@ -2615,19 +3070,81 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		avail := float32(0)
 		if mainDefinite {
 			avail = contentH - lineMargins - gap*float32(len(line)-1)
-			if avail < 0 {
-				avail = 0
-			}
+		} else if mainConstrained {
+			avail = effMainH - lineMargins - gap*float32(len(line)-1)
+		}
+		if avail < 0 {
+			avail = 0
 		}
 		free := avail - lineBasis
-		if free < 0 {
+		if !mainDefinite && !mainConstrained && resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent)) < 0 {
 			free = 0
 		}
-		for _, i := range line {
-			if items[i].grow > 0 && lineGrow > 0 {
-				items[i].basis += free * items[i].grow / lineGrow
+
+		if free < 0 {
+			frozen := make([]bool, len(items))
+			for _, i := range line {
+				if items[i].minAutoMain > 0 && items[i].basis <= items[i].minAutoMain {
+					frozen[i] = true
+				}
 			}
-			items[i].basis = max(items[i].basis, items[i].minAutoMain)
+			for pass := 0; pass < 3; pass++ {
+				var weight, total float32
+				for _, i := range line {
+					total += items[i].basis
+					if !frozen[i] {
+						weight += items[i].basis * a.Get(items[i].id).Style.FlexShrink
+					}
+				}
+				free = avail - total
+				if free >= 0 || weight <= 0 {
+					break
+				}
+				for _, i := range line {
+					if frozen[i] {
+						continue
+					}
+					shrink := a.Get(items[i].id).Style.FlexShrink
+					share := free * (items[i].basis * shrink) / weight
+					w := items[i].basis + share
+					floor := items[i].minAutoMain
+					if s := a.Get(items[i].id).Style; s != nil {
+						if minH := resolveBoxMinHeight(a, s, containerH); minH >= 0 {
+							if s.BoxSizing == style.BoxSizingBorderBox {
+								it := a.Get(items[i].id)
+								minH -= it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+							}
+							if minH > floor {
+								floor = minH
+							}
+						}
+					}
+					if w <= floor+0.001 {
+						w = max(floor, 0)
+						frozen[i] = true
+					}
+					if w < 0 {
+						w = 0
+					}
+					items[i].basis = w
+				}
+			}
+		} else {
+			for _, i := range line {
+				if items[i].grow > 0 && lineGrow > 0 {
+					items[i].basis += free * items[i].grow / lineGrow
+				}
+				items[i].basis = max(items[i].basis, items[i].minAutoMain)
+				items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
+			}
+		}
+		for _, i := range line {
+			it := a.Get(items[i].id)
+			mainContentH := items[i].basis - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom
+			if w, ok := flexReplacedCrossW(a, it, mainContentH, contentW); ok {
+				it.W = w
+				items[i].crossW = w + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+			}
 		}
 		remaining := avail
 		for _, i := range line {
@@ -2680,6 +3197,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					if w < 0 {
 						w = 0
 					}
+					w = flexClampContentW(a, it, w, contentW)
 					it.X = lineOriginX + items[i].mLeft
 					it.W = w
 					it.flags |= flagFlexSized
@@ -2695,20 +3213,35 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					}
 				}
 			}
-			if items[i].declared {
+			if items[i].declared && it.Style.Height >= 0 {
 				h := items[i].basis - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom
 				if h < 0 {
 					h = 0
 				}
 				it.H = h
 				it = a.Get(items[i].id)
-			} else if it.Style.Height < 0 && it.Style.FlexGrow > 0 {
+			} else if it.Style.Height < 0 {
 				h := items[i].basis - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom
 				if h < 0 {
 					h = 0
 				}
+				changed := h != it.H || ((mainDefinite || mainConstrained) && it.DefiniteH != h)
 				it.H = h
+				if mainDefinite || mainConstrained {
+					it.DefiniteH = h
+				}
 				it = a.Get(items[i].id)
+				if changed {
+					_, _, isFC := lookupPass(it.Style)
+					if isFC || hasStretchHeightDependency(a, items[i].id) {
+						clearInlineLaidOut(a, items[i].id)
+						blockIntoSized(a, items[i].id, it.W)
+						if !blockifiesChildren(a.Get(items[i].id).Style) {
+							inlineInto(a, items[i].id)
+						}
+						it = a.Get(items[i].id)
+					}
+				}
 			}
 			if dy := (cursor + items[i].mTop) - it.Y; dy != 0 {
 				shiftSubtree(a, items[i].id, 0, dy)
@@ -3005,11 +3538,11 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 	return
 }
 
-func inlineMinWidth(a *Arena, id ObjectID) float32 {
+func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 	vertical := flexWritingVertical(a.Get(id).Style)
 	if obj := a.Get(id); obj != nil && obj.Style != nil && isReplacedElement(obj) &&
 		obj.Style.Width < 0 && !obj.Style.WidthCalc.Set {
-		if w, _, ok := replacedSize(a, obj, a.ViewportW); ok && w > 0 {
+		if w, _, ok := replacedSize(a, obj, containingW); ok && w > 0 {
 			return w
 		}
 	}
@@ -3085,6 +3618,9 @@ func inlineMinWidth(a *Arena, id ObjectID) float32 {
 			}
 			subMin, subRun := walk(kid, inner)
 			if blockKid {
+				if own := declaredOuterW(k.Style); own >= 0 && own > subMin {
+					subMin = own
+				}
 				if subRun > subMin {
 					subMin = subRun
 				}
@@ -3458,6 +3994,15 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 				}
 			}
 		}
+		if k.Style != nil && k.Style.Height < 0 && !k.Style.HeightCalc.Set && !isPctLength(k.Style.Height) {
+			if dh := definiteH(a, id); dh >= 0 {
+				if ratio := flexRatio(a, k); ratio > 0 {
+					if w := dh * ratio; w > inner {
+						inner = w
+					}
+				}
+			}
+		}
 		if n > 0 {
 			run += resolveGap(a, obj.Style.ColumnGap, 0, false)
 		}
@@ -3625,7 +4170,7 @@ func replacedSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok 
 		return w, h, true
 	}
 	if obj.Node.Data == "svg" {
-		return svgContentSize(obj, containingW)
+		return svgContentSize(a, obj, containingW)
 	}
 	if obj.Node.Data == "video" || obj.Node.Data == "canvas" {
 		w, h = 300, 150
@@ -3889,7 +4434,7 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 	natW, natH := float32(0), float32(0)
 	sourceW, sourceH := float32(0), float32(0)
 	if a.NaturalSizes != nil && obj.Node != nil {
-		if ns, found := a.NaturalSizes[obj.Node.ID]; found {
+		if ns, found := a.NaturalSizes[obj.Node.ID]; found && !ns.Fallback {
 			if ns.FromSource {
 				sourceW, sourceH = ns.W, ns.H
 			} else {
@@ -4047,16 +4592,16 @@ func replacedHeight(a *Arena, s *style.ComputedStyle, containingH float32) float
 }
 
 func clampReplaced(v, minW, maxW float32) float32 {
-	if minW > 0 && v < minW {
-		v = minW
-	}
 	if maxW >= 0 && v > maxW {
 		v = maxW
+	}
+	if minW > 0 && v < minW {
+		v = minW
 	}
 	return v
 }
 
-func svgContentSize(obj *Object, containingW float32) (w, h float32, ok bool) {
+func svgContentSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok bool) {
 	w, h = 300, 150
 	attrW := attrPx(obj.Node.GetAttribute("width"))
 	attrH := attrPx(obj.Node.GetAttribute("height"))
@@ -4089,6 +4634,17 @@ func svgContentSize(obj *Object, containingW float32) (w, h float32, ok bool) {
 	case ratio > 0 && containingW > 0:
 		w = containingW
 		h = w * ratio
+	}
+	if w > 0 && h > 0 && obj.Style != nil {
+		r := h / w
+		if cw := clampReplaced(w, resolveBoxMinWidth(a, obj.Style, containingW), resolveBoxMaxWidth(a, obj.Style, containingW)); cw != w {
+			w = cw
+			h = w * r
+		}
+		if ch := clampReplaced(h, resolveBoxMinHeight(a, obj.Style, -1), resolveBoxMaxHeight(a, obj.Style, -1)); ch != h {
+			h = ch
+			w = h / r
+		}
 	}
 	return w, h, true
 }
@@ -4160,6 +4716,8 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 
 	if explicitW >= 0 {
 		obj.W = explicitW
+	} else if s.Display == style.DisplayInlineFlex || s.Display == style.DisplayInlineGrid {
+		obj.W = intrinsicFitContentWidth(a, obj)
 	} else if s.Display != style.DisplayInline {
 		obj.W = containingW - obj.MarginLeft - obj.MarginRight - innerExtra
 	}
@@ -4171,6 +4729,8 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 		distributeAutoMargins(obj, leftAuto, rightAuto, containingW, innerExtra)
 	}
 
+	if obj.Node != nil && obj.Node.Data == "img" && isPctLength(s.Height) {
+	}
 	heightVal := resolveBoxHeight(a, s, containingH)
 	obj.DefiniteH = -1
 	if heightVal >= 0 {
@@ -4245,11 +4805,11 @@ func clampWidth(a *Arena, obj *Object, containingW float32) {
 			maxW -= extra
 		}
 	}
-	if minW > 0 && obj.W < minW {
-		obj.W = minW
-	}
 	if maxW >= 0 && obj.W > maxW {
 		obj.W = maxW
+	}
+	if minW > 0 && obj.W < minW {
+		obj.W = minW
 	}
 	if obj.W < 0 {
 		obj.W = 0
@@ -4273,12 +4833,12 @@ func clampHeight(a *Arena, obj *Object, containingH float32) {
 			maxH -= extra
 		}
 	}
+	if maxH >= 0 && obj.H > maxH {
+		obj.H = maxH
+	}
 	if minH > 0 && obj.H < minH {
 		obj.flags |= flagMinHeightClamped
 		obj.H = minH
-	}
-	if maxH >= 0 && obj.H > maxH {
-		obj.H = maxH
 	}
 	if obj.H < 0 {
 		obj.H = 0

@@ -3540,7 +3540,7 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 	} else {
 		cs.WidthCalc = DeferredLength{}
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "fit-content", "-moz-fit-content", "max-content":
+		case "fit-content", "-moz-fit-content", "max-content", "min-content":
 			cs.Width = -1
 			cs.WidthFitContent = true
 		default:
