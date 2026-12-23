@@ -6046,11 +6046,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "flex-grow":
 		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
-			cs.FlexGrow = float32(parsed.Num)
+			cs.FlexGrow = clampFloat32(parsed.Num, 0, maxFlexFactor)
 		}
 	case "flex-shrink":
 		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
-			cs.FlexShrink = float32(parsed.Num)
+			cs.FlexShrink = clampFloat32(parsed.Num, 0, maxFlexFactor)
 		}
 	case "flex-basis":
 		cs.FlexBasis = resolveLength(parsed, -1)
@@ -8438,6 +8438,25 @@ func parseCornerRadius(cs *ComputedStyle, corner *[2]float32, pct *[2]bool, v st
 	}
 }
 
+const maxFlexFactor = float32(1e9)
+
+func clampFloat32(v float64, lo, hi float32) float32 {
+	if math.IsNaN(v) || math.IsInf(v, 1) {
+		return hi
+	}
+	if math.IsInf(v, -1) {
+		return lo
+	}
+	f := float32(v)
+	if f < lo {
+		return lo
+	}
+	if f > hi {
+		return hi
+	}
+	return f
+}
+
 func parseFlexShorthand(cs *ComputedStyle, v string) {
 	var partsBuf [8]string
 	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
@@ -8454,7 +8473,7 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexBasis = -1
 			cs.FlexBasisRaw = "auto"
 		} else if v := css.ParseValue(parts[0]); v.Type == css.ValueNumber {
-			cs.FlexGrow = float32(v.Num)
+			cs.FlexGrow = clampFloat32(v.Num, 0, maxFlexFactor)
 			cs.FlexShrink = 1
 			cs.FlexBasis = 0
 			cs.FlexBasisRaw = "0%"
@@ -8465,9 +8484,12 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexBasisRaw = strings.TrimSpace(parts[0])
 		}
 	case 2:
-		cs.FlexGrow = float32(css.ParseValue(parts[0]).Num)
+		first := css.ParseValue(parts[0])
+		if first.Type == css.ValueNumber {
+			cs.FlexGrow = clampFloat32(first.Num, 0, maxFlexFactor)
+		}
 		if second := css.ParseValue(parts[1]); second.Type == css.ValueNumber {
-			cs.FlexShrink = float32(second.Num)
+			cs.FlexShrink = clampFloat32(second.Num, 0, maxFlexFactor)
 			cs.FlexBasis = 0
 			cs.FlexBasisRaw = "0%"
 		} else {
@@ -8480,8 +8502,14 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if basis.Type == css.ValueNumber && basis.Num != 0 {
 			return
 		}
-		cs.FlexGrow = float32(css.ParseValue(parts[0]).Num)
-		cs.FlexShrink = float32(css.ParseValue(parts[1]).Num)
+		first := css.ParseValue(parts[0])
+		second := css.ParseValue(parts[1])
+		if first.Type == css.ValueNumber {
+			cs.FlexGrow = clampFloat32(first.Num, 0, maxFlexFactor)
+		}
+		if second.Type == css.ValueNumber {
+			cs.FlexShrink = clampFloat32(second.Num, 0, maxFlexFactor)
+		}
 		if basis.Type != css.ValueList {
 			cs.FlexBasis = resolveLength(basis, -1)
 		}

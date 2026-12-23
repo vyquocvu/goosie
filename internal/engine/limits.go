@@ -276,7 +276,6 @@ func (b *cssBudget) check(src string, inline bool) error {
 	return nil
 }
 
-
 func cssPropertyAt(src string, offset int) string {
 	if offset < 0 {
 		offset = 0
@@ -523,7 +522,14 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 }
 
 func safeF32(v float32) bool {
+	if v <= -10000 {
+		return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	}
 	return v >= -MaxGeometry && v <= MaxGeometry
+}
+
+func finiteNonNegativeF32(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) && v >= 0
 }
 
 func validateStyle(s *style.ComputedStyle) error {
@@ -540,7 +546,7 @@ func validateStyle(s *style.ComputedStyle) error {
 		!safeF32(s.BorderTopWidth) || !safeF32(s.BorderRightWidth) || !safeF32(s.BorderBottomWidth) || !safeF32(s.BorderLeftWidth) ||
 		!safeF32(s.Top) || !safeF32(s.Right) || !safeF32(s.Bottom) || !safeF32(s.Left) ||
 		!safeF32(s.LineHeight) || !safeF32(s.TextIndent) || !safeF32(s.WordSpacing) || !safeF32(s.LetterSpacing) ||
-		!safeF32(s.FlexGrow) || !safeF32(s.FlexShrink) || !safeF32(s.FlexBasis) ||
+		!finiteNonNegativeF32(s.FlexGrow) || !finiteNonNegativeF32(s.FlexShrink) || !safeF32(s.FlexBasis) ||
 		!safeF32(s.RowGap) || !safeF32(s.ColumnGap) || !safeF32(s.Opacity) {
 		return fmt.Errorf("computed style geometry must be finite with absolute value <= %d CSS pixels", MaxGeometry)
 	}

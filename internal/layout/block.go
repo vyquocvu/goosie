@@ -95,7 +95,7 @@ func definiteH(a *Arena, id ObjectID) float32 {
 		if ph < 0 {
 			return -1
 		}
-		h = (-10000 - h) * ph / 100
+		h = resolvePct(h, ph)
 	default:
 		return -1
 	}
@@ -2054,7 +2054,7 @@ func marginPctLen(a *Arena, val, base float32) float32 {
 		if b < 0 {
 			return 0
 		}
-		return (-10000 - val) * b / 100
+		return resolvePct(val, b)
 	}
 	return val
 }
@@ -4703,7 +4703,18 @@ func resolvePct(val, containingW float32) float32 {
 			return -1
 		}
 		pct := -10000 - val
-		return pct * containingW / 100
+		resolved := pct * containingW / 100
+		if math.IsNaN(float64(resolved)) || math.IsInf(float64(resolved), 0) {
+			return 0
+		}
+		const maxGeometry = float32(1 << 20)
+		if resolved > maxGeometry {
+			return maxGeometry
+		}
+		if resolved < -maxGeometry {
+			return -maxGeometry
+		}
+		return resolved
 	}
 	return val
 }
