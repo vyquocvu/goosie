@@ -339,6 +339,18 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else {
 		put("background-color", cssColor(cs.BackgroundColor))
 	}
+	if cs.CaretColor.A > 0 {
+		put("caret-color", cssColor(cs.CaretColor))
+	} else {
+		put("caret-color", "auto")
+	}
+	if cs.ColumnRuleColor.A > 0 {
+		put("column-rule-color", cssColor(cs.ColumnRuleColor))
+	} else {
+		put("column-rule-color", cssColor(cs.Color))
+	}
+	put("fill", cssColor(cs.FillColor))
+	put("stroke", cssColor(cs.StrokeColor))
 
 	if cs.MinWidthAuto {
 		put("min-width", "auto")
@@ -3861,11 +3873,16 @@ func resolveCurrentColorToken(raw string, current css.Color) string {
 }
 
 func computedColorFunction(raw string, current css.Color) string {
-	resolved := resolveCurrentColorToken(raw, current)
-	if canon, canonOK := css.CanonicalComputedColor(resolved); canonOK {
-		return canon
+	raw = resolveCurrentColorToken(raw, current)
+	resolved := resolveContrastColorFunctions(raw, current)
+	hadContrast := resolved != raw
+	if hadContrast {
+		raw = resolved
 	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
+	if canon, canonOK := css.CanonicalComputedColor(strings.TrimSpace(raw)); canonOK {
+		return canon
+	}
 	if strings.HasPrefix(lower, "rgb(from currentcolor") {
 		return colorSRGBString(current)
 	}
@@ -3873,37 +3890,88 @@ func computedColorFunction(raw string, current css.Color) string {
 		return strings.ToLower(strings.TrimSpace(raw))
 	}
 	if strings.HasPrefix(lower, "color-mix(") {
-		if s, ok := css.ComputedColorMixString(resolved); ok {
+		if s, ok := css.ComputedColorMixString(strings.TrimSpace(raw)); ok {
 			return s
 		}
-		if c, ok := css.ParseColor(resolved); ok {
+		if c, ok := css.ParseColor(strings.TrimSpace(raw)); ok {
 			return colorSRGBString(c)
 		}
 	}
-	return computedContrastColor(raw, current)
+	if strings.Contains(lower, "from ") && isSRGBRelativeFunction(lower) {
+		if c, ok := css.ParseColor(strings.TrimSpace(raw)); ok {
+			return colorSRGBStringWithAlpha(c)
+		}
+	}
+	if hadContrast {
+		if c, ok := css.ParseColor(strings.TrimSpace(raw)); ok {
+			return cssColor(c)
+		}
+	}
+	return cssColor(current)
+}
+
+func isSRGBRelativeFunction(lower string) bool {
+	for _, prefix := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "hwb("} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveContrastColorFunctions(value string, current css.Color) string {
+	lower := strings.ToLower(value)
+	idx := strings.Index(lower, "contrast-color(")
+	if idx < 0 {
+		return value
+	}
+	fnLen := len("contrast-color(")
+	depth := 0
+	end := -1
+	for i := idx + fnLen - 1; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				end = i
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return value
+	}
+	inner := resolveContrastColorFunctions(value[idx+fnLen:end], current)
+	resolved := contrastColorFor(inner, current)
+	return resolveContrastColorFunctions(value[:idx]+resolved+value[end+1:], current)
+}
+
+func contrastColorFor(inner string, current css.Color) string {
+	c, ok := css.ParseColor(strings.TrimSpace(inner))
+	if !ok {
+		c = current
+	}
+	luminance := 0.2126*linearColor(c.R) + 0.7152*linearColor(c.G) + 0.0722*linearColor(c.B)
+	if luminance > 0.5 {
+		return "rgb(0, 0, 0)"
+	}
+	return "rgb(255, 255, 255)"
 }
 
 func colorSRGBString(c css.Color) string {
 	return "color(srgb " + formatCSSNumber(float64(c.R)/255) + " " + formatCSSNumber(float64(c.G)/255) + " " + formatCSSNumber(float64(c.B)/255) + ")"
 }
 
-func computedContrastColor(raw string, current css.Color) string {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	if !strings.HasPrefix(lower, "contrast-color(") || !strings.HasSuffix(lower, ")") {
-		return cssColor(current)
+func colorSRGBStringWithAlpha(c css.Color) string {
+	s := "color(srgb " + formatCSSNumber(float64(c.R)/255) + " " + formatCSSNumber(float64(c.G)/255) + " " + formatCSSNumber(float64(c.B)/255)
+	if c.A != 255 {
+		s += " / " + formatCSSNumber(float64(c.A)/255)
 	}
-	inner := strings.TrimSpace(lower[len("contrast-color(") : len(lower)-1])
-	if inner != "currentcolor" {
-		if c, ok := css.ParseColor(inner); ok {
-			return cssColor(c)
-		}
-		return cssColor(current)
-	}
-	luminance := 0.2126*linearColor(current.R) + 0.7152*linearColor(current.G) + 0.0722*linearColor(current.B)
-	if luminance > 0.5 {
-		return "rgb(0, 0, 0)"
-	}
-	return "rgb(255, 255, 255)"
+	return s + ")"
 }
 
 func linearColor(channel uint8) float64 {

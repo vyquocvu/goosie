@@ -77,22 +77,36 @@ func parseColorMix(body string) (Color, bool) {
 		return Color{}, false
 	}
 	specFields := strings.Fields(strings.TrimSpace(inMethod[3:]))
-	if len(specFields) == 0 {
+	if len(specFields) == 0 || len(specFields) > 3 {
 		return Color{}, false
 	}
 	space := strings.ToLower(specFields[0])
+	if !knownInterpolationSpace(space) {
+		return Color{}, false
+	}
 	hueMethod := "shorter"
 	if len(specFields) >= 2 {
 		h := strings.ToLower(specFields[1])
 		switch h {
 		case "shorter", "longer", "increasing", "decreasing":
+			if len(specFields) != 3 || !strings.EqualFold(specFields[2], "hue") {
+				return Color{}, false
+			}
+			if !polarInterpolationSpace(space) {
+				return Color{}, false
+			}
 			hueMethod = h
+		default:
+			return Color{}, false
 		}
 	}
 
 	c1, p1, hasP1, ok1 := parseColorPercentage(parts[1])
 	c2, p2, hasP2, ok2 := parseColorPercentage(parts[2])
 	if !ok1 || !ok2 {
+		return Color{}, false
+	}
+	if (hasP1 && (p1 < 0 || p1 > 100)) || (hasP2 && (p2 < 0 || p2 > 100)) {
 		return Color{}, false
 	}
 	if colorArgMissingAlpha(parts[1]) && !colorArgMissingAlpha(parts[2]) {
@@ -110,6 +124,23 @@ func parseColorMix(body string) (Color, bool) {
 	}
 
 	return mixInColorSpace(space, hueMethod, c1, c2, normP1, normP2, alphaScale)
+}
+
+func knownInterpolationSpace(space string) bool {
+	switch space {
+	case "srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
+		"lab", "oklab", "lch", "oklch", "hsl", "hwb", "xyz", "xyz-d50", "xyz-d65":
+		return true
+	}
+	return false
+}
+
+func polarInterpolationSpace(space string) bool {
+	switch space {
+	case "hsl", "hwb", "lch", "oklch":
+		return true
+	}
+	return false
 }
 
 func parseColorPercentage(s string) (col Color, pct float64, hasPct bool, ok bool) {
@@ -135,13 +166,10 @@ func parseColorPercentage(s string) (col Color, pct float64, hasPct bool, ok boo
 	if lastSpace > 0 {
 		tail := strings.TrimSpace(s[lastSpace+1:])
 		head := strings.TrimSpace(s[:lastSpace])
-		if strings.HasSuffix(tail, "%") {
-			p, err := strconv.ParseFloat(strings.TrimSuffix(tail, "%"), 64)
-			if err == nil {
-				c, ok := ParseColor(head)
-				if ok {
-					return c, p, true, true
-				}
+		if p, okPct := percentageTokenValue(tail); okPct {
+			c, ok := ParseColor(head)
+			if ok {
+				return c, p, true, true
 			}
 		}
 	}
@@ -163,13 +191,10 @@ func parseColorPercentage(s string) (col Color, pct float64, hasPct bool, ok boo
 	if firstSpace > 0 {
 		head := strings.TrimSpace(s[:firstSpace])
 		tail := strings.TrimSpace(s[firstSpace+1:])
-		if strings.HasSuffix(head, "%") {
-			p, err := strconv.ParseFloat(strings.TrimSuffix(head, "%"), 64)
-			if err == nil {
-				c, ok := ParseColor(tail)
-				if ok {
-					return c, p, true, true
-				}
+		if p, okPct := percentageTokenValue(head); okPct {
+			c, ok := ParseColor(tail)
+			if ok {
+				return c, p, true, true
 			}
 		}
 	}
@@ -179,6 +204,27 @@ func parseColorPercentage(s string) (col Color, pct float64, hasPct bool, ok boo
 		return c, 0, false, true
 	}
 	return Color{}, 0, false, false
+}
+
+func percentageTokenValue(token string) (float64, bool) {
+	token = strings.TrimSpace(token)
+	if strings.HasSuffix(token, "%") {
+		p, err := strconv.ParseFloat(strings.TrimSuffix(token, "%"), 64)
+		if err == nil {
+			return p, true
+		}
+		return 0, false
+	}
+	lower := strings.ToLower(token)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(token, ")") {
+		inner := strings.TrimSpace(token[5 : len(token)-1])
+		v, ok := evalCalcExpr(inner, nil)
+		if !ok {
+			return 0, false
+		}
+		return v, true
+	}
+	return 0, false
 }
 
 func normalizePercentages(p1, p2 float64, has1, has2 bool) (float64, float64, float64, bool) {
@@ -535,6 +581,233 @@ func isRelativeColor(body string) bool {
 	return strings.HasPrefix(lower, "from ") || strings.HasPrefix(lower, "from\t")
 }
 
+type relativeTokenKind int
+
+const (
+	relativeNumber relativeTokenKind = iota
+	relativePercent
+	relativeAngle
+)
+
+func validateRelativeColorChannels(fn string, chanExprs []string, alphaExpr string, hasAlpha bool) bool {
+	space := ""
+	if fn == "color" {
+		if len(chanExprs) != 4 {
+			return false
+		}
+		space = strings.ToLower(strings.TrimSpace(chanExprs[0]))
+		chanExprs = chanExprs[1:]
+	} else if len(chanExprs) != 3 {
+		return false
+	}
+	keywords, ok := relativeChannelKeywords(fn, space)
+	if !ok {
+		return false
+	}
+	for i, expr := range chanExprs {
+		allowAngle := relativeChannelAllowsAngle(fn, i)
+		allowPercent := !allowAngle
+		if !validateRelativeChannelExpr(expr, keywords, allowPercent, allowAngle) {
+			return false
+		}
+	}
+	if hasAlpha {
+		return validateRelativeChannelExpr(alphaExpr, keywords, true, false)
+	}
+	return true
+}
+
+func relativeChannelKeywords(fn, space string) (map[string]bool, bool) {
+	switch fn {
+	case "rgb", "rgba":
+		return map[string]bool{"r": true, "g": true, "b": true, "alpha": true}, true
+	case "hsl", "hsla":
+		return map[string]bool{"h": true, "s": true, "l": true, "alpha": true}, true
+	case "hwb":
+		return map[string]bool{"h": true, "w": true, "b": true, "alpha": true}, true
+	case "lab", "oklab":
+		return map[string]bool{"l": true, "a": true, "b": true, "alpha": true}, true
+	case "lch", "oklch":
+		return map[string]bool{"l": true, "c": true, "h": true, "alpha": true}, true
+	case "color":
+		switch space {
+		case "srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020":
+			return map[string]bool{"r": true, "g": true, "b": true, "alpha": true}, true
+		case "xyz", "xyz-d50", "xyz-d65":
+			return map[string]bool{"x": true, "y": true, "z": true, "alpha": true}, true
+		}
+	}
+	return nil, false
+}
+
+func relativeChannelAllowsAngle(fn string, index int) bool {
+	switch fn {
+	case "hsl", "hsla", "hwb":
+		return index == 0
+	case "lch", "oklch":
+		return index == 2
+	}
+	return false
+}
+
+func validateRelativeChannelExpr(expr string, keywords map[string]bool, allowPercent, allowAngle bool) bool {
+	kind, ok := relativeTokenKindOf(expr, keywords)
+	if !ok {
+		return false
+	}
+	switch kind {
+	case relativePercent:
+		return allowPercent
+	case relativeAngle:
+		return allowAngle
+	}
+	return true
+}
+
+func relativeTokenKindOf(expr string, keywords map[string]bool) (relativeTokenKind, bool) {
+	expr = strings.TrimSpace(expr)
+	lower := strings.ToLower(expr)
+	if lower == "none" || keywords[lower] {
+		return relativeNumber, true
+	}
+	if strings.HasSuffix(lower, "%") {
+		if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, "%"), 64); err == nil {
+			return relativePercent, true
+		}
+		return relativeNumber, false
+	}
+	for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+		if strings.HasSuffix(lower, unit) {
+			if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, unit), 64); err == nil {
+				return relativeAngle, true
+			}
+			return relativeNumber, false
+		}
+	}
+	if _, err := strconv.ParseFloat(lower, 64); err == nil {
+		return relativeNumber, true
+	}
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(lower, ")") {
+		return relativeCalcKind(lower[5:len(lower)-1], keywords)
+	}
+	return relativeNumber, false
+}
+
+type relativeKindParser struct {
+	tokens   []string
+	pos      int
+	keywords map[string]bool
+}
+
+func relativeCalcKind(s string, keywords map[string]bool) (relativeTokenKind, bool) {
+	tokens := tokenizeCalc(s)
+	if len(tokens) == 0 {
+		return relativeNumber, false
+	}
+	p := &relativeKindParser{tokens: tokens, keywords: keywords}
+	kind, ok := p.parseExpr()
+	if !ok || p.pos != len(p.tokens) {
+		return relativeNumber, false
+	}
+	return kind, true
+}
+
+func (p *relativeKindParser) parseExpr() (relativeTokenKind, bool) {
+	left, ok := p.parseTerm()
+	if !ok {
+		return relativeNumber, false
+	}
+	for p.pos < len(p.tokens) {
+		op := p.tokens[p.pos]
+		if op != "+" && op != "-" {
+			break
+		}
+		p.pos++
+		right, ok := p.parseTerm()
+		if !ok || left != right {
+			return relativeNumber, false
+		}
+	}
+	return left, true
+}
+
+func (p *relativeKindParser) parseTerm() (relativeTokenKind, bool) {
+	left, ok := p.parseFactor()
+	if !ok {
+		return relativeNumber, false
+	}
+	for p.pos < len(p.tokens) {
+		op := p.tokens[p.pos]
+		if op != "*" && op != "/" {
+			break
+		}
+		p.pos++
+		right, ok := p.parseFactor()
+		if !ok {
+			return relativeNumber, false
+		}
+		if op == "*" {
+			switch {
+			case left == relativeNumber:
+				left = right
+			case right == relativeNumber:
+			default:
+				return relativeNumber, false
+			}
+		} else {
+			switch {
+			case right == relativeNumber:
+			case left == right:
+				left = relativeNumber
+			default:
+				return relativeNumber, false
+			}
+		}
+	}
+	return left, true
+}
+
+func (p *relativeKindParser) parseFactor() (relativeTokenKind, bool) {
+	if p.pos >= len(p.tokens) {
+		return relativeNumber, false
+	}
+	tok := p.tokens[p.pos]
+	p.pos++
+	if tok == "(" {
+		kind, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return relativeNumber, false
+		}
+		p.pos++
+		return kind, true
+	}
+	if tok == "-" || tok == "+" {
+		return p.parseFactor()
+	}
+	lower := strings.ToLower(tok)
+	if p.keywords[lower] {
+		return relativeNumber, true
+	}
+	if strings.HasSuffix(lower, "%") {
+		if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, "%"), 64); err == nil {
+			return relativePercent, true
+		}
+		return relativeNumber, false
+	}
+	for _, unit := range []string{"deg", "grad", "rad", "turn"} {
+		if strings.HasSuffix(lower, unit) {
+			if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, unit), 64); err == nil {
+				return relativeAngle, true
+			}
+			return relativeNumber, false
+		}
+	}
+	if _, err := strconv.ParseFloat(lower, 64); err == nil {
+		return relativeNumber, true
+	}
+	return relativeNumber, false
+}
+
 func parseRelativeColor(fn, body, colorScheme string) (Color, bool) {
 	trim := strings.TrimSpace(body)
 	lower := strings.ToLower(trim)
@@ -597,6 +870,9 @@ func parseRelativeColor(fn, body, colorScheme string) (Color, bool) {
 	chanExprs := splitTokensOutsideParens(channelsStr)
 
 	fn = strings.ToLower(fn)
+	if !validateRelativeColorChannels(fn, chanExprs, alphaExpr, hasAlpha) {
+		return Color{}, false
+	}
 	vars := make(map[string]float64)
 	originAlpha := float64(originColor.A) / 255.0
 	vars["alpha"] = originAlpha
@@ -1039,4 +1315,67 @@ func parseLightDark(body, colorScheme string) (Color, bool) {
 		choice = strings.TrimSpace(parts[1])
 	}
 	return ParseColorWithScheme(choice, colorScheme)
+}
+
+func ParseColorLayers(s string, current Color, colorScheme string) (Color, bool) {
+	body, ok := colorFunctionArgs(strings.TrimSpace(s), "color-layers")
+	if !ok {
+		return Color{}, false
+	}
+	args := splitArgs(body)
+	if len(args) == 0 {
+		return Color{}, false
+	}
+	start := 0
+	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	case "normal":
+		start = 1
+	case "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+		"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity":
+		return Color{}, false
+	}
+	if start >= len(args) {
+		return Color{}, false
+	}
+	layers := make([]Color, 0, len(args)-start)
+	for _, arg := range args[start:] {
+		layer := strings.TrimSpace(arg)
+		if layer == "" {
+			return Color{}, false
+		}
+		var c Color
+		var ok bool
+		if strings.EqualFold(layer, "currentcolor") {
+			c, ok = current, true
+		} else {
+			c, ok = ParseColorWithScheme(layer, colorScheme)
+		}
+		if !ok {
+			return Color{}, false
+		}
+		layers = append(layers, c)
+	}
+	out := layers[len(layers)-1]
+	for i := len(layers) - 2; i >= 0; i-- {
+		out = compositeColorOver(layers[i], out)
+	}
+	return out, true
+}
+
+func compositeColorOver(src, dst Color) Color {
+	sa := float64(src.A) / 255
+	da := float64(dst.A) / 255
+	oa := sa + da*(1-sa)
+	if oa <= 0 {
+		return Color{}
+	}
+	channel := func(s, d uint8) uint8 {
+		return clampByte((float64(s)*sa + float64(d)*da*(1-sa)) / oa)
+	}
+	return Color{
+		R: channel(src.R, dst.R),
+		G: channel(src.G, dst.G),
+		B: channel(src.B, dst.B),
+		A: clampByte(oa * 255),
+	}
 }

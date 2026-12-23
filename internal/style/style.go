@@ -537,6 +537,9 @@ type ComputedStyle struct {
 	AccentColor              css.Color
 	TextDecorationColor      css.Color
 	CaretColor               css.Color
+	ColumnRuleColor          css.Color
+	FillColor                css.Color
+	StrokeColor              css.Color
 	Display                  Display
 	FlowRoot                 bool
 	Position                 Position
@@ -777,6 +780,7 @@ func defaultStyleInit() ComputedStyle {
 		PointerEvents:          "auto",
 		UserSelect:             "auto",
 		CaretColor:             css.Color{},
+		FillColor:              css.Color{A: 255},
 		OverscrollBehaviorX:    "auto",
 		OverscrollBehaviorY:    "auto",
 		WordBreak:              "normal",
@@ -4324,6 +4328,8 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	if parent.CaretColor.A > 0 {
 		cs.CaretColor = parent.CaretColor
 	}
+	cs.FillColor = parent.FillColor
+	cs.StrokeColor = parent.StrokeColor
 	if parent.WordBreak != "" {
 		cs.WordBreak = parent.WordBreak
 	}
@@ -5675,7 +5681,14 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "background-color":
 		lowerValue := strings.ToLower(strings.TrimSpace(value))
-		if lowerValue == "currentcolor" || strings.Contains(lowerValue, "currentcolor") || strings.HasPrefix(lowerValue, "contrast-color(") {
+		if strings.HasPrefix(lowerValue, "color-layers(") {
+			if c, ok := css.ParseColorLayers(value, cs.Color, cs.scheme()); ok {
+				cs.BackgroundColor = c
+				cs.BackgroundColorRaw = ""
+			}
+			break
+		}
+		if lowerValue == "currentcolor" || strings.Contains(lowerValue, "currentcolor") || strings.Contains(lowerValue, "contrast-color(") {
 			cs.BackgroundColorRaw = lowerValue
 			cur := "rgba(" + strconv.Itoa(int(cs.Color.R)) + "," + strconv.Itoa(int(cs.Color.G)) + "," + strconv.Itoa(int(cs.Color.B)) + "," + strconv.FormatFloat(float64(cs.Color.A)/255.0, 'f', -1, 64) + ")"
 			resolved := strings.ReplaceAll(lowerValue, "currentcolor", cur)
@@ -5972,6 +5985,19 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.CaretColor = css.Color{}
 		} else if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
 			cs.CaretColor = c
+		}
+
+	case "column-rule-color":
+		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
+			cs.ColumnRuleColor = c
+		}
+	case "fill":
+		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
+			cs.FillColor = c
+		}
+	case "stroke":
+		if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
+			cs.StrokeColor = c
 		}
 
 	case "touch-action":
@@ -6353,9 +6379,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 
 	case "box-shadow":
-		cs.BoxShadow = css.ParseBoxShadowWithEm(value, cs.FontSize)
+		cs.BoxShadow = css.ParseBoxShadowWithEmAndScheme(value, cs.FontSize, cs.scheme())
 	case "text-shadow":
-		cs.TextShadow = css.ParseTextShadowWithEm(value, cs.FontSize)
+		cs.TextShadow = css.ParseTextShadowWithEmAndScheme(value, cs.FontSize, cs.scheme())
 
 	case "transition":
 		cs.Transitions = css.ParseTransitionShorthand(value)
@@ -9506,6 +9532,14 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.BorderRadiusPct[3] = src.BorderRadiusPct[3]
 	case "box-shadow":
 		cs.BoxShadow = src.BoxShadow
+	case "caret-color":
+		cs.CaretColor = src.CaretColor
+	case "column-rule-color":
+		cs.ColumnRuleColor = src.ColumnRuleColor
+	case "fill":
+		cs.FillColor = src.FillColor
+	case "stroke":
+		cs.StrokeColor = src.StrokeColor
 	case "border-image", "border-image-source", "border-image-slice", "border-image-width",
 		"border-image-outset", "border-image-repeat":
 		cs.BorderImage = src.BorderImage

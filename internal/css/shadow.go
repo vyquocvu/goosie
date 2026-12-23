@@ -27,6 +27,10 @@ func ParseBoxShadow(value string) []BoxShadow {
 }
 
 func ParseBoxShadowWithEm(value string, em float32) []BoxShadow {
+	return ParseBoxShadowWithEmAndScheme(value, em, "")
+}
+
+func ParseBoxShadowWithEmAndScheme(value string, em float32, colorScheme string) []BoxShadow {
 	value = strings.TrimSpace(value)
 	if strings.EqualFold(value, "none") || value == "" {
 		return nil
@@ -38,7 +42,7 @@ func ParseBoxShadowWithEm(value string, em float32) []BoxShadow {
 		if layer == "" {
 			return nil
 		}
-		s, ok := parseOneBoxShadow(layer, em)
+		s, ok := parseOneBoxShadow(layer, em, colorScheme)
 		if !ok {
 			return nil
 		}
@@ -52,6 +56,10 @@ func ParseTextShadow(value string) []TextShadow {
 }
 
 func ParseTextShadowWithEm(value string, em float32) []TextShadow {
+	return ParseTextShadowWithEmAndScheme(value, em, "")
+}
+
+func ParseTextShadowWithEmAndScheme(value string, em float32, colorScheme string) []TextShadow {
 	value = strings.TrimSpace(value)
 	if strings.EqualFold(value, "none") || value == "" {
 		return nil
@@ -63,7 +71,7 @@ func ParseTextShadowWithEm(value string, em float32) []TextShadow {
 		if layer == "" {
 			return nil
 		}
-		s, ok := parseOneTextShadow(layer, em)
+		s, ok := parseOneTextShadow(layer, em, colorScheme)
 		if !ok {
 			return nil
 		}
@@ -95,7 +103,7 @@ func splitShadowLayers(value string) []string {
 	return layers
 }
 
-func parseOneBoxShadow(s string, em float32) (BoxShadow, bool) {
+func parseOneBoxShadow(s string, em float32, colorScheme string) (BoxShadow, bool) {
 	var shadow BoxShadow
 	tokens := splitShadowTokens(s)
 	lengths := []float32{}
@@ -112,7 +120,7 @@ func parseOneBoxShadow(s string, em float32) (BoxShadow, bool) {
 			colorFound = true
 			continue
 		}
-		if c, ok := ParseColor(lower); ok {
+		if c, ok := ParseColorWithScheme(lower, colorScheme); ok {
 			shadow.Color = c
 			colorFound = true
 			continue
@@ -145,7 +153,7 @@ func parseOneBoxShadow(s string, em float32) (BoxShadow, bool) {
 	return shadow, true
 }
 
-func parseOneTextShadow(s string, em float32) (TextShadow, bool) {
+func parseOneTextShadow(s string, em float32, colorScheme string) (TextShadow, bool) {
 	var shadow TextShadow
 	tokens := splitShadowTokens(s)
 	lengths := []float32{}
@@ -158,7 +166,7 @@ func parseOneTextShadow(s string, em float32) (TextShadow, bool) {
 			colorFound = true
 			continue
 		}
-		if c, ok := ParseColor(lower); ok {
+		if c, ok := ParseColorWithScheme(lower, colorScheme); ok {
 			shadow.Color = c
 			colorFound = true
 			continue

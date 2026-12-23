@@ -52,6 +52,77 @@ func TestParseColorMix(t *testing.T) {
 	}
 }
 
+func TestParseColorMixGrammar(t *testing.T) {
+	invalid := []string{
+		"color-mix(in hsl, red -10%, blue)",
+		"color-mix(in hsl, red 150%, blue)",
+		"color-mix(in hsl hue, red, blue)",
+		"color-mix(in hsl shorter, red, blue)",
+		"color-mix(in hsl foo, red, blue)",
+		"color-mix(in lab longer hue, red, blue)",
+		"color-mix(in hsl, red blue)",
+	}
+	for _, value := range invalid {
+		if _, ok := ParseColor(value); ok {
+			t.Errorf("ParseColor(%q) accepted an invalid color-mix", value)
+		}
+	}
+	valid := []string{
+		"color-mix(in hsl, red calc(20%), blue)",
+		"color-mix(in hsl longer hue, red, blue)",
+		"color-mix(in srgb, red 70%, blue 30%)",
+	}
+	for _, value := range valid {
+		if _, ok := ParseColor(value); !ok {
+			t.Errorf("ParseColor(%q) rejected a valid color-mix", value)
+		}
+	}
+}
+
+func TestParseRelativeColorGrammar(t *testing.T) {
+	invalid := []string{
+		"rgb(from red r 10deg b)",
+		"rgb(from red l g b)",
+		"rgb(from red calc(r + 1%) g b)",
+		"hsl(from red 10% s l)",
+		"hsl(from red calc(h + 1deg) s l)",
+		"lch(from lch(50 40 30) l 10deg h)",
+		"lch(from lch(50 40 30) l c calc(h + 1deg))",
+		"color(from red srgb x y z)",
+		"color(from red xyz r g b)",
+	}
+	for _, value := range invalid {
+		if _, ok := ParseColor(value); ok {
+			t.Errorf("ParseColor(%q) accepted an invalid relative color", value)
+		}
+	}
+	valid := []string{
+		"rgb(from red calc(r + 1) g b)",
+		"hsl(from red 10deg s l)",
+		"lch(from lch(50 40 30) l c calc(h * 2))",
+		"color(from red srgb r g b)",
+	}
+	for _, value := range valid {
+		if _, ok := ParseColor(value); !ok {
+			t.Errorf("ParseColor(%q) rejected a valid relative color", value)
+		}
+	}
+}
+
+func TestParseColorLayersComposite(t *testing.T) {
+	c, ok := ParseColorLayers("color-layers(red, blue)", Color{}, "")
+	if !ok || c.R != 255 || c.G != 0 || c.B != 0 || c.A != 255 {
+		t.Errorf("color-layers(red, blue) = %+v, %v; want opaque red", c, ok)
+	}
+	c, ok = ParseColorLayers("color-layers(rgba(255, 0, 0, 0.5), blue)", Color{}, "")
+	if !ok || c.A != 255 || c.R != 128 || c.G != 0 || c.B != 127 {
+		t.Errorf("color-layers(rgba(255, 0, 0, 0.5), blue) = %+v, %v; want half red over blue", c, ok)
+	}
+	if _, ok := ParseColorLayers("color-layers(multiply, red, blue)", Color{}, ""); ok {
+		t.Error("color-layers with a blend mode should not composite as normal")
+	}
+}
+
 func TestParseFilterAndTransform(t *testing.T) {
 	filters := ParseFilter("blur(5px) brightness(1.2)")
 	if len(filters) != 2 {

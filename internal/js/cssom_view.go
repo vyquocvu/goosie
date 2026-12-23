@@ -474,6 +474,20 @@ func (r *Runtime) installElementGeometryMethods() {
 			return r.vm.ToValue(prop.value(info))
 		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	}
+
+	_ = r.elementProto.Set("computedStyleMap", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		styleMap := r.vm.NewObject()
+		_ = styleMap.Set("get", func(getCall goja.FunctionCall) goja.Value {
+			if node == nil {
+				return r.vm.ToValue("")
+			}
+			name := strings.ToLower(strings.TrimSpace(getCall.Argument(0).String()))
+			values := r.computedValues(node)
+			return r.vm.ToValue(values[name])
+		})
+		return styleMap
+	})
 }
 
 func (r *Runtime) scrollOwnerRuntime(node *dom.Node) *Runtime {
