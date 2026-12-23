@@ -5340,6 +5340,14 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 				}
 				return goja.Undefined()
 			}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			if fe := e.AsFocus(); fe != nil {
+				related := dom.Retarget(fe.RelatedTarget, e.CurrentTarget())
+				if related == nil {
+					_ = object.Set("relatedTarget", goja.Null())
+				} else {
+					_ = object.Set("relatedTarget", r.wrapNode(related))
+				}
+			}
 		}
 		return wrapped
 	}
@@ -5550,6 +5558,14 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		_ = obj.Set("ctrlKey", me.CtrlKey)
 		_ = obj.Set("shiftKey", me.ShiftKey)
 		_ = obj.Set("metaKey", me.MetaKey)
+	}
+	if fe := e.AsFocus(); fe != nil {
+		related := dom.Retarget(fe.RelatedTarget, e.CurrentTarget())
+		if related == nil {
+			_ = obj.Set("relatedTarget", goja.Null())
+		} else {
+			_ = obj.Set("relatedTarget", r.wrapNode(related))
+		}
 	}
 
 	if pe := e.AsPointer(); pe != nil {

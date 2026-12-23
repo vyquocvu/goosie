@@ -3165,6 +3165,29 @@ func (r *Runtime) reportWindowException(err error) {
 	r.reportWindowExceptionFrom(nil, err)
 }
 
+func valueBelongsToRuntime(value goja.Value, runtime *Runtime) bool {
+	obj, ok := value.(*goja.Object)
+	if !ok || obj == nil || runtime == nil {
+		return false
+	}
+	ctor := obj.Get("constructor")
+	ctorObj, ok := ctor.(*goja.Object)
+	if !ok || ctorObj == nil {
+		return false
+	}
+	nameValue := ctorObj.Get("name")
+	if nameValue == nil || goja.IsUndefined(nameValue) || goja.IsNull(nameValue) {
+		return false
+	}
+	name := nameValue.String()
+	if name == "" {
+		return false
+	}
+	targetCtor := runtime.vm.Get(name)
+	targetObj, ok := targetCtor.(*goja.Object)
+	return ok && targetObj != nil && targetObj.SameAs(ctorObj)
+}
+
 func (r *Runtime) reportWindowExceptionFrom(source *Runtime, err error) {
 	if err == nil || r.reportingWindowError {
 		return
@@ -3178,7 +3201,7 @@ func (r *Runtime) reportWindowExceptionFrom(source *Runtime, err error) {
 	message := err.Error()
 	if exception, ok := err.(*goja.Exception); ok {
 		errorValue = exception.Value()
-		if source != nil && source != r {
+		if source != nil && source != r && !valueBelongsToRuntime(errorValue, r) {
 			errorValue = importRuntimeValue(source, r, errorValue)
 		}
 		if object, ok := errorValue.(*goja.Object); ok {

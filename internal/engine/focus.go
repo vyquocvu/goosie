@@ -428,15 +428,16 @@ func (s *Session) setFocusedNodeUnlocked(n *dom.Node) bool {
 }
 
 func (s *Session) setFocusedNodeLocked(n *dom.Node) ([]trustedEvent, []trustedEvent) {
-	blurEvents := s.focusBlurEventsLocked()
-	focusEvents := s.applyFocusLocked(n)
+	prev := s.focus
+	blurEvents := s.focusBlurEventsLocked(n)
+	focusEvents := s.applyFocusLocked(n, prev)
 	if s.Styles != nil {
 		s.focusStylePending = true
 	}
 	return blurEvents, focusEvents
 }
 
-func (s *Session) focusBlurEventsLocked() []trustedEvent {
+func (s *Session) focusBlurEventsLocked(related *dom.Node) []trustedEvent {
 	prev := s.focus
 	if prev == nil {
 		return nil
@@ -450,13 +451,13 @@ func (s *Session) focusBlurEventsLocked() []trustedEvent {
 		css.SetFocus(previousHost, false)
 		css.SetFocusVisible(previousHost, false)
 	}
-	events = append(events, trustedEvent{prev, dom.NewTrustedEvent("blur", false, false)})
+	events = append(events, trustedEvent{prev, dom.NewTrustedFocusEvent("blur", false, false, related)})
 	if previousHost != nil {
-		events = append(events, trustedEvent{previousHost, dom.NewTrustedEvent("blur", false, false)})
+		events = append(events, trustedEvent{previousHost, dom.NewTrustedFocusEvent("blur", false, false, related)})
 	}
-	events = append(events, trustedEvent{prev, dom.NewTrustedEvent("focusout", true, false)})
+	events = append(events, trustedEvent{prev, dom.NewTrustedFocusEvent("focusout", true, false, related)})
 	if previousHost != nil {
-		events = append(events, trustedEvent{previousHost, dom.NewTrustedEvent("focusout", true, false)})
+		events = append(events, trustedEvent{previousHost, dom.NewTrustedFocusEvent("focusout", true, false, related)})
 	}
 	if controlEditable(prev) && s.focusUserChanged && s.controlValue(prev) != s.focusValue {
 		events = append(events, trustedEvent{prev, dom.NewTrustedEvent("change", true, true)})
@@ -464,7 +465,7 @@ func (s *Session) focusBlurEventsLocked() []trustedEvent {
 	return events
 }
 
-func (s *Session) applyFocusLocked(n *dom.Node) []trustedEvent {
+func (s *Session) applyFocusLocked(n, related *dom.Node) []trustedEvent {
 	s.focus = n
 	s.focusState.Store(n)
 	s.marked = ""
@@ -492,15 +493,15 @@ func (s *Session) applyFocusLocked(n *dom.Node) []trustedEvent {
 	visible := modality || focusVisibleByDefault(n)
 	css.SetFocus(n, true)
 	css.SetFocusVisible(n, visible)
-	events := []trustedEvent{{n, dom.NewTrustedEvent("focus", false, false)}}
+	events := []trustedEvent{{n, dom.NewTrustedFocusEvent("focus", false, false, related)}}
 	if nextHost != nil {
 		css.SetFocus(nextHost, true)
 		css.SetFocusVisible(nextHost, visible)
-		events = append(events, trustedEvent{nextHost, dom.NewTrustedEvent("focus", false, false)})
+		events = append(events, trustedEvent{nextHost, dom.NewTrustedFocusEvent("focus", false, false, related)})
 	}
-	events = append(events, trustedEvent{n, dom.NewTrustedEvent("focusin", true, false)})
+	events = append(events, trustedEvent{n, dom.NewTrustedFocusEvent("focusin", true, false, related)})
 	if nextHost != nil {
-		events = append(events, trustedEvent{nextHost, dom.NewTrustedEvent("focusin", true, false)})
+		events = append(events, trustedEvent{nextHost, dom.NewTrustedFocusEvent("focusin", true, false, related)})
 	}
 	return events
 }

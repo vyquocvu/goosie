@@ -174,6 +174,32 @@ type PointerEvent struct {
 	IsPrimary   bool
 }
 
+type FocusEvent struct {
+	Event
+	RelatedTarget *Node
+}
+
+func NewFocusEvent(typ string, bubbles, cancelable bool, relatedTarget *Node) *Event {
+	fe := &FocusEvent{
+		Event: Event{
+			Type:          typ,
+			bubbles:       bubbles,
+			cancelable:    cancelable,
+			interfaceName: "FocusEvent",
+			timeStamp:     time.Now(),
+		},
+		RelatedTarget: relatedTarget,
+	}
+	fe.Event.payload = fe
+	return &fe.Event
+}
+
+func NewTrustedFocusEvent(typ string, bubbles, cancelable bool, relatedTarget *Node) *Event {
+	e := NewFocusEvent(typ, bubbles, cancelable, relatedTarget)
+	e.isTrusted = true
+	return e
+}
+
 type WheelEvent struct {
 	MouseEvent
 	DeltaX float64
@@ -762,6 +788,43 @@ func (e *Event) AsMouse() *MouseEvent {
 		return nil
 	}
 	return me.mouseEvent()
+}
+
+func (e *Event) AsFocus() *FocusEvent {
+	fe, _ := e.payload.(*FocusEvent)
+	return fe
+}
+
+func Retarget(a, b *Node) *Node {
+	for {
+		if a == nil {
+			return nil
+		}
+		sr, host := shadowRootContaining(a)
+		if sr == nil {
+			return a
+		}
+		if b != nil && shadowRootContainsNode(sr, b) {
+			return a
+		}
+		a = host
+	}
+}
+
+func shadowRootContaining(n *Node) (*ShadowRoot, *Node) {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.ShadowRoot != nil && shadowRootContainsNode(p.ShadowRoot, n) {
+			return p.ShadowRoot, p
+		}
+	}
+	return nil, nil
+}
+
+func shadowRootContainsNode(sr *ShadowRoot, n *Node) bool {
+	if sr == nil || n == nil {
+		return false
+	}
+	return containsShadowNode(sr.FirstChild, n)
 }
 
 func (e *Event) AsPointer() *PointerEvent {
