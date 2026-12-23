@@ -141,7 +141,7 @@ func (n *Node) AssignedNodes() []*Node {
 	if shadow.SlotAssignment == "manual" {
 		return shadow.ManualSlots[n]
 	}
-	name := n.GetAttribute("name")
+	name, _ := n.NullAttribute("name")
 	if first := findSlotByName(shadow.FirstChild, name); first != n {
 		return nil
 	}
@@ -149,7 +149,7 @@ func (n *Node) AssignedNodes() []*Node {
 	for child := host.FirstChild; child != nil; child = child.NextSibling {
 		childName := ""
 		if child.Element() {
-			childName = child.GetAttribute("slot")
+			childName, _ = child.NullAttribute("slot")
 		}
 		if childName == name {
 			assigned = append(assigned, child)
@@ -188,8 +188,10 @@ func (n *Node) AssignedSlot() *Node {
 
 func findSlotByName(root *Node, name string) *Node {
 	for n := root; n != nil; n = n.NextSibling {
-		if n.Element() && n.Data == "slot" && n.GetAttribute("name") == name {
-			return n
+		if n.Element() && n.Data == "slot" {
+			if slotName, _ := n.NullAttribute("name"); slotName == name {
+				return n
+			}
 		}
 		if slot := findSlotByName(n.FirstChild, name); slot != nil {
 			return slot

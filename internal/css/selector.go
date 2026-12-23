@@ -1692,6 +1692,9 @@ func matchConditions(conds []Condition, n *dom.Node, ix *SiblingIndex) bool {
 func matchCondition(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	switch c.Type {
 	case CondUniversal:
+		if c.Namespace == "|" {
+			return n.NamespaceURI == ""
+		}
 		return true
 	case CondType:
 		if c.Namespace != "" && !matchTypeNamespace(n, c.Namespace, c.NamespaceURI) {
@@ -2042,7 +2045,8 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return false
 	case "link", "any-link":
 		tag := strings.ToLower(n.Data)
-		return (tag == "a" || tag == "area" || tag == "link") && n.HasAttribute("href")
+		_, hasHref := n.NullAttribute("href")
+		return (tag == "a" || tag == "area") && hasHref
 	case "lang":
 		return matchLang(c.Pseudo, n)
 	case "dir":
@@ -2118,13 +2122,14 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 		}
 		return n.IsScopeRoot
 	case "target":
-		if n.Doc == nil || n.Doc.TargetID == "" {
+		if n.Doc == nil || n.Doc.TargetID == "" || !n.IsConnected() {
 			return false
 		}
-		if n.GetAttribute("id") == n.Doc.TargetID {
+		if id, _ := n.NullAttribute("id"); id == n.Doc.TargetID {
 			return true
 		}
-		return strings.EqualFold(n.Data, "a") && n.GetAttribute("name") == n.Doc.TargetID
+		name, _ := n.NullAttribute("name")
+		return strings.EqualFold(n.Data, "a") && name == n.Doc.TargetID
 	case "popover-open":
 		return n.IsPopoverOpen
 	case "open":

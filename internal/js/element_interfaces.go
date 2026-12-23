@@ -1753,7 +1753,7 @@ func (r *Runtime) setReflectedAttribute(node *dom.Node, attr, value string, pres
 	if node == nil {
 		return
 	}
-	oldValue, hadOld := node.GetAttribute(attr), node.HasAttribute(attr)
+	oldValue, hadOld := node.NullAttribute(attr)
 	beforeDetailsOpen := node.Data == "details" && attr == "open" && hadOld
 	if present {
 		node.SetAttribute(attr, value)
@@ -1765,7 +1765,7 @@ func (r *Runtime) setReflectedAttribute(node *dom.Node, attr, value string, pres
 		r.resetCanvasForAttribute(node)
 	}
 	r.RefreshInputPatternMismatch(node)
-	newValue, hasNew := node.GetAttribute(attr), node.HasAttribute(attr)
+	newValue, hasNew := node.NullAttribute(attr)
 	if node.Data == "details" && attr == "open" && beforeDetailsOpen != hasNew {
 		r.detailsOpenChanged(node, beforeDetailsOpen, hasNew, nil)
 	}
@@ -1793,7 +1793,8 @@ func (r *Runtime) installStringReflection(p *goja.Object, prop, attr string) {
 		if node == nil {
 			return r.vm.ToValue("")
 		}
-		return r.vm.ToValue(node.GetAttribute(attr))
+		value, _ := node.NullAttribute(attr)
+		return r.vm.ToValue(value)
 	})
 	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -1813,7 +1814,11 @@ func (r *Runtime) installStringReflection(p *goja.Object, prop, attr string) {
 func (r *Runtime) installBoolReflection(p *goja.Object, prop, attr string) {
 	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
-		return r.vm.ToValue(node != nil && node.HasAttribute(attr))
+		if node == nil {
+			return r.vm.ToValue(false)
+		}
+		_, present := node.NullAttribute(attr)
+		return r.vm.ToValue(present)
 	})
 	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -1840,7 +1845,7 @@ func (r *Runtime) installEnumeratedReflection(p *goja.Object, prop, attr string,
 		if node == nil {
 			return r.vm.ToValue("")
 		}
-		raw := node.GetAttribute(attr)
+		raw, _ := node.NullAttribute(attr)
 		if raw == "" {
 			return r.vm.ToValue("")
 		}
@@ -1868,7 +1873,8 @@ func (r *Runtime) installUnsignedReflection(p *goja.Object, prop, attr string, d
 		if node == nil {
 			return r.vm.ToValue(def)
 		}
-		v, ok := parseHTMLUnsigned(node.GetAttribute(attr))
+		raw, _ := node.NullAttribute(attr)
+		v, ok := parseHTMLUnsigned(raw)
 		if !ok {
 			return r.vm.ToValue(def)
 		}
@@ -1902,7 +1908,8 @@ func (r *Runtime) installLongReflection(p *goja.Object, prop, attr string, def i
 		if node == nil {
 			return r.vm.ToValue(def)
 		}
-		v, ok := parseHTMLInteger(node.GetAttribute(attr))
+		raw, _ := node.NullAttribute(attr)
+		v, ok := parseHTMLInteger(raw)
 		if !ok {
 			return r.vm.ToValue(def)
 		}
@@ -1929,7 +1936,8 @@ func (r *Runtime) installEnumReflection(p *goja.Object, prop, attr, def string, 
 		if node == nil {
 			return r.vm.ToValue(def)
 		}
-		raw := asciiLowerString(node.GetAttribute(attr))
+		value, _ := node.NullAttribute(attr)
+		raw := asciiLowerString(value)
 		if allowed[raw] {
 			return r.vm.ToValue(raw)
 		}
@@ -1969,10 +1977,14 @@ func asciiUpperString(value string) string {
 func (r *Runtime) installURLReflection(p *goja.Object, prop, attr string) {
 	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
-		if node == nil || !node.HasAttribute(attr) {
+		if node == nil {
 			return r.vm.ToValue("")
 		}
-		return r.vm.ToValue(r.resolveURLString(node.GetAttribute(attr)))
+		raw, present := node.NullAttribute(attr)
+		if !present {
+			return r.vm.ToValue("")
+		}
+		return r.vm.ToValue(r.resolveURLString(raw))
 	})
 	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
@@ -2767,6 +2779,24 @@ func (r *Runtime) installElementAccessors() {
 	r.installElementCollectionMethods()
 
 	r.installHTMLElementAccessors()
+	r.installInlineStyleAccessor(r.svgElementProto)
+}
+
+func (r *Runtime) installInlineStyleAccessor(p *goja.Object) {
+	_ = p.DefineAccessorProperty("style", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Null()
+		}
+		return r.styleDeclaration(node)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		r.setInlineStyleText(node, call.Argument(0).String())
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) installARIAMixin(prototype *goja.Object) {
@@ -3163,20 +3193,7 @@ func (r *Runtime) installHTMLElementAccessors() {
 	_ = p.DefineAccessorProperty("isContentEditable", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(dom.IsContentEditable(r.getNode(call.This)))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = p.DefineAccessorProperty("style", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		node := r.getNode(call.This)
-		if node == nil {
-			return goja.Null()
-		}
-		return r.styleDeclaration(node)
-	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		node := r.getNode(call.This)
-		if node == nil {
-			return goja.Undefined()
-		}
-		r.setInlineStyleText(node, call.Argument(0).String())
-		return goja.Undefined()
-	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	r.installInlineStyleAccessor(p)
 
 	_ = r.vm.Set("__htmlProto__", r.elementProto)
 	_, _ = r.vm.RunString(`(function(datasetProto) {
@@ -5015,7 +5032,8 @@ func inputType(node *dom.Node) string {
 	if node == nil {
 		return "text"
 	}
-	t := asciiLowerString(strings.TrimSpace(node.GetAttribute("type")))
+	raw, _ := node.NullAttribute("type")
+	t := asciiLowerString(strings.TrimSpace(raw))
 	for _, valid := range inputTypeValues {
 		if valid == t {
 			return t

@@ -174,12 +174,14 @@ func (n *Node) InputControlValue() string {
 		return normalizeTextareaValue(n.TextContent())
 	}
 	if n.Data != "input" {
-		return n.GetAttribute("value")
+		value, _ := n.NullAttribute("value")
+		return value
 	}
-	typ := strings.ToLower(n.GetAttribute("type"))
+	typeValue, _ := n.NullAttribute("type")
+	typ := strings.ToLower(typeValue)
 	if !InputValueMode(typ) {
-		if n.HasAttribute("value") {
-			return n.GetAttribute("value")
+		if value, ok := n.NullAttribute("value"); ok {
+			return value
 		}
 		if typ == "checkbox" || typ == "radio" {
 			return "on"
@@ -189,7 +191,8 @@ func (n *Node) InputControlValue() string {
 	if n.InputValueInitialized {
 		return n.InputValue
 	}
-	return n.GetAttribute("value")
+	value, _ := n.NullAttribute("value")
+	return value
 }
 
 func (n *Node) InputChecked() bool {
@@ -1406,6 +1409,18 @@ func (n *Node) GetAttribute(name string) string {
 		}
 	}
 	return ""
+}
+
+func (n *Node) NullAttribute(name string) (string, bool) {
+	if n.lowercasesAttributeNames() {
+		name = asciiLower(name)
+	}
+	for _, a := range n.Attr {
+		if a.NamespaceURI == "" && a.Name == name {
+			return a.Value, true
+		}
+	}
+	return "", false
 }
 
 func (n *Node) GetAttributeNS(namespaceURI, qualifiedName string) (string, bool) {

@@ -2110,6 +2110,22 @@ func (r *Runtime) withEventListenerInvocation(run func()) {
 	run()
 }
 
+func (r *Runtime) runInChild(child *Runtime, fn func()) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			switch exception := recovered.(type) {
+			case *goja.Exception:
+				panic(r.importChildValue(child, exception.Value(), make(map[*goja.Object]*goja.Object), 0))
+			case goja.Value:
+				panic(r.importChildValue(child, exception, make(map[*goja.Object]*goja.Object), 0))
+			default:
+				panic(recovered)
+			}
+		}
+	}()
+	fn()
+}
+
 func importRuntimeValue(source, destination *Runtime, value goja.Value) goja.Value {
 	if source == nil || destination == nil || source == destination || value == nil {
 		return value

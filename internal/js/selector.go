@@ -294,8 +294,40 @@ func (r *Runtime) closestSelector(n *dom.Node, p *selectorPlan) *dom.Node {
 	return nil
 }
 
+func (r *Runtime) selectorOwner(node *dom.Node) *Runtime {
+	if node == nil || node.Doc == nil {
+		return nil
+	}
+	owner := r.runtimeForDocument(node.Doc)
+	if owner == nil || owner == r {
+		return nil
+	}
+	return owner
+}
+
+func (r *Runtime) runSelectorInOwner(owner *Runtime, node *dom.Node, invoke func(*Runtime, goja.FunctionCall) goja.Value, arguments []goja.Value) goja.Value {
+	imported := make([]goja.Value, len(arguments))
+	for i, argument := range arguments {
+		imported[i] = owner.importParentValue(r, argument)
+	}
+	var target goja.Value
+	if node.Type == dom.NodeDocument {
+		target = owner.vm.Get("document")
+	} else {
+		target = owner.wrapNode(node)
+	}
+	var result goja.Value
+	r.runInChild(owner, func() {
+		result = invoke(owner, goja.FunctionCall{This: target, Arguments: imported})
+	})
+	return r.importChildValue(owner, result, make(map[*goja.Object]*goja.Object), 0)
+}
+
 func (r *Runtime) jsQuerySelector(call goja.FunctionCall) goja.Value {
 	root := r.queryRoot(call.This)
+	if owner := r.selectorOwner(root); owner != nil {
+		return r.runSelectorInOwner(owner, root, (*Runtime).jsQuerySelector, call.Arguments)
+	}
 	if r.domDoc == nil {
 		return goja.Null()
 	}
@@ -312,6 +344,9 @@ func (r *Runtime) jsQuerySelector(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
 	root := r.queryRoot(call.This)
+	if owner := r.selectorOwner(root); owner != nil {
+		return r.runSelectorInOwner(owner, root, (*Runtime).jsQuerySelectorAll, call.Arguments)
+	}
 	if r.domDoc == nil {
 		return newJSArray(r.vm, nil)
 	}
@@ -326,6 +361,9 @@ func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) jsMatches(call goja.FunctionCall) goja.Value {
 	node := r.getNode(call.This)
+	if owner := r.selectorOwner(node); owner != nil {
+		return r.runSelectorInOwner(owner, node, (*Runtime).jsMatches, call.Arguments)
+	}
 	raw := r.selectorArgument(call, "matches", node)
 	p := r.selectorPlanFor(raw)
 	if p.syntaxErr != "" {
@@ -336,6 +374,9 @@ func (r *Runtime) jsMatches(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) jsClosest(call goja.FunctionCall) goja.Value {
 	node := r.getNode(call.This)
+	if owner := r.selectorOwner(node); owner != nil {
+		return r.runSelectorInOwner(owner, node, (*Runtime).jsClosest, call.Arguments)
+	}
 	raw := r.selectorArgument(call, "closest", node)
 	p := r.selectorPlanFor(raw)
 	if p.syntaxErr != "" {

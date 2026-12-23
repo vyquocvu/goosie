@@ -2675,7 +2675,7 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return r.vm.ToValue("")
 		}
-		if node.Data == "input" && strings.EqualFold(node.GetAttribute("type"), "file") {
+		if node.Data == "input" && strings.EqualFold(inputType(node), "file") {
 			files := r.inputFiles[node]
 			if len(files) == 0 {
 				return r.vm.ToValue("")
@@ -2710,14 +2710,14 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return goja.Undefined()
 		}
-		if node.Data == "input" && strings.EqualFold(node.GetAttribute("type"), "file") {
+		if node.Data == "input" && strings.EqualFold(inputType(node), "file") {
 			if v != "" {
 				panic(r.domError("InvalidStateError", "The value of a file input can only be set to the empty string."))
 			}
 			r.clearInputFiles(node)
 			return goja.Undefined()
 		}
-		if node.Data == "input" && dom.InputValueMode(node.GetAttribute("type")) {
+		if node.Data == "input" && dom.InputValueMode(inputType(node)) {
 			before := node.InputControlValue()
 			node.SetInputControlValue(r.sanitizeInputValue(node, v), true)
 			node.ValueChangedByUser = false

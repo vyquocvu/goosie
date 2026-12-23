@@ -180,7 +180,10 @@ func (r *Runtime) wrapDetachedDocumentWithRegistry(doc *dom.Document, registry *
 				for i, argument := range call.Arguments {
 					arguments[i] = child.importParentValue(r, argument)
 				}
-				created := child.jsCreateElementInDocument(goja.FunctionCall{Arguments: arguments}, doc, child.customElementRegistryForDocument(doc))
+				var created goja.Value
+				r.runInChild(child, func() {
+					created = child.jsCreateElementInDocument(goja.FunctionCall{Arguments: arguments}, doc, child.customElementRegistryForDocument(doc))
+				})
 				return r.importChildValue(child, created, make(map[*goja.Object]*goja.Object), 0)
 			}
 		}
@@ -197,7 +200,10 @@ func (r *Runtime) wrapDetachedDocumentWithRegistry(doc *dom.Document, registry *
 				for i, argument := range call.Arguments {
 					arguments[i] = child.importParentValue(r, argument)
 				}
-				created := child.jsCreateElementNSInDocument(goja.FunctionCall{Arguments: arguments}, doc)
+				var created goja.Value
+				r.runInChild(child, func() {
+					created = child.jsCreateElementNSInDocument(goja.FunctionCall{Arguments: arguments}, doc)
+				})
 				return r.importChildValue(child, created, make(map[*goja.Object]*goja.Object), 0)
 			}
 		}
