@@ -204,11 +204,9 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 	if !document {
 		contentX -= root.PaddingLeft
 		contentY -= root.PaddingTop
-		contentX1 += root.PaddingRight
-		contentY1 += root.PaddingBottom
 	}
 	extentX, extentY := contentX1-contentX, contentY1-contentY
-	padBoxW, padBoxH := extentX, extentY
+	contentEdgeX, contentEdgeY := extentX, extentY
 	var walk func(layout.ObjectID)
 	walk = func(id layout.ObjectID) {
 		for child := id; child != 0; {
@@ -248,11 +246,18 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 	if document {
 		return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
 	}
-	if extentX > padBoxW {
+	if extentX > contentEdgeX {
 		extentX += root.PaddingRight
 	}
-	if extentY > padBoxH {
+	if extentY > contentEdgeY {
 		extentY += root.PaddingBottom
+	}
+	padBoxW, padBoxH := contentEdgeX+root.PaddingRight, contentEdgeY+root.PaddingBottom
+	if extentX < padBoxW {
+		extentX = padBoxW
+	}
+	if extentY < padBoxH {
+		extentY = padBoxH
 	}
 	return math.Ceil(float64(extentX)), math.Ceil(float64(extentY))
 }

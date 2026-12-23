@@ -822,7 +822,7 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 
 	var flTextNode *dom.Node
 	var flRemNode *dom.Node
-	if n.Element() && pseudoStyles != nil {
+	if n.Element() && pseudoStyles != nil && !flexOrGridContainer(obj.Style) {
 		if flStyle, ok := pseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: "first-letter"}]; ok && style.PseudoStyleApplies("first-letter", flStyle) {
 			for c := childHead; c != nil; c = c.NextSibling {
 				if !c.Element() && c.Type != dom.NodeText {
@@ -949,6 +949,17 @@ func buildPseudoElement(a *Arena, doc *dom.Document, nodeID dom.NodeID, kind Box
 	obj.Node = textNode
 
 	return id
+}
+
+func flexOrGridContainer(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	switch s.Display {
+	case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid:
+		return true
+	}
+	return false
 }
 
 func buildFirstLetterPseudoElement(a *Arena, doc *dom.Document, nodeID dom.NodeID, letter string, pseudoStyle *style.ComputedStyle) ObjectID {

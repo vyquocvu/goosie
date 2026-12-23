@@ -80,6 +80,15 @@ func definiteH(a *Arena, id ObjectID) float32 {
 		return -1
 	}
 	obj := a.Get(id)
+	for obj != nil && obj.Parent != 0 && obj.DefiniteH < 0 && obj.Style != nil {
+		if obj.Style.Display != style.DisplayInline && (obj.flags&flagAnonymous == 0 || obj.Style.Display != style.DisplayBlock) {
+			break
+		}
+		obj = a.Get(obj.Parent)
+	}
+	if obj == nil {
+		return -1
+	}
 	if obj.DefiniteH >= 0 {
 		return obj.DefiniteH
 	}
@@ -136,6 +145,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		}
 		if w, h, ok := replacedSize(a, obj, containingW); ok {
 			if obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
+				if h > 0 && w > 0 && obj.H > 0 && replacedTransfersWidth(obj) {
+					w = obj.H * w / h
+				}
 				obj.W = w
 				clampWidth(a, obj, containingW)
 			}
@@ -1584,9 +1596,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			m := a.Get(items[i].id).Style
 			remaining -= items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 		}
-		if remaining < 0 {
-			remaining = 0
-		}
 		autoMargins := 0
 		for _, i := range line {
 			m := a.Get(items[i].id).Style
@@ -1599,7 +1608,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		autoShare := float32(0)
 		if autoMargins > 0 {
-			autoShare = remaining / float32(autoMargins)
+			if remaining > 0 {
+				autoShare = remaining / float32(autoMargins)
+			}
+			remaining = 0
 		}
 		justifyMode, justifyReverse := physicalJustify(justify, reverse)
 		lead, trackGap := distributeFlex(justifyMode, justifyReverse, remaining, gap, len(line))
@@ -1646,7 +1658,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it = a.Get(items[i].id)
 				}
 			}
-			if items[i].basis >= 0 && it.Style.Width < 0 {
+			if items[i].basis >= 0 && (it.Style.Width < 0 || it.Style.Display == style.DisplayTable) {
 				container := a.Get(id)
 				shrinkToFitMain := container.Style != nil && resolveBoxWidth(a, container.Style, containingW) < 0 &&
 					(isOutOfFlow(container.Style) || container.Style.Display == style.DisplayInlineFlex || container.Style.Display == style.DisplayInlineGrid)
@@ -2420,6 +2432,32 @@ func flexContentBounds(a *Arena, obj *Object, containingW float32) (float32, flo
 			hi -= extra
 		}
 	}
+	if s.Width < 0 && !s.WidthCalc.Set && !isPctLength(s.Width) {
+		if ratio := flexRatio(a, obj); ratio > 0 {
+			vertExtra := float32(0)
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				vertExtra = obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+			}
+			if minH := resolveBoxMinHeight(a, s, -1) - vertExtra; minH > 0 {
+				v := minH * ratio
+				if hi >= 0 && v > hi {
+					v = hi
+				}
+				if v > lo {
+					lo = v
+				}
+			}
+			if maxH := resolveBoxMaxHeight(a, s, -1); maxH >= 0 {
+				maxH -= vertExtra
+				if maxH < 0 {
+					maxH = 0
+				}
+				if v := maxH * ratio; (hi < 0 || v < hi) && v >= lo {
+					hi = v
+				}
+			}
+		}
+	}
 	return lo, hi
 }
 
@@ -2514,10 +2552,18 @@ func physicalJustify(justify string, reverse bool) (string, bool) {
 
 func distributeFlex(justify string, reverse bool, remaining, gap float32, n int) (lead, trackGap float32) {
 	switch justify {
-	case "start", "self-start":
+	case "start", "self-start", "normal", "stretch":
 		justify = "flex-start"
 	case "end", "self-end":
 		justify = "flex-end"
+	}
+	if remaining < 0 {
+		switch justify {
+		case "space-between":
+			justify = "flex-start"
+		case "space-around", "space-evenly":
+			justify = "center"
+		}
 	}
 	if reverse {
 		switch justify {
@@ -3154,7 +3200,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		for _, i := range line {
 			remaining -= items[i].basis
 		}
-		if remaining < 0 {
+		if !mainDefinite && !mainConstrained && resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent)) < 0 {
 			remaining = 0
 		}
 		if remaining > 0 {
@@ -3368,7 +3414,13 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				bottommost = i
 			}
 		}
-		if bottommost < 0 || justifyMain != "space-between" {
+		lineItems := 0
+		for i := range items {
+			if lineOf[i] == l {
+				lineItems++
+			}
+		}
+		if bottommost < 0 || justifyMain != "space-between" || lineItems < 2 {
 			continue
 		}
 		it := a.Get(items[bottommost].id)
@@ -4149,6 +4201,21 @@ func isIntrinsicSizedControl(n *dom.Node) bool {
 	}
 }
 
+func replacedTransfersWidth(obj *Object) bool {
+	if obj == nil || obj.Node == nil || !obj.Node.Element() {
+		return false
+	}
+	s := obj.Style
+	if s == nil || s.AspectRatio > 0 {
+		return false
+	}
+	switch obj.Node.Data {
+	case "canvas", "video":
+		return true
+	}
+	return false
+}
+
 func replacedSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok bool) {
 	s := obj.Style
 	if s == nil || obj.Node == nil || !obj.Node.Element() {
@@ -4545,16 +4612,22 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 	if h < 0 {
 		h = 0
 	}
-	if clamped := clampReplaced(w, resolveBoxMinWidth(a, s, containingW), resolveBoxMaxWidth(a, s, containingW)); clamped != w {
+	minW, maxW := resolveBoxMinWidth(a, s, containingW), resolveBoxMaxWidth(a, s, containingW)
+	minH, maxH := resolveBoxMinHeight(a, s, containingH), resolveBoxMaxHeight(a, s, containingH)
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		minW, maxW = replacedMinMax(minW, maxW, extraX)
+		minH, maxH = replacedMinMax(minH, maxH, extraY)
+	}
+	if clamped := clampReplaced(w, minW, maxW); clamped != w {
 		w = clamped
 		if cssH < 0 && ratio > 0 {
 			h = w * ratio
 		}
 	}
 	originalH := h
-	h = clampReplaced(h, resolveBoxMinHeight(a, s, containingH), resolveBoxMaxHeight(a, s, containingH))
+	h = clampReplaced(h, minH, maxH)
 	if cssW < 0 && ratio > 0 && h != originalH {
-		w = clampReplaced(h/ratio, resolveBoxMinWidth(a, s, containingW), resolveBoxMaxWidth(a, s, containingW))
+		w = clampReplaced(h/ratio, minW, maxW)
 	}
 	return w, h, true
 }
@@ -4568,9 +4641,11 @@ func replacedContainingH(a *Arena, obj *Object) float32 {
 	}
 	if obj.Parent != 0 {
 		parent := a.Get(obj.Parent)
-		h := parent.H - parent.PaddingTop - parent.PaddingBottom - parent.BorderTop - parent.BorderBottom
-		if h > 0 {
-			return h
+		if parent.DefiniteH >= 0 || resolveBoxHeight(a, parent.Style, definiteH(a, parent.Parent)) >= 0 {
+			h := parent.H - parent.PaddingTop - parent.PaddingBottom - parent.BorderTop - parent.BorderBottom
+			if h > 0 {
+				return h
+			}
 		}
 	}
 	return -1
@@ -4593,6 +4668,22 @@ func replacedHeight(a *Arena, s *style.ComputedStyle, containingH float32) float
 		return -1
 	}
 	return s.Height
+}
+
+func replacedMinMax(minV, maxV, extra float32) (float32, float32) {
+	if minV >= 0 {
+		minV -= extra
+		if minV < 0 {
+			minV = 0
+		}
+	}
+	if maxV >= 0 {
+		maxV -= extra
+		if maxV < 0 {
+			maxV = 0
+		}
+	}
+	return minV, maxV
 }
 
 func clampReplaced(v, minW, maxW float32) float32 {
@@ -4748,6 +4839,7 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 		obj.H = s.ContainIntrinsicHeight
 	} else if s.AspectRatio > 0 && obj.W > 0 {
 		obj.H = obj.W / s.AspectRatio
+		obj.DefiniteH = obj.H
 	}
 	if obj.H < 0 {
 		obj.H = 0

@@ -3886,8 +3886,10 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 			heightAttr = strconv.FormatFloat(float64(selected.H), 'f', -1, 32)
 		}
 	}
-	addLen("width", widthAttr)
-	addLen("height", heightAttr)
+	if n.Data != "canvas" {
+		addLen("width", widthAttr)
+		addLen("height", heightAttr)
+	}
 	addLen("border-spacing", n.GetAttribute("cellspacing"))
 	switch n.Data {
 	case "font":
@@ -6239,12 +6241,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.JustifyItems = strings.ToLower(strings.TrimSpace(parts[1]))
 		}
 	case "flex-grow":
-		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
-			cs.FlexGrow = clampFloat32(parsed.Num, 0, maxFlexFactor)
+		if f, ok := flexFactor(value); ok {
+			cs.FlexGrow = f
 		}
 	case "flex-shrink":
-		if parsed.Type == css.ValueNumber && parsed.Num >= 0 {
-			cs.FlexShrink = clampFloat32(parsed.Num, 0, maxFlexFactor)
+		if f, ok := flexFactor(value); ok {
+			cs.FlexShrink = f
 		}
 	case "flex-basis":
 		cs.FlexBasis = resolveLength(parsed, -1)
@@ -8825,6 +8827,30 @@ func clampFloat32(v float64, lo, hi float32) float32 {
 	return f
 }
 
+func flexFactor(v string) (float32, bool) {
+	if p := css.ParseValue(v); p.Type == css.ValueNumber {
+		if p.Num < 0 {
+			return 0, false
+		}
+		return clampFloat32(p.Num, 0, maxFlexFactor), true
+	}
+	lower := strings.ToLower(strings.TrimSpace(v))
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(lower, ")") {
+		return 0, false
+	}
+	inner := lower[len("calc(") : len(lower)-1]
+	for _, r := range inner {
+		if (r >= 'a' && r <= 'z') || r == '%' {
+			return 0, false
+		}
+	}
+	f, ok := css.EvalCalc(inner, 16, 1440, 900)
+	if !ok {
+		return 0, false
+	}
+	return clampFloat32(float64(f), 0, maxFlexFactor), true
+}
+
 func parseFlexShorthand(cs *ComputedStyle, v string) {
 	var partsBuf [8]string
 	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
@@ -8840,21 +8866,20 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexShrink = 1
 			cs.FlexBasis = -1
 			cs.FlexBasisRaw = "auto"
-		} else if v := css.ParseValue(parts[0]); v.Type == css.ValueNumber {
-			cs.FlexGrow = clampFloat32(v.Num, 0, maxFlexFactor)
+		} else if f, ok := flexFactor(parts[0]); ok {
+			cs.FlexGrow = f
 			cs.FlexShrink = 1
 			cs.FlexBasis = 0
 			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
-			cs.FlexBasis = resolveLength(v, -1)
+			cs.FlexBasis = resolveLength(css.ParseValue(parts[0]), -1)
 			cs.FlexBasisRaw = strings.TrimSpace(parts[0])
 		}
 	case 2:
-		first := css.ParseValue(parts[0])
-		if first.Type == css.ValueNumber {
-			cs.FlexGrow = clampFloat32(first.Num, 0, maxFlexFactor)
+		if first, ok := flexFactor(parts[0]); ok {
+			cs.FlexGrow = first
 		}
 		if second := css.ParseValue(parts[1]); second.Type == css.ValueNumber {
 			cs.FlexShrink = clampFloat32(second.Num, 0, maxFlexFactor)
@@ -8870,13 +8895,13 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if basis.Type == css.ValueNumber && basis.Num != 0 {
 			return
 		}
-		first := css.ParseValue(parts[0])
-		second := css.ParseValue(parts[1])
-		if first.Type == css.ValueNumber {
-			cs.FlexGrow = clampFloat32(first.Num, 0, maxFlexFactor)
+		first, firstOK := flexFactor(parts[0])
+		second, secondOK := flexFactor(parts[1])
+		if firstOK {
+			cs.FlexGrow = first
 		}
-		if second.Type == css.ValueNumber {
-			cs.FlexShrink = clampFloat32(second.Num, 0, maxFlexFactor)
+		if secondOK {
+			cs.FlexShrink = second
 		}
 		if basis.Type != css.ValueList {
 			cs.FlexBasis = resolveLength(basis, -1)
