@@ -5575,8 +5575,25 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		if cs.Rare != nil {
 			cs.Rare.BackgroundClipRaw = ""
 		}
+		if cs.Rare != nil {
+			cs.Rare.BackgroundRepeatRaw = ""
+		}
 		cs.BackgroundOrigin = BgBoxPadding
 		cs.BackgroundClip = BgBoxBorder
+		cs.BackgroundRepeat = BgRepeatRepeat
+		cs.BackgroundRepeatY = BgRepeatRepeat
+		cs.BackgroundAttachment = ""
+		cs.BackgroundPosX = 0
+		cs.BackgroundPosY = 0
+		cs.BgPosXPct = false
+		cs.BgPosYPct = false
+		cs.BackgroundPosXMode = 0
+		cs.BackgroundPosYMode = 0
+		cs.BgSizeW = 0
+		cs.BgSizeH = 0
+		cs.BgSizeWPct = false
+		cs.BgSizeHPct = false
+		cs.BackgroundColorRaw = ""
 		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
 		if target := extractBackgroundURL(value); target != "" {
 			cs.BackgroundImage = target
