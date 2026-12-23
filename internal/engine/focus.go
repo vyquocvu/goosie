@@ -406,12 +406,22 @@ func dispatchTrustedEvents(events []trustedEvent) {
 }
 
 func (s *Session) dispatchFocusEvents(blurEvents, focusEvents []trustedEvent, n *dom.Node) {
-	dispatchTrustedEvents(blurEvents)
+	s.dispatchFocusEventList(blurEvents)
 	s.opMu.Lock()
 	still := s.focus == n
 	s.opMu.Unlock()
 	if still {
-		dispatchTrustedEvents(focusEvents)
+		s.dispatchFocusEventList(focusEvents)
+	}
+}
+
+func (s *Session) dispatchFocusEventList(events []trustedEvent) {
+	for _, e := range events {
+		if s.jsRT != nil {
+			s.jsRT.DispatchTrustedEvent(e.target, e.event)
+			continue
+		}
+		dom.DispatchEvent(e.target, e.event)
 	}
 }
 

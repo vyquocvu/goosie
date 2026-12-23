@@ -427,6 +427,10 @@ func (r *Runtime) wrapWindowEvent(ev *dom.Event, capture bool) *goja.Object {
 	return wrapped
 }
 
+func (r *Runtime) DispatchTrustedEvent(target *dom.Node, ev *dom.Event) bool {
+	return r.dispatchWithWindowStep(target, ev)
+}
+
 func (r *Runtime) dispatchWithWindowStep(target *dom.Node, ev *dom.Event) bool {
 	if target == nil {
 		return true

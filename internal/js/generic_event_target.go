@@ -3,6 +3,7 @@ package js
 import (
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/dop251/goja"
 )
@@ -436,6 +437,7 @@ func (r *Runtime) dispatchGenericEvent(call goja.FunctionCall) goja.Value {
 							_, callbackErr = realm.vm.RunString("throw new TypeError('EventListener.handleEvent is not a function')")
 						} else {
 							_, callbackErr = fn(listener.value, event)
+							callbackErr = realm.revokedProxyTypeError(callbackErr)
 						}
 					}
 				}
@@ -462,4 +464,27 @@ func (r *Runtime) genericListenerPresent(target *goja.Object, wanted *genericEve
 		}
 	}
 	return false
+}
+
+func (r *Runtime) revokedProxyTypeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	exception, ok := err.(*goja.Exception)
+	if !ok {
+		return err
+	}
+	value, ok := exception.Value().(*goja.Object)
+	if !ok {
+		return err
+	}
+	if name := value.Get("name"); name == nil || name.String() != "TypeError" {
+		return err
+	}
+	message := value.Get("message")
+	if message == nil || !strings.Contains(message.String(), "proxy that has been revoked") {
+		return err
+	}
+	_, converted := r.vm.RunString("throw new TypeError(" + strconv.Quote(message.String()) + ")")
+	return converted
 }
