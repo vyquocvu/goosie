@@ -27,6 +27,35 @@ type LoadedImage struct {
 	Pixels        any
 }
 
+func normalizeDocumentCharsetLabel(label string) string {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "ibm866":
+		return "IBM866"
+	case "koi8-r":
+		return "KOI8-R"
+	case "koi8-u":
+		return "KOI8-U"
+	case "euc-jp":
+		return "EUC-JP"
+	case "iso-2022-jp":
+		return "ISO-2022-JP"
+	case "shift_jis":
+		return "Shift_JIS"
+	case "euc-kr":
+		return "EUC-KR"
+	case "gbk":
+		return "GBK"
+	case "big5":
+		return "Big5"
+	case "utf-8", "utf8", "unicode-1-1-utf-8", "utf-16", "utf-16be", "utf-16le":
+		return "UTF-8"
+	case "x-user-defined":
+		return "windows-1252"
+	default:
+		return label
+	}
+}
+
 func (r *Runtime) SetImageLoader(l ImageLoader) {
 	r.mu.Lock()
 	r.opts.ImageLoader = l
@@ -221,7 +250,7 @@ func (r *Runtime) setupProtoChain() {
 		if node == nil || node.Doc == nil || node.Doc.CharacterSet == "" {
 			return r.vm.ToValue("UTF-8")
 		}
-		return r.vm.ToValue(node.Doc.CharacterSet)
+		return r.vm.ToValue(normalizeDocumentCharsetLabel(node.Doc.CharacterSet))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	for _, name := range []string{"charset", "inputEncoding"} {
 		_ = r.documentProto.DefineAccessorProperty(name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -229,7 +258,7 @@ func (r *Runtime) setupProtoChain() {
 			if node == nil || node.Doc == nil || node.Doc.CharacterSet == "" {
 				return r.vm.ToValue("UTF-8")
 			}
-			return r.vm.ToValue(node.Doc.CharacterSet)
+			return r.vm.ToValue(normalizeDocumentCharsetLabel(node.Doc.CharacterSet))
 		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	_ = r.documentProto.DefineAccessorProperty("contentType", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {

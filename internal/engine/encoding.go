@@ -2,10 +2,41 @@ package engine
 
 import "strings"
 
+func SniffMetaCharsetLabel(body []byte) string {
+	lower := make([]byte, 0, len(body))
+	for i := 0; i < len(body) && i < 4096; i++ {
+		b := body[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		lower = append(lower, b)
+	}
+	s := string(lower)
+	for _, prefix := range []string{"charset=\"", "charset='", "charset="} {
+		idx := strings.Index(s, prefix)
+		if idx < 0 {
+			continue
+		}
+		rest := string(body[idx+len(prefix):])
+		end := 0
+		for end < len(rest) {
+			c := rest[end]
+			if c == '"' || c == '\'' || c == ' ' || c == ';' || c == '>' || c == '\n' || c == '\r' || c == '\t' || c == '/' {
+				break
+			}
+			end++
+		}
+		if end > 0 {
+			return strings.TrimSpace(rest[:end])
+		}
+	}
+	return ""
+}
+
 func NormalizeDocumentEncoding(label string) string {
 	label = strings.TrimSpace(strings.Trim(label, "\x00\t\n\f\r "))
 	switch strings.ToLower(label) {
-	case "unicode-1-1-utf-8", "utf-8", "utf8":
+	case "unicode-1-1-utf-8", "utf-8", "utf8", "utf-16", "utf-16be", "utf-16le":
 		return "UTF-8"
 	case "866", "cp866", "csibm866", "ibm866":
 		return "IBM866"
@@ -47,7 +78,7 @@ func NormalizeDocumentEncoding(label string) string {
 		return "windows-1250"
 	case "cp1251", "windows-1251", "x-cp1251":
 		return "windows-1251"
-	case "ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1", "ibm819", "iso-8859-1", "iso-ir-100", "iso8859-1", "iso88591", "iso_8859-1", "iso_8859-1:1987", "l1", "latin1", "us-ascii", "windows-1252", "x-cp1252":
+	case "ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1", "ibm819", "iso-8859-1", "iso-ir-100", "iso8859-1", "iso88591", "iso_8859-1", "iso_8859-1:1987", "l1", "latin1", "us-ascii", "windows-1252", "x-cp1252", "x-user-defined":
 		return "windows-1252"
 	case "cp1253", "windows-1253", "x-cp1253":
 		return "windows-1253"
@@ -80,8 +111,33 @@ func NormalizeDocumentEncoding(label string) string {
 	case "csiso2022kr", "hz-gb-2312", "iso-2022-cn", "iso-2022-cn-ext", "iso-2022-kr", "replacement":
 		return "replacement"
 	default:
-		if label == "" {
-			return ""
+		lower := strings.ToLower(label)
+		switch lower {
+		case "ibm866":
+			return "IBM866"
+		case "koi8-r":
+			return "KOI8-R"
+		case "koi8-u":
+			return "KOI8-U"
+		case "euc-jp":
+			return "EUC-JP"
+		case "iso-2022-jp":
+			return "ISO-2022-JP"
+		case "shift_jis":
+			return "Shift_JIS"
+		case "euc-kr":
+			return "EUC-KR"
+		case "gbk":
+			return "GBK"
+		case "big5":
+			return "Big5"
+		case "gb18030":
+			return "gb18030"
+		case "x-user-defined":
+			return "windows-1252"
+		}
+		if lower == "replacement" {
+			return "replacement"
 		}
 		return label
 	}

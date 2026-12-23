@@ -602,6 +602,11 @@ type Runtime struct {
 	mediaQueryNotify    bool
 	mediaQueryListeners int
 
+	visualViewportMu     sync.Mutex
+	visualViewport       *visualViewportState
+	visualViewportObj    *goja.Object
+	visualViewportScroll bool
+
 	winMu                 sync.Mutex
 	winListeners          []*windowListener
 	ready                 string
@@ -937,6 +942,7 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("navigator", nav)
 	r.setupBeacon()
 	r.setupScreen(win)
+	r.setupVisualViewport(win)
 
 	_ = win.Set("matchMedia", func(call goja.FunctionCall) goja.Value {
 		return r.matchMedia(call)
@@ -6616,14 +6622,12 @@ func (r *Runtime) jsCreateElementInDocument(call goja.FunctionCall, doc *dom.Doc
 	}
 	r.requireElementLocalName(tag, "createElement")
 	node := doc.NewElement(tag)
-	if doc.IsXML {
-		if strings.EqualFold(doc.ContentType, "application/xhtml+xml") {
-			node.Namespace = dom.NSHTML
-			node.NamespaceURI = "http://www.w3.org/1999/xhtml"
-		} else {
-			node.Namespace = dom.NSOther
-			node.NamespaceURI = ""
-		}
+	if !doc.IsXML || strings.EqualFold(doc.ContentType, "application/xhtml+xml") {
+		node.Namespace = dom.NSHTML
+		node.NamespaceURI = "http://www.w3.org/1999/xhtml"
+	} else {
+		node.Namespace = dom.NSOther
+		node.NamespaceURI = ""
 	}
 	if node.Namespace == dom.NSHTML && dom.IsValidCustomElementName(tag) {
 		node.CustomElementUndefined = true

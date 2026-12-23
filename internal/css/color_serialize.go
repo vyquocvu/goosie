@@ -683,6 +683,344 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 	return "", false
 }
 
+func resolveColorArgToSRGBA(arg string, _ bool) (float64, float64, float64, float64, bool) {
+	col, _, _, ok := parseColorPercentage(arg)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	s := strings.TrimSpace(arg)
+	// if this is a nested color-mix, compute in float for better precision
+	// extract the actual color token (strip percentage)
+	colorStr := s
+	// try to find the color part by removing percentage
+	lastSpace := -1
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ' ', '\t':
+			if depth == 0 {
+				lastSpace = i
+			}
+		}
+	}
+	if lastSpace > 0 {
+		tail := strings.TrimSpace(s[lastSpace+1:])
+		head := strings.TrimSpace(s[:lastSpace])
+		if strings.HasSuffix(tail, "%") {
+			colorStr = head
+		} else {
+			firstSpace := -1
+			depth = 0
+			for i := 0; i < len(s); i++ {
+				switch s[i] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				case ' ', '\t':
+					if depth == 0 && firstSpace < 0 {
+						firstSpace = i
+					}
+				}
+			}
+			if firstSpace > 0 {
+				head2 := strings.TrimSpace(s[:firstSpace])
+				tail2 := strings.TrimSpace(s[firstSpace+1:])
+				if strings.HasSuffix(head2, "%") {
+					colorStr = tail2
+				}
+			}
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(colorStr))
+	if strings.HasPrefix(lower, "color-mix(") {
+		if r, g, b, a, ok2 := colorMixToSRGBA(colorStr); ok2 {
+			return r, g, b, a, true
+		}
+	}
+	return float64(col.R) / 255.0, float64(col.G) / 255.0, float64(col.B) / 255.0, float64(col.A) / 255.0, true
+}
+
+func colorMixToSRGBA(value string) (float64, float64, float64, float64, bool) {
+	trimmed := strings.TrimSpace(value)
+	openIdx := strings.IndexByte(trimmed, '(')
+	if openIdx < 1 || !strings.HasSuffix(trimmed, ")") {
+		return 0, 0, 0, 0, false
+	}
+	name := strings.ToLower(strings.TrimSpace(trimmed[:openIdx]))
+	if name != "color-mix" {
+		return 0, 0, 0, 0, false
+	}
+	body := trimmed[openIdx+1 : len(trimmed)-1]
+	parts := splitArgs(body)
+	if len(parts) != 3 {
+		return 0, 0, 0, 0, false
+	}
+	inMethod := strings.TrimSpace(parts[0])
+	lowerIn := strings.ToLower(inMethod)
+	if !strings.HasPrefix(lowerIn, "in ") && !strings.HasPrefix(lowerIn, "in\t") {
+		return 0, 0, 0, 0, false
+	}
+	specFields := strings.Fields(strings.TrimSpace(inMethod[3:]))
+	if len(specFields) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	space := strings.ToLower(specFields[0])
+	hueMethod := "shorter"
+	if len(specFields) >= 2 {
+		h := strings.ToLower(specFields[1])
+		switch h {
+		case "shorter", "longer", "increasing", "decreasing":
+			hueMethod = h
+		}
+	}
+	_, p1, hasP1, ok1 := parseColorPercentage(parts[1])
+	_, p2, hasP2, ok2 := parseColorPercentage(parts[2])
+	if !ok1 || !ok2 {
+		return 0, 0, 0, 0, false
+	}
+	normP1, normP2, alphaScale, ok := normalizePercentages(p1, p2, hasP1, hasP2)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	r1, g1, b1, a1, okA := resolveColorArgToSRGBA(parts[1], hasP1)
+	r2, g2, b2, a2, okB := resolveColorArgToSRGBA(parts[2], hasP2)
+	if !okA || !okB {
+		return 0, 0, 0, 0, false
+	}
+	m1 := colorArgMissingAlpha(parts[1])
+	m2 := colorArgMissingAlpha(parts[2])
+	if m1 && !m2 {
+		a1 = a2
+	} else if m2 && !m1 {
+		a2 = a1
+	} else if m1 && m2 {
+		a1, a2 = 0, 0
+	}
+	outA := a1*normP1 + a2*normP2
+	finalA := outA * alphaScale
+	switch space {
+	case "srgb":
+		r := mixPremul(r1, a1, r2, a2, normP1, normP2, outA)
+		g := mixPremul(g1, a1, g2, a2, normP1, normP2, outA)
+		b := mixPremul(b1, a1, b2, a2, normP1, normP2, outA)
+		return clip01(r), clip01(g), clip01(b), finalA, true
+	case "hsl":
+		h1, s1, l1 := rgbToHSL(clampByte(r1*255), clampByte(g1*255), clampByte(b1*255))
+		h2, s2, l2 := rgbToHSL(clampByte(r2*255), clampByte(g2*255), clampByte(b2*255))
+		ss := mixPremul(s1, a1, s2, a2, normP1, normP2, outA)
+		ll := mixPremul(l1, a1, l2, a2, normP1, normP2, outA)
+		hh := interpolateHue(h1, h2, normP1, normP2, hueMethod)
+		rr, gg, bb := hslToRGBFloat(hh, ss, ll)
+		return clip01(rr), clip01(gg), clip01(bb), finalA, true
+	case "hwb":
+		c1c := Color{R: clampByte(r1 * 255), G: clampByte(g1 * 255), B: clampByte(b1 * 255), A: clampByte(a1 * 255)}
+		c2c := Color{R: clampByte(r2 * 255), G: clampByte(g2 * 255), B: clampByte(b2 * 255), A: clampByte(a2 * 255)}
+		h1v, w1, b1v := srgbToHWB(c1c)
+		h2v, w2, b2v := srgbToHWB(c2c)
+		ww := mixPremul(w1, a1, w2, a2, normP1, normP2, outA)
+		bb := mixPremul(b1v, a1, b2v, a2, normP1, normP2, outA)
+		hh := interpolateHue(h1v, h2v, normP1, normP2, hueMethod)
+		rr, gg, bb2 := hslToRGBFloat(hh, 1, 0.5)
+		if ww+bb >= 1 {
+			gray := ww / (ww + bb)
+			return clip01(gray), clip01(gray), clip01(gray), finalA, true
+		}
+		rr = rr*(1-ww-bb) + ww
+		gg = gg*(1-ww-bb) + ww
+		bb2 = bb2*(1-ww-bb) + ww
+		return clip01(rr), clip01(gg), clip01(bb2), finalA, true
+	default:
+		c, ok := mixInColorSpace(space, hueMethod, Color{R: clampByte(r1 * 255), G: clampByte(g1 * 255), B: clampByte(b1 * 255), A: clampByte(a1 * 255)}, Color{R: clampByte(r2 * 255), G: clampByte(g2 * 255), B: clampByte(b2 * 255), A: clampByte(a2 * 255)}, normP1, normP2, alphaScale)
+		if !ok {
+			return 0, 0, 0, 0, false
+		}
+		return float64(c.R) / 255.0, float64(c.G) / 255.0, float64(c.B) / 255.0, float64(c.A) / 255.0, true
+	}
+}
+
+func ComputedColorMixString(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	openIdx := strings.IndexByte(trimmed, '(')
+	if openIdx < 1 || !strings.HasSuffix(trimmed, ")") {
+		return "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(trimmed[:openIdx]))
+	if name != "color-mix" {
+		return "", false
+	}
+	body := trimmed[openIdx+1 : len(trimmed)-1]
+	parts := splitArgs(body)
+	if len(parts) != 3 {
+		return "", false
+	}
+	inMethod := strings.TrimSpace(parts[0])
+	lowerIn := strings.ToLower(inMethod)
+	if !strings.HasPrefix(lowerIn, "in ") && !strings.HasPrefix(lowerIn, "in\t") {
+		return "", false
+	}
+	specFields := strings.Fields(strings.TrimSpace(inMethod[3:]))
+	if len(specFields) == 0 {
+		return "", false
+	}
+	space := strings.ToLower(specFields[0])
+	hueMethod := "shorter"
+	if len(specFields) >= 2 {
+		h := strings.ToLower(specFields[1])
+		switch h {
+		case "shorter", "longer", "increasing", "decreasing":
+			hueMethod = h
+		}
+	}
+	c1, p1, hasP1, ok1 := parseColorPercentage(parts[1])
+	c2, p2, hasP2, ok2 := parseColorPercentage(parts[2])
+	if !ok1 || !ok2 {
+		return "", false
+	}
+	m1 := colorArgMissingAlpha(parts[1])
+	m2 := colorArgMissingAlpha(parts[2])
+	if m1 && !m2 {
+		c1.A = c2.A
+	} else if m2 && !m1 {
+		c2.A = c1.A
+	} else if m1 && m2 {
+		c1.A = 0
+		c2.A = 0
+	}
+	normP1, normP2, alphaScale, ok := normalizePercentages(p1, p2, hasP1, hasP2)
+	if !ok {
+		return "", false
+	}
+	a1 := float64(c1.A) / 255.0
+	a2 := float64(c2.A) / 255.0
+	outA := a1*normP1 + a2*normP2
+	finalAlpha := clampByte(outA * alphaScale * 255.0)
+	alphaSuffix := ""
+	if finalAlpha != 255 {
+		alphaSuffix = " / " + formatColorNumber(float64(finalAlpha)/255.0)
+	}
+	formatSRGBFromFloats := func(r, g, b, a float64) (string, bool) {
+		s := "color(srgb " + formatColorNumber(clip01(r)) + " " + formatColorNumber(clip01(g)) + " " + formatColorNumber(clip01(b))
+		if a < 1.0 {
+			s += " / " + formatColorNumber(a)
+		}
+		s += ")"
+		return s, true
+	}
+	switch space {
+	case "srgb":
+		r1, g1, b1, aa1, okA := resolveColorArgToSRGBA(parts[1], hasP1)
+		r2, g2, b2, aa2, okB := resolveColorArgToSRGBA(parts[2], hasP2)
+		if !okA || !okB {
+			r1, g1, b1, aa1 = float64(c1.R)/255.0, float64(c1.G)/255.0, float64(c1.B)/255.0, a1
+			r2, g2, b2, aa2 = float64(c2.R)/255.0, float64(c2.G)/255.0, float64(c2.B)/255.0, a2
+		}
+		if m1 && !m2 {
+			aa1 = aa2
+		} else if m2 && !m1 {
+			aa2 = aa1
+		} else if m1 && m2 {
+			aa1, aa2 = 0, 0
+		}
+		outA2 := aa1*normP1 + aa2*normP2
+		r := mixPremul(r1, aa1, r2, aa2, normP1, normP2, outA2)
+		g := mixPremul(g1, aa1, g2, aa2, normP1, normP2, outA2)
+		b := mixPremul(b1, aa1, b2, aa2, normP1, normP2, outA2)
+		return formatSRGBFromFloats(r, g, b, outA2*alphaScale)
+	case "hsl":
+		h1, s1, l1 := rgbToHSL(c1.R, c1.G, c1.B)
+		h2, s2, l2 := rgbToHSL(c2.R, c2.G, c2.B)
+		ss := mixPremul(s1, a1, s2, a2, normP1, normP2, outA)
+		ll := mixPremul(l1, a1, l2, a2, normP1, normP2, outA)
+		hh := interpolateHue(h1, h2, normP1, normP2, hueMethod)
+		rr, gg, bb := hslToRGBFloat(hh, ss, ll)
+		return formatSRGBFromFloats(rr, gg, bb, outA*alphaScale)
+	case "hwb":
+		h1, w1, b1v := srgbToHWB(c1)
+		h2, w2, b2v := srgbToHWB(c2)
+		ww := mixPremul(w1, a1, w2, a2, normP1, normP2, outA)
+		bb := mixPremul(b1v, a1, b2v, a2, normP1, normP2, outA)
+		hh := interpolateHue(h1, h2, normP1, normP2, hueMethod)
+		r, g, b := hslToRGBFloat(hh, 1, 0.5)
+		if ww+bb >= 1 {
+			gray := ww / (ww + bb)
+			return formatSRGBFromFloats(gray, gray, gray, outA*alphaScale)
+		}
+		r = r*(1-ww-bb) + ww
+		g = g*(1-ww-bb) + ww
+		b = b*(1-ww-bb) + ww
+		return formatSRGBFromFloats(r, g, b, outA*alphaScale)
+	case "srgb-linear":
+		lr1, lg1, lb1 := srgbDecode(float64(c1.R)/255.0), srgbDecode(float64(c1.G)/255.0), srgbDecode(float64(c1.B)/255.0)
+		lr2, lg2, lb2 := srgbDecode(float64(c2.R)/255.0), srgbDecode(float64(c2.G)/255.0), srgbDecode(float64(c2.B)/255.0)
+		lr := mixPremul(lr1, a1, lr2, a2, normP1, normP2, outA)
+		lg := mixPremul(lg1, a1, lg2, a2, normP1, normP2, outA)
+		lb := mixPremul(lb1, a1, lb2, a2, normP1, normP2, outA)
+		s := "color(srgb-linear " + formatColorNumber(lr) + " " + formatColorNumber(lg) + " " + formatColorNumber(lb)
+		if finalAlpha != 255 {
+			s += " / " + formatColorNumber(float64(finalAlpha)/255.0)
+		}
+		s += ")"
+		return s, true
+	case "lab":
+		L1, a1v, b1v := srgbToLab(c1)
+		L2, a2v, b2v := srgbToLab(c2)
+		L := mixPremul(L1, a1, L2, a2, normP1, normP2, outA)
+		av := mixPremul(a1v, a1, a2v, a2, normP1, normP2, outA)
+		bv := mixPremul(b1v, a1, b2v, a2, normP1, normP2, outA)
+		return "lab(" + formatColorNumber(L) + " " + formatColorNumber(av) + " " + formatColorNumber(bv) + alphaSuffix + ")", true
+	case "oklab":
+		L1, a1v, b1v := srgbToOklab(c1)
+		L2, a2v, b2v := srgbToOklab(c2)
+		L := mixPremul(L1, a1, L2, a2, normP1, normP2, outA)
+		av := mixPremul(a1v, a1, a2v, a2, normP1, normP2, outA)
+		bv := mixPremul(b1v, a1, b2v, a2, normP1, normP2, outA)
+		return "oklab(" + formatColorNumber(L) + " " + formatColorNumber(av) + " " + formatColorNumber(bv) + alphaSuffix + ")", true
+	case "lch":
+		L1, C1, h1 := srgbToLch(c1)
+		L2, C2, h2 := srgbToLch(c2)
+		L := mixPremul(L1, a1, L2, a2, normP1, normP2, outA)
+		C := mixPremul(C1, a1, C2, a2, normP1, normP2, outA)
+		h := interpolateHue(h1, h2, normP1, normP2, hueMethod)
+		hStr := formatColorNumber(h)
+		if C <= 0.00001 {
+			hStr = "none"
+			C = 0
+		}
+		return "lch(" + formatColorNumber(L) + " " + formatColorNumber(C) + " " + hStr + alphaSuffix + ")", true
+	case "oklch":
+		L1, C1, h1 := srgbToOklch(c1)
+		L2, C2, h2 := srgbToOklch(c2)
+		L := mixPremul(L1, a1, L2, a2, normP1, normP2, outA)
+		C := mixPremul(C1, a1, C2, a2, normP1, normP2, outA)
+		h := interpolateHue(h1, h2, normP1, normP2, hueMethod)
+		hStr := formatColorNumber(h)
+		if C <= 0.000001 {
+			hStr = "none"
+			C = 0
+		}
+		return "oklch(" + formatColorNumber(L) + " " + formatColorNumber(C) + " " + hStr + alphaSuffix + ")", true
+	default:
+		c, ok := mixInColorSpace(space, hueMethod, c1, c2, normP1, normP2, alphaScale)
+		if !ok {
+			return "", false
+		}
+		r := float64(c.R) / 255.0
+		g := float64(c.G) / 255.0
+		b := float64(c.B) / 255.0
+		sOut := "color(srgb " + formatColorNumber(r) + " " + formatColorNumber(g) + " " + formatColorNumber(b)
+		if c.A != 255 {
+			sOut += " / " + formatColorNumber(float64(c.A)/255.0)
+		}
+		sOut += ")"
+		return sOut, true
+	}
+}
+
 func CanonicalComputedColor(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	open := strings.IndexByte(trimmed, '(')

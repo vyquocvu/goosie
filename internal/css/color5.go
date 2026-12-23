@@ -6,6 +6,65 @@ import (
 	"strings"
 )
 
+func colorArgMissingAlpha(arg string) bool {
+	s := strings.TrimSpace(arg)
+	// strip leading percentage
+	lastSpace := -1
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ' ', '\t':
+			if depth == 0 {
+				lastSpace = i
+			}
+		}
+	}
+	colorStr := s
+	if lastSpace > 0 {
+		tail := strings.TrimSpace(s[lastSpace+1:])
+		head := strings.TrimSpace(s[:lastSpace])
+		if strings.HasSuffix(tail, "%") {
+			colorStr = head
+		} else {
+			firstSpace := -1
+			depth = 0
+			for i := 0; i < len(s); i++ {
+				switch s[i] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				case ' ', '\t':
+					if depth == 0 && firstSpace < 0 {
+						firstSpace = i
+					}
+				}
+			}
+			if firstSpace > 0 {
+				head2 := strings.TrimSpace(s[:firstSpace])
+				tail2 := strings.TrimSpace(s[firstSpace+1:])
+				if strings.HasSuffix(head2, "%") {
+					colorStr = tail2
+				}
+			}
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(colorStr))
+	// find alpha after /
+	idx := strings.LastIndex(lower, "/")
+	if idx < 0 {
+		return false
+	}
+	alpha := strings.TrimSpace(lower[idx+1:])
+	alpha = strings.TrimSuffix(alpha, ")")
+	alpha = strings.TrimSpace(alpha)
+	return alpha == "none"
+}
+
 func parseColorMix(body string) (Color, bool) {
 	parts := splitArgs(body)
 	if len(parts) != 3 {
@@ -35,6 +94,14 @@ func parseColorMix(body string) (Color, bool) {
 	c2, p2, hasP2, ok2 := parseColorPercentage(parts[2])
 	if !ok1 || !ok2 {
 		return Color{}, false
+	}
+	if colorArgMissingAlpha(parts[1]) && !colorArgMissingAlpha(parts[2]) {
+		c1.A = c2.A
+	} else if colorArgMissingAlpha(parts[2]) && !colorArgMissingAlpha(parts[1]) {
+		c2.A = c1.A
+	} else if colorArgMissingAlpha(parts[1]) && colorArgMissingAlpha(parts[2]) {
+		c1.A = 0
+		c2.A = 0
 	}
 
 	normP1, normP2, alphaScale, ok := normalizePercentages(p1, p2, hasP1, hasP2)

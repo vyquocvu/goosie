@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"sort"
 
 	"github.com/vyquocvu/goosie/internal/dom"
@@ -52,9 +53,13 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 			gesture.cancelled = false
 		}
 		start := dom.NewTrustedTouchEvent("touchstart", target, s.heldTouchesLocked(), []*dom.Touch{touch})
+		pinch := len(s.touches) >= 2
 		s.opMu.Unlock()
-		if isNew {
+		if isNew && !pinch && rt.VisualViewportScale() <= 1 {
 			rt.BeginTouchScroll()
+		}
+		if pinch {
+			rt.BeginVisualViewportScroll()
 		}
 		if !rt.DispatchTrustedTouch(target, start) {
 			s.opMu.Lock()
@@ -68,6 +73,7 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 			return
 		}
 		touch.Target = target
+		oldX, oldY := touch.ClientX, touch.ClientY
 		touch.ClientX, touch.ClientY = float64(x), float64(y)
 		var deltaX, deltaY float64
 		if gesture != nil {
@@ -77,6 +83,41 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 			gesture.velX, gesture.velY = -deltaX, -deltaY
 		}
 		cancelled := gesture != nil && gesture.cancelled
+		pinch := len(s.touches) >= 2
+		var pinchScale float64
+		var pinchCenterX, pinchCenterY float64
+		var pinchPanX, pinchPanY float64
+		var pinchHandled bool
+		if pinch {
+			// Identify the other touch.
+			var other *dom.Touch
+			for oid, ot := range s.touches {
+				if oid != id {
+					other = ot
+					break
+				}
+			}
+			if other != nil {
+				// old distance vs new distance
+				ox, oy := oldX, oldY
+				nx, ny := float64(x), float64(y)
+				ox2, oy2 := other.ClientX, other.ClientY
+				// but other.ClientX/Y is unchanged (we didn't update other). We updated only this touch.
+				oldDist := math.Hypot(ox-ox2, oy-oy2)
+				newDist := math.Hypot(nx-ox2, ny-oy2)
+				if oldDist > 0 && newDist > 0 {
+					pinchScale = newDist / oldDist
+					pinchCenterX = (nx + ox2) / 2
+					pinchCenterY = (ny + oy2) / 2
+					// Centroid pan.
+					oldCx := (ox + ox2) / 2
+					oldCy := (oy + oy2) / 2
+					pinchPanX = oldCx - pinchCenterX
+					pinchPanY = oldCy - pinchCenterY
+					pinchHandled = true
+				}
+			}
+		}
 		moveEvent := dom.NewTrustedTouchEvent("touchmove", target, s.heldTouchesLocked(), []*dom.Touch{touch})
 		s.opMu.Unlock()
 		if !rt.DispatchTrustedTouch(target, moveEvent) {
@@ -90,9 +131,39 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 		if cancelled {
 			return
 		}
+		if pinchHandled {
+			moved := false
+			if pinchScale != 1 {
+				if rt.ZoomVisualViewport(pinchScale, pinchCenterX, pinchCenterY) {
+					moved = true
+				}
+			}
+			if pinchPanX != 0 || pinchPanY != 0 {
+				if panMoved, _, _, _, _ := rt.PanVisualViewportBy(pinchPanX, pinchPanY); panMoved {
+					moved = true
+				}
+			}
+			if moved {
+				rt.MarkVisualViewportScrolled()
+				rt.DispatchVisualViewportEvent("scroll")
+			}
+			return
+		}
 		origin := target
 		if gesture != nil && gesture.target != nil {
 			origin = gesture.target
+		}
+		if rt.VisualViewportScale() > 1 {
+			moved, _, _, overflowX, overflowY := rt.PanVisualViewportBy(-deltaX, -deltaY)
+			if moved {
+				rt.MarkVisualViewportScrolled()
+				rt.DispatchVisualViewportEvent("scroll")
+			}
+			// Overflow can scroll the layout viewport.
+			if overflowX != 0 || overflowY != 0 {
+				rt.ScrollChainByTouch(origin, overflowX, overflowY)
+			}
+			return
 		}
 		rt.ScrollChainByTouch(origin, -deltaX, -deltaY)
 	case "up":
@@ -118,13 +189,24 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 		if origin == nil {
 			origin = target
 		}
+		remainingTouches := len(s.touches)
 		end := dom.NewTrustedTouchEvent("touchend", target, s.heldTouchesLocked(), []*dom.Touch{touch})
 		s.opMu.Unlock()
 		rt.DispatchTrustedTouch(target, end)
 		if cancelled {
 			velX, velY = 0, 0
 		}
-		rt.EndTouchScroll(origin, velX, velY)
+		if remainingTouches == 0 {
+			if rt.VisualViewportScale() > 1 || rt.ConsumeVisualViewportScrolled() {
+				// Visual viewport pan/zoom ended.
+				rt.DispatchVisualViewportEvent("scrollend")
+				// Also end any layout scroll turn if we started one? When zoomed we didn't BeginTouchScroll.
+				// If scale==1 but we had visual viewport scroll (e.g. zoom back), no layout fling.
+				rt.EndTouchScroll(origin, 0, 0)
+			} else {
+				rt.EndTouchScroll(origin, velX, velY)
+			}
+		}
 	case "cancel":
 		if touch == nil {
 			s.opMu.Unlock()
@@ -137,9 +219,15 @@ func (s *Session) TestDriverTouchAction(id, phase string, x, y float32) {
 			origin = gesture.target
 		}
 		cancel := dom.NewTrustedTouchEvent("touchcancel", target, s.heldTouchesLocked(), []*dom.Touch{touch})
+		remaining := len(s.touches)
 		s.opMu.Unlock()
 		rt.DispatchTrustedTouch(target, cancel)
-		rt.EndTouchScroll(origin, 0, 0)
+		if remaining == 0 {
+			if rt.ConsumeVisualViewportScrolled() {
+				rt.DispatchVisualViewportEvent("scrollend")
+			}
+			rt.EndTouchScroll(origin, 0, 0)
+		}
 	default:
 		s.opMu.Unlock()
 	}

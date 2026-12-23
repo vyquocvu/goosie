@@ -5526,13 +5526,20 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "background-color":
 		lowerValue := strings.ToLower(strings.TrimSpace(value))
-		if strings.HasPrefix(lowerValue, "contrast-color(") || strings.Contains(lowerValue, "from currentcolor") || (strings.HasPrefix(lowerValue, "color-mix(") && strings.Contains(lowerValue, "currentcolor")) {
+		if lowerValue == "currentcolor" || strings.Contains(lowerValue, "currentcolor") || strings.HasPrefix(lowerValue, "contrast-color(") {
 			cs.BackgroundColorRaw = lowerValue
+			cur := "rgba(" + strconv.Itoa(int(cs.Color.R)) + "," + strconv.Itoa(int(cs.Color.G)) + "," + strconv.Itoa(int(cs.Color.B)) + "," + strconv.FormatFloat(float64(cs.Color.A)/255.0, 'f', -1, 64) + ")"
+			resolved := strings.ReplaceAll(lowerValue, "currentcolor", cur)
+			if c, ok := css.ParseColorWithScheme(resolved, cs.scheme()); ok {
+				cs.BackgroundColor = c
+			}
 			break
 		}
-		if strings.HasPrefix(lowerValue, "color(") {
+		if strings.HasPrefix(lowerValue, "color(") || strings.HasPrefix(lowerValue, "color-mix(") {
 			cs.BackgroundColorRaw = lowerValue
-			cs.BackgroundColor = parseColorValueWithScheme(value, cs.scheme())
+			if c, ok := css.ParseColorWithScheme(value, cs.scheme()); ok {
+				cs.BackgroundColor = c
+			}
 			break
 		}
 		if _, canonOK := css.CanonicalComputedColor(value); canonOK {

@@ -245,11 +245,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("line-height", "normal")
 	}
 	if cs.ColorRaw != "" {
-		if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(cs.ColorRaw, cs.Color)); canonOK {
-			put("color", canon)
-		} else {
-			put("color", cssColor(cs.Color))
-		}
+		put("color", computedColorFunction(cs.ColorRaw, cs.Color))
 	} else {
 		put("color", cssColor(cs.Color))
 	}
@@ -3844,7 +3840,8 @@ func resolveCurrentColorToken(raw string, current css.Color) string {
 }
 
 func computedColorFunction(raw string, current css.Color) string {
-	if canon, canonOK := css.CanonicalComputedColor(resolveCurrentColorToken(raw, current)); canonOK {
+	resolved := resolveCurrentColorToken(raw, current)
+	if canon, canonOK := css.CanonicalComputedColor(resolved); canonOK {
 		return canon
 	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
@@ -3852,21 +3849,14 @@ func computedColorFunction(raw string, current css.Color) string {
 		return colorSRGBString(current)
 	}
 	if strings.HasPrefix(lower, "color(") {
-		return lower
+		return strings.ToLower(strings.TrimSpace(raw))
 	}
-	if strings.HasPrefix(lower, "color-mix(") && strings.Contains(lower, "currentcolor") {
-		inner := strings.TrimSuffix(strings.TrimPrefix(lower, "color-mix("), ")")
-		args := splitTopLevelComma(inner)
-		if len(args) == 3 {
-			other := strings.TrimSpace(args[2])
-			if strings.TrimSpace(args[1]) == "currentcolor" && other != "" {
-				if c, ok := css.ParseColor(other); ok {
-					r := (float64(current.R) + float64(c.R)) / 2 / 255
-					g := (float64(current.G) + float64(c.G)) / 2 / 255
-					b := (float64(current.B) + float64(c.B)) / 2 / 255
-					return "color(srgb " + formatCSSNumber(r) + " " + formatCSSNumber(g) + " " + formatCSSNumber(b) + ")"
-				}
-			}
+	if strings.HasPrefix(lower, "color-mix(") {
+		if s, ok := css.ComputedColorMixString(resolved); ok {
+			return s
+		}
+		if c, ok := css.ParseColor(resolved); ok {
+			return colorSRGBString(c)
 		}
 	}
 	return computedContrastColor(raw, current)

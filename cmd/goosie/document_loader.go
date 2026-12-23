@@ -509,6 +509,21 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			return nil, fmt.Errorf("iframe document exceeds the engine byte limit after decoding")
 		}
 		contentType, _, _ := mime.ParseMediaType(frameResponse.Headers["Content-Type"])
+		if contentType == "" || contentType == "text/html" || contentType == "text/plain" {
+			ext := strings.ToLower(frameURL.Path)
+			switch {
+			case strings.HasSuffix(ext, ".xhtml") || strings.HasSuffix(ext, ".xht"):
+				contentType = "application/xhtml+xml"
+			case strings.HasSuffix(ext, ".xml"):
+				contentType = "application/xml"
+			case strings.HasSuffix(ext, ".svg"):
+				contentType = "image/svg+xml"
+			case strings.HasSuffix(ext, ".html") || strings.HasSuffix(ext, ".htm"):
+				if contentType == "" {
+					contentType = "text/html"
+				}
+			}
+		}
 		var frameDoc *dom.Document
 		limits := dom.ParseLimits{
 			Nodes: engine.MaxDocumentNodes, Depth: engine.MaxDocumentDepth,
@@ -536,14 +551,24 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			return nil, err
 		}
 		if frameDoc != nil {
-			if normalized := engine.NormalizeDocumentEncoding(encoding); normalized != "" {
+			label := encoding
+			ct := ""
+			if frameResponse.Headers != nil {
+				ct = frameResponse.Headers["Content-Type"]
+			}
+			if !strings.Contains(strings.ToLower(ct), "charset=") {
+				if sniffed := engine.SniffMetaCharsetLabel(frameResponse.Body); sniffed != "" {
+					label = sniffed
+				}
+			}
+			if normalized := engine.NormalizeDocumentEncoding(label); normalized != "" {
 				frameDoc.CharacterSet = normalized
-			} else if strings.EqualFold(encoding, "utf-8") {
+			} else if strings.EqualFold(label, "utf-8") {
 				frameDoc.CharacterSet = "UTF-8"
-			} else if strings.HasPrefix(strings.ToLower(encoding), "iso-8859-") {
-				frameDoc.CharacterSet = strings.ToUpper(encoding)
-			} else if encoding != "" {
-				frameDoc.CharacterSet = encoding
+			} else if strings.HasPrefix(strings.ToLower(label), "iso-8859-") {
+				frameDoc.CharacterSet = strings.ToUpper(label)
+			} else if label != "" {
+				frameDoc.CharacterSet = label
 			}
 		}
 		if frameDoc.ContentType == "" {
@@ -796,9 +821,40 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		sessOpts = append(sessOpts, engine.WithMedia(mediaBackend, guardedMedia, resp.URL))
 	}
 	documentText, documentEncoding, _ := resp.TextWithEncoding()
+	if resp.Headers == nil || !strings.Contains(strings.ToLower(resp.Headers["Content-Type"]), "charset=") {
+		if sniffed := engine.SniffMetaCharsetLabel(resp.Body); sniffed != "" {
+			documentEncoding = sniffed
+		}
+	}
 	sessOpts = append(sessOpts, engine.WithDocumentEncoding(documentEncoding))
-	if textualDocument(contentType) {
-		documentText = textDocumentHTML(documentText)
+	switch contentType {
+	case "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml":
+		limits := dom.ParseLimits{
+			Nodes: engine.MaxDocumentNodes, Depth: engine.MaxDocumentDepth,
+			Attributes: engine.MaxAttributes, AttributeBytes: engine.MaxAttributeBytes,
+		}
+		xmlDoc, xmlErr := js.ParseXMLDocumentBounded(documentText, contentType, limits)
+		if xmlErr != nil || xmlDoc == nil {
+			xmlDoc = dom.NewDocument()
+			xmlDoc.IsXML = true
+			xmlDoc.ContentType = contentType
+		}
+		if normalized := engine.NormalizeDocumentEncoding(documentEncoding); normalized != "" {
+			xmlDoc.CharacterSet = normalized
+		} else if strings.EqualFold(documentEncoding, "utf-8") {
+			xmlDoc.CharacterSet = "UTF-8"
+		} else if documentEncoding != "" {
+			xmlDoc.CharacterSet = documentEncoding
+		}
+		if xmlDoc.ContentType == "" {
+			xmlDoc.ContentType = contentType
+		}
+		sessOpts = append(sessOpts, engine.WithDocumentTree(xmlDoc))
+		documentText = ""
+	default:
+		if textualDocument(contentType) {
+			documentText = textDocumentHTML(documentText)
+		}
 	}
 	sess, err := engine.NewSession(documentText, nil, float32(viewportW), sessOpts...)
 	if err != nil {

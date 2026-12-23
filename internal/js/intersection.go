@@ -76,6 +76,7 @@ func (r *Runtime) SetViewportRect(x, y, width, height float32) {
 	r.viewportWidth, r.viewportHeight = width, height
 	r.refreshMediaQueriesLocked()
 	r.viewportMu.Unlock()
+	r.syncVisualViewportSize(float64(width), float64(height))
 	r.scheduleMediaQueryNotify()
 	r.scheduleIntersectionCheck()
 }

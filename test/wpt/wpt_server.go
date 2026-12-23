@@ -99,6 +99,12 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		s.serveDispatcher(w, r)
 		return
 	}
+	if strings.HasSuffix(cleanPath, "/dom/nodes/encoding.py") && r.Method == http.MethodGet {
+		label := r.URL.Query().Get("label")
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=\"%s\">", html.EscapeString(label))
+		return
+	}
 	if strings.HasSuffix(cleanPath, "/redirect.py") && r.Method == http.MethodGet {
 		s.serveRedirect(w, r)
 		return
