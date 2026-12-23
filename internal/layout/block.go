@@ -131,6 +131,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 			obj.H = 0
 			return 0
 		}
+		if obj.Style.Display == style.DisplayTableColumn || obj.Style.Display == style.DisplayTableColumnGroup {
+			return 0
+		}
 		if w, h, ok := replacedSize(a, obj, containingW); ok {
 			if obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
 				obj.W = w
@@ -4885,7 +4888,8 @@ func isBlock(obj *Object) bool {
 		style.DisplayFlex, style.DisplayInlineFlex, style.DisplayInlineBlock,
 		style.DisplayGrid, style.DisplayInlineGrid,
 		style.DisplayTableRow, style.DisplayTableCell, style.DisplayTableCaption,
-		style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+		style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup,
+		style.DisplayTableColumn, style.DisplayTableColumnGroup:
 		return true
 	}
 	return false

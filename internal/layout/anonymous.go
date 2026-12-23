@@ -104,7 +104,7 @@ func wrapStrayTableBoxes(a *Arena, id ObjectID) {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || !isTableInternalDisplay(k.Style.Display) || k.Style.Display == style.DisplayTableCell {
+		if k.Style == nil || k.Style.Display == style.DisplayNone || !isTableInternalDisplay(k.Style.Display) {
 			flush()
 			continue
 		}

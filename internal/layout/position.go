@@ -226,6 +226,15 @@ func stickyOrigin(a *Arena, obj *Object) (float32, float32) {
 	return obj.X, obj.Y
 }
 
+func stickyClimbs(d style.Display) bool {
+	switch d {
+	case style.DisplayInline, style.DisplayTableRow, style.DisplayTableRowGroup,
+		style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+		return true
+	}
+	return false
+}
+
 func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float32, float32) {
 	s := obj.Style
 	parentObj := a.Get(obj.Parent)
@@ -233,7 +242,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 	var px0, py0, px1, py1 float32
 	if hasParent {
 		cbObj := parentObj
-		for cbObj != nil && cbObj.Style != nil && cbObj.Style.Display == style.DisplayInline && cbObj.Parent != 0 {
+		for cbObj != nil && cbObj.Style != nil && cbObj.Parent != 0 && stickyClimbs(cbObj.Style.Display) {
 			cbObj = a.Get(cbObj.Parent)
 		}
 		px0, py0, px1, py1 = cbObj.ContentRect()
@@ -913,11 +922,8 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		} else {
 			srcX, right, ok := inlineExtent(a, id)
-			if ok {
+			if ok && right > srcX {
 				contentW := right - srcX
-				if contentW < 0 {
-					contentW = 0
-				}
 				obj.W = contentW
 				if s.HasRight {
 					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (contentW + extra)
@@ -1130,8 +1136,12 @@ func absposContentW(a *Arena, id ObjectID) (float32, bool) {
 			if isOutOfFlow(k.Style) && (k.Node == nil || !k.Node.Text()) {
 				continue
 			}
-			if k.FirstKid == 0 {
+			isTable := k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable
+			if k.FirstKid == 0 || isTable {
 				if k.W <= 0 {
+					if k.FirstKid != 0 {
+						walk(kid)
+					}
 					continue
 				}
 				x1 := k.X + k.W

@@ -26,8 +26,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	s := obj.Style
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
 	contentY := obj.Y + obj.BorderTop + obj.PaddingTop
+	verticalTable := flexWritingVertical(s)
 	contentW := obj.W
-	if contentW <= 0 {
+	if (contentW <= 0 && resolveBoxWidth(a, s, containingW) < 0) || verticalTable {
 		contentW = containingW - obj.BorderLeft - obj.PaddingLeft - obj.PaddingRight - obj.BorderRight
 	}
 	if contentW < 0 {
@@ -128,31 +129,39 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		available = contentW
 	}
 	percent := tableColumnPercents(a, id, cells, colCount)
-	if autoWidth {
+	if autoWidth || verticalTable {
 		percentSum := float32(0)
 		for _, p := range percent {
 			percentSum += p
 		}
 		natural := sumOf(colMax)
-		if percentSum > 0 && percentSum < 1 {
-			fixed := float32(0)
-			for i := range colMax {
-				if percent[i] <= 0 {
-					fixed += colMax[i]
+		if percentSum > 0 {
+			if percentSum < 1 {
+				fixed := float32(0)
+				for i := range colMax {
+					if percent[i] <= 0 {
+						fixed += colMax[i]
+					}
+				}
+				if guess := fixed / (1 - percentSum); guess > natural {
+					natural = guess
 				}
 			}
-			natural = fixed / (1 - percentSum)
+			for i, p := range percent {
+				if p > 0 {
+					if guess := colMax[i] / p; guess > natural {
+						natural = guess
+					}
+				}
+			}
 		}
 		if natural > available {
 			natural = available
 		}
 		available = natural
-		for i := range colMax {
-			if percent[i] > 0 {
-				colMax[i] = percent[i] * available
-				if colMax[i] < colMin[i] {
-					colMax[i] = colMin[i]
-				}
+		if verticalTable && !autoWidth {
+			if specified := pctLen(a, s.Width, containingW); specified > available {
+				available = specified
 			}
 		}
 		if min := sumOf(colMin); min > available {
@@ -216,6 +225,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 		}
+	} else if hasPercentColumns(percent) {
+		colW = assignPercentColumns(colMin, colMax, colFixed, percent, available)
 	} else {
 		colW = distributeColumns(colMin, colMax, available, colFixed)
 	}
@@ -312,6 +323,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if !s.BorderCollapse {
 		cursor += spacingV
 	}
+	maxContentBottom := float32(0)
 	hasCollapsedRow := false
 	collapsedRows := make([]bool, len(rows))
 	for ri := range rows {
@@ -384,6 +396,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			blockIntoSized(a, cid, cellW)
 			inlineInto(a, cid)
 			cell = a.Get(cid)
+			if verticalTable {
+				if cb := cellContentBottom(a, cid); cb > maxContentBottom {
+					maxContentBottom = cb
+				}
+			}
 			if minCellH >= 0 {
 				contentBottom := cellContentBottom(a, cid)
 				if contentBottom > cell.H {
@@ -731,6 +748,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cursor += k.BorderH()
 	}
 	height := cursor - contentY
+	if verticalTable {
+		if h := obj.DefiniteH; h >= 0 && h >= maxContentBottom {
+			height = h
+		}
+	}
 	if minH > 0 && height < minH {
 		height = minH
 	}
@@ -1188,28 +1210,51 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 					fixed[c.col] = true
 				}
 			}
-			continue
 		}
-		end := minF(float32(c.col+c.colSpan), float32(colCount))
-		span := int(end) - c.col
-		if span < 1 {
-			continue
+	}
+	for span := 2; span <= colCount; span++ {
+		for i := range cells {
+			c := &cells[i]
+			if c.colSpan != span {
+				continue
+			}
+			if firstFixedRow >= 0 && c.row != firstFixedRow {
+				continue
+			}
+			end := minF(float32(c.col+c.colSpan), float32(colCount))
+			covered := int(end) - c.col
+			if covered < 1 {
+				continue
+			}
+			spread := func(need float32, widths []float32) {
+				sum := float32(0)
+				zeros := 0
+				for col := c.col; col < int(end); col++ {
+					sum += widths[col]
+					if widths[col] == 0 {
+						zeros++
+					}
+				}
+				if need <= sum {
+					return
+				}
+				deficit := need - sum
+				if zeros > 0 {
+					share := deficit / float32(zeros)
+					for col := c.col; col < int(end); col++ {
+						if widths[col] == 0 {
+							widths[col] = share
+						}
+					}
+					return
+				}
+				for col := c.col; col < int(end); col++ {
+					widths[col] += deficit * widths[col] / sum
+				}
+			}
+			spread(c.minW, colMin)
+			spread(c.maxW, colMax)
 		}
-		spread := func(need float32, widths []float32) {
-			sum := float32(0)
-			for col := c.col; col < int(end); col++ {
-				sum += widths[col]
-			}
-			if need <= sum {
-				return
-			}
-			share := (need - sum) / float32(span)
-			for col := c.col; col < int(end); col++ {
-				widths[col] += share
-			}
-		}
-		spread(c.minW, colMin)
-		spread(c.maxW, colMax)
 	}
 	return colMin, colMax, fixed
 }
@@ -1248,6 +1293,64 @@ func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
 	}
 	walk(id, false)
 	return collapsed[:index]
+}
+
+func hasPercentColumns(percent []float32) bool {
+	for _, p := range percent {
+		if p > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func assignPercentColumns(colMin, colMax []float32, fixed []bool, percent []float32, available float32) []float32 {
+	widths := make([]float32, len(colMin))
+	used := float32(0)
+	for i := range widths {
+		if percent[i] <= 0 {
+			continue
+		}
+		w := percent[i] * available
+		if w < colMin[i] {
+			w = colMin[i]
+		}
+		widths[i] = w
+		used += w
+	}
+	rest := available - used
+	if rest < 0 {
+		rest = 0
+	}
+	subMin := make([]float32, 0, len(colMin))
+	subMax := make([]float32, 0, len(colMin))
+	subFixed := make([]bool, 0, len(colMin))
+	subIndex := make([]int, 0, len(colMin))
+	for i := range widths {
+		if percent[i] > 0 {
+			continue
+		}
+		subMin = append(subMin, colMin[i])
+		subMax = append(subMax, colMax[i])
+		subFixed = append(subFixed, fixed[i])
+		subIndex = append(subIndex, i)
+	}
+	sub := distributeColumns(subMin, subMax, rest, subFixed)
+	for k, i := range subIndex {
+		widths[i] = sub[k]
+	}
+	if len(subIndex) == 0 && rest > 0 {
+		percentSum := float32(0)
+		for _, p := range percent {
+			percentSum += p
+		}
+		for i := range widths {
+			if percent[i] > 0 && percentSum > 0 {
+				widths[i] += rest * percent[i] / percentSum
+			}
+		}
+	}
+	return widths
 }
 
 func distributeColumns(colMin, colMax []float32, available float32, fixed []bool) []float32 {
