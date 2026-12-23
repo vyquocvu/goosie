@@ -282,9 +282,10 @@ func CompareSpecificity(a1, b1, c1, a2, b2, c2 int) int {
 }
 
 type selBudget struct {
-	depth int
-	work  int
-	inHas bool
+	depth  int
+	work   int
+	inHas  bool
+	strict bool
 }
 
 const (
@@ -316,6 +317,25 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	out := make([]Selector, 0, len(alts))
 	for _, alt := range alts {
 		sel, ok := parseSelector(alt, &selBudget{})
+		if !ok {
+			return nil, fmt.Errorf("css: %q is not a valid selector", s)
+		}
+		out = append(out, sel)
+	}
+	return out, nil
+}
+
+func ParseSelectorListStrict(s string) ([]Selector, error) {
+	if s == "" {
+		return nil, errors.New("css: the provided selector is empty")
+	}
+	alts, ok := splitSelectorListExact(s)
+	if !ok || len(alts) == 0 {
+		return nil, fmt.Errorf("css: %q is not a valid selector list", s)
+	}
+	out := make([]Selector, 0, len(alts))
+	for _, alt := range alts {
+		sel, ok := parseSelector(alt, &selBudget{strict: true})
 		if !ok {
 			return nil, fmt.Errorf("css: %q is not a valid selector", s)
 		}
@@ -391,7 +411,7 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 			ok = false
 		}
 		if lastPseudoElement != "" && cond.Type == CondPseudoClass {
-			if lastPseudoElement == "slotted" || cond.Value == "state" && lastPseudoElement != "part" {
+			if lastPseudoElement == "slotted" || cond.Value == "state" && lastPseudoElement != "part" || cond.Value == "has" {
 				ok = false
 			}
 		}
@@ -632,6 +652,17 @@ func validPseudoClass(c Condition, b *selBudget) bool {
 						}
 					}
 				}
+				if b != nil && b.strict && (cond.Value == "is" || cond.Value == "where") {
+					for _, nested := range splitSelectorList(cond.Pseudo) {
+						nested = strings.TrimSpace(nested)
+						if nested == "" {
+							return false
+						}
+						if inner, ok := parseSelector(nested, b); !ok || len(inner.Parts) != 1 {
+							return false
+						}
+					}
+				}
 			}
 		}
 		return true
@@ -657,8 +688,11 @@ func validPseudoClass(c Condition, b *selBudget) bool {
 	case "not":
 		return validSelectorList(c.Pseudo, false, b)
 	case "is", "where":
-		return validForgivingSelectorList(c.Pseudo)
+		return validForgivingSelectorList(c.Pseudo, b)
 	case "has":
+		if b != nil && b.strict && b.inHas {
+			return false
+		}
 		if b == nil {
 			return validSelectorList(c.Pseudo, true, nil)
 		}
@@ -822,9 +856,27 @@ func validSelectorList(s string, relative bool, b *selBudget) bool {
 	return true
 }
 
-func validForgivingSelectorList(s string) bool {
-	_, splitOK := splitSelectorListExact(s)
-	return splitOK
+func validForgivingSelectorList(s string, b *selBudget) bool {
+	alts, splitOK := splitSelectorListExact(s)
+	if !splitOK {
+		return false
+	}
+	if b == nil || !b.strict {
+		return true
+	}
+	if len(alts) == 0 {
+		return false
+	}
+	for _, alt := range alts {
+		alt = strings.TrimSpace(alt)
+		if alt == "" {
+			return false
+		}
+		if sel, ok := parseSelector(alt, b); !ok || hasPseudoElement(sel) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasPseudoElement(sel Selector) bool {
@@ -2547,11 +2599,12 @@ func (l *siblingList) tagRankOf(n *dom.Node) (int, int) {
 		l.tagRank = make(map[*dom.Node]int, len(l.elems))
 		l.tagTotal = make(map[string]int)
 		for _, c := range l.elems {
-			l.tagTotal[c.Data]++
-			l.tagRank[c] = l.tagTotal[c.Data]
+			key := string(c.Namespace) + "\x00" + c.Data
+			l.tagTotal[key]++
+			l.tagRank[c] = l.tagTotal[key]
 		}
 	}
-	return l.tagRank[n], l.tagTotal[n.Data]
+	return l.tagRank[n], l.tagTotal[string(n.Namespace)+"\x00"+n.Data]
 }
 
 func (ix *SiblingIndex) filteredOf(parent *dom.Node, key any, filters []Selector) *filteredSibs {
@@ -2667,7 +2720,7 @@ func (ix *SiblingIndex) siblingScope(n *dom.Node) *dom.Node {
 
 func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total int) {
 	counts := func(c *dom.Node) bool {
-		if !c.Element() || (ofType && c.Data != n.Data) {
+		if !c.Element() || (ofType && (c.Data != n.Data || c.Namespace != n.Namespace)) {
 			return false
 		}
 		if len(filters) == 0 {

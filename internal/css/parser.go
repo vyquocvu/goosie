@@ -1006,7 +1006,7 @@ func SupportsSelector(text string) bool {
 	if text == "" {
 		return false
 	}
-	selectors, err := ParseSelectorList(text)
+	selectors, err := ParseSelectorListStrict(text)
 	return err == nil && len(selectors) > 0
 }
 

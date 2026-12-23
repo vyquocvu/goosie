@@ -456,6 +456,46 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	return crossLead, mainLead
 }
 
+func clampAbsPosGeometry(a *Arena, id ObjectID) {
+	const lim = float32(1 << 20)
+	obj := a.Get(id)
+	if obj == nil {
+		return
+	}
+	if obj.W > lim {
+		obj.W = lim
+	}
+	if obj.W < 0 {
+		obj.W = 0
+	}
+	if obj.H > lim {
+		obj.H = lim
+	}
+	if obj.H < 0 {
+		obj.H = 0
+	}
+	maxX := lim - obj.W - obj.PaddingLeft - obj.PaddingRight - obj.BorderLeft - obj.BorderRight
+	minX := -lim + obj.BorderLeft
+	maxY := lim - obj.H - obj.PaddingTop - obj.PaddingBottom - obj.BorderTop - obj.BorderBottom
+	minY := -lim + obj.BorderTop
+	dx, dy := float32(0), float32(0)
+	if obj.X > maxX {
+		dx = maxX - obj.X
+	}
+	if obj.Y > maxY {
+		dy = maxY - obj.Y
+	}
+	if obj.X+dx < minX {
+		dx = minX - obj.X
+	}
+	if obj.Y+dy < minY {
+		dy = minY - obj.Y
+	}
+	if dx != 0 || dy != 0 {
+		shiftSubtree(a, id, dx, dy)
+	}
+}
+
 func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
@@ -757,6 +797,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		}
 	}
+	clampAbsPosGeometry(a, id)
 }
 
 func positionAreaOffset(tokens []string, obj, anchor *Object) (float32, float32, bool) {

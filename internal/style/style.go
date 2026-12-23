@@ -6499,7 +6499,18 @@ func resolveLength(v css.Value, auto float32) float32 {
 	if v.Type == css.ValueKeyword && (v.Str == "auto" || v.Str == "") {
 		return auto
 	}
-	return v.ToLength()
+	return clampStyleGeometry(v.ToLength())
+}
+
+func clampStyleGeometry(v float32) float32 {
+	const maxStyleGeometry = 1 << 20
+	if v > maxStyleGeometry {
+		return maxStyleGeometry
+	}
+	if v < -maxStyleGeometry {
+		return -maxStyleGeometry
+	}
+	return v
 }
 
 func insetCalcString(parsed css.Value, value string) string {
@@ -6537,7 +6548,7 @@ func resolveLengthEm(v css.Value, auto, fontSize float32, rootFontSize ...float3
 	if len(rootFontSize) > 0 && rootFontSize[0] > 0 {
 		rem = rootFontSize[0]
 	}
-	return v.ToLengthWithEmAndRem(fontSize, rem)
+	return clampStyleGeometry(v.ToLengthWithEmAndRem(fontSize, rem))
 }
 
 func lengthSpecified(v css.Value) bool {

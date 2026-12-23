@@ -4311,6 +4311,14 @@ func isBlock(obj *Object) bool {
 	if obj.Style == nil || (obj.Node != nil && obj.Node.Text() && obj.flags&flagAnonymous == 0 && obj.Style.Float == style.FloatNone && obj.Style.Position == style.PositionStatic) {
 		return false
 	}
+	if obj.Style.Position == style.PositionAbsolute || obj.Style.Position == style.PositionFixed {
+		switch obj.Style.Display {
+		case style.DisplayNone, style.DisplayContents:
+			return false
+		default:
+			return true
+		}
+	}
 	switch obj.Style.Display {
 	case style.DisplayBlock, style.DisplayListItem, style.DisplayTable, style.DisplayInlineTable,
 		style.DisplayFlex, style.DisplayInlineFlex, style.DisplayInlineBlock,
