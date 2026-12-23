@@ -1195,6 +1195,12 @@ func (r *Runtime) testDriverClick(target goja.Value) {
 		return
 	}
 	for _, typ := range []string{"pointerdown", "mousedown", "pointerup", "mouseup"} {
+		if typ == "pointerdown" && r.opts.OnActiveState != nil {
+			r.opts.OnActiveState(node, true)
+		}
+		if typ == "pointerup" && r.opts.OnActiveState != nil {
+			r.opts.OnActiveState(node, false)
+		}
 		switch typ {
 		case "pointerdown", "pointerup":
 			r.dispatchWithWindowStep(node, dom.NewTrustedPointerEvent(typ, 0, 0, 0))

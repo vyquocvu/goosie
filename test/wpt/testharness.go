@@ -1454,6 +1454,7 @@ const wptTestDriverInputShim = `(function () {
             // after mousedown and before pointerup/mouseup are dispatched.
             if (typeof window.__goosiePointerUp === "function") window.__goosiePointerUp(target, id, action.button);
             routeTouch("up", point);
+            if (pressed) setActive(pressed.activeTarget, false);
             const dragFinished = routePointerAction("up", point, action.button);
             dispatchPointer(target, "pointerUp", action.button, id, point);
             if (action.button === 2) {
@@ -1462,7 +1463,6 @@ const wptTestDriverInputShim = `(function () {
             if (pressed) {
               activePointers.delete(id);
               heldPointer = null;
-              setActive(pressed.activeTarget, false);
               const hadDrag = dragFinished || pressed.dragging;
               if (!hadDrag && action.button === 0 && pressed.target === target && typeof target.click === "function") {
                 const area = imageMapAreaAtPoint(target, point);

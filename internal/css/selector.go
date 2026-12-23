@@ -2552,6 +2552,13 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 				if c.Element() && matchConditions(conds, c, ix) {
 					return true
 				}
+				if c.Element() && c.Data == "slot" {
+					for _, assigned := range c.AssignedNodes() {
+						if assigned.Element() && matchConditions(conds, assigned, ix) {
+							return true
+						}
+					}
+				}
 			}
 			return false
 		case '+':
@@ -2613,6 +2620,13 @@ func walkHasCandidate(root *dom.Node, visit func(*dom.Node) bool) bool {
 	for child := root.FirstChild; child != nil; child = child.NextSibling {
 		if walkHasCandidate(child, visit) {
 			return true
+		}
+		if child.Element() && child.Data == "slot" {
+			for _, assigned := range child.AssignedNodes() {
+				if walkHasCandidate(assigned, visit) {
+					return true
+				}
+			}
 		}
 	}
 	return false
