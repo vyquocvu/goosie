@@ -58,6 +58,7 @@ func (r *Runtime) tickDynamicLinks() bool {
 		r.dispatchDynamicLinkEvent(node, "error")
 		return true
 	}
+	startedAt := r.performanceNow()
 	go func() {
 		resp, err := client.Fetch(context.Background(), href, "GET", nil, nil)
 		r.queueMicrotask(func() error {
@@ -75,6 +76,7 @@ func (r *Runtime) tickDynamicLinks() bool {
 				return nil
 			}
 			r.rememberDynamicLinkCSS(node, string(resp.Body))
+			r.RecordResourceTiming("link", href, startedAt, len(resp.Body), true)
 			r.dispatchDynamicLinkEvent(node, "load")
 			return nil
 		})

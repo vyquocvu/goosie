@@ -61,6 +61,7 @@ const (
 	RoleTime
 	RoleDateTime
 	RoleColorWell
+	RoleSectionHeader
 )
 
 func (r Role) String() string {
@@ -181,6 +182,8 @@ func (r Role) String() string {
 		return "DateTime"
 	case RoleColorWell:
 		return "ColorWell"
+	case RoleSectionHeader:
+		return "sectionheader"
 	default:
 		return "generic"
 	}

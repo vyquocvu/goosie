@@ -341,6 +341,11 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 			authored, _ := b.authoredName(n)
 			return emit(ax.RoleBanner, authored, "", ""), axBubble{}
 		}
+		if !visible {
+			return nil, axBubble{text: label, x0: x0, y0: y0, x1: x1, y1: y1}
+		}
+		authored, _ := b.authoredName(n)
+		return emit(ax.RoleSectionHeader, authored, "", ""), axBubble{}
 	case dom.AtomFooter:
 		if !nestedInSectioningAncestor(n) {
 			if !visible {
