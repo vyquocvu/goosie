@@ -562,6 +562,17 @@ func (r *Runtime) buildAnimationObject(anim *jsAnimation, effect *goja.Object) *
 	_ = obj.Set("__playbackRate__", 1.0)
 	_ = obj.Set("__startTimeMs__", float64(0))
 	_ = obj.Set("__onfinishHandler__", goja.Null())
+	_ = obj.Set("__setCurrentTime__", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return goja.Undefined()
+		}
+		v := call.Arguments[0]
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			return goja.Undefined()
+		}
+		r.setAnimationCurrentTime(anim, v.ToFloat())
+		return goja.Undefined()
+	})
 
 	_ = r.vm.Set("__animObj__", obj)
 	_, _ = r.vm.RunString(`
@@ -588,7 +599,11 @@ func (r *Runtime) buildAnimationObject(anim *jsAnimation, effect *goja.Object) *
 			},
 			set: function(v) {
 				if (v === null || v === undefined) return;
-				obj.__pausedAtMs__ = Number(v);
+				var ms = Number(v);
+				obj.__pausedAtMs__ = ms;
+				if (typeof obj.__setCurrentTime__ === 'function') {
+					obj.__setCurrentTime__(ms);
+				}
 			},
 			configurable: true,
 			enumerable: true
@@ -691,6 +706,54 @@ func (r *Runtime) reverseAnimation(anim *jsAnimation) {
 	}
 }
 
+func (r *Runtime) setAnimationCurrentTime(anim *jsAnimation, ms float64) {
+	if anim == nil {
+		return
+	}
+	t := time.Duration(ms * float64(time.Millisecond))
+	if anim.playState == "running" {
+		anim.startTime = time.Now().Add(-t)
+		_ = anim.obj.Set("__startTimeMs__", float64(anim.startTime.UnixMilli()))
+	} else {
+		anim.pausedAt = t
+		_ = anim.obj.Set("__pausedAtMs__", ms)
+		if anim.playState == "idle" {
+			anim.playState = "paused"
+			_ = anim.obj.Set("__playState__", "paused")
+		}
+	}
+	r.applyAnimationAtCurrentTime(anim, t)
+}
+
+func (r *Runtime) applyAnimationAtCurrentTime(anim *jsAnimation, elapsed time.Duration) {
+	if anim == nil || len(anim.keyframes) == 0 {
+		return
+	}
+	if anim.duration <= 0 {
+		r.applyAnimationAtOffset(anim, animFinalOffset(anim))
+		return
+	}
+	active := elapsed - anim.delay
+	if active < 0 {
+		if anim.fillMode == css.FillBackwards || anim.fillMode == css.FillBoth {
+			r.applyAnimationAtOffset(anim, 0)
+		} else {
+			r.clearAnimatedStyle(anim)
+		}
+		return
+	}
+	totalProgress := float64(active) / float64(anim.duration)
+	if anim.iterCount > 0 && totalProgress >= float64(anim.iterCount) {
+		r.applyAnimationAtOffset(anim, animFinalOffset(anim))
+		return
+	}
+	iteration := int(totalProgress)
+	iterProgress := totalProgress - float64(iteration)
+	offset := animApplyDirection(iterProgress, iteration, anim.direction)
+	eased := anim.easing.Eval(float64(offset))
+	r.applyAnimationAtOffset(anim, float32(eased))
+}
+
 func (r *Runtime) TickAnimations() {
 	reg := getAnimRegistry(r)
 	if reg == nil || len(reg.anims) == 0 {
@@ -704,8 +767,14 @@ func (r *Runtime) TickAnimations() {
 			continue
 		}
 		if anim.playState != "running" {
-			if anim.playState == "paused" || (anim.playState == "finished" &&
-				(anim.fillMode == css.FillForwards || anim.fillMode == css.FillBoth)) {
+			if anim.playState == "paused" {
+				if anim.pausedAt >= 0 {
+					r.applyAnimationAtCurrentTime(anim, anim.pausedAt)
+				}
+				kept = append(kept, anim)
+			} else if anim.playState == "finished" &&
+				(anim.fillMode == css.FillForwards || anim.fillMode == css.FillBoth) {
+				r.applyAnimationAtOffset(anim, animFinalOffset(anim))
 				kept = append(kept, anim)
 			}
 			continue

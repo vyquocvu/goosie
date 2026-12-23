@@ -85,6 +85,11 @@ func (r *Runtime) setupElementInternals() {
 		r.elementInternals[node] = state
 		for _, behaviorState := range behaviorStates {
 			behaviorState.host = node
+			node.CustomSubmitBehavior = true
+			if node.Doc != nil {
+				node.Doc.FullStyleDirty = true
+			}
+			node.StyleDirty = true
 		}
 		if len(behaviorValues) > 0 {
 			state.behaviors = r.frozenBehaviorArray(behaviorValues)
@@ -296,6 +301,74 @@ func (r *Runtime) submitBehaviorFor(value goja.Value) *submitBehaviorState {
 	return r.submitBehaviors[obj]
 }
 
+func (r *Runtime) submitBehaviorForNode(node *dom.Node) (*goja.Object, *submitBehaviorState) {
+	if node == nil || r.submitBehaviors == nil {
+		return nil, nil
+	}
+	for obj, state := range r.submitBehaviors {
+		if state != nil && state.host == node {
+			return obj, state
+		}
+	}
+	return nil, nil
+}
+
+func (r *Runtime) hasSubmitBehavior(node *dom.Node) bool {
+	_, state := r.submitBehaviorForNode(node)
+	return state != nil
+}
+
+func (r *Runtime) submitBehaviorDisabled(node *dom.Node) bool {
+	obj, _ := r.submitBehaviorForNode(node)
+	if obj == nil {
+		return false
+	}
+	v := obj.Get("disabled")
+	return v != nil && v.ToBoolean()
+}
+
+func (r *Runtime) submitBehaviorString(node *dom.Node, name string) string {
+	obj, _ := r.submitBehaviorForNode(node)
+	if obj == nil {
+		return ""
+	}
+	v := obj.Get(name)
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return ""
+	}
+	return v.String()
+}
+
+func (r *Runtime) submitBehaviorBool(node *dom.Node, name string) bool {
+	obj, _ := r.submitBehaviorForNode(node)
+	if obj == nil {
+		return false
+	}
+	v := obj.Get(name)
+	return v != nil && v.ToBoolean()
+}
+
+func (r *Runtime) isCustomSubmitButton(node *dom.Node) bool {
+	if node == nil || node.Namespace != dom.NSHTML {
+		return false
+	}
+	return r.hasSubmitBehavior(node)
+}
+
+func (r *Runtime) isCustomSubmitButtonEnabled(node *dom.Node) bool {
+	if !r.isCustomSubmitButton(node) {
+		return false
+	}
+	if r.submitBehaviorDisabled(node) {
+		return false
+	}
+	if dom.IsFormControlDisabled(node) {
+		return false
+	}
+	return true
+}
+
+
 func (r *Runtime) frozenBehaviorArray(values []goja.Value) goja.Value {
 	items := make([]interface{}, len(values))
 	for i, value := range values {
@@ -386,6 +459,10 @@ func (r *Runtime) setupCustomStateSet() {
 				state.node.CustomStates = make(map[string]bool)
 			}
 			state.node.CustomStates[token] = true
+			if state.node.Doc != nil {
+				state.node.Doc.FullStyleDirty = true
+			}
+			state.node.StyleDirty = true
 			r.notifyMutation()
 		}
 		return call.This
@@ -406,6 +483,10 @@ func (r *Runtime) setupCustomStateSet() {
 		if result.ToBoolean() {
 			if state := r.elementInternalsForStateSet(call.This); state != nil {
 				delete(state.node.CustomStates, token)
+				if state.node.Doc != nil {
+					state.node.Doc.FullStyleDirty = true
+				}
+				state.node.StyleDirty = true
 				r.notifyMutation()
 			}
 		}
@@ -420,6 +501,10 @@ func (r *Runtime) setupCustomStateSet() {
 		if oldSize > 0 {
 			if state := r.elementInternalsForStateSet(call.This); state != nil {
 				clear(state.node.CustomStates)
+				if state.node.Doc != nil {
+					state.node.Doc.FullStyleDirty = true
+				}
+				state.node.StyleDirty = true
 				r.notifyMutation()
 			}
 		}

@@ -311,11 +311,11 @@ func (r *Runtime) requestSubmitWithBeforeNavigation(form, submitter *dom.Node, b
 	if !form.IsConnected() {
 		return false
 	}
-	noValidate := form.HasAttribute("novalidate") || submitter != nil && submitter.HasAttribute("formnovalidate")
+	noValidate := form.HasAttribute("novalidate") || submitter != nil && submitter.HasAttribute("formnovalidate") || (submitter != nil && r.submitBehaviorBool(submitter, "formNoValidate"))
 	if !noValidate && !r.checkFormValidityWithReport(form, true) {
 		return false
 	}
-	event := dom.NewSubmitEvent("submit", true, true, submitter)
+	event := dom.NewSubmitEvent("submit", false, true, submitter)
 	if !dom.DispatchEvent(form, &event.Event) {
 		return false
 	}
@@ -364,10 +364,52 @@ func (r *Runtime) navigateFormTargetWithTarget(form, submitter *dom.Node, target
 	if submitter != nil && submitter.HasAttribute("formtarget") {
 		target = submitter.GetAttribute("formtarget")
 	}
+	if submitter != nil {
+		if v := r.submitBehaviorString(submitter, "formTarget"); v != "" {
+			target = v
+		}
+	}
 	if hasTargetOverride {
 		target = targetOverride
 	}
 	if form.Doc == nil {
+		return
+	}
+	methodEarly := strings.ToLower(form.GetAttribute("method"))
+	if methodEarly == "" {
+		methodEarly = "get"
+	}
+	if submitter != nil && submitter.HasAttribute("formmethod") {
+		methodEarly = strings.ToLower(submitter.GetAttribute("formmethod"))
+	}
+	if submitter != nil {
+		if v := r.submitBehaviorString(submitter, "formMethod"); v != "" {
+			methodEarly = strings.ToLower(v)
+		}
+	}
+	if methodEarly == "dialog" {
+		dialogNode := form.Parent
+		for dialogNode != nil && !(dialogNode.Element() && dialogNode.Data == "dialog") {
+			dialogNode = dialogNode.Parent
+		}
+		if dialogNode != nil && dialogNode.HasAttribute("open") {
+			wasOpenWithFocus := r.hasDialogFocusReturn(dialogNode)
+			if submitter != nil && r.isCustomSubmitButton(submitter) {
+				dialogNode.ReturnValue = r.submitBehaviorString(submitter, "value")
+			} else if submitter != nil && submitter.HasAttribute("value") {
+				dialogNode.ReturnValue = submitter.GetAttribute("value")
+			}
+			dialogNode.RemoveAttribute("open")
+			dialogNode.IsModal = false
+			dialogNode.MarkStyleDirty()
+			if wasOpenWithFocus {
+				r.RestoreDialogFocus(dialogNode)
+			}
+			r.QueueTask(func() {
+				dom.DispatchEvent(dialogNode, dom.NewTrustedEvent("close", false, false))
+			})
+			r.notifyMutation()
+		}
 		return
 	}
 	destination := r
@@ -407,6 +449,11 @@ func (r *Runtime) navigateFormTargetWithTarget(form, submitter *dom.Node, target
 	if submitter != nil && submitter.HasAttribute("formaction") {
 		action = submitter.GetAttribute("formaction")
 	}
+	if submitter != nil {
+		if v := r.submitBehaviorString(submitter, "formAction"); v != "" {
+			action = v
+		}
+	}
 	encoding := formSubmissionEncoding(form)
 	if action == "" {
 		if pageURL := r.documentURL(); pageURL != nil {
@@ -435,9 +482,40 @@ func (r *Runtime) navigateFormTargetWithTarget(form, submitter *dom.Node, target
 		if submitter.HasAttribute("formenctype") {
 			enctype = strings.ToLower(submitter.GetAttribute("formenctype"))
 		}
+		if v := r.submitBehaviorString(submitter, "formMethod"); v != "" {
+			method = strings.ToLower(v)
+		}
+		if v := r.submitBehaviorString(submitter, "formEnctype"); v != "" {
+			enctype = strings.ToLower(v)
+		}
 	}
 	formData := r.formDataForSubmission(form, submitter, encoding)
 	if !form.IsConnected() {
+		return
+	}
+	if method == "dialog" {
+		dialogNode := form.Parent
+		for dialogNode != nil && !(dialogNode.Element() && dialogNode.Data == "dialog") {
+			dialogNode = dialogNode.Parent
+		}
+		if dialogNode != nil && dialogNode.HasAttribute("open") {
+			wasOpenWithFocus := r.hasDialogFocusReturn(dialogNode)
+			if submitter != nil && r.isCustomSubmitButton(submitter) {
+				dialogNode.ReturnValue = r.submitBehaviorString(submitter, "value")
+			} else if submitter != nil && submitter.HasAttribute("value") {
+				dialogNode.ReturnValue = submitter.GetAttribute("value")
+			}
+			dialogNode.RemoveAttribute("open")
+			dialogNode.IsModal = false
+			dialogNode.MarkStyleDirty()
+			if wasOpenWithFocus {
+				r.RestoreDialogFocus(dialogNode)
+			}
+			r.QueueTask(func() {
+				dom.DispatchEvent(dialogNode, dom.NewTrustedEvent("close", false, false))
+			})
+			r.notifyMutation()
+		}
 		return
 	}
 	if method != "get" && method != "post" {
@@ -601,6 +679,9 @@ func (r *Runtime) clickHTMLElement(call goja.FunctionCall) goja.Value {
 	if dom.IsDisableableFormControl(node) && dom.IsFormControlDisabled(node) {
 		return goja.Undefined()
 	}
+	if r.submitBehaviorDisabled(node) {
+		return goja.Undefined()
+	}
 	owner := r.formOwner(node)
 	previousSubmitter, previousActivationFrames := r.activeSubmitter, r.activationFormFrames
 	if owner != nil {
@@ -688,6 +769,9 @@ func (r *Runtime) clickHTMLElement(call goja.FunctionCall) goja.Value {
 		}
 	}
 	if (node.Data == "a" || node.Data == "area") && !dom.IsContentEditable(node) {
+		if node.HasAttribute("download") {
+			return goja.Undefined()
+		}
 		href := strings.TrimSpace(node.GetAttribute("href"))
 		if node.Data == "a" && len(href) >= len("javascript:") && strings.EqualFold(href[:len("javascript:")], "javascript:") {
 			r.runJavaScriptURL(node, href[len("javascript:"):])
@@ -695,7 +779,7 @@ func (r *Runtime) clickHTMLElement(call goja.FunctionCall) goja.Value {
 		}
 		r.activateLink(node)
 	}
-	if isSubmitButton(node) {
+	if (isSubmitButton(node) || r.isCustomSubmitButton(node)) && !dom.IsFormControlDisabled(node) {
 		owner = r.formOwner(node)
 		if owner != nil {
 			r.requestSubmitWithBeforeNavigation(owner, node, func() {
@@ -704,7 +788,7 @@ func (r *Runtime) clickHTMLElement(call goja.FunctionCall) goja.Value {
 				}
 			})
 		}
-	} else if isResetButton(node) {
+	} else if isResetButton(node) && !dom.IsFormControlDisabled(node) {
 		if owner := r.formOwner(node); owner != nil {
 			r.resetFormWithCallbackTiming(owner, true)
 		}
@@ -1134,61 +1218,267 @@ func (r *Runtime) dispatchClickActivation(node *dom.Node, event *dom.Event) bool
 	if node == nil || event == nil {
 		return true
 	}
+	activation := node
+	return r.dispatchClickWithActivation(node, event, activation, false)
+}
+
+func (r *Runtime) dispatchSyntheticClick(node *dom.Node, event *dom.Event) bool {
+	if node == nil || event == nil {
+		return true
+	}
+	if event.AsMouse() == nil {
+		return r.dispatchWithWindowStep(node, event)
+	}
+	activation := nearestClickActivationTarget(node, event.Bubbles())
+	return r.dispatchClickWithActivation(node, event, activation, true)
+}
+
+func nearestClickActivationTarget(node *dom.Node, bubbles bool) *dom.Node {
+	for cur := node; cur != nil; cur = cur.Parent {
+		if hasClickActivationBehavior(cur) {
+			return cur
+		}
+		if !bubbles {
+			break
+		}
+	}
+	return nil
+}
+
+func hasClickActivationBehavior(node *dom.Node) bool {
+	if node == nil || !node.Element() {
+		return false
+	}
+	switch node.Data {
+	case "input":
+		switch strings.ToLower(node.GetAttribute("type")) {
+		case "checkbox", "radio", "submit", "reset", "image", "file", "button", "color", "date", "datetime-local", "month", "time", "week":
+			return true
+		}
+		return false
+	case "button":
+		return true
+	case "a", "area":
+		return node.HasAttribute("href")
+	case "summary":
+		return true
+	case "details":
+		return true
+	case "label":
+		return true
+	case "option":
+		return true
+	}
+	return false
+}
+
+func (r *Runtime) dispatchClickWithActivation(node *dom.Node, event *dom.Event, activation *dom.Node, fullActivation bool) bool {
+	if node == nil || event == nil {
+		return true
+	}
+	if activation == nil {
+		return r.dispatchWithWindowStep(node, event)
+	}
 	var radioMembers []*dom.Node
 	var radioChecked []bool
 	var changed bool
 	var checkboxChecked bool
-	checkbox := node.Data == "input" && strings.EqualFold(node.GetAttribute("type"), "checkbox")
-	radio := node.Data == "input" && strings.EqualFold(node.GetAttribute("type"), "radio")
+	checkbox := activation.Data == "input" && strings.EqualFold(activation.GetAttribute("type"), "checkbox")
+	radio := activation.Data == "input" && strings.EqualFold(activation.GetAttribute("type"), "radio")
+	preClickActivated := checkbox || radio
 	switch {
 	case checkbox:
-		checkboxChecked = node.InputChecked()
+		checkboxChecked = activation.InputChecked()
 		changed = true
-		node.SetInputChecked(!checkboxChecked, true)
-		node.InputIndeterminate = false
+		activation.SetInputChecked(!checkboxChecked, true)
+		activation.InputIndeterminate = false
 	case radio:
-		radioMembers = r.radioButtonGroupMembers(node)
+		radioMembers = r.radioButtonGroupMembers(activation)
 		radioChecked = make([]bool, len(radioMembers))
 		for i, member := range radioMembers {
 			radioChecked[i] = member.InputChecked()
 		}
-		changed = !node.InputChecked()
+		changed = !activation.InputChecked()
 		if changed {
-			r.setInputCheckedness(node, true)
+			r.setInputCheckedness(activation, true)
 		}
 	}
 
 	allowed := r.dispatchWithWindowStep(node, event)
-	if allowed && node.Data == "select" {
-		node.PickerOpen = true
-		r.notifyMutation()
+	if !preClickActivated && fullActivation {
+		// activation behavior for non-checkbox/radio happens after dispatch when not canceled
+		if allowed {
+			r.runSyntheticClickActivation(activation)
+		}
+		return allowed
 	}
-	if allowed && node.Data == "input" && r.HasTransientUserActivation() {
-		typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
-		switch typ {
-		case "color", "date", "datetime-local", "file", "month", "time", "week":
-			r.SetTransientUserActivation(false)
+	if !preClickActivated {
+		if allowed && activation.Data == "select" {
+			activation.PickerOpen = true
+			r.notifyMutation()
 		}
-		if typ == "file" {
-			r.requestFilePicker(node)
+		if allowed && activation.Data == "input" && r.HasTransientUserActivation() {
+			typ := strings.ToLower(strings.TrimSpace(activation.GetAttribute("type")))
+			switch typ {
+			case "color", "date", "datetime-local", "file", "month", "time", "week":
+				r.SetTransientUserActivation(false)
+			}
+			if typ == "file" {
+				r.requestFilePicker(activation)
+			}
 		}
+		return allowed
 	}
 	if !allowed {
 		switch {
 		case checkbox:
-			node.SetInputChecked(checkboxChecked, true)
-			node.InputIndeterminate = false
+			activation.SetInputChecked(checkboxChecked, true)
+			activation.InputIndeterminate = false
 		case radio:
 			for i, member := range radioMembers {
 				member.SetInputChecked(radioChecked[i], true)
 			}
 		}
 	}
-	if changed && allowed && node.IsConnected() {
-		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("input", true, false))
-		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("change", true, false))
+	if changed && allowed && activation.IsConnected() {
+		r.dispatchWithWindowStep(activation, dom.NewTrustedEvent("input", true, false))
+		r.dispatchWithWindowStep(activation, dom.NewTrustedEvent("change", true, false))
 	}
 	return allowed
+}
+
+func (r *Runtime) runSyntheticClickActivation(node *dom.Node) {
+	if node == nil || !node.Element() {
+		return
+	}
+	// labels activate their associated control
+	if node.Data == "label" {
+		if control := r.labelControl(node); control != nil && !dom.IsFormControlDisabled(control) {
+			controlClick := dom.NewTrustedPointerEvent("click", 0, 0, 0)
+			if controlClick.AsPointer() != nil {
+				controlClick.AsPointer().Detail = 1
+			}
+			r.dispatchClickWithActivation(control, controlClick, control, false)
+			if r.opts.OnFocusChange != nil {
+				r.opts.OnFocusChange(control, true)
+			}
+		}
+		return
+	}
+
+	if node.Data == "summary" {
+		for details := node.Parent; details != nil; details = details.Parent {
+			if !details.Element() || details.Data != "details" {
+				continue
+			}
+			firstSummary := (*dom.Node)(nil)
+			for child := details.FirstChild; child != nil; child = child.NextSibling {
+				if child.Element() && child.Data == "summary" {
+					firstSummary = child
+					break
+				}
+			}
+			if firstSummary == node {
+				r.SetDetailsOpen(details, !details.HasAttribute("open"), nil)
+				r.notifyMutation()
+			}
+			return
+		}
+	}
+	if node.Data == "details" {
+		hasSummary := false
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Element() && child.Data == "summary" {
+				hasSummary = true
+				break
+			}
+		}
+		if !hasSummary {
+			r.SetDetailsOpen(node, !node.HasAttribute("open"), nil)
+		}
+		return
+	}
+
+	if node.Data == "input" {
+		typ := strings.ToLower(node.GetAttribute("type"))
+		switch typ {
+		case "file":
+			if !dom.IsFormControlDisabled(node) && r.HasTransientUserActivation() {
+				r.SetTransientUserActivation(false)
+				r.requestFilePicker(node)
+			}
+			return
+		case "submit", "image":
+			if !dom.IsFormControlDisabled(node) {
+				if form := r.formOwner(node); form != nil {
+					r.requestSubmitWithBeforeNavigation(form, node, nil)
+				}
+			}
+			return
+		case "reset":
+			if !dom.IsFormControlDisabled(node) {
+				if form := r.formOwner(node); form != nil {
+					r.resetFormWithCallbackTiming(form, true)
+				}
+			}
+			return
+		}
+	}
+
+	if node.Data == "button" {
+		if dom.IsFormControlDisabled(node) {
+			return
+		}
+		if node.HasAttribute("popovertarget") {
+			formActionTakesPrecedence := r.formOwner(node) != nil && (isSubmitButton(node) || isResetButton(node))
+			if !formActionTakesPrecedence {
+				r.activatePopoverTarget(node, node.GetAttribute("popovertarget"), node.GetAttribute("popovertargetaction"))
+				return
+			}
+		}
+		if node.HasAttribute("commandfor") {
+			if strings.EqualFold(strings.TrimSpace(node.GetAttribute("command")), "toggle") {
+				if target := r.popoverTargetForInvoker(node, node.GetAttribute("commandfor")); target != nil && target.Data == "details" {
+					r.SetDetailsOpen(target, !target.HasAttribute("open"), node)
+					return
+				}
+			}
+			if action, ok := popoverCommandAction(node.GetAttribute("command")); ok {
+				formActionTakesPrecedence := r.formOwner(node) != nil && (isSubmitButton(node) || isResetButton(node))
+				if !formActionTakesPrecedence {
+					r.activatePopoverTarget(node, node.GetAttribute("commandfor"), action)
+					return
+				}
+			}
+		}
+		btnType := strings.ToLower(node.GetAttribute("type"))
+		switch btnType {
+		case "submit", "":
+			if form := r.formOwner(node); form != nil {
+				r.requestSubmitWithBeforeNavigation(form, node, nil)
+			}
+		case "reset":
+			if form := r.formOwner(node); form != nil {
+				r.resetFormWithCallbackTiming(form, true)
+			}
+		}
+		return
+	}
+
+	if (node.Data == "a" || node.Data == "area") && !dom.IsContentEditable(node) {
+		if node.HasAttribute("download") {
+			return
+		}
+		href := strings.TrimSpace(node.GetAttribute("href"))
+		if node.Data == "a" && len(href) >= len("javascript:") && strings.EqualFold(href[:len("javascript:")], "javascript:") {
+			r.runJavaScriptURL(node, href[len("javascript:"):])
+			return
+		}
+		if href != "" {
+			r.activateLink(node)
+		}
+		return
+	}
 }
 
 func (r *Runtime) runJavaScriptURL(anchor *dom.Node, source string) {

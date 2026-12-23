@@ -199,9 +199,19 @@ func (s *Session) pointInsideAncestorClips(arena *layout.Arena, obj *layout.Obje
 	return true
 }
 
+type hitTestResult struct {
+	Node   *dom.Node
+	Pseudo string
+}
+
 func (s *Session) hitTestDocumentAt(doc *dom.Document, arena *layout.Arena, x, y float32) *dom.Node {
+	res := s.hitTestDocumentAtInfo(doc, arena, x, y)
+	return res.Node
+}
+
+func (s *Session) hitTestDocumentAtInfo(doc *dom.Document, arena *layout.Arena, x, y float32) hitTestResult {
 	if s == nil || arena == nil {
-		return nil
+		return hitTestResult{}
 	}
 	if doc != s.Doc {
 		if owner := s.iframeOwner(doc); owner != nil {
@@ -235,7 +245,7 @@ func (s *Session) hitTestDocumentAt(doc *dom.Document, arena *layout.Arena, x, y
 		}
 	}
 	if best < 0 {
-		return nil
+		return hitTestResult{}
 	}
 	bestObj := &objs[best]
 	if bestObj.Node.Data == "iframe" {
@@ -243,13 +253,50 @@ func (s *Session) hitTestDocumentAt(doc *dom.Document, arena *layout.Arena, x, y
 		if childDoc != nil && s.ensureFrameRuntime(bestObj.Node) {
 			if cx, cy, _, _, ok := s.frameContentRect(bestObj.Node); ok {
 				adjX, adjY := s.ancestorScrollOffsetInArena(arena, bestObj)
-				if child := s.hitTestDocumentAt(childDoc, s.layoutArenaForDocument(childDoc), x+adjX-cx, y+adjY-cy); child != nil {
+				if child := s.hitTestDocumentAtInfo(childDoc, s.layoutArenaForDocument(childDoc), x+adjX-cx, y+adjY-cy); child.Node != nil {
 					return child
 				}
 			}
 		}
 	}
-	return bestObj.Node
+	node, pseudo := s.resolveHitTestPseudo(arena, bestObj)
+	return hitTestResult{Node: node, Pseudo: pseudo}
+}
+
+func (s *Session) resolveHitTestPseudo(arena *layout.Arena, obj *layout.Object) (*dom.Node, string) {
+	if s == nil || arena == nil || obj == nil {
+		return nil, ""
+	}
+	for cur := obj; cur != nil; {
+		switch cur.Key.Kind() {
+		case layout.BoxKindPseudoBefore, layout.BoxKindPseudoAfter, layout.BoxKindPseudoFirstLetter:
+			originID := dom.NodeID(cur.Key.NodeID())
+			if id, ok := arena.ForNode(originID); ok {
+				if origin := arena.Get(id); origin != nil && origin.Node != nil {
+					return origin.Node, pseudoNameForKind(cur.Key.Kind())
+				}
+			}
+			return obj.Node, ""
+		}
+		if cur.Parent == 0 {
+			break
+		}
+		cur = arena.Get(cur.Parent)
+	}
+	return obj.Node, ""
+}
+
+func pseudoNameForKind(kind layout.BoxKind) string {
+	switch kind {
+	case layout.BoxKindPseudoBefore:
+		return "::before"
+	case layout.BoxKindPseudoAfter:
+		return "::after"
+	case layout.BoxKindPseudoFirstLetter:
+		return "::first-letter"
+	default:
+		return ""
+	}
 }
 
 func hitStackingRank(arena *layout.Arena, obj *layout.Object) int {
@@ -271,6 +318,19 @@ func (s *Session) gestureNodeAt(x, y float32) *dom.Node {
 		return nil
 	}
 	return s.hitTestDocumentAt(s.Doc, s.Arena, x, y)
+}
+
+func (s *Session) HitTestPseudoAt(x, y float32) (*dom.Node, string) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.Doc == nil || s.Arena == nil {
+		return nil, ""
+	}
+	res := s.hitTestDocumentAtInfo(s.Doc, s.Arena, x, y)
+	if res.Node == nil || res.Pseudo == "" {
+		return nil, ""
+	}
+	return res.Node, res.Pseudo
 }
 
 func (s *Session) iframeLayoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {

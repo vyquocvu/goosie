@@ -690,7 +690,7 @@ func fireBCEvent(r *Runtime, channel *bcObj, ev bcEvent) {
 	_ = eventObj.Set("target", obj)
 	_ = eventObj.Set("currentTarget", obj)
 	_ = eventObj.Set("isTrusted", true)
-	_ = eventObj.Set("timeStamp", time.Now().UnixMilli())
+	_ = eventObj.Set("__timeStamp", float64(time.Now().UnixMilli()))
 	_ = eventObj.Set("preventDefault", func() {})
 	_ = eventObj.Set("stopImmediatePropagation", func() { _ = eventObj.Set("__immediateStopped", true) })
 	dispatchBroadcastEvent(r, channel, eventObj)

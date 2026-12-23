@@ -249,6 +249,16 @@ func (r *Runtime) newCustomElementRegistry(interfaceObject *goja.Object) (*Custo
 	return registry, registryObj
 }
 
+func (r *Runtime) specGet(obj *goja.Object, name string) goja.Value {
+	reflectObj, _ := r.vm.Get("Reflect").(*goja.Object)
+	getFn, _ := goja.AssertFunction(reflectObj.Get("get"))
+	val, err := getFn(goja.Undefined(), obj, r.vm.ToValue(name), obj)
+	if err != nil {
+		panic(err)
+	}
+	return val
+}
+
 func (r *Runtime) jsCustomElementsDefine(call goja.FunctionCall, registry *CustomElementRegistry) goja.Value {
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'define' on 'CustomElementRegistry': 2 arguments required"))
@@ -295,14 +305,14 @@ func (r *Runtime) jsCustomElementsDefine(call goja.FunctionCall, registry *Custo
 	if !ok {
 		panic(r.vm.NewTypeError("Custom element constructor must have an object prototype"))
 	}
-	prototypeValue := constructorObject.Get("prototype")
+	prototypeValue := r.specGet(constructorObject, "prototype")
 	prototype, ok := prototypeValue.(*goja.Object)
 	if !ok {
 		panic(r.vm.NewTypeError("Custom element constructor prototype must be an object"))
 	}
 	callbacks := make(map[string]goja.Value)
 	for _, callbackName := range []string{"connectedCallback", "disconnectedCallback", "connectedMoveCallback", "adoptedCallback", "attributeChangedCallback"} {
-		callback := prototype.Get(callbackName)
+		callback := r.specGet(prototype, callbackName)
 		if callback == nil || goja.IsUndefined(callback) {
 			callbacks[callbackName] = goja.Undefined()
 			continue
@@ -333,13 +343,14 @@ func (r *Runtime) jsCustomElementsDefine(call goja.FunctionCall, registry *Custo
 
 	var observed []string
 	if _, hasAttributeChanged := callbacks["attributeChangedCallback"]; hasAttributeChanged && !goja.IsUndefined(callbacks["attributeChangedCallback"]) {
-		if obs := constructorObject.Get("observedAttributes"); obs != nil && !goja.IsUndefined(obs) {
+		obs := r.specGet(constructorObject, "observedAttributes")
+		if obs != nil && !goja.IsUndefined(obs) {
 			observed = r.customElementStringSequence(obs)
 		}
 	}
 	disableShadow := false
 	disableInternals := false
-	disabledFeatures := constructorObject.Get("disabledFeatures")
+	disabledFeatures := r.specGet(constructorObject, "disabledFeatures")
 	if disabledFeatures != nil && !goja.IsUndefined(disabledFeatures) {
 		for _, feature := range r.customElementStringSequence(disabledFeatures) {
 			if feature == "shadow" {
@@ -350,11 +361,11 @@ func (r *Runtime) jsCustomElementsDefine(call goja.FunctionCall, registry *Custo
 			}
 		}
 	}
-	formAssociated := constructorObject.Get("formAssociated")
+	formAssociated := r.specGet(constructorObject, "formAssociated")
 	isFormAssociated := formAssociated != nil && formAssociated.ToBoolean()
 	if isFormAssociated {
 		for _, callbackName := range []string{"formAssociatedCallback", "formResetCallback", "formDisabledCallback", "formStateRestoreCallback"} {
-			callback := prototype.Get(callbackName)
+			callback := r.specGet(prototype, callbackName)
 			if callback == nil || goja.IsUndefined(callback) {
 				callbacks[callbackName] = goja.Undefined()
 				continue
@@ -421,50 +432,6 @@ func (r *Runtime) jsCustomElementsDefine(call goja.FunctionCall, registry *Custo
 }
 
 func (r *Runtime) installProxyCustomElementHasInstance(constructor *goja.Object) {
-	if constructor == nil {
-		return
-	}
-	proxy, ok := constructor.Export().(goja.Proxy)
-	if !ok {
-		return
-	}
-	target := proxy.Target()
-	if target == nil {
-		return
-	}
-	function, ok := r.vm.Get("Function").(*goja.Object)
-	if !ok {
-		return
-	}
-	functionPrototype, ok := function.Get("prototype").(*goja.Object)
-	if !ok {
-		return
-	}
-	defaultHasInstance := functionPrototype.GetSymbol(goja.SymHasInstance)
-	if defaultHasInstance == nil || !target.GetSymbol(goja.SymHasInstance).StrictEquals(defaultHasInstance) {
-		return
-	}
-	hasInstance := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		constructor, ok := call.This.(*goja.Object)
-		if !ok {
-			return r.vm.ToValue(false)
-		}
-		prototype, ok := constructor.Get("prototype").(*goja.Object)
-		if !ok {
-			panic(r.vm.NewTypeError("Function has non-object prototype in instanceof check"))
-		}
-		instance, ok := call.Argument(0).(*goja.Object)
-		if !ok {
-			return r.vm.ToValue(false)
-		}
-		for current := instance.Prototype(); current != nil; current = current.Prototype() {
-			if current == prototype {
-				return r.vm.ToValue(true)
-			}
-		}
-		return r.vm.ToValue(false)
-	})
-	_ = target.DefineDataPropertySymbol(goja.SymHasInstance, hasInstance, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
 func isHTMLUnknownElementName(name string) bool {
@@ -1319,7 +1286,7 @@ func (r *Runtime) customElementDefinitionException(name, message string) goja.Va
 }
 
 func (r *Runtime) upgradeCustomElements(name string, registry *CustomElementRegistry, doc *dom.Document) {
-	if doc == nil {
+	if doc == nil || !r.documentHasBrowsingContext(doc) {
 		return
 	}
 	def := r.customElementDefinitionIn(registry, name)
@@ -1332,9 +1299,11 @@ func (r *Runtime) upgradeCustomElements(name string, registry *CustomElementRegi
 		if n.Type == dom.NodeElement && r.customElementDefinitionFromSet(n, map[string]*customElementDefinition{name: def}) == def && r.customElementRegistryForNode(n) == registry {
 			if !r.isCustomElementInstance(n, def) && !r.isFailedCustomElement(n) {
 				wasConnected := n.IsConnected()
-				r.upgradeElementInRegistry(n, def, false, false, registry)
-				if wasConnected && r.isCustomElementInstance(n, def) {
-					r.invokeConnectedCallback(n)
+				if wasConnected {
+					r.upgradeElementInRegistry(n, def, false, false, registry)
+					if r.isCustomElementInstance(n, def) {
+						r.invokeConnectedCallback(n)
+					}
 				}
 			}
 		}
@@ -1480,7 +1449,7 @@ func (r *Runtime) functionRealm(newTarget *goja.Object, fallback *Runtime) *Runt
 			explicitRealm = true
 		}
 		next := r.iframeImportedFunctionAliases[current]
-		if next == nil {
+		if next == nil && (len(r.iframeImportedFunctionAliases) > 0 || len(r.iframeImportedFunctionRealms) > 0) {
 			if proxy, ok := current.Export().(goja.Proxy); ok {
 				next = proxy.Target()
 			}
@@ -2013,6 +1982,7 @@ func (r *Runtime) failCustomElementConstruction(node *dom.Node, fallback *goja.O
 		}
 	}
 	event := dom.NewErrorEvent("error", false, false, message, "", 0, 0, errorValue)
+	event.ErrorSource = r
 	r.dispatchWithWindowStep(&r.domDoc.Node, &event.Event)
 }
 

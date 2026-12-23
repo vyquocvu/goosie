@@ -139,6 +139,11 @@ func (e *Event) ClearPropagationFlags() {
 
 func (e *Event) TimeStamp() time.Time { return e.timeStamp }
 
+type PseudoElement struct {
+	Element *Node
+	Name    string
+}
+
 type MouseEvent struct {
 	Event
 	ClientX       int32
@@ -146,6 +151,7 @@ type MouseEvent struct {
 	ScreenX       int32
 	ScreenY       int32
 	RelatedTarget *Node
+	PseudoTarget  *PseudoElement
 	Button        int
 	Buttons       int
 	Detail        int
@@ -237,11 +243,12 @@ func NewTrustedTouchEvent(typ string, target *Node, touches, changed []*Touch) *
 
 type ErrorEvent struct {
 	Event
-	Message  string
-	Filename string
-	Lineno   uint32
-	Colno    uint32
-	Error    any
+	Message     string
+	Filename    string
+	Lineno      uint32
+	Colno       uint32
+	Error       any
+	ErrorSource any
 }
 
 type HashChangeEvent struct {

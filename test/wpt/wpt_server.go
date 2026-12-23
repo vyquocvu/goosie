@@ -1,6 +1,7 @@
 package wpt
 
 import (
+	"strconv"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -98,6 +99,14 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		s.serveDispatcher(w, r)
 		return
 	}
+	if strings.HasSuffix(cleanPath, "/redirect.py") && r.Method == http.MethodGet {
+		s.serveRedirect(w, r)
+		return
+	}
+	if strings.HasSuffix(cleanPath, "/contenttype_setter.py") && r.Method == http.MethodGet {
+		s.serveContentTypeSetter(w, r)
+		return
+	}
 	if r.Method == http.MethodPost && (strings.HasSuffix(cleanPath, "/echo-content.py") || strings.HasSuffix(cleanPath, "/echo-content-escaped.py")) {
 		s.serveEchoContent(w, r, strings.HasSuffix(cleanPath, "/echo-content-escaped.py"))
 		return
@@ -138,6 +147,8 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case filepath.Ext(absPath) == ".xhtml" || filepath.Ext(absPath) == ".xht":
 		w.Header().Set("Content-Type", "application/xhtml+xml")
+	case filepath.Ext(absPath) == ".xml":
+		w.Header().Set("Content-Type", "application/xml")
 	case filepath.Ext(absPath) == ".html" || filepath.Ext(absPath) == ".htm":
 		w.Header().Set("Content-Type", "text/html")
 	case filepath.Ext(absPath) == ".js":
@@ -201,6 +212,51 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeFile(w, r, absPath)
+}
+
+func (s *Server) serveContentTypeSetter(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	typeName := q.Get("type")
+	subtype := q.Get("subtype")
+	if typeName != "" && subtype != "" {
+		w.Header().Set("Content-Type", typeName+"/"+subtype)
+	}
+	if q.Get("removeContentType") != "" {
+		w.Header().Del("Content-Type")
+	}
+	content := "<head>"
+	mimeHead := q.Get("mime")
+	if mimeHead == "" {
+		mimeHead = q.Get("mimeHead")
+	}
+	if mimeHead != "" {
+		content += `<meta http-equiv="Content-Type" content="` + mimeHead + `; charset=utf-8"/>`
+	}
+	content += "</head>"
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(content))
+}
+
+func (s *Server) serveRedirect(w http.ResponseWriter, r *http.Request) {
+	status := http.StatusFound
+	if raw := r.URL.Query().Get("status"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 300 && n <= 399 {
+			status = n
+		}
+	}
+	location := r.URL.Query().Get("location")
+	if location == "" {
+		http.Error(w, "missing location", http.StatusBadRequest)
+		return
+	}
+	if r.URL.Query().Get("enable-cors") != "" {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+	}
+	w.Header().Set("Location", location)
+	w.WriteHeader(status)
 }
 
 func (s *Server) serveDispatcher(w http.ResponseWriter, r *http.Request) {

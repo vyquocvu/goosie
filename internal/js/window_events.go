@@ -348,7 +348,11 @@ func (r *Runtime) fireWindowListeners(ev *dom.Event, capture bool) {
 				if errorEvent := ev.AsError(); errorEvent != nil {
 					var errorValue goja.Value
 					if value, ok := errorEvent.Error.(goja.Value); ok {
-						errorValue = value
+						if source, _ := errorEvent.ErrorSource.(*Runtime); source != nil && source != r {
+							errorValue = importRuntimeValue(source, r, value)
+						} else {
+							errorValue = value
+						}
 					} else {
 						errorValue = r.vm.ToValue(errorEvent.Error)
 					}
@@ -364,10 +368,29 @@ func (r *Runtime) fireWindowListeners(ev *dom.Event, capture bool) {
 			}
 		}
 		currentEventIsPreserved := (r.reportingWindowError || r.preserveWindowErrorEvent) && ev.Type == "error" && r.legacyWindowEvent != nil && !goja.IsUndefined(r.legacyWindowEvent)
+		listenerRealm := r
+		if l.fnVal != nil {
+			if obj, ok := l.fnVal.(*goja.Object); ok {
+				if realm := r.iframeImportedFunctionRealms[obj]; realm != nil {
+					listenerRealm = realm
+				} else if resolved := r.runtimeForFunctionObject(obj); resolved != nil {
+					listenerRealm = resolved
+				}
+			}
+		}
+		run := invoke
+		if listenerRealm != r && listenerRealm != nil {
+			listenerEvent := listenerRealm.wrapEvent(ev)
+			preserveListener := (listenerRealm.reportingWindowError || listenerRealm.preserveWindowErrorEvent) && ev.Type == "error" && listenerRealm.legacyWindowEvent != nil && !goja.IsUndefined(listenerRealm.legacyWindowEvent)
+			if !preserveListener {
+				inner := run
+				run = func() { listenerRealm.withCurrentEvent(listenerEvent, inner) }
+			}
+		}
 		if currentEventIsPreserved {
-			invoke()
+			run()
 		} else {
-			r.withCurrentEvent(wrapped, invoke)
+			r.withCurrentEvent(wrapped, run)
 		}
 		ev.SetInPassiveListener(false)
 		if !l.handler || err != nil || result == nil || goja.IsNull(result) || goja.IsUndefined(result) {
@@ -546,6 +569,7 @@ func (r *Runtime) jsWindowDispatchEvent(call goja.FunctionCall) goja.Value {
 			errorValue = goja.Null()
 		}
 		errorEvent := dom.NewErrorEvent(typ, bubbles, cancelable, readString("message"), readString("filename"), readUint32("lineno"), readUint32("colno"), errorValue)
+		errorEvent.ErrorSource = r
 		ev = &errorEvent.Event
 	} else if markerName == "MessageEvent" {
 		data := object.Get("data")

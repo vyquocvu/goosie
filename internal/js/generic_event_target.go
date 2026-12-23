@@ -60,17 +60,61 @@ func (r *Runtime) initializeGenericEventTarget(target *goja.Object) {
 }
 
 func (r *Runtime) jsCreateLegacyEvent(interfaceName string) goja.Value {
-	switch interfaceName {
-	case "BeforeUnloadEvent", "CompositionEvent", "CustomEvent", "DeviceMotionEvent", "DeviceOrientationEvent",
-		"DragEvent", "Event", "Events", "FocusEvent", "HashChangeEvent", "HTMLEvents", "KeyboardEvent",
-		"MessageEvent", "MouseEvent", "MouseEvents", "StorageEvent", "SVGEvents", "TextEvent", "UIEvent", "UIEvents":
+	canonical := ""
+	switch asciiLowerString(interfaceName) {
+	case "beforeunloadevent":
+		canonical = "BeforeUnloadEvent"
+	case "compositionevent":
+		canonical = "CompositionEvent"
+	case "customevent":
+		canonical = "CustomEvent"
+	case "devicemotionevent":
+		canonical = "DeviceMotionEvent"
+	case "deviceorientationevent":
+		canonical = "DeviceOrientationEvent"
+	case "dragevent":
+		canonical = "DragEvent"
+	case "event", "events", "htmlevents", "svgevents":
+		canonical = "Event"
+	case "focusevent":
+		canonical = "FocusEvent"
+	case "hashchangeevent":
+		canonical = "HashChangeEvent"
+	case "keyboardevent":
+		canonical = "KeyboardEvent"
+	case "messageevent":
+		canonical = "MessageEvent"
+	case "mouseevent", "mouseevents":
+		canonical = "MouseEvent"
+	case "storageevent":
+		canonical = "StorageEvent"
+	case "textevent":
+		canonical = "TextEvent"
+	case "touchevent":
+		canonical = "TouchEvent"
+	case "uievent", "uievents":
+		canonical = "UIEvent"
 	default:
 		panic(r.domError("NotSupportedError", "The requested event interface is not supported"))
 	}
+	if canonical == "TouchEvent" {
+		if _, ok := r.vm.Get("TouchEvent").(*goja.Object); !ok {
+			panic(r.domError("NotSupportedError", "The requested event interface is not supported"))
+		}
+	}
 	event := r.vm.NewObject()
-	if ctor, ok := r.vm.Get("Event").(*goja.Object); ok {
+	protoSet := false
+	if ctor, ok := r.vm.Get(canonical).(*goja.Object); ok {
 		if proto, ok := ctor.Get("prototype").(*goja.Object); ok {
 			_ = event.SetPrototype(proto)
+			protoSet = true
+		}
+	}
+	if !protoSet {
+		if ctor, ok := r.vm.Get("Event").(*goja.Object); ok {
+			if proto, ok := ctor.Get("prototype").(*goja.Object); ok {
+				_ = event.SetPrototype(proto)
+			}
 		}
 	}
 	_ = event.Set("type", "")
@@ -88,7 +132,7 @@ func (r *Runtime) jsCreateLegacyEvent(interfaceName string) goja.Value {
 	_ = event.Set("__dispatching", false)
 	_ = event.Set("__initialized", false)
 	_ = event.Set("__goosieEvent", true)
-	_ = event.Set("timeStamp", r.eventTimestampNow())
+	_ = event.Set("__timeStamp", r.eventTimestampNow())
 	_ = event.Set("__composedPath", r.vm.NewArray())
 	_ = event.Set("preventDefault", func() {
 		if event.Get("cancelable").ToBoolean() && !event.Get("__passiveListener").ToBoolean() {
@@ -366,9 +410,33 @@ func (r *Runtime) dispatchGenericEvent(call goja.FunctionCall) goja.Value {
 				if listener.fn != nil {
 					_, callbackErr = listener.fn(target, event)
 				} else {
-					handler := listener.value.ToObject(r.vm).Get("handleEvent")
-					if fn, ok := goja.AssertFunction(handler); ok {
-						_, callbackErr = fn(listener.value, event)
+					realm := listener.realm
+					if realm == nil {
+						realm = r
+					}
+					var handler goja.Value
+					var getErr error
+					func() {
+						defer func() {
+							if rec := recover(); rec != nil {
+								if ex, ok := rec.(*goja.Exception); ok {
+									getErr = ex
+								} else {
+									panic(rec)
+								}
+							}
+						}()
+						handler = listener.value.ToObject(r.vm).Get("handleEvent")
+					}()
+					if getErr != nil {
+						callbackErr = getErr
+					} else {
+						fn, ok := goja.AssertFunction(handler)
+						if !ok {
+							_, callbackErr = realm.vm.RunString("throw new TypeError('EventListener.handleEvent is not a function')")
+						} else {
+							_, callbackErr = fn(listener.value, event)
+						}
 					}
 				}
 			})

@@ -179,6 +179,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("overflow", overflowKeyword(cs.Overflow))
 	put("overflow-x", overflowKeyword(cs.OverflowX))
 	put("overflow-y", overflowKeyword(cs.OverflowY))
+	put("overscroll-behavior-x", defaultKeyword(cs.OverscrollBehaviorX, "auto"))
+	put("overscroll-behavior-y", defaultKeyword(cs.OverscrollBehaviorY, "auto"))
+	put("overscroll-behavior", defaultKeyword(cs.OverscrollBehaviorX, "auto")+" "+defaultKeyword(cs.OverscrollBehaviorY, "auto"))
 	put("touch-action", defaultKeyword(rare.TouchAction, "auto"))
 	put("scroll-behavior", defaultKeyword(rare.ScrollBehavior, "auto"))
 	put("scroll-snap-type", scrollSnapTypeValue(cs))
@@ -794,7 +797,7 @@ func backgroundImageValue(cs *style.ComputedStyle) string {
 func canonicalListStyleImageSpecified(value string) string {
 	trimmed := strings.TrimSpace(value)
 	open := strings.Index(trimmed, "(")
-	if open < 0 || !strings.HasSuffix(trimmed, ")") {
+	if open < 0 {
 		return trimmed
 	}
 	name := strings.TrimSpace(trimmed[:open])
@@ -802,7 +805,21 @@ func canonicalListStyleImageSpecified(value string) string {
 	if !strings.Contains(lowerName, "gradient") {
 		return trimmed
 	}
-	inner := trimmed[open+1 : len(trimmed)-1]
+	inner := trimmed[open+1:]
+	if strings.HasSuffix(inner, ")") {
+		depth := 0
+		for i := 0; i < len(trimmed); i++ {
+			switch trimmed[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+		}
+		if depth == 0 {
+			inner = inner[:len(inner)-1]
+		}
+	}
 	parts := splitTopLevelComma(inner)
 	for i, part := range parts {
 		fields := strings.Fields(part)
@@ -2843,11 +2860,26 @@ func canonicalPositionLength(token string, fontSize float32) string {
 }
 
 func gradientFunctionName(value string) (string, string, bool) {
-	lower := strings.ToLower(strings.TrimSpace(value))
+	trimmed := strings.TrimSpace(value)
+	lower := strings.ToLower(trimmed)
 	for _, name := range []string{"repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient", "linear-gradient", "radial-gradient", "conic-gradient"} {
-		if strings.HasPrefix(lower, name+"(") && strings.HasSuffix(strings.TrimSpace(value), ")") {
-			trimmed := strings.TrimSpace(value)
-			return name, trimmed[len(name)+1 : len(trimmed)-1], true
+		if strings.HasPrefix(lower, name+"(") {
+			inner := trimmed[len(name)+1:]
+			if strings.HasSuffix(inner, ")") {
+				depth := 0
+				for i := 0; i < len(trimmed); i++ {
+					switch trimmed[i] {
+					case '(':
+						depth++
+					case ')':
+						depth--
+					}
+				}
+				if depth == 0 {
+					inner = inner[:len(inner)-1]
+				}
+			}
+			return name, inner, true
 		}
 	}
 	return "", "", false
@@ -2874,7 +2906,7 @@ func canonicalGradientLayer(value string, color css.Color, fontSize, lineHeight 
 	canonicalDesc := normalizeGradientDescriptor(name, descriptor, fontSize, lineHeight)
 	stops := make([]string, 0, len(parts)-start)
 	for _, part := range parts[start:] {
-		stops = append(stops, canonicalGradientStop(part, color, fontSize, lineHeight))
+		stops = append(stops, canonicalGradientStops(part, color, fontSize, lineHeight)...)
 	}
 	out := make([]string, 0, len(stops)+1)
 	if canonicalDesc != "" {
@@ -2905,7 +2937,7 @@ func gradientStartsColor(part string) bool {
 	return false
 }
 
-func canonicalGradientStop(part string, color css.Color, fontSize, lineHeight float32) string {
+func canonicalGradientStops(part string, color css.Color, fontSize, lineHeight float32) []string {
 	fields := splitTopLevelSpaceTokens(strings.TrimSpace(part))
 	out := make([]string, 0, len(fields))
 	for _, field := range fields {
@@ -2922,9 +2954,40 @@ func canonicalGradientStop(part string, color css.Color, fontSize, lineHeight fl
 			out = append(out, canonicalGradientAngle(field, fontSize))
 			continue
 		}
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueFunc || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueLength {
+			resolved := gradientLengthToken(field, fontSize, lineHeight, false)
+			if resolved != "" {
+				out = append(out, resolved)
+				continue
+			}
+		}
 		out = append(out, field)
 	}
-	return strings.Join(out, " ")
+	if len(out) >= 3 {
+		colorField := out[0]
+		if strings.HasPrefix(strings.ToLower(colorField), "rgb(") || strings.HasPrefix(strings.ToLower(colorField), "rgba(") || strings.HasPrefix(strings.ToLower(colorField), "hsl(") || strings.HasPrefix(strings.ToLower(colorField), "hsla(") || strings.HasPrefix(strings.ToLower(colorField), "hwb(") || strings.HasPrefix(strings.ToLower(colorField), "lab(") || strings.HasPrefix(strings.ToLower(colorField), "oklab(") || strings.HasPrefix(strings.ToLower(colorField), "lch(") || strings.HasPrefix(strings.ToLower(colorField), "oklch(") || strings.HasPrefix(strings.ToLower(colorField), "color(") || strings.HasPrefix(strings.ToLower(colorField), "color-mix(") {
+			allPos := true
+			for _, p := range out[1:] {
+				pv := css.ParseValue(p)
+				if pv.Type != css.ValuePercentage && pv.Type != css.ValueLength && pv.Type != css.ValueFunc && pv.Type != css.ValueNumber {
+					// allow numeric 0
+					if !(pv.Type == css.ValueNumber && pv.Num == 0) {
+						allPos = false
+						break
+					}
+				}
+			}
+			if allPos {
+			expanded := make([]string, 0, len(out)-1)
+			for _, p := range out[1:] {
+				expanded = append(expanded, colorField+" "+p)
+			}
+			return expanded
+			}
+		}
+	}
+	return []string{strings.Join(out, " ")}
 }
 
 func isAngleGradientToken(value string) bool {
@@ -2939,9 +3002,93 @@ func isAngleGradientToken(value string) bool {
 	return false
 }
 
+func evalAngleCalcDeg(value string) (float64, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(lower, ")") {
+		return 0, false
+	}
+	inner := strings.TrimSpace(value[len("calc(") : len(value)-1])
+	expr := replaceAngleUnitsToDegPx(inner)
+	if expr == "" {
+		return 0, false
+	}
+	v, ok := css.EvalFunc("calc", expr, 16, 1440, 900)
+	if !ok {
+		return 0, false
+	}
+	return float64(v), true
+}
+
+func replaceAngleUnitsToDegPx(expr string) string {
+	var b strings.Builder
+	sawUnit := false
+	for i := 0; i < len(expr); {
+		ch := expr[i]
+		if (ch >= '0' && ch <= '9') || ((ch == '-' || ch == '+') && i+1 < len(expr) && ((expr[i+1] >= '0' && expr[i+1] <= '9') || expr[i+1] == '.')) || (ch == '.' && i+1 < len(expr) && expr[i+1] >= '0' && expr[i+1] <= '9') {
+			j := i
+			if j < len(expr) && (expr[j] == '+' || expr[j] == '-') {
+				j++
+			}
+			for j < len(expr) && ((expr[j] >= '0' && expr[j] <= '9') || expr[j] == '.') {
+				j++
+			}
+			if j < len(expr) && (expr[j] == 'e' || expr[j] == 'E') {
+				k := j + 1
+				if k < len(expr) && (expr[k] == '+' || expr[k] == '-') {
+					k++
+				}
+				digits := k < len(expr) && expr[k] >= '0' && expr[k] <= '9'
+				for k < len(expr) && expr[k] >= '0' && expr[k] <= '9' {
+					k++
+				}
+				if digits {
+					j = k
+				}
+			}
+			numStr := expr[i:j]
+			lower := strings.ToLower(expr[j:])
+			scale := 0.0
+			unitLen := 0
+			switch {
+			case strings.HasPrefix(lower, "turn"):
+				scale, unitLen = 360, 4
+			case strings.HasPrefix(lower, "grad"):
+				scale, unitLen = 0.9, 4
+			case strings.HasPrefix(lower, "rad"):
+				scale, unitLen = 57.29577951308232, 3
+			case strings.HasPrefix(lower, "deg"):
+				scale, unitLen = 1, 3
+			}
+			if unitLen > 0 {
+				n, err := strconv.ParseFloat(numStr, 64)
+				if err != nil {
+					return ""
+				}
+				b.WriteString(strconv.FormatFloat(n*scale, 'f', 6, 64))
+				b.WriteString("px")
+				sawUnit = true
+				i = j + unitLen
+				continue
+			}
+			b.WriteString(expr[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	if !sawUnit {
+		return ""
+	}
+	return b.String()
+}
+
 func canonicalGradientAngle(value string, fontSize float32) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if strings.HasPrefix(lower, "calc(") {
+		if v, ok := evalAngleCalcDeg(value); ok {
+			return trimFixedNumber(strconv.FormatFloat(v, 'f', 4, 64)) + "deg"
+		}
 		parsed := css.ParseValue(value)
 		if parsed.Type == css.ValueFunc {
 			if v, ok := css.EvalFuncWithRem(parsed.Func, parsed.Str, fontSize, 16, 1440, 900); ok {
@@ -3087,6 +3234,10 @@ func normalizeGradientDescriptor(name, descriptor string, fontSize, lineHeight f
 		parsed := css.ParseValue(fields[i])
 		if publicSize && (parsed.Type == css.ValueLength || parsed.Type == css.ValuePercentage || parsed.Type == css.ValueFunc) {
 			out = append(out, gradientLengthToken(fields[i], fontSize, lineHeight, true))
+			continue
+		}
+		if isAngleGradientToken(strings.ToLower(fields[i])) {
+			out = append(out, canonicalGradientAngle(fields[i], fontSize))
 			continue
 		}
 		out = append(out, fields[i])

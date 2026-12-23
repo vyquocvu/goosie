@@ -2074,7 +2074,9 @@ func (r *Runtime) overscrollChainingBlocked(node *dom.Node, xAxis bool) bool {
 		}
 	}
 	if v, ok := style["overscroll-behavior"]; ok {
-		fields := strings.Fields(normalizeScrollToken(v))
+		v = strings.ToLower(strings.TrimSpace(v))
+		v = strings.TrimSuffix(v, "!important")
+		fields := strings.Fields(strings.TrimSpace(v))
 		token := ""
 		if len(fields) >= 2 {
 			if xAxis {

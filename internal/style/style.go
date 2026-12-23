@@ -294,6 +294,10 @@ func (r *RareStyle) hasInherited() bool {
 		r.MathStyle != ""
 }
 
+func (s *ComputedStyle) EnsureRare() *RareStyle {
+	return s.ensureRare()
+}
+
 func (s *ComputedStyle) ensureRare() *RareStyle {
 	if s.Rare == nil {
 		s.Rare = &RareStyle{}
@@ -2368,7 +2372,13 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 			resolveNodeTop(sc, shadowIndex, nil, result, vp, fonts, six, selfStyle, true, false, ^uint64(0))
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			resolveNodeTop(c, index, slottedRules, result, vp, fonts, six, selfStyle, true, false, ancestorMask)
+			parentForChild := selfStyle
+			if slot := c.AssignedSlot(); slot != nil {
+				if cs, ok := result[slot.ID]; ok {
+					parentForChild = cs
+				}
+			}
+			resolveNodeTop(c, index, slottedRules, result, vp, fonts, six, parentForChild, true, false, ancestorMask)
 		}
 		return
 	}
@@ -7269,6 +7279,10 @@ func CanonicalListStyleType(value string) string {
 		return "symbols(" + inner + ")"
 	}
 	return raw
+}
+
+func ParseListStyleType(v string) ListStyleType {
+	return parseListStyleType(v)
 }
 
 func parseListStyleType(v string) ListStyleType {

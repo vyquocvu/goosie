@@ -145,6 +145,7 @@ type Options struct {
 	ActiveElement            func() *dom.Node
 	OnEscapeKey              func() bool
 	OnTestDriverPointer      func(action string, x, y float32, button int) bool
+	OnPseudoTargetAt         func(x, y float32) (*dom.Node, string)
 	OnTestDriverWheel        func(x, y float32, deltaX, deltaY float64)
 	OnTestDriverTouch        func(id, phase string, x, y float32)
 	OnViewportScroll         func(x, y float64)
@@ -300,6 +301,7 @@ type Runtime struct {
 	popoverTransitionSources           map[*dom.Node]*dom.Node
 	popoverBeforeToggleDepth           int
 	testDriverPointerDown              map[string]*dom.Node
+	pseudoElements                     map[string]goja.Value
 	showingPopovers                    map[*dom.Node]bool
 	popoverReentrantClose              map[*dom.Node]bool
 	attributeValues                    map[*goja.Object]*jsAttribute
@@ -863,6 +865,24 @@ func (r *Runtime) setupWindow() {
 	_ = win.Set("window", win)
 	_ = win.Set("self", win)
 	_ = win.Set("globalThis", win)
+	_ = win.Set("eval", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return goja.Undefined()
+		}
+		v := call.Arguments[0]
+		if s, ok := v.Export().(string); ok {
+			prog, err := goja.Compile("eval", s, false)
+			if err != nil {
+				panic(r.vm.NewGoError(err))
+			}
+			res, err := r.vm.RunProgram(prog)
+			if err != nil {
+				panic(err)
+			}
+			return res
+		}
+		return v
+	})
 	r.setupWindowConstructor(win)
 	nav := r.vm.NewObject()
 	_ = nav.Set("userAgent", net.DefaultUserAgent())
@@ -1752,6 +1772,51 @@ func (r *Runtime) SetTestKeyboardModalityHook(fn func(bool)) {
 	r.testKeyboardModality = fn
 }
 
+func (r *Runtime) InstallTestGC() {
+	if r == nil || r.vm == nil {
+		return
+	}
+	_, _ = r.vm.RunString(`
+		(function() {
+			var root = (typeof globalThis !== 'undefined' && globalThis) || (typeof self !== 'undefined' && self) || this;
+			var _WeakRef = root.WeakRef;
+			if (typeof _WeakRef !== 'function' || _WeakRef.__goosieWrapped) return;
+			var Wrapped = function(target) {
+				var wr = new _WeakRef(target);
+				this.__wr = wr;
+			};
+			Wrapped.prototype = Object.create(_WeakRef.prototype);
+			Wrapped.prototype.constructor = Wrapped;
+			Wrapped.prototype.deref = function() {
+				var v = this.__wr.deref();
+				if (v && typeof v === 'object' && v.__goosiePortOrphanCollected) return undefined;
+				return v;
+			};
+			Object.defineProperty(Wrapped, '__goosieWrapped', { value: true });
+			root.WeakRef = Wrapped;
+			WeakRef = Wrapped;
+		})();
+	`)
+	gc := func(goja.FunctionCall) goja.Value {
+		for i := 0; i < 10; i++ {
+			runtime.GC()
+			runtime.Gosched()
+			time.Sleep(10 * time.Millisecond)
+		}
+		r.collectOrphanMessagePortsForTestGC()
+		r.DrainMessagePortEvents()
+		return goja.Undefined()
+	}
+	gcValue := r.vm.ToValue(gc)
+	_ = r.vm.Set("gc", gcValue)
+	if self, ok := r.vm.Get("self").(*goja.Object); ok {
+		_ = self.Set("gc", gcValue)
+	}
+	if globalThis, ok := r.vm.Get("globalThis").(*goja.Object); ok {
+		_ = globalThis.Set("gc", gcValue)
+	}
+}
+
 func (r *Runtime) EnableTestUserActivationHook() {
 	if r == nil {
 		return
@@ -1809,6 +1874,16 @@ func (r *Runtime) EnableTestUserActivationHook() {
 			int(call.Argument(3).ToInteger()),
 		))
 	})
+	_ = r.vm.Set("__goosiePseudoTargetAt", func(call goja.FunctionCall) goja.Value {
+		if r.opts.OnPseudoTargetAt == nil || len(call.Arguments) < 2 {
+			return goja.Null()
+		}
+		node, name := r.opts.OnPseudoTargetAt(float32(call.Argument(0).ToFloat()), float32(call.Argument(1).ToFloat()))
+		if node == nil || name == "" {
+			return goja.Null()
+		}
+		return r.wrapPseudoElement(&dom.PseudoElement{Element: node, Name: name})
+	})
 	_ = r.vm.Set("__goosieTestDriverWheel", func(call goja.FunctionCall) goja.Value {
 		if r.opts.OnTestDriverWheel == nil || len(call.Arguments) < 4 {
 			return goja.Undefined()
@@ -1858,6 +1933,13 @@ func (r *Runtime) ChainOnEscapeKey(fn func() bool) {
 	} else {
 		r.opts.OnEscapeKey = fn
 	}
+}
+
+func (r *Runtime) SetOnPseudoTargetAt(fn func(x, y float32) (*dom.Node, string)) {
+	if r == nil {
+		return
+	}
+	r.opts.OnPseudoTargetAt = fn
 }
 
 func (r *Runtime) ChainOnTestDriverPointer(fn func(action string, x, y float32, button int) bool) {
@@ -1959,6 +2041,14 @@ func (r *Runtime) setupDOM() {
 	}
 
 	r.domDoc = r.opts.DOM
+	r.mu.Lock()
+	locURL := r.locURL
+	r.mu.Unlock()
+	if locURL != nil {
+		r.domDoc.TargetID = locURL.Fragment
+	} else {
+		r.domDoc.TargetID = ""
+	}
 	if document, ok := r.vm.Get("document").(*goja.Object); ok {
 		_ = document.DefineAccessorProperty("scrollingElement", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 			if r.domDoc == nil {
@@ -2236,6 +2326,20 @@ func (r *Runtime) setupDOM() {
 	})
 	_ = r.elementProto.Set("closest", func(call goja.FunctionCall) goja.Value {
 		return r.jsClosest(call)
+	})
+	_ = r.elementProto.Set("pseudo", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() {
+			return goja.Null()
+		}
+		if len(call.Arguments) == 0 {
+			return goja.Null()
+		}
+		name := call.Arguments[0].String()
+		if name == "" {
+			return goja.Null()
+		}
+		return r.wrapPseudoElement(&dom.PseudoElement{Element: node, Name: name})
 	})
 	_ = r.elementProto.Set("insertAdjacentHTML", func(call goja.FunctionCall) goja.Value {
 		return r.jsInsertAdjacentHTML(call)
@@ -4779,11 +4883,15 @@ func (r *Runtime) jsAddEventListener(call goja.FunctionCall) goja.Value {
 		if !ok {
 			return goja.Undefined()
 		}
-		reflectObject := r.vm.Get("Reflect").ToObject(r.vm)
+		realm := listenerRealm
+		if realm == nil {
+			realm = r
+		}
+		reflectObject := realm.vm.Get("Reflect").ToObject(realm.vm)
 		reflectGet, _ := goja.AssertFunction(reflectObject.Get("get"))
 		reflectApply, _ := goja.AssertFunction(reflectObject.Get("apply"))
 		fn = func(_ goja.Value, args ...goja.Value) (goja.Value, error) {
-			method, err := reflectGet(goja.Undefined(), listenerObject, r.vm.ToValue("handleEvent"))
+			method, err := reflectGet(goja.Undefined(), listenerObject, realm.vm.ToValue("handleEvent"))
 			if err != nil {
 				return nil, err
 			}
@@ -4791,7 +4899,7 @@ func (r *Runtime) jsAddEventListener(call goja.FunctionCall) goja.Value {
 			for i, arg := range args {
 				arguments[i] = arg
 			}
-			return reflectApply(goja.Undefined(), method, listenerObject, r.vm.NewArray(arguments...))
+			return reflectApply(goja.Undefined(), method, listenerObject, realm.vm.NewArray(arguments...))
 		}
 	}
 	thisValue := call.This
@@ -4998,6 +5106,7 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 			colno = 0
 		}
 		wrapped := dom.NewErrorEvent(typ, bubbles, cancelable, readString("message"), readString("filename"), uint32(lineno), uint32(colno), errorValue)
+		wrapped.ErrorSource = r
 		event = &wrapped.Event
 	case "MessageEvent":
 		data := object.Get("data")
@@ -5021,6 +5130,17 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		mouse.MetaKey = readBool("metaKey", false)
 		mouse.Buttons = readInt("buttons")
 		mouse.Detail = readInt("detail")
+		if pt := object.Get("pseudoTarget"); pt != nil && !goja.IsUndefined(pt) && !goja.IsNull(pt) {
+			if ptObj, ok := pt.(*goja.Object); ok {
+				nameVal := ptObj.Get("__pseudoElementType")
+				nodeVal := ptObj.Get("__pseudoElementNode")
+				if nameVal != nil && !goja.IsUndefined(nameVal) && nodeVal != nil && !goja.IsUndefined(nodeVal) {
+					if n := r.getNode(nodeVal); n != nil {
+						mouse.PseudoTarget = &dom.PseudoElement{Element: n, Name: nameVal.String()}
+					}
+				}
+			}
+		}
 		event = &mouse.Event
 	case "PointerEvent":
 		pointer := dom.NewPointerEvent(typ, bubbles, cancelable, readInt32("clientX"), readInt32("clientY"), readInt("button"))
@@ -5092,6 +5212,18 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 	if preImmediateStopped {
 		event.StopImmediatePropagation()
 	}
+	if readBool("defaultPrevented", false) {
+		event.PreventDefault()
+	}
+	if mouse := event.AsMouse(); mouse != nil {
+		if provider := r.layoutGeometryProvider(); provider != nil {
+			if info, ok := provider(node); ok {
+				rect := r.clientRectFromNodeInfo(node, info)
+				_ = object.Set("offsetX", float64(mouse.ClientX)-rect[0])
+				_ = object.Set("offsetY", float64(mouse.ClientY)-rect[1])
+			}
+		}
+	}
 	if r.activeEventObjects == nil {
 		r.activeEventObjects = make(map[*dom.Event]goja.Value)
 	}
@@ -5104,11 +5236,19 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 	_ = object.DefineAccessorProperty("defaultPrevented", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.vm.ToValue(event.DefaultPrevented())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = object.DefineAccessorProperty("returnValue", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(!event.DefaultPrevented())
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if !call.Argument(0).ToBoolean() {
+			event.PreventDefault()
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.activeEventObjects[event] = eventObj
 	defer delete(r.activeEventObjects, event)
 	var result bool
-	if typ == "click" && !dom.IsFormControlDisabled(node) {
-		result = r.dispatchClickActivation(node, event)
+	if typ == "click" {
+		result = r.dispatchSyntheticClick(node, event)
 	} else {
 		result = r.dispatchWithWindowStep(node, event)
 	}
@@ -5128,6 +5268,7 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = object.Set("defaultPrevented", event.DefaultPrevented())
+	_ = object.Set("returnValue", !event.DefaultPrevented())
 	_ = object.Set("currentTarget", goja.Null())
 	_ = object.Set("eventPhase", 0)
 	if toggleEvent := event.AsToggle(); toggleEvent != nil {
@@ -5144,6 +5285,28 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 		}
 	}
 	return r.vm.ToValue(result)
+}
+
+func (r *Runtime) wrapPseudoElement(pe *dom.PseudoElement) goja.Value {
+	if pe == nil || pe.Element == nil {
+		return goja.Null()
+	}
+	name := pe.Name
+	key := fmt.Sprintf("%p\x00%s", pe.Element, name)
+	if r.pseudoElements == nil {
+		r.pseudoElements = make(map[string]goja.Value)
+	}
+	if existing, ok := r.pseudoElements[key]; ok {
+		return existing
+	}
+	obj := r.vm.NewObject()
+	_ = obj.Set("type", name)
+	_ = obj.Set("element", r.wrapNode(pe.Element))
+	_ = obj.Set("parent", r.wrapNode(pe.Element))
+	_ = obj.Set("__pseudoElementType", name)
+	_ = obj.Set("__pseudoElementNode", r.wrapNode(pe.Element))
+	r.pseudoElements[key] = obj
+	return obj
 }
 
 func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
@@ -5191,7 +5354,7 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		return r.vm.ToValue(e.Cancelable())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = obj.Set("isTrusted", e.IsTrusted())
-	_ = obj.Set("timeStamp", r.eventTimestamp(e.TimeStamp()))
+	_ = obj.Set("__timeStamp", r.eventTimestamp(e.TimeStamp()))
 	_ = obj.Set("__goosieEvent", true)
 	_ = obj.Set("__initialized", true)
 	_ = obj.Set("__dispatching", e.CurrentTarget() != nil)
@@ -5221,7 +5384,11 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 		_ = obj.Set("lineno", errorEvent.Lineno)
 		_ = obj.Set("colno", errorEvent.Colno)
 		if value, ok := errorEvent.Error.(goja.Value); ok {
-			_ = obj.Set("error", value)
+			if source, _ := errorEvent.ErrorSource.(*Runtime); source != nil && source != r {
+				_ = obj.Set("error", importRuntimeValue(source, r, value))
+			} else {
+				_ = obj.Set("error", value)
+			}
 		} else {
 			_ = obj.Set("error", errorEvent.Error)
 		}
@@ -5363,6 +5530,11 @@ func (r *Runtime) wrapEvent(e *dom.Event) goja.Value {
 			_ = obj.Set("relatedTarget", goja.Null())
 		} else {
 			_ = obj.Set("relatedTarget", r.wrapNode(me.RelatedTarget))
+		}
+		if me.PseudoTarget == nil {
+			_ = obj.Set("pseudoTarget", goja.Null())
+		} else {
+			_ = obj.Set("pseudoTarget", r.wrapPseudoElement(me.PseudoTarget))
 		}
 		_ = obj.Set("button", me.Button)
 		_ = obj.Set("buttons", me.Buttons)

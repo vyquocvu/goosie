@@ -1,16 +1,23 @@
 package js
 
 import (
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/dop251/goja"
 )
 
 type messagePortEndpoint struct {
 	peer  *messagePortEndpoint
-	owner *messagePort
+	owner weak.Pointer[messagePort]
+}
+
+type messagePortCleanupArg struct {
+	self     weak.Pointer[messagePort]
+	endpoint *messagePortEndpoint
 }
 
 type messagePortMessage struct {
@@ -25,28 +32,33 @@ type messagePortListener struct {
 }
 
 type messagePort struct {
-	mu        sync.Mutex
-	endpoint  *messagePortEndpoint
-	obj       *goja.Object
-	r         *Runtime
-	started   bool
-	closed    bool
-	onmessage goja.Value
-	queue     []messagePortMessage
-	listeners []messagePortListener
+	mu             sync.Mutex
+	endpoint       *messagePortEndpoint
+	obj            *goja.Object
+	r              *Runtime
+	id             int64
+	started        bool
+	closed         bool
+	pendingClose   bool
+	onmessage      goja.Value
+	onclose        goja.Value
+	queue          []messagePortMessage
+	listeners      []messagePortListener
+	closeListeners []messagePortListener
 }
 
 type messageChannelState struct {
-	mu    sync.Mutex
-	ports []*messagePort
-	proto *goja.Object
-	ctor  *goja.Object
+	mu     sync.Mutex
+	ports  map[int64]weak.Pointer[messagePort]
+	nextID int64
+	proto  *goja.Object
+	ctor   *goja.Object
 }
 
 const messageChannelStateKey = "__messageChannelState__"
 
 func (r *Runtime) setupMessageChannel() {
-	state := &messageChannelState{proto: r.vm.NewObject()}
+	state := &messageChannelState{proto: r.vm.NewObject(), ports: map[int64]weak.Pointer[messagePort]{}}
 	_ = state.proto.DefineAccessorProperty("onmessage", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		port := messagePortFromObject(r.vm, call.This)
 		if port == nil {
@@ -72,6 +84,32 @@ func (r *Runtime) setupMessageChannel() {
 			if _, ok := goja.AssertFunction(value); ok {
 				port.started = true
 			}
+		}
+		port.mu.Unlock()
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = state.proto.DefineAccessorProperty("onclose", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		port := messagePortFromObject(r.vm, call.This)
+		if port == nil {
+			return goja.Null()
+		}
+		port.mu.Lock()
+		defer port.mu.Unlock()
+		if port.onclose == nil {
+			return goja.Null()
+		}
+		return port.onclose
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		port := messagePortFromObject(r.vm, call.This)
+		if port == nil {
+			return goja.Undefined()
+		}
+		value := call.Argument(0)
+		port.mu.Lock()
+		if goja.IsNull(value) || goja.IsUndefined(value) {
+			port.onclose = goja.Null()
+		} else {
+			port.onclose = value
 		}
 		port.mu.Unlock()
 		return goja.Undefined()
@@ -111,8 +149,42 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 	obj := r.vm.NewObject()
 	obj.SetPrototype(state.proto)
 	p.obj = obj
-	endpoint.owner = p
 	p.onmessage = goja.Null()
+	p.onclose = goja.Null()
+	if endpoint != nil {
+		endpoint.owner = weak.Make(p)
+	}
+	state.mu.Lock()
+	state.nextID++
+	p.id = state.nextID
+	state.ports[p.id] = weak.Make(p)
+	state.mu.Unlock()
+	_ = obj.Set("__goosieMessagePortID", p.id)
+	runtime.AddCleanup(p, func(arg messagePortCleanupArg) {
+		if arg.endpoint == nil {
+			return
+		}
+		if arg.endpoint.owner != arg.self {
+			return
+		}
+		peer := arg.endpoint.peer
+		if peer == nil {
+			return
+		}
+		owner := peer.owner.Value()
+		if owner == nil {
+			return
+		}
+		owner.mu.Lock()
+		if owner.closed || owner.endpoint != peer || peer.peer != arg.endpoint {
+			owner.mu.Unlock()
+			return
+		}
+		owner.endpoint.peer = nil
+		owner.endpoint = nil
+		owner.pendingClose = true
+		owner.mu.Unlock()
+	}, messagePortCleanupArg{self: weak.Make(p), endpoint: endpoint})
 	_ = obj.Set("onmessageerror", goja.Null())
 	_ = obj.Set("start", func(goja.FunctionCall) goja.Value {
 		p.mu.Lock()
@@ -122,9 +194,37 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 	})
 	_ = obj.Set("close", func(goja.FunctionCall) goja.Value {
 		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return goja.Undefined()
+		}
+		peerEndpoint := (*messagePortEndpoint)(nil)
+		localEndpoint := p.endpoint
+		if localEndpoint != nil {
+			peerEndpoint = localEndpoint.peer
+		}
 		p.closed = true
 		p.queue = nil
+		p.endpoint = nil
+		if localEndpoint != nil {
+			localEndpoint.owner = weak.Pointer[messagePort]{}
+		}
 		p.mu.Unlock()
+		if peerEndpoint != nil {
+			owner := peerEndpoint.owner.Value()
+			if owner != nil {
+				owner.mu.Lock()
+				if !owner.closed && owner.endpoint == peerEndpoint && peerEndpoint.peer == localEndpoint {
+					owner.endpoint = nil
+					peerEndpoint.peer = nil
+					owner.pendingClose = true
+				}
+				owner.mu.Unlock()
+			}
+		}
+		if localEndpoint != nil {
+			localEndpoint.peer = nil
+		}
 		return goja.Undefined()
 	})
 	_ = obj.Set("postMessage", func(call goja.FunctionCall) goja.Value {
@@ -182,7 +282,7 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 		p.mu.Unlock()
 		var preflightPeer *messagePort
 		if !preflightClosed && preflightEndpoint != nil && preflightEndpoint.peer != nil {
-			preflightPeer = preflightEndpoint.peer.owner
+			preflightPeer = preflightEndpoint.peer.owner.Value()
 		}
 		var precloned goja.Value
 		preclonedReady := false
@@ -282,7 +382,31 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 					newPort.endpoint = endpoint
 					newPort.queue = queue
 					newPort.started = started
-					endpoint.owner = newPort
+					if endpoint != nil {
+						endpoint.owner = weak.Make(newPort)
+						runtime.AddCleanup(newPort, func(arg messagePortCleanupArg) {
+							if arg.endpoint == nil || arg.endpoint.owner != arg.self {
+								return
+							}
+							peer := arg.endpoint.peer
+							if peer == nil {
+								return
+							}
+							owner := peer.owner.Value()
+							if owner == nil {
+								return
+							}
+							owner.mu.Lock()
+							if owner.closed || owner.endpoint != peer || peer.peer != arg.endpoint {
+								owner.mu.Unlock()
+								return
+							}
+							owner.endpoint.peer = nil
+							owner.endpoint = nil
+							owner.pendingClose = true
+							owner.mu.Unlock()
+						}, messagePortCleanupArg{self: weak.Make(newPort), endpoint: endpoint})
+					}
 				}
 			} else {
 				movedPort = r.newMessagePort(state, endpoint)
@@ -296,7 +420,7 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 		if closed || endpoint == nil || endpoint.peer == nil {
 			return goja.Undefined()
 		}
-		peer := endpoint.peer.owner
+		peer := endpoint.peer.owner.Value()
 		if peer == nil {
 			return goja.Undefined()
 		}
@@ -317,7 +441,11 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 		return goja.Undefined()
 	})
 	_ = obj.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) < 2 || call.Arguments[0].String() != "message" || goja.IsNull(call.Argument(1)) || goja.IsUndefined(call.Argument(1)) {
+		if len(call.Arguments) < 2 || goja.IsNull(call.Argument(1)) || goja.IsUndefined(call.Argument(1)) {
+			return goja.Undefined()
+		}
+		eventType := call.Arguments[0].String()
+		if eventType != "message" && eventType != "close" {
 			return goja.Undefined()
 		}
 		capture := false
@@ -329,17 +457,26 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 			}
 		}
 		p.mu.Lock()
-		defer p.mu.Unlock()
-		for _, listener := range p.listeners {
+		list := &p.listeners
+		if eventType == "close" {
+			list = &p.closeListeners
+		}
+		for _, listener := range *list {
 			if listener.capture == capture && listener.callback.StrictEquals(call.Argument(1)) {
+				p.mu.Unlock()
 				return goja.Undefined()
 			}
 		}
-		p.listeners = append(p.listeners, messagePortListener{callback: call.Argument(1), capture: capture})
+		*list = append(*list, messagePortListener{callback: call.Argument(1), capture: capture})
+		p.mu.Unlock()
 		return goja.Undefined()
 	})
 	_ = obj.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) < 2 || call.Arguments[0].String() != "message" {
+		if len(call.Arguments) < 2 {
+			return goja.Undefined()
+		}
+		eventType := call.Arguments[0].String()
+		if eventType != "message" && eventType != "close" {
 			return goja.Undefined()
 		}
 		capture := false
@@ -351,9 +488,13 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 			}
 		}
 		p.mu.Lock()
-		for i, listener := range p.listeners {
+		list := &p.listeners
+		if eventType == "close" {
+			list = &p.closeListeners
+		}
+		for i, listener := range *list {
 			if listener.capture == capture && listener.callback.StrictEquals(call.Argument(1)) {
-				p.listeners = append(p.listeners[:i], p.listeners[i+1:]...)
+				*list = append((*list)[:i], (*list)[i+1:]...)
 				break
 			}
 		}
@@ -362,9 +503,6 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 	})
 	_ = obj.Set("toString", func(goja.FunctionCall) goja.Value { return r.vm.ToValue("[object MessagePort]") })
 	_ = obj.Set("__goosieMessagePort", true)
-	state.mu.Lock()
-	state.ports = append(state.ports, p)
-	state.mu.Unlock()
 	return obj
 }
 
@@ -419,18 +557,82 @@ func messagePortFromObject(vm *goja.Runtime, value goja.Value) *messagePort {
 	if !ok || obj.Get("__goosieMessagePort") == nil {
 		return nil
 	}
+	idValue := obj.Get("__goosieMessagePortID")
+	if idValue == nil || goja.IsUndefined(idValue) || goja.IsNull(idValue) {
+		return nil
+	}
+	id := idValue.ToInteger()
 	state, _ := vm.Get(messageChannelStateKey).Export().(*messageChannelState)
 	if state == nil {
 		return nil
 	}
 	state.mu.Lock()
-	defer state.mu.Unlock()
-	for _, p := range state.ports {
-		if p.obj == obj {
-			return p
+	entry := state.ports[id]
+	state.mu.Unlock()
+	if entry == (weak.Pointer[messagePort]{}) {
+		return nil
+	}
+	return entry.Value()
+}
+
+func (r *Runtime) collectOrphanMessagePortsForTestGC() {
+	state, _ := r.vm.Get(messageChannelStateKey).Export().(*messageChannelState)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	ports := make([]*messagePort, 0, len(state.ports))
+	for _, entry := range state.ports {
+		if p := entry.Value(); p != nil {
+			ports = append(ports, p)
 		}
 	}
-	return nil
+	state.mu.Unlock()
+	for _, p := range ports {
+		p.mu.Lock()
+		localEndpoint := p.endpoint
+		entangled := !p.closed && localEndpoint != nil && localEndpoint.peer != nil
+		orphan := entangled && !p.started && (p.onmessage == nil || goja.IsNull(p.onmessage) || goja.IsUndefined(p.onmessage)) && len(p.listeners) == 0 && len(p.closeListeners) == 0 && len(p.queue) == 0 && (p.onclose == nil || goja.IsNull(p.onclose) || goja.IsUndefined(p.onclose))
+		p.mu.Unlock()
+		if !orphan {
+			continue
+		}
+		peerEndpoint := localEndpoint.peer
+		if peerEndpoint == nil {
+			continue
+		}
+		owner := peerEndpoint.owner.Value()
+		if owner == nil {
+			continue
+		}
+		owner.mu.Lock()
+		waiting := owner.onclose != nil && !goja.IsNull(owner.onclose) && !goja.IsUndefined(owner.onclose)
+		if !waiting {
+			for range owner.closeListeners {
+				waiting = true
+				break
+			}
+		}
+		if !waiting || owner.closed || owner.endpoint != peerEndpoint || peerEndpoint.peer != localEndpoint {
+			owner.mu.Unlock()
+			continue
+		}
+		owner.endpoint = nil
+		peerEndpoint.peer = nil
+		owner.pendingClose = true
+		owner.mu.Unlock()
+		p.mu.Lock()
+		if p.endpoint == localEndpoint {
+			p.endpoint = nil
+			localEndpoint.peer = nil
+			localEndpoint.owner = weak.Pointer[messagePort]{}
+		}
+		obj := p.obj
+		p.mu.Unlock()
+		if obj != nil {
+			_ = obj.Set("__goosiePortOrphanCollected", true)
+		}
+	}
 }
 
 func (r *Runtime) DrainMessagePortEvents() {
@@ -439,20 +641,31 @@ func (r *Runtime) DrainMessagePortEvents() {
 		return
 	}
 	state.mu.Lock()
-	ports := append([]*messagePort(nil), state.ports...)
+	ports := make([]*messagePort, 0, len(state.ports))
+	for id, entry := range state.ports {
+		p := entry.Value()
+		if p == nil {
+			delete(state.ports, id)
+			continue
+		}
+		ports = append(ports, p)
+	}
 	state.mu.Unlock()
 	for _, p := range ports {
 		p.mu.Lock()
 		if !p.started && p.onmessage != nil && !goja.IsNull(p.onmessage) && !goja.IsUndefined(p.onmessage) {
 			p.started = true
 		}
-		if !p.started || p.closed {
-			p.mu.Unlock()
-			continue
+		messages := []messagePortMessage(nil)
+		if p.started && !p.closed {
+			messages = append([]messagePortMessage(nil), p.queue...)
+			p.queue = nil
 		}
-		messages := append([]messagePortMessage(nil), p.queue...)
-		p.queue = nil
 		handlers := append([]messagePortListener(nil), p.listeners...)
+		closeHandlers := append([]messagePortListener(nil), p.closeListeners...)
+		pendingClose := p.pendingClose
+		p.pendingClose = false
+		onclose := p.onclose
 		p.mu.Unlock()
 		for _, msg := range messages {
 			portsArray := r.vm.NewArray()
@@ -479,7 +692,7 @@ func (r *Runtime) DrainMessagePortEvents() {
 			_ = event.Set("target", p.obj)
 			_ = event.Set("currentTarget", p.obj)
 			_ = event.Set("eventPhase", 2)
-			_ = event.Set("timeStamp", time.Now().UnixMilli())
+			_ = event.Set("__timeStamp", float64(time.Now().UnixMilli()))
 			_ = event.Set("__dispatching", true)
 			_ = event.Set("__immediateStopped", false)
 			_ = event.Set("__composedPath", r.vm.NewArray(p.obj))
@@ -504,7 +717,47 @@ func (r *Runtime) DrainMessagePortEvents() {
 				}
 			}
 			if !event.Get("__immediateStopped").ToBoolean() {
-				if fn, ok := goja.AssertFunction(p.onmessage); ok {
+				p.mu.Lock()
+				onmessage := p.onmessage
+				p.mu.Unlock()
+				if fn, ok := goja.AssertFunction(onmessage); ok {
+					_, _ = r.callBounded(func() (goja.Value, error) { return fn(p.obj, event) })
+				}
+			}
+			_ = event.Set("currentTarget", goja.Null())
+			_ = event.Set("eventPhase", 0)
+			_ = event.Set("__dispatching", false)
+			_ = event.Set("__composedPath", r.vm.NewArray())
+		}
+		if pendingClose {
+			event, err := r.vm.New(r.vm.Get("Event"), r.vm.ToValue("close"))
+			if err != nil || event == nil {
+				event = r.vm.NewObject()
+				_ = event.Set("type", "close")
+				_ = event.Set("bubbles", false)
+				_ = event.Set("cancelable", false)
+			}
+			_ = event.Set("isTrusted", true)
+			_ = event.Set("target", p.obj)
+			_ = event.Set("currentTarget", p.obj)
+			_ = event.Set("eventPhase", 2)
+			_ = event.Set("__dispatching", true)
+			_ = event.Set("__immediateStopped", false)
+			_ = event.Set("__composedPath", r.vm.NewArray(p.obj))
+			for _, listener := range closeHandlers {
+				if event.Get("__immediateStopped").ToBoolean() {
+					break
+				}
+				if fn, ok := goja.AssertFunction(listener.callback); ok {
+					_, _ = r.callBounded(func() (goja.Value, error) { return fn(p.obj, event) })
+				} else if object, ok := listener.callback.(*goja.Object); ok {
+					if fn, ok := goja.AssertFunction(object.Get("handleEvent")); ok {
+						_, _ = r.callBounded(func() (goja.Value, error) { return fn(object, event) })
+					}
+				}
+			}
+			if !event.Get("__immediateStopped").ToBoolean() {
+				if fn, ok := goja.AssertFunction(onclose); ok {
 					_, _ = r.callBounded(func() (goja.Value, error) { return fn(p.obj, event) })
 				}
 			}

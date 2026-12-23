@@ -153,6 +153,40 @@ func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool
 	case "transform":
 		cs.Transform = css.ParseTransform(value)
 		return true
+	case "list-style-position":
+		v := strings.TrimSpace(strings.ToLower(value))
+		if v != "inside" && v != "outside" {
+			return false
+		}
+		cs.EnsureRare().ListStylePosition = v
+		return true
+	case "list-style-type":
+		v := strings.TrimSpace(strings.ToLower(value))
+		switch v {
+		case "none", "disc", "circle", "square", "decimal", "decimal-leading-zero",
+			"upper-roman", "lower-roman", "upper-alpha", "lower-alpha", "upper-latin", "lower-latin",
+			"georgian", "armenian", "upper-armenian", "lower-armenian":
+			cs.ListStyleType = style.ParseListStyleType(v)
+			cs.ListStyleTypeRaw = v
+			return true
+		default:
+			return false
+		}
+	case "counter-increment":
+		v := strings.TrimSpace(value)
+		cs.EnsureRare().CounterIncrementRaw = v
+		cs.CounterIncrement = style.ParseCounterDecls(v, 1)
+		return true
+	case "counter-reset":
+		v := strings.TrimSpace(value)
+		cs.EnsureRare().CounterResetRaw = v
+		cs.CounterReset = style.ParseCounterDecls(v, 0)
+		return true
+	case "counter-set":
+		v := strings.TrimSpace(value)
+		cs.EnsureRare().CounterSetRaw = v
+		cs.CounterSet = style.ParseCounterDecls(v, 0)
+		return true
 	}
 	return false
 }

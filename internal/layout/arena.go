@@ -661,6 +661,39 @@ func countLayoutNodes(root *dom.Node) int {
 	return n
 }
 
+func listItemChildCount(n *dom.Node) int {
+	count := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Element() && c.Data == "li" {
+			count++
+		}
+	}
+	return count
+}
+
+func parseHTMLInteger(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	sign := 1
+	i := 0
+	if s[0] == '+' || s[0] == '-' {
+		if s[0] == '-' {
+			sign = -1
+		}
+		i++
+	}
+	if i >= len(s) || s[i] < '0' || s[i] > '9' {
+		return 0, false
+	}
+	n := 0
+	for ; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+		n = n*10 + int(s[i]-'0')
+	}
+	return sign * n, true
+}
+
 func buildSubtree(a *Arena, n *dom.Node, doc *dom.Document, styles map[dom.NodeID]*style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, scope *style.CounterScope) ObjectID {
 	return buildSubtreeWithHost(a, n, nil, doc, styles, pseudoStyles, scope)
 }
@@ -684,9 +717,71 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 	}
 
 	if n.Element() && obj.Style != nil {
-		scope = scope.ApplyReset(obj.Style.CounterReset)
-		scope = scope.ApplySet(obj.Style.CounterSet)
-		scope = scope.ApplyIncrement(obj.Style.CounterIncrement)
+		reset := obj.Style.CounterReset
+		set := obj.Style.CounterSet
+		incr := obj.Style.CounterIncrement
+
+		if n.Data == "ol" || n.Data == "ul" || n.Data == "menu" {
+			if _, has := reset["list-item"]; !has {
+				start := 1
+				reversed := false
+				if n.Data == "ol" {
+					reversed = n.HasAttribute("reversed")
+					if v, ok := parseHTMLInteger(n.GetAttribute("start")); ok {
+						start = v
+					} else if reversed {
+						start = listItemChildCount(n)
+					}
+				}
+				base := start - 1
+				if reversed {
+					base = start + 1
+				}
+				m := make(map[string]int, len(reset)+1)
+				for k, v := range reset {
+					m[k] = v
+				}
+				m["list-item"] = base
+				reset = m
+			}
+		}
+
+		if obj.Style.Display == style.DisplayListItem {
+			if n.Data == "li" {
+				if v, ok := parseHTMLInteger(n.GetAttribute("value")); ok {
+					m := make(map[string]int, len(set)+1)
+					for k, vv := range set {
+						m[k] = vv
+					}
+					m["list-item"] = v
+					set = m
+					if _, has := incr["list-item"]; !has {
+						m2 := make(map[string]int, len(incr)+1)
+						for k, vv := range incr {
+							m2[k] = vv
+						}
+						m2["list-item"] = 0
+						incr = m2
+					}
+				}
+			}
+			if _, has := incr["list-item"]; !has {
+				step := 1
+				if p := n.Parent; p != nil && p.Element() && p.Data == "ol" && p.HasAttribute("reversed") {
+					step = -1
+				}
+				m := make(map[string]int, len(incr)+1)
+				for k, v := range incr {
+					m[k] = v
+				}
+				m["list-item"] = step
+				incr = m
+			}
+		}
+
+		scope = scope.ApplyReset(reset)
+		scope = scope.ApplySet(set)
+		scope = scope.ApplyIncrement(incr)
 	}
 
 	if n.Element() && pseudoStyles != nil {

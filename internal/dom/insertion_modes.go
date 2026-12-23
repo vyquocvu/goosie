@@ -532,7 +532,11 @@ func (tb *treeBuilder) adoptionAgency(tag string) {
 			if !tb.allowNode(nodeAbove) {
 				return
 			}
-			newElem := tb.doc.NewElement(nodeAbove.Data)
+			ownerDoc := nodeAbove.Doc
+			if ownerDoc == nil {
+				ownerDoc = tb.doc
+			}
+			newElem := ownerDoc.NewElement(nodeAbove.Data)
 			newElem.Attr = make([]Attribute, len(nodeAbove.Attr))
 			copy(newElem.Attr, nodeAbove.Attr)
 
@@ -563,7 +567,11 @@ func (tb *treeBuilder) adoptionAgency(tag string) {
 		if !tb.allowNode(furthestBlock) {
 			return
 		}
-		newFmt := tb.doc.NewElement(tag)
+		ownerDoc := tb.doc
+		if fmtNode != nil && fmtNode.Doc != nil {
+			ownerDoc = fmtNode.Doc
+		}
+		newFmt := ownerDoc.NewElement(tag)
 		if fmtNode != nil {
 			newFmt.Attr = make([]Attribute, len(fmtNode.Attr))
 			copy(newFmt.Attr, fmtNode.Attr)

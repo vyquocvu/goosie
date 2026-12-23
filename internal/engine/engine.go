@@ -458,6 +458,9 @@ func WithDocumentEncoding(label string) Option {
 }
 
 func documentEncodingLabel(label string) string {
+	if normalized := NormalizeDocumentEncoding(label); normalized != "" {
+		return normalized
+	}
 	if strings.EqualFold(label, "utf-8") {
 		return "UTF-8"
 	}
@@ -922,6 +925,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			}
 		})
 		s.jsRT.ChainOnTestDriverPointer(s.TestDriverPointerAction)
+		s.jsRT.SetOnPseudoTargetAt(s.HitTestPseudoAt)
 		s.jsRT.ChainOnTestDriverWheel(s.TestDriverWheelAction)
 		s.jsRT.ChainOnTestDriverTouch(s.TestDriverTouchAction)
 		s.jsRT.ChainOnEscapeKey(func() bool {
@@ -2687,7 +2691,7 @@ func (s *Session) submitForm(form, submitter *dom.Node) {
 		s.opMu.Unlock()
 		return
 	}
-	ev := dom.NewTrustedEvent("submit", true, true)
+	ev := dom.NewTrustedEvent("submit", false, true)
 	if !dom.DispatchEvent(form, ev) {
 		return
 	}

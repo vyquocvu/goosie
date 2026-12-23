@@ -672,6 +672,19 @@ func (r *Runtime) asObject(value goja.Value) *goja.Object {
 	return obj
 }
 
+func (r *Runtime) getOptionProp(options *goja.Object, key string) goja.Value {
+	if reflectObj, ok := r.vm.Get("Reflect").(*goja.Object); ok {
+		if getFn, ok := goja.AssertFunction(reflectObj.Get("get")); ok {
+			val, err := getFn(reflectObj, options, r.vm.ToValue(key))
+			if err != nil {
+				panic(err)
+			}
+			return val
+		}
+	}
+	return options.Get(key)
+}
+
 func (r *Runtime) initializeBlob(receiver, partsValue, optionsValue goja.Value) goja.Value {
 	receiverObject, ok := receiver.(*goja.Object)
 	if !ok {
@@ -687,14 +700,22 @@ func (r *Runtime) initializeBlob(receiver, partsValue, optionsValue goja.Value) 
 		r.panicFileAPIError(err)
 	}
 	if options != nil {
-		if value := options.Get("endings"); value != nil && !goja.IsUndefined(value) {
-			endings = value.String()
+		if value := r.getOptionProp(options, "endings"); value != nil && !goja.IsUndefined(value) {
+			s, err := r.filePartString(value)
+			if err != nil {
+				panic(err)
+			}
+			endings = s
 		}
 		if endings != "transparent" && endings != "native" {
 			panic(r.vm.NewTypeError("Blob/File endings must be 'transparent' or 'native'"))
 		}
-		if value := options.Get("type"); value != nil && !goja.IsUndefined(value) {
-			mime = normalizeMIMEType(value.String())
+		if value := r.getOptionProp(options, "type"); value != nil && !goja.IsUndefined(value) {
+			s, err := r.filePartString(value)
+			if err != nil {
+				panic(err)
+			}
+			mime = normalizeMIMEType(s)
 		}
 	}
 	data, err := r.joinBlobParts(parts, endings)
@@ -729,17 +750,25 @@ func (r *Runtime) initializeFile(receiver, argumentCountValue, bits, fileName, o
 		r.panicFileAPIError(err)
 	}
 	if options != nil {
-		if value := options.Get("endings"); value != nil && !goja.IsUndefined(value) {
-			endings = value.String()
+		if value := r.getOptionProp(options, "endings"); value != nil && !goja.IsUndefined(value) {
+			s, err := r.filePartString(value)
+			if err != nil {
+				panic(err)
+			}
+			endings = s
 		}
 		if endings != "transparent" && endings != "native" {
 			panic(r.vm.NewTypeError("Blob/File endings must be 'transparent' or 'native'"))
 		}
-		if value := options.Get("lastModified"); value != nil && !goja.IsUndefined(value) {
+		if value := r.getOptionProp(options, "lastModified"); value != nil && !goja.IsUndefined(value) {
 			lastModified = webIDLToLongLong(value)
 		}
-		if value := options.Get("type"); value != nil && !goja.IsUndefined(value) {
-			mime = normalizeMIMEType(value.String())
+		if value := r.getOptionProp(options, "type"); value != nil && !goja.IsUndefined(value) {
+			s, err := r.filePartString(value)
+			if err != nil {
+				panic(err)
+			}
+			mime = normalizeMIMEType(s)
 		}
 	}
 	data, err := r.joinBlobParts(parts, endings)

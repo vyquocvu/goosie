@@ -328,6 +328,21 @@ func eventPorts(value goja.Value, vm *goja.Runtime) []any {
 	return ports
 }
 
+
+func (r *Runtime) jsToString(v goja.Value) string {
+	if v == nil {
+		return ""
+	}
+	fn, ok := goja.AssertFunction(r.vm.Get("String"))
+	if !ok {
+		return v.String()
+	}
+	res, err := fn(goja.Undefined(), v)
+	if err != nil {
+		panic(err)
+	}
+	return res.String()
+}
 func (r *Runtime) installInputEventConstructors() {
 	isTrustedGetter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return call.This.ToObject(r.vm).Get("__isTrusted")
@@ -367,7 +382,7 @@ func (r *Runtime) installInputEventConstructors() {
 			}
 			typ := ""
 			if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-				typ = call.Arguments[0].String()
+				typ = r.jsToString(call.Arguments[0])
 			}
 			var init *goja.Object
 			bubbles, cancelable := false, false
@@ -388,7 +403,7 @@ func (r *Runtime) installInputEventConstructors() {
 			_ = obj.Set("__dispatching", false)
 			_ = obj.Set("__initialized", true)
 			_ = obj.Set("__goosieEvent", true)
-			_ = obj.Set("timeStamp", r.eventTimestampNow())
+			_ = obj.Set("__timeStamp", r.eventTimestampNow())
 			if keyboard {
 				_ = obj.Set("__goosieEventInterface", "KeyboardEvent")
 				for _, key := range []string{"key", "code"} {
@@ -496,9 +511,22 @@ func (r *Runtime) installInputEventConstructors() {
 		return wrapped
 	}
 	_ = r.vm.Set("Event", constructor("Event", false))
+	for _, name := range []string{"BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent", "DragEvent", "HashChangeEvent", "StorageEvent", "TextEvent"} {
+		if existing := r.vm.Get(name); existing == nil || goja.IsUndefined(existing) {
+			_ = r.vm.Set(name, constructor(name, false))
+		}
+	}
 	if eventCtor, ok := r.vm.Get("Event").(*goja.Object); ok {
 		_ = r.vm.Set("GamepadEvent", eventCtor)
 		if eventProto, ok := eventCtor.Get("prototype").(*goja.Object); ok {
+			_ = eventProto.DefineAccessorProperty("timeStamp", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				if obj, ok := call.This.(*goja.Object); ok {
+					if v := obj.Get("__timeStamp"); v != nil && !goja.IsUndefined(v) {
+						return v
+					}
+				}
+				return r.vm.ToValue(float64(0))
+			}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 			for name, value := range map[string]int{"NONE": 0, "CAPTURING_PHASE": 1, "AT_TARGET": 2, "BUBBLING_PHASE": 3} {
 				_ = eventProto.Set(name, value)
 				_ = eventCtor.Set(name, value)
@@ -512,7 +540,7 @@ func (r *Runtime) installInputEventConstructors() {
 					return goja.Undefined()
 				}
 				if len(call.Arguments) > 0 {
-					_ = event.Set("type", call.Arguments[0].String())
+					_ = event.Set("type", r.jsToString(call.Arguments[0]))
 				}
 				_ = event.Set("bubbles", len(call.Arguments) > 1 && call.Arguments[1].ToBoolean())
 				_ = event.Set("cancelable", len(call.Arguments) > 2 && call.Arguments[2].ToBoolean())
@@ -533,7 +561,7 @@ func (r *Runtime) installInputEventConstructors() {
 					return goja.Undefined()
 				}
 				if len(call.Arguments) > 0 {
-					_ = event.Set("type", call.Arguments[0].String())
+					_ = event.Set("type", r.jsToString(call.Arguments[0]))
 				}
 				if len(call.Arguments) > 1 {
 					_ = event.Set("bubbles", call.Arguments[1].ToBoolean())
@@ -555,7 +583,7 @@ func (r *Runtime) installInputEventConstructors() {
 			customCtor := r.nameConstructor("CustomEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 				typ := ""
 				if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-					typ = call.Arguments[0].String()
+					typ = r.jsToString(call.Arguments[0])
 				}
 				var init *goja.Object
 				bubbles, cancelable := false, false
@@ -575,7 +603,7 @@ func (r *Runtime) installInputEventConstructors() {
 				_ = obj.Set("__dispatching", false)
 				_ = obj.Set("__initialized", true)
 				_ = obj.Set("__goosieEvent", true)
-				_ = obj.Set("timeStamp", r.eventTimestampNow())
+				_ = obj.Set("__timeStamp", r.eventTimestampNow())
 				detail := goja.Null()
 				if init != nil && init.Get("detail") != nil && !goja.IsUndefined(init.Get("detail")) {
 					detail = init.Get("detail")
@@ -625,7 +653,7 @@ func (r *Runtime) installInputEventConstructors() {
 				if len(call.Arguments) == 0 {
 					panic(r.vm.NewTypeError("Failed to construct 'SnapEvent': 1 argument required"))
 				}
-				typ := call.Arguments[0].String()
+				typ := r.jsToString(call.Arguments[0])
 				var init *goja.Object
 				bubbles, cancelable := false, false
 				if len(call.Arguments) > 1 {
@@ -645,7 +673,7 @@ func (r *Runtime) installInputEventConstructors() {
 				_ = obj.Set("__initialized", true)
 				_ = obj.Set("__goosieEvent", true)
 				_ = obj.Set("__goosieEventInterface", "SnapEvent")
-				_ = obj.Set("timeStamp", r.eventTimestampNow())
+				_ = obj.Set("__timeStamp", r.eventTimestampNow())
 				for _, field := range []string{"snapTargetBlock", "snapTargetInline"} {
 					value := goja.Value(goja.Null())
 					if init != nil {
@@ -687,7 +715,7 @@ func (r *Runtime) installInputEventConstructors() {
 					return goja.Undefined()
 				}
 				if len(call.Arguments) > 0 {
-					_ = obj.Set("type", call.Arguments[0].String())
+					_ = obj.Set("type", r.jsToString(call.Arguments[0]))
 				}
 				if len(call.Arguments) > 1 {
 					_ = obj.Set("bubbles", call.Arguments[1].ToBoolean())
@@ -720,7 +748,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("InputEvent", r.nameConstructor("InputEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -847,7 +875,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("ClipboardEvent", r.nameConstructor("ClipboardEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -889,7 +917,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("CompositionEvent", r.nameConstructor("CompositionEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -933,7 +961,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("MouseEvent", r.nameConstructor("MouseEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -949,7 +977,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "MouseEvent")
 		for _, key := range []string{"clientX", "clientY", "screenX", "screenY", "button", "buttons", "detail"} {
 			v := int64(0)
@@ -959,6 +987,17 @@ func (r *Runtime) installInputEventConstructors() {
 			_ = obj.Set(key, v)
 		}
 		_ = obj.Set("which", readInt(init, "button")+1)
+		for _, key := range []string{"offsetX", "offsetY", "pageX", "pageY", "movementX", "movementY"} {
+			v := int64(0)
+			if init != nil && init.Get(key) != nil && !goja.IsUndefined(init.Get(key)) {
+				v = init.Get(key).ToInteger()
+			} else if key == "pageX" {
+				v = readInt(init, "clientX")
+			} else if key == "pageY" {
+				v = readInt(init, "clientY")
+			}
+			_ = obj.Set(key, v)
+		}
 		view := goja.Value(goja.Null())
 		if init != nil && init.Get("view") != nil && !goja.IsUndefined(init.Get("view")) {
 			view = init.Get("view")
@@ -982,15 +1021,21 @@ func (r *Runtime) installInputEventConstructors() {
 		for _, key := range []string{"altKey", "ctrlKey", "shiftKey", "metaKey"} {
 			_ = obj.Set(key, readBool(init, key))
 		}
+		pseudoTarget := goja.Value(goja.Null())
+		if init != nil && init.Get("pseudoTarget") != nil && !goja.IsUndefined(init.Get("pseudoTarget")) {
+			pseudoTarget = init.Get("pseudoTarget")
+		}
+		_ = obj.Set("pseudoTarget", pseudoTarget)
 		_ = obj.Set("preventDefault", func() { _ = obj.Set("defaultPrevented", true) })
 		_ = obj.Set("stopPropagation", func() {})
 		_ = obj.Set("stopImmediatePropagation", func() {})
+		_ = obj.Set("composedPath", func(goja.FunctionCall) goja.Value { return r.vm.NewArray() })
 		return obj
 	})))
 	_ = r.vm.Set("PointerEvent", r.nameConstructor("PointerEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1004,7 +1049,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("defaultPrevented", false)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "PointerEvent")
 		for _, key := range []string{"clientX", "clientY", "screenX", "screenY", "button", "buttons", "detail", "pointerId", "width", "height", "tiltX", "tiltY", "twist"} {
 			v := int64(0)
@@ -1035,6 +1080,7 @@ func (r *Runtime) installInputEventConstructors() {
 		})
 		_ = obj.Set("stopPropagation", func() {})
 		_ = obj.Set("stopImmediatePropagation", func() {})
+		_ = obj.Set("composedPath", func(goja.FunctionCall) goja.Value { return r.vm.NewArray() })
 		return obj
 	})))
 	if pointer, ok := r.vm.Get("PointerEvent").(*goja.Object); ok {
@@ -1049,7 +1095,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("ProgressEvent", r.nameConstructor("ProgressEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1063,7 +1109,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("defaultPrevented", false)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "ProgressEvent")
 		_ = obj.Set("lengthComputable", readBool(init, "lengthComputable"))
 		for _, key := range []string{"loaded", "total"} {
@@ -1090,7 +1136,7 @@ func (r *Runtime) installInputEventConstructors() {
 					return goja.Undefined()
 				}
 				if len(call.Arguments) > 0 {
-					_ = obj.Set("type", call.Arguments[0].String())
+					_ = obj.Set("type", r.jsToString(call.Arguments[0]))
 				}
 				if len(call.Arguments) > 1 {
 					_ = obj.Set("bubbles", call.Arguments[1].ToBoolean())
@@ -1105,7 +1151,7 @@ func (r *Runtime) installInputEventConstructors() {
 	uiEventCtor := r.nameConstructor("UIEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1136,7 +1182,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "UIEvent")
 		_ = obj.Set("target", goja.Null())
 		_ = obj.Set("currentTarget", goja.Null())
@@ -1159,7 +1205,7 @@ func (r *Runtime) installInputEventConstructors() {
 					return goja.Undefined()
 				}
 				if len(call.Arguments) > 0 {
-					_ = obj.Set("type", call.Arguments[0].String())
+					_ = obj.Set("type", r.jsToString(call.Arguments[0]))
 				}
 				if len(call.Arguments) > 1 {
 					_ = obj.Set("bubbles", call.Arguments[1].ToBoolean())
@@ -1174,7 +1220,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("FocusEvent", r.nameConstructor("FocusEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1190,7 +1236,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "FocusEvent")
 		view := goja.Value(goja.Null())
 		detail := int64(0)
@@ -1234,7 +1280,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("WheelEvent", r.nameConstructor("WheelEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1250,7 +1296,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__goosieEventInterface", "WheelEvent")
 		for _, key := range []string{"screenX", "screenY", "clientX", "clientY", "button", "buttons", "detail", "which"} {
 			value := int64(0)
@@ -1308,7 +1354,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("ErrorEvent", r.nameConstructor("ErrorEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1351,7 +1397,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("SubmitEvent", r.nameConstructor("SubmitEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1382,7 +1428,7 @@ func (r *Runtime) installInputEventConstructors() {
 		}
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1423,7 +1469,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("FormDataEvent", r.nameConstructor("FormDataEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1451,7 +1497,7 @@ func (r *Runtime) installInputEventConstructors() {
 	_ = r.vm.Set("MessageEvent", r.nameConstructor("MessageEvent", r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		typ := ""
 		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			typ = call.Arguments[0].String()
+			typ = r.jsToString(call.Arguments[0])
 		}
 		var init *goja.Object
 		bubbles, cancelable := false, false
@@ -1468,7 +1514,7 @@ func (r *Runtime) installInputEventConstructors() {
 		_ = obj.Set("eventPhase", 0)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
-		_ = obj.Set("timeStamp", r.eventTimestampNow())
+		_ = obj.Set("__timeStamp", r.eventTimestampNow())
 		_ = obj.Set("__initialized", true)
 		_ = obj.Set("__dispatching", false)
 		_ = obj.Set("__propagationStopped", false)

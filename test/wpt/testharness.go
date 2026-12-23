@@ -353,6 +353,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		return tr
 	}
 	runtime.EnableTestUserActivationHook()
+	runtime.InstallTestGC()
 	runtime.SetTestKeyboardModalityHook(func(modality bool) {
 		if session != nil {
 			session.SetKeyboardFocusModality(modality)
@@ -568,8 +569,10 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			if doc != nil {
 				doc.ParserInput = text
 			}
-		} else {
+		} else if contentType == "" || contentType == "text/html" {
 			doc, err = dom.ParseBounded(text, limits)
+		} else {
+			doc = makeTextDocument(text)
 		}
 		if err != nil {
 			return nil, err
@@ -580,8 +583,21 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 			encoding = strings.ToUpper(encoding)
 		}
 		doc.CharacterSet = encoding
-		doc.ContentType = contentType
-		doc.FinalURL = response.Request.URL.String()
+		if contentType != "" && contentType != "*/*" {
+			doc.ContentType = contentType
+		}
+		finalURL := frameURL
+		if response.Request != nil && response.Request.URL != nil {
+			resolved := *frameURL
+			resolved.Path = response.Request.URL.Path
+			resolved.RawPath = response.Request.URL.RawPath
+			resolved.RawQuery = response.Request.URL.RawQuery
+			resolved.ForceQuery = response.Request.URL.ForceQuery
+			resolved.Fragment = ""
+			resolved.RawFragment = ""
+			finalURL = &resolved
+		}
+		doc.FinalURL = finalURL.String()
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
@@ -635,16 +651,30 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		var doc *dom.Document
 		if isWPTXMLDocumentType(responseType) {
 			doc, err = js.ParseXMLDocumentBounded(text, responseType, limits)
-		} else if responseType == "text/plain" {
-			doc = makeTextDocument(text)
-		} else {
+		} else if responseType == "" || responseType == "text/html" {
 			doc, err = dom.ParseBounded(text, limits)
+		} else {
+			doc = makeTextDocument(text)
 		}
 		if err != nil {
 			return nil, err
 		}
 		doc.CharacterSet = encoding
-		doc.ContentType = contentType
+		if doc.ContentType == "" {
+			doc.ContentType = responseType
+		}
+		finalURL := formURL
+		if response.Request != nil && response.Request.URL != nil {
+			resolved := *formURL
+			resolved.Path = response.Request.URL.Path
+			resolved.RawPath = response.Request.URL.RawPath
+			resolved.RawQuery = response.Request.URL.RawQuery
+			resolved.ForceQuery = response.Request.URL.ForceQuery
+			resolved.Fragment = ""
+			resolved.RawFragment = ""
+			finalURL = &resolved
+		}
+		doc.FinalURL = finalURL.String()
 		doc.ContentLanguage = firstContentLanguage(response.Header.Values("Content-Language"))
 		return doc, nil
 	}
@@ -1145,12 +1175,17 @@ const wptTestDriverInputShim = `(function () {
     const setActive = (target, active) => {
       if (target && typeof window.__goosieSetActiveState === "function") window.__goosieSetActiveState(target, active);
     };
-    const dispatchPointer = (target, type, button, id) => {
+    const dispatchPointer = (target, type, button, id, point) => {
       if (!target || typeof target.dispatchEvent !== "function") return;
       const eventType = type === "pointerDown" ? "pointerdown" : type === "pointerUp" ? "pointerup" : "pointermove";
       const mouseType = type === "pointerDown" ? "mousedown" : type === "pointerUp" ? "mouseup" : "mousemove";
       if (!suppressedPointers.has(id)) target.dispatchEvent(new Event(eventType, {bubbles: true, cancelable: true}));
-      target.dispatchEvent(new MouseEvent(mouseType, {bubbles: true, cancelable: true, button: button || 0, buttons: type === "pointerDown" ? 1 : 0}));
+      const mouseInit = {bubbles: true, cancelable: true, button: button || 0, buttons: type === "pointerDown" ? 1 : 0};
+      if (point && typeof window.__goosiePseudoTargetAt === "function") {
+        const pseudo = window.__goosiePseudoTargetAt(point.x, point.y);
+        if (pseudo) mouseInit.pseudoTarget = pseudo;
+      }
+      target.dispatchEvent(new MouseEvent(mouseType, mouseInit));
     };
     const actionPoint = (action, target, id) => {
       const previous = pointerCoordinates.get(id);
@@ -1352,7 +1387,7 @@ const wptTestDriverInputShim = `(function () {
             const point = actionPoint(action, target, id);
             pointerCoordinates.set(id, point);
             routeTouch("move", point);
-            dispatchPointer(target, "pointerMove", 0, id);
+            dispatchPointer(target, "pointerMove", 0, id, point);
             if (heldPointer) updatePointerTextSelection(target, "extend");
             const wasDragging = activePointers.get(id) && activePointers.get(id).dragging;
             const dragging = routePointerAction("move", point, activePointers.has(id) ? 0 : -1);
@@ -1374,7 +1409,7 @@ const wptTestDriverInputShim = `(function () {
             activePointers.set(id, heldPointer);
             setActive(activeTarget, true);
             routeTouch("down", point);
-            dispatchPointer(target, "pointerDown", action.button, id);
+            dispatchPointer(target, "pointerDown", action.button, id, point);
             if (typeof window.__goosiePointerDown === "function") window.__goosiePointerDown(target, id, action.button);
             routePointerAction("down", point, action.button);
             // A primary pointer press focuses a focusable editing host in a
@@ -1398,7 +1433,7 @@ const wptTestDriverInputShim = `(function () {
             if (typeof window.__goosiePointerUp === "function") window.__goosiePointerUp(target, id, action.button);
             routeTouch("up", point);
             const dragFinished = routePointerAction("up", point, action.button);
-            dispatchPointer(target, "pointerUp", action.button, id);
+            dispatchPointer(target, "pointerUp", action.button, id, point);
             if (action.button === 2) {
               target.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, button: 2}));
             }

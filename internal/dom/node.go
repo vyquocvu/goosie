@@ -81,6 +81,7 @@ type Node struct {
 	IsScopeRoot                   bool
 	FormAssociatedCustomElement   bool
 	CustomElementValid            bool
+	CustomSubmitBehavior          bool
 	CustomElementUndefined        bool
 	ValueChangedByUser            bool
 	InputValueMultiple            bool
@@ -1054,6 +1055,7 @@ func (n *Node) AppendChild(c *Node) {
 		n.Doc.noteSubtreeMutation(n, c)
 	}
 	c.MarkSiblingsAndSelfStyleDirty()
+	n.MarkAutoDirectionAncestorsDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
 		oldDoc.noteSubtreeMutation(nil, c)
@@ -1110,6 +1112,7 @@ func (n *Node) RemoveChild(c *Node) {
 	if prevSib == nil && nextSib == nil && n.Element() {
 		n.MarkStyleDirty()
 	}
+	n.MarkAutoDirectionAncestorsDirty()
 	if n.Doc != nil {
 		n.Doc.MarkQueryDirty()
 		n.Doc.noteSubtreeMutation(n, c)
@@ -1153,6 +1156,7 @@ func (n *Node) InsertBefore(newChild, refChild *Node) {
 		n.Doc.noteSubtreeMutation(n, newChild)
 	}
 	newChild.MarkSiblingsAndSelfStyleDirty()
+	n.MarkAutoDirectionAncestorsDirty()
 	if oldDoc != nil && oldDoc != n.Doc {
 		oldDoc.MarkQueryDirty()
 		oldDoc.noteSubtreeMutation(nil, newChild)
@@ -2195,6 +2199,18 @@ func (n *Node) MarkSiblingsAndSelfStyleDirty() {
 	for next := n.NextSibling; next != nil; next = next.NextSibling {
 		if next.Element() {
 			next.MarkStyleDirty()
+		}
+	}
+}
+
+func (n *Node) MarkAutoDirectionAncestorsDirty() {
+	for p := n; p != nil; p = p.Parent {
+		if !p.Element() {
+			continue
+		}
+		dir := strings.ToLower(strings.TrimSpace(p.GetAttribute("dir")))
+		if dir == "auto" || (p.Data == "bdi" && dir == "") {
+			p.MarkStyleDirty()
 		}
 	}
 }

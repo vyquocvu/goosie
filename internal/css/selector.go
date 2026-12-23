@@ -341,7 +341,7 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 
 	for i < len(s) {
 		skipSpace := false
-		for i < len(s) && s[i] == ' ' {
+		for i < len(s) && isCSSWhitespace(s[i]) {
 			skipSpace = true
 			i++
 		}
@@ -363,7 +363,7 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 				}
 				combinator = s[i]
 				i++
-				for i < len(s) && s[i] == ' ' {
+				for i < len(s) && isCSSWhitespace(s[i]) {
 					i++
 				}
 			}
@@ -1523,7 +1523,17 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case "root":
 		return n.Parent != nil && n.Parent.Type == dom.NodeDocument
 	case "empty":
-		return n.FirstChild == nil
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch c.Type {
+			case dom.NodeElement:
+				return false
+			case dom.NodeText, dom.NodeCDATASection:
+				if c.Data != "" {
+					return false
+				}
+			}
+		}
+		return true
 	case "defined":
 		return n.Namespace != dom.NSHTML || !n.CustomElementUndefined
 	case "not":
@@ -1573,6 +1583,8 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return matchLang(c.Pseudo, n)
 	case "dir":
 		return matchesDirectionality(n, c.Pseudo)
+	case "default":
+		return isDefaultButton(n)
 	case "state":
 		return n.CustomStates != nil && n.CustomStates[c.Pseudo]
 	case "heading":
@@ -2884,4 +2896,107 @@ func splitSelectorListExact(s string) ([]string, bool) {
 
 func SplitSelectorList(s string) []string {
 	return splitSelectorList(s)
+}
+
+func isDefaultButton(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Namespace != dom.NSHTML {
+		return false
+	}
+	if !isSubmitButtonCandidate(n) {
+		return false
+	}
+	form := formOwnerForDefault(n)
+	if form == nil {
+		return false
+	}
+	return firstDefaultButtonInForm(form) == n
+}
+
+func isSubmitButtonCandidate(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Namespace != dom.NSHTML {
+		return false
+	}
+	if n.CustomSubmitBehavior {
+		return n.FormAssociatedCustomElement
+	}
+	switch strings.ToLower(n.Data) {
+	case "button":
+		typ := strings.ToLower(n.GetAttribute("type"))
+		return typ == "" || typ == "submit"
+	case "input":
+		typ := strings.ToLower(n.GetAttribute("type"))
+		return typ == "submit" || typ == "image"
+	default:
+		return false
+	}
+}
+
+func formOwnerForDefault(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	if id := n.GetAttribute("form"); id != "" && n.Doc != nil {
+		if owner := findElementByID(&n.Doc.Node, id); owner != nil && owner.Element() && strings.EqualFold(owner.Data, "form") {
+			return owner
+		}
+		return nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Element() && p.Namespace == dom.NSHTML && strings.EqualFold(p.Data, "form") {
+			return p
+		}
+	}
+	return nil
+}
+
+func findElementByID(root *dom.Node, id string) *dom.Node {
+	if root == nil {
+		return nil
+	}
+	var found *dom.Node
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		if node == nil || found != nil {
+			return
+		}
+		if node.Element() && node.GetAttribute("id") == id {
+			found = node
+			return
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+			if found != nil {
+				return
+			}
+		}
+	}
+	walk(root)
+	return found
+}
+
+func firstDefaultButtonInForm(form *dom.Node) *dom.Node {
+	if form == nil {
+		return nil
+	}
+	var found *dom.Node
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		if node == nil || found != nil {
+			return
+		}
+		if node.Element() && node != form {
+			if isSubmitButtonCandidate(node) && formOwnerForDefault(node) == form {
+				found = node
+				return
+			}
+		}
+		for c := node.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+			if found != nil {
+				return
+			}
+		}
+	}
+	walk(form)
+	return found
 }

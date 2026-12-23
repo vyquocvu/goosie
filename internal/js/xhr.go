@@ -337,7 +337,7 @@ func (r *Runtime) xhrResponse(x *xhrObject) goja.Value {
 
 func (r *Runtime) xhrResponseXML(x *xhrObject) goja.Value {
 	x.mu.Lock()
-	if x.state != xhrDone || x.responseType != "" && x.responseType != "document" {
+	if x.state != xhrDone || (x.responseType != "" && x.responseType != "document") {
 		x.mu.Unlock()
 		return goja.Null()
 	}
@@ -354,16 +354,32 @@ func (r *Runtime) xhrResponseXML(x *xhrObject) goja.Value {
 	x.responseParsed = true
 	x.mu.Unlock()
 	mimeType := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
-	if len(body) > 16<<20 || mimeType != "text/html" {
+	if len(body) > 16<<20 {
 		return goja.Null()
 	}
-	doc, err := dom.ParseBounded(string(body), dom.ParseLimits{
-		Nodes: 1_000_000, Depth: 128, Attributes: 1024, AttributeBytes: 1 << 20,
-	})
-	if err != nil {
+	var doc *dom.Document
+	var err error
+	switch mimeType {
+	case "text/html":
+		doc, err = dom.ParseBounded(string(body), dom.ParseLimits{
+			Nodes: 1_000_000, Depth: 128, Attributes: 1024, AttributeBytes: 1 << 20,
+		})
+		if err == nil {
+			doc.ContentType = "text/html"
+		}
+	case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
+		doc, err = ParseXMLDocumentBounded(string(body), mimeType, dom.ParseLimits{
+			Nodes: 1_000_000, Depth: 128, Attributes: 1024, AttributeBytes: 1 << 20,
+		})
+		if err == nil && doc != nil {
+			doc.ContentType = mimeType
+		}
+	default:
 		return goja.Null()
 	}
-	doc.ContentType = "text/html"
+	if err != nil || doc == nil {
+		return goja.Null()
+	}
 	x.mu.Lock()
 	x.responseDoc = doc
 	x.mu.Unlock()

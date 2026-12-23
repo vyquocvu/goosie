@@ -238,10 +238,14 @@ func (r *Runtime) jsAttachShadow(call goja.FunctionCall) goja.Value {
 		if value := opts.Get("delegatesFocus"); value != nil && !goja.IsUndefined(value) {
 			delegatesFocus = value.ToBoolean()
 		}
-		if value := opts.Get("customElementRegistry"); value != nil && !goja.IsUndefined(value) {
+		registryValue := opts.Get("customElementRegistry")
+		if registryValue == nil || goja.IsUndefined(registryValue) {
+			registryValue = opts.Get("registry")
+		}
+		if registryValue != nil && !goja.IsUndefined(registryValue) {
 			registrySpecified = true
-			if !goja.IsNull(value) {
-				registryObject, ok := value.(*goja.Object)
+			if !goja.IsNull(registryValue) {
+				registryObject, ok := registryValue.(*goja.Object)
 				if !ok || r.customElementRegistryObjects[registryObject] == nil {
 					panic(r.vm.NewTypeError("The customElementRegistry option is not a CustomElementRegistry"))
 				}
@@ -537,6 +541,9 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 					}
 				}
 			}
+			if sr.Host != nil && sr.Host.Doc != nil {
+				sr.Host.Doc.FullStyleDirty = true
+			}
 			r.notifyMutation()
 			return r.vm.ToValue(len(values))
 		})
@@ -565,6 +572,9 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 					sr.AdoptedStyleSheetTexts = append(sr.AdoptedStyleSheetTexts, text.String())
 				}
 			}
+		}
+		if sr.Host != nil && sr.Host.Doc != nil {
+			sr.Host.Doc.FullStyleDirty = true
 		}
 		r.notifyMutation()
 		return goja.Undefined()

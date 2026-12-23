@@ -11,6 +11,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"golang.org/x/net/html/charset"
+	textencoding "golang.org/x/text/encoding"
 )
 
 type formDataEntry struct {
@@ -303,6 +304,33 @@ func htmlEncodingLabel(name string) string {
 	if strings.EqualFold(name, "utf-8") {
 		return "UTF-8"
 	}
+	if strings.EqualFold(name, "iso-2022-jp") {
+		return "ISO-2022-JP"
+	}
+	if strings.EqualFold(name, "euc-jp") {
+		return "EUC-JP"
+	}
+	if strings.EqualFold(name, "euc-kr") {
+		return "EUC-KR"
+	}
+	if strings.EqualFold(name, "shift_jis") {
+		return "Shift_JIS"
+	}
+	if strings.EqualFold(name, "gbk") {
+		return "GBK"
+	}
+	if strings.EqualFold(name, "gb18030") {
+		return "gb18030"
+	}
+	if strings.EqualFold(name, "big5") {
+		return "Big5"
+	}
+	if strings.EqualFold(name, "koi8-r") {
+		return "KOI8-R"
+	}
+	if strings.EqualFold(name, "koi8-u") {
+		return "KOI8-U"
+	}
 	return name
 }
 
@@ -356,6 +384,15 @@ func (r *Runtime) formDataEntries(form, submitter *dom.Node) []formDataEntry {
 			continue
 		}
 		if state := r.elementInternals[control]; state != nil {
+			if r.isCustomSubmitButton(control) {
+				if control == submitter {
+					name := r.submitBehaviorString(control, "name")
+					if name != "" {
+						entries = append(entries, formDataEntry{name: normalizeFormDataLineBreaks(name), value: normalizeFormDataLineBreaks(r.submitBehaviorString(control, "value"))})
+					}
+				}
+				continue
+			}
 			name, hasName := nullNamespaceAttribute(control, "name")
 			if goja.IsNull(state.formValue) || goja.IsUndefined(state.formValue) {
 				continue
@@ -508,17 +545,17 @@ func (r *Runtime) encodeMultipartFormData(list *formDataList, label string) (str
 }
 
 func encodeFormSubmissionString(value, label string) ([]byte, error) {
-	encoding, _ := charset.Lookup(label)
-	if encoding == nil {
-		encoding, _ = charset.Lookup("UTF-8")
+	enc, _ := charset.Lookup(label)
+	if enc == nil {
+		enc, _ = charset.Lookup("UTF-8")
 	}
-	if encoding == nil {
+	if enc == nil {
 		return []byte(value), nil
 	}
 	if strings.EqualFold(label, "ISO-2022-JP") {
 		value = encodeISO2022JPRomanCharacters(value)
 	}
-	return encoding.NewEncoder().Bytes([]byte(value))
+	return textencoding.HTMLEscapeUnsupported(enc.NewEncoder()).Bytes([]byte(value))
 }
 
 func encodeISO2022JPRomanCharacters(value string) string {

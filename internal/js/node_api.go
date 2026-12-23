@@ -291,13 +291,27 @@ func (r *Runtime) installNodeTreeMethods() {
 		return r.getRootNodeValue(node, composed)
 	})
 	_ = r.nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
-		node := r.getNode(call.This)
-		if node == nil || len(call.Arguments) == 0 {
+		if len(call.Arguments) == 0 {
 			return goja.Null()
 		}
 		prefix := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
 			prefix = v.String()
+		}
+		if obj, ok := call.This.(*goja.Object); ok {
+			if attr := r.attributeValues[obj]; attr != nil {
+				if attr.owner == nil {
+					return goja.Null()
+				}
+				if ns := lookupNamespaceURI(attr.owner, prefix); ns != "" {
+					return r.vm.ToValue(ns)
+				}
+				return goja.Null()
+			}
+		}
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Null()
 		}
 		if ns := lookupNamespaceURI(node, prefix); ns != "" {
 			return r.vm.ToValue(ns)
@@ -305,12 +319,26 @@ func (r *Runtime) installNodeTreeMethods() {
 		return goja.Null()
 	})
 	_ = r.nodeProto.Set("lookupPrefix", func(call goja.FunctionCall) goja.Value {
-		node := r.getNode(call.This)
-		if node == nil || len(call.Arguments) == 0 {
+		if len(call.Arguments) == 0 {
 			return goja.Null()
 		}
 		ns := call.Arguments[0].String()
 		if ns == "" {
+			return goja.Null()
+		}
+		if obj, ok := call.This.(*goja.Object); ok {
+			if attr := r.attributeValues[obj]; attr != nil {
+				if attr.owner == nil {
+					return goja.Null()
+				}
+				if prefix := lookupPrefix(attr.owner, ns); prefix != "" {
+					return r.vm.ToValue(prefix)
+				}
+				return goja.Null()
+			}
+		}
+		node := r.getNode(call.This)
+		if node == nil {
 			return goja.Null()
 		}
 		if prefix := lookupPrefix(node, ns); prefix != "" {
@@ -319,13 +347,25 @@ func (r *Runtime) installNodeTreeMethods() {
 		return goja.Null()
 	})
 	_ = r.nodeProto.Set("isDefaultNamespace", func(call goja.FunctionCall) goja.Value {
-		node := r.getNode(call.This)
-		if node == nil || len(call.Arguments) == 0 {
+		if len(call.Arguments) == 0 {
 			return r.vm.ToValue(false)
 		}
 		ns := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
 			ns = v.String()
+		}
+		if obj, ok := call.This.(*goja.Object); ok {
+			if attr := r.attributeValues[obj]; attr != nil {
+				if attr.owner == nil {
+					return r.vm.ToValue(ns == "")
+				}
+				defaultNS := lookupNamespaceURI(attr.owner, "")
+				return r.vm.ToValue(defaultNS == ns)
+			}
+		}
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(false)
 		}
 		defaultNS := lookupNamespaceURI(node, "")
 		return r.vm.ToValue(defaultNS == ns)
@@ -399,42 +439,81 @@ func (r *Runtime) getRootNode(node *dom.Node, composed bool) *dom.Node {
 }
 
 func lookupNamespaceURI(node *dom.Node, prefix string) string {
-	if node == nil || node.Type == dom.NodeDoctype || node.Type == dom.NodeDocumentFragment {
+	if node == nil {
 		return ""
 	}
-	current := node
-	for current != nil && current.Type != dom.NodeDocument && !current.Element() {
-		current = current.Parent
-	}
-	if current == nil {
+	switch node.Type {
+	case dom.NodeDocument:
+		if node.Doc == nil {
+			return ""
+		}
+		root := documentElementOf(node.Doc)
+		if root == nil {
+			return ""
+		}
+		if prefix == "xml" {
+			return "http://www.w3.org/XML/1998/namespace"
+		}
+		if prefix == "xmlns" {
+			return "http://www.w3.org/2000/xmlns/"
+		}
+		return locateNamespaceURI(root, prefix)
+	case dom.NodeDoctype, dom.NodeDocumentFragment:
+		return ""
+	case dom.NodeElement:
+		if prefix == "xml" {
+			return "http://www.w3.org/XML/1998/namespace"
+		}
+		if prefix == "xmlns" {
+			return "http://www.w3.org/2000/xmlns/"
+		}
+		return locateNamespaceURI(node, prefix)
+	default:
+		for n := node.Parent; n != nil; n = n.Parent {
+			if n.Element() {
+				if prefix == "xml" {
+					return "http://www.w3.org/XML/1998/namespace"
+				}
+				if prefix == "xmlns" {
+					return "http://www.w3.org/2000/xmlns/"
+				}
+				return locateNamespaceURI(n, prefix)
+			}
+		}
 		return ""
 	}
-	switch prefix {
-	case "xml":
-		return "http://www.w3.org/XML/1998/namespace"
-	case "xmlns":
-		return "http://www.w3.org/2000/xmlns/"
-	}
-	if current.Type == dom.NodeDocument && current.Doc != nil {
-		current = documentElementOf(current.Doc)
-	}
-	for n := current; n != nil; n = n.Parent {
+}
+
+func locateNamespaceURI(node *dom.Node, prefix string) string {
+	for n := node; n != nil; n = n.Parent {
 		if !n.Element() {
 			continue
 		}
-		for _, attr := range n.Attr {
-			if prefix == "" && attr.Name == "xmlns" {
-				return attr.Value
-			}
-			if attr.Name == "xmlns:"+prefix {
-				return attr.Value
-			}
+		nsURI := n.NamespaceURI
+		if nsURI == "" && n.Namespace == dom.NSHTML {
+			nsURI = "http://www.w3.org/1999/xhtml"
 		}
-		if n.Prefix == prefix && n.NamespaceURI != "" {
-			return n.NamespaceURI
+		if nsURI != "" && n.Prefix == prefix {
+			return nsURI
 		}
-		if prefix == "" && n.Prefix == "" && n.NamespaceURI != "" {
-			return n.NamespaceURI
+		if prefix == "" {
+			for _, attr := range n.Attr {
+				if attr.NamespaceURI == "http://www.w3.org/2000/xmlns/" && attr.Name == "xmlns" {
+					if attr.Value == "" {
+						return ""
+					}
+					return attr.Value
+				}
+			}
+		} else {
+			for _, attr := range n.Attr {
+				if attr.NamespaceURI == "http://www.w3.org/2000/xmlns/" && attr.Name == "xmlns:"+prefix {
+					if attr.Value == "" {
+						return ""
+					}
+					return attr.Value
+				}
+			}
 		}
 	}
 	return ""

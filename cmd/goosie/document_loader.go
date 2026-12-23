@@ -508,19 +508,47 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		if len(text) > engine.MaxDocumentBytes {
 			return nil, fmt.Errorf("iframe document exceeds the engine byte limit after decoding")
 		}
-		frameDoc, err := dom.ParseBounded(text, dom.ParseLimits{
+		contentType, _, _ := mime.ParseMediaType(frameResponse.Headers["Content-Type"])
+		var frameDoc *dom.Document
+		limits := dom.ParseLimits{
 			Nodes: engine.MaxDocumentNodes, Depth: engine.MaxDocumentDepth,
 			Attributes: engine.MaxAttributes, AttributeBytes: engine.MaxAttributeBytes,
-		})
+		}
+		switch contentType {
+		case "", "text/html":
+			frameDoc, err = dom.ParseBounded(text, limits)
+			if frameDoc != nil {
+				frameDoc.ContentType = "text/html"
+			}
+		case "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml":
+			frameDoc, err = js.ParseXMLDocumentBounded(text, contentType, limits)
+			if err != nil || frameDoc == nil {
+				frameDoc = dom.NewDocument()
+				frameDoc.IsXML = true
+				frameDoc.ContentType = contentType
+				err = nil
+			}
+		default:
+			frameDoc = makeTextDocument(text)
+			err = nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(encoding, "utf-8") {
-			encoding = "UTF-8"
-		} else if strings.HasPrefix(strings.ToLower(encoding), "iso-8859-") {
-			encoding = strings.ToUpper(encoding)
+		if frameDoc != nil {
+			if normalized := engine.NormalizeDocumentEncoding(encoding); normalized != "" {
+				frameDoc.CharacterSet = normalized
+			} else if strings.EqualFold(encoding, "utf-8") {
+				frameDoc.CharacterSet = "UTF-8"
+			} else if strings.HasPrefix(strings.ToLower(encoding), "iso-8859-") {
+				frameDoc.CharacterSet = strings.ToUpper(encoding)
+			} else if encoding != "" {
+				frameDoc.CharacterSet = encoding
+			}
 		}
-		frameDoc.CharacterSet = encoding
+		if frameDoc.ContentType == "" {
+			frameDoc.ContentType = contentType
+		}
 		if frameResponse.Headers != nil {
 			frameDoc.ContentLanguage = frameResponse.Headers["Content-Language"]
 		}
@@ -561,16 +589,16 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		}
 		responseType, _, _ := mime.ParseMediaType(formResponse.Headers["Content-Type"])
 		var frameDoc *dom.Document
-		if responseType == "text/plain" {
-			frameDoc = makeTextDocument(text)
-		} else {
+		if responseType == "" || responseType == "text/html" {
 			frameDoc, err = dom.ParseBounded(text, dom.ParseLimits{
 				Nodes: engine.MaxDocumentNodes, Depth: engine.MaxDocumentDepth,
 				Attributes: engine.MaxAttributes, AttributeBytes: engine.MaxAttributeBytes,
 			})
-			if err != nil {
-				return nil, err
-			}
+		} else {
+			frameDoc = makeTextDocument(text)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if strings.EqualFold(encoding, "utf-8") {
 			encoding = "UTF-8"
@@ -578,6 +606,9 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			encoding = strings.ToUpper(encoding)
 		}
 		frameDoc.CharacterSet = encoding
+		if frameDoc.ContentType == "" {
+			frameDoc.ContentType = responseType
+		}
 		if formResponse.Headers != nil {
 			frameDoc.ContentLanguage = formResponse.Headers["Content-Language"]
 		}

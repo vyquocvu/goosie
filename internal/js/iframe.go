@@ -49,11 +49,33 @@ func (r *Runtime) SetIFrameModuleRunner(run func(runtime *Runtime, doc *dom.Docu
 	r.iframeModuleRunner = run
 }
 
+func (r *Runtime) ownerDocumentHasBrowsingContext(doc *dom.Document) bool {
+	seen := make(map[*dom.Document]bool)
+	for r != nil && doc != nil {
+		if doc == r.domDoc {
+			return true
+		}
+		if seen[doc] {
+			return false
+		}
+		seen[doc] = true
+		frame := r.iframeForDocument(doc)
+		if frame == nil || frame.Doc == nil || frame.Doc == doc {
+			return false
+		}
+		doc = frame.Doc
+	}
+	return false
+}
+
 func (r *Runtime) installIFrameInterface(p *goja.Object) {
 	r.installStringReflection(p, "name", "name")
 	contentDocument := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		frame := r.getNode(call.This)
 		if frame == nil || frame.Data != "iframe" || r.domDoc == nil {
+			return goja.Null()
+		}
+		if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
 			return goja.Null()
 		}
 		if !r.iframeIsSameOrigin(frame) {
@@ -66,6 +88,9 @@ func (r *Runtime) installIFrameInterface(p *goja.Object) {
 	contentWindow := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		frame := r.getNode(call.This)
 		if frame == nil || frame.Data != "iframe" || r.domDoc == nil {
+			return goja.Null()
+		}
+		if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
 			return goja.Null()
 		}
 		if frame.IsConnected() {
@@ -261,6 +286,12 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	_ = win.Set("Element", r.vm.Get("Element"))
 	_ = win.Set("CustomElementRegistry", r.vm.Get("CustomElementRegistry"))
 	_ = win.Set("Window", r.vm.Get("Window"))
+	if evalFn := r.vm.Get("eval"); evalFn != nil && !goja.IsUndefined(evalFn) {
+		_ = win.Set("eval", evalFn)
+	}
+	if eventCtor := r.vm.Get("Event"); eventCtor != nil && !goja.IsUndefined(eventCtor) {
+		_ = win.Set("Event", eventCtor)
+	}
 	if windowConstructor := r.iframeInterfaceConstructor(frame, "Window"); windowConstructor != nil && !goja.IsUndefined(windowConstructor) {
 		if constructorObject, ok := windowConstructor.(*goja.Object); ok {
 			if windowPrototype, ok := constructorObject.Get("prototype").(*goja.Object); ok && windowPrototype != nil {
@@ -2322,14 +2353,10 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 							errorRealm = sourceRealm
 						}
 					}
-					if r.iframeEventListenerInvocationDepth > 0 {
-						if exception, ok := err.(*goja.Exception); ok {
-							panic(importRuntimeValue(errorRealm, r, exception.Value()))
-						}
-						panic(r.vm.NewGoError(err))
+					if exception, ok := err.(*goja.Exception); ok {
+						panic(importRuntimeValue(errorRealm, r, exception.Value()))
 					}
-					errorRealm.reportWindowException(err)
-					return goja.Undefined()
+					panic(r.vm.NewGoError(err))
 				}
 				for _, argument := range arguments {
 					r.syncImportedNodePrototype(child, argument)
@@ -3163,6 +3190,7 @@ func (r *Runtime) reportWindowExceptionFrom(source *Runtime, err error) {
 		errorValue = r.vm.NewGoError(err)
 	}
 	event := dom.NewErrorEvent("error", false, false, message, "", 0, 0, errorValue)
+	event.ErrorSource = r
 	wrapped := r.wrapWindowEvent(&event.Event, false)
 	r.iframeEventContext = wrapped
 	r.fireWindowListeners(&event.Event, true)
@@ -3173,6 +3201,9 @@ func (r *Runtime) reportWindowExceptionFrom(source *Runtime, err error) {
 
 func (r *Runtime) queueIFrameLoad(frame *dom.Node) {
 	if frame == nil || frame.Data != "iframe" {
+		return
+	}
+	if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
 		return
 	}
 	r.installWindowFrameProperties()
@@ -3281,7 +3312,45 @@ func (r *Runtime) flushIFrameLoads() {
 			}
 			r.iframeLocations[frame] = r.resolveURLString(src)
 			var doc *dom.Document
-			if data, ok := r.objectURLSource(src); ok && len(data) <= maxObjectURLBytes {
+			if strings.HasPrefix(strings.ToLower(src), "javascript:") {
+				scriptSource := src[len("javascript:"):]
+				if decoded, err := url.PathUnescape(scriptSource); err == nil {
+					scriptSource = decoded
+				}
+				doc, _ = dom.ParseBounded("<!DOCTYPE html><html><head></head><body></body></html>", dom.ParseLimits{Nodes: 100000, Depth: 128, Attributes: 100000, AttributeBytes: 1 << 20})
+				if doc != nil {
+					doc.ContentType = "text/html"
+					doc.CharacterSet = "UTF-8"
+					location := "javascript:" + src[len("javascript:"):]
+					r.setIFrameDocument(frame, doc)
+					r.markIFrameSourceLoaded(frame)
+					if win := r.iframeWindows[frame]; win != nil {
+						_ = win.Set("document", r.wrapIFrameDocument(frame))
+					}
+					r.installExternalIFrameRuntime(frame, doc, location)
+					if child := r.iframeChildRuntimes[frame]; child != nil {
+						result, err := child.vm.RunString(scriptSource)
+						if err == nil && result != nil && !goja.IsUndefined(result) {
+							text := result.String()
+							res, _ := dom.ParseBounded("<!DOCTYPE html><html><head></head><body></body></html>", dom.ParseLimits{Nodes: 100000, Depth: 128, Attributes: 100000, AttributeBytes: 1 << 20})
+							if res != nil {
+								res.ContentType = "text/html"
+								res.CharacterSet = "UTF-8"
+								if body := documentBodyOf(res); body != nil {
+									body.AppendChild(res.NewText(text))
+								}
+								r.setIFrameDocument(frame, res)
+								r.markIFrameSourceLoaded(frame)
+								if win := r.iframeWindows[frame]; win != nil {
+									_ = win.Set("document", r.wrapIFrameDocument(frame))
+								}
+								r.installExternalIFrameRuntime(frame, res, location)
+							}
+						}
+					}
+					doc = nil
+				}
+			} else if data, ok := r.objectURLSource(src); ok && len(data) <= maxObjectURLBytes {
 				text := string(data)
 				limits := dom.ParseLimits{Nodes: 100000, Depth: 128, Attributes: 100000, AttributeBytes: 1 << 20}
 				if strings.HasPrefix(strings.TrimSpace(text), "<?xml") {
@@ -3299,6 +3368,13 @@ func (r *Runtime) flushIFrameLoads() {
 				location := r.resolveURLString(src)
 				if doc.FinalURL != "" {
 					location = doc.FinalURL
+					if parsed, err := url.Parse(r.resolveURLString(src)); err == nil && parsed.Fragment != "" {
+						if finalParsed, err := url.Parse(location); err == nil && finalParsed.Fragment == "" {
+							finalParsed.Fragment = parsed.Fragment
+							finalParsed.RawFragment = parsed.RawFragment
+							location = finalParsed.String()
+						}
+					}
 					r.iframeLocations[frame] = location
 				}
 				r.setIFrameDocument(frame, doc)
@@ -3373,6 +3449,25 @@ func (r *Runtime) scheduleIFrameNavigationMode(frame *dom.Node, target string, r
 	}
 	if r.iframeLocations == nil {
 		r.iframeLocations = make(map[*dom.Node]string)
+	}
+	if r.iframeLoadedSources[frame] == "" && !frame.HasAttribute("src") && !frame.HasAttribute("srcdoc") {
+		if _, hasForm := r.iframeFormRequests[frame]; !hasForm {
+			pending := r.pendingIFrames[:0]
+			wasPending := false
+			for _, queued := range r.pendingIFrames {
+				if queued == frame {
+					wasPending = true
+					continue
+				}
+				pending = append(pending, queued)
+			}
+			r.pendingIFrames = pending
+			if wasPending {
+				r.markIFrameSourceLoaded(frame)
+				_ = r.iframeWindow(frame)
+				r.dispatchWithWindowStep(frame, dom.NewTrustedEvent("load", false, false))
+			}
+		}
 	}
 	r.iframeLocations[frame] = target
 	delete(r.plannedIFrameGETURLs, frame)
