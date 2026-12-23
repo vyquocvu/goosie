@@ -5409,7 +5409,7 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 			}
 		}
 		parsed := css.ParseValue(normalized)
-		return true, parsed.Type == css.ValueLength && parsed.Num > 0
+		return true, parsed.Type == css.ValueLength && parsed.Num >= 0
 	case "font-style":
 		if normalized == "normal" || normalized == "italic" {
 			return true, true
@@ -5606,9 +5606,7 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-width") || strings.EqualFold(strings.TrimSpace(prop), "font-stretch") {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "calc(") {
-			return canonicalFontWidthSpecified(strings.TrimSpace(value)), true
-		}
+		return canonicalFontWidthSpecified(strings.TrimSpace(value)), true
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-family") {
 		return canonicalFontFamily(value), true
@@ -6853,6 +6851,7 @@ func canonicalBorderSpacingToken(field string) string {
 
 var calcPlainSum = regexp.MustCompile(`^calc\(\s*(-?[\d.]+)(%|px|em|rem)?\s*\+\s*(-?[\d.]+)(%|px|em|rem)?\s*\)$`)
 var calcFunctionProduct = regexp.MustCompile(`^calc\((.+?) \+ \(([a-z-]+\([^()]*\)) \* ([^()]+)\)\)$`)
+var calcSumFunctionProduct = regexp.MustCompile(`^calc\(\s*(.+?)\s*\+\s*([^()+]+?)\s*\*\s*([a-z-]+\([^()]*\))\s*\)$`)
 
 func canonicalFontWidthSpecified(value string) string {
 	trimmed := strings.TrimSpace(value)
@@ -6865,6 +6864,9 @@ func canonicalFontWidthSpecified(value string) string {
 	}
 	if m := calcFunctionProduct.FindStringSubmatch(trimmed); m != nil {
 		return "calc(" + m[1] + " + (" + m[3] + " * " + m[2] + "))"
+	}
+	if m := calcSumFunctionProduct.FindStringSubmatch(trimmed); m != nil {
+		return "calc(" + m[1] + " + (" + m[2] + " * " + m[3] + "))"
 	}
 	if strings.HasSuffix(trimmed, "%") && !strings.HasPrefix(strings.ToLower(trimmed), "calc(") {
 		num := strings.TrimSpace(trimmed[:len(trimmed)-1])

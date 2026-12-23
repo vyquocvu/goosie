@@ -1275,6 +1275,7 @@ func decodeFontDataURL(u string) ([]byte, error) {
 
 func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 	var jobs []fontJob
+	seen := map[fontJob]bool{}
 	for _, sheet := range sheets {
 		for _, ff := range sheet.FontFaces {
 			if len(jobs) >= maxFontRequests {
@@ -1300,7 +1301,12 @@ func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 			if !ok {
 				continue
 			}
-			jobs = append(jobs, fontJob{family: family, srcURL: abs, weightStr: weightStr, styleStr: styleStr, base: fontBase})
+			job := fontJob{family: family, srcURL: abs, weightStr: weightStr, styleStr: styleStr, base: fontBase}
+			if seen[job] {
+				continue
+			}
+			seen[job] = true
+			jobs = append(jobs, job)
 		}
 	}
 	return jobs

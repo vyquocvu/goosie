@@ -3729,6 +3729,42 @@ func resolveCustomFont(cs *ComputedStyle, fonts *CustomFonts) {
 	cs.CustomFontIdx = fonts.index(cs.CustomFamily, cs.FontWeight >= WeightBold, cs.FontStyle != FontStyleNormal, cs.FontWeight > 0 && cs.FontWeight < WeightNormal)
 }
 
+func htmlFontSizeKeyword(size string) (string, bool) {
+	if size == "" {
+		return "", false
+	}
+	level := 3
+	if size[0] == '+' || size[0] == '-' {
+		delta, err := strconv.Atoi(size)
+		if err != nil {
+			return "", false
+		}
+		level += delta
+	} else {
+		n, err := strconv.Atoi(size)
+		if err != nil {
+			return "", false
+		}
+		level = n
+	}
+	switch {
+	case level <= 1:
+		return "x-small", true
+	case level == 2:
+		return "small", true
+	case level == 3:
+		return "medium", true
+	case level == 4:
+		return "large", true
+	case level == 5:
+		return "x-large", true
+	case level == 6:
+		return "xx-large", true
+	default:
+		return "xxx-large", true
+	}
+}
+
 func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 	var out []css.Declaration
 	add := func(prop, v string) {
@@ -3785,6 +3821,10 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 	addLen("height", heightAttr)
 	addLen("border-spacing", n.GetAttribute("cellspacing"))
 	switch n.Data {
+	case "font":
+		if keyword, ok := htmlFontSizeKeyword(strings.TrimSpace(n.GetAttribute("size"))); ok {
+			out = append(out, css.Declaration{Property: "font-size", Value: keyword, Parsed: css.ParseValue(keyword)})
+		}
 	case "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "tbody", "thead", "tfoot":
 		switch v := strings.ToLower(strings.TrimSpace(n.GetAttribute("align"))); v {
 		case "left", "right", "center", "justify":
@@ -5673,7 +5713,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.firstLineSpecified |= firstLineFontFamily
 		}
 	case "font-size":
-		cs.FontSize = clampFontSize(resolveFontSize(parsed, parentFontSize, cs.rootFontSize))
+		sizeValue := parsed
+		if resolved, changed := resolveLineHeightUnits(value, cs.LineHeight); changed {
+			sizeValue = css.ParseValue(resolved)
+		}
+		cs.FontSize = clampFontSize(resolveFontSize(sizeValue, parentFontSize, cs.rootFontSize))
 		if author && acceptedFirstLineFontSize(parsed) {
 			cs.firstLineSpecified |= firstLineFontSize
 		}
@@ -6580,6 +6624,43 @@ func lengthSpecified(v css.Value) bool {
 	return false
 }
 
+func resolveLineHeightUnits(expr string, lineHeight float32) (string, bool) {
+	if lineHeight <= 0 || !strings.Contains(expr, "lh") {
+		return expr, false
+	}
+	var b strings.Builder
+	found := false
+	for i := 0; i < len(expr); {
+		start := i
+		for i < len(expr) && (expr[i] >= '0' && expr[i] <= '9' || expr[i] == '.') {
+			i++
+		}
+		if i > start && i+1 < len(expr) && expr[i] == 'l' && expr[i+1] == 'h' {
+			next := byte(0)
+			if i+2 < len(expr) {
+				next = expr[i+2]
+			}
+			if next == 0 || !(next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z') {
+				if n, err := strconv.ParseFloat(expr[start:i], 32); err == nil {
+					b.WriteString(strconv.FormatFloat(n*float64(lineHeight), 'f', -1, 32))
+					b.WriteString("px")
+					found = true
+					i += 2
+					continue
+				}
+			}
+		}
+		if i == start {
+			i++
+		}
+		b.WriteString(expr[start:i])
+	}
+	if !found {
+		return expr, false
+	}
+	return b.String(), true
+}
+
 func resolveFontSize(v css.Value, parent, root float32) float32 {
 	switch v.Type {
 	case css.ValueKeyword:
@@ -6876,7 +6957,6 @@ var fontFamilies = map[string]frame.FontFamily{
 	"dejavu sans":            frame.FontArial,
 	"system-ui":              frame.FontArial,
 	"-apple-system":          frame.FontArial,
-	"blinkmacsystemfont":     frame.FontArial,
 	"ui-serif":               frame.FontGeorgia,
 	"ui-sans-serif":          frame.FontArial,
 	"ui-monospace":           frame.FontCourier,
@@ -6958,18 +7038,43 @@ type CustomFontKey struct {
 func parseFontFamily(v string, fonts *CustomFonts) (frame.FontFamily, string) {
 	fallback := ""
 	for _, part := range strings.Split(v, ",") {
+		trimmed := strings.TrimSpace(part)
+		quoted := len(trimmed) >= 2 && (trimmed[0] == '"' || trimmed[0] == '\'')
 		name := normalizeFontName(part)
-		if fam, ok := fontFamilies[name]; ok {
-			return fam, ""
-		}
-		if fonts.has(name) {
-			return frame.FontGo, name
+		if quoted {
+			if fonts.has(name) {
+				return frame.FontGo, name
+			}
+			if fam, ok := fontFamilies[name]; ok {
+				return fam, ""
+			}
+		} else if isGenericFontFamily(name) {
+			if fam, ok := fontFamilies[name]; ok {
+				return fam, ""
+			}
+			return frame.FontTimes, ""
+		} else {
+			if fonts.has(name) {
+				return frame.FontGo, name
+			}
+			if fam, ok := fontFamilies[name]; ok {
+				return fam, ""
+			}
 		}
 		if fallback == "" && name != "" {
 			fallback = name
 		}
 	}
 	return frame.FontTimes, fallback
+}
+
+func isGenericFontFamily(name string) bool {
+	switch name {
+	case "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "math",
+		"ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded":
+		return true
+	}
+	return strings.HasPrefix(name, "generic(")
 }
 
 func normalizeFontName(v string) string {
@@ -8326,6 +8431,7 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 	if kw, wide := cssWideKeyword(parts); wide {
 		if kw == "initial" {
 			cs.writeFontGroup(fontGroupInitial())
+			resetFontLonghands(cs)
 			return firstLineFontShorthandMask, true
 		}
 		cs.writeFontGroup(cs.inheritedFont)
@@ -8378,7 +8484,26 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 	if fam := strings.TrimSpace(strings.Join(parts[sizeIdx+1:], " ")); fam != "" {
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(fam, fonts)
 	}
+	resetFontLonghands(cs)
 	return firstLineFontShorthandMask, true
+}
+
+func resetFontLonghands(cs *ComputedStyle) {
+	rare := cs.ensureRare()
+	rare.FontVariant = ""
+	rare.FontVariantCaps = ""
+	rare.FontVariantLigatures = ""
+	rare.FontVariantEastAsian = ""
+	rare.FontVariantAlternates = ""
+	rare.FontVariantPosition = ""
+	rare.FontVariantEmoji = ""
+	rare.FontFeatureSettings = ""
+	rare.FontVariationSettings = ""
+	rare.FontKerning = ""
+	rare.FontOpticalSizing = ""
+	rare.FontSizeAdjust = ""
+	rare.FontLanguageOverride = ""
+	cs.FontVariantNumeric = ""
 }
 
 func isFontShorthandSize(tok string) bool {
