@@ -756,7 +756,9 @@ func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, 
 	obj := a.Get(id)
 	innerExtra := obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
 	w := float32(0)
-	if widthVal := resolveBoxWidth(a, s, containingW); widthVal >= 0 {
+	if obj.flags&flagFlexSized != 0 && obj.W > 0 {
+		w = obj.W
+	} else if widthVal := resolveBoxWidth(a, s, containingW); widthVal >= 0 {
 		w = widthVal
 		if s.BoxSizing == style.BoxSizingBorderBox {
 			w -= innerExtra

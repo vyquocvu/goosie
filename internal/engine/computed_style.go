@@ -450,10 +450,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("flex-shrink", formatCSSNumber(float64(cs.FlexShrink)))
 	basis := "auto"
 	if cs.FlexBasisRaw != "" {
-		basis = cs.FlexBasisRaw
-		if basis == "0" {
-			basis = "0px"
-		}
+		basis = computedFlexBasis(cs)
 	} else if cs.FlexBasis >= 0 {
 		basis = px(cs.FlexBasis)
 	}
@@ -1411,6 +1408,51 @@ func canonicalCounterList(value string, defaultValue string, allowReversed bool)
 		out = append(out, part)
 	}
 	return strings.Join(out, " "), true
+}
+
+func computedFlexBasis(cs *style.ComputedStyle) string {
+	raw := strings.TrimSpace(cs.FlexBasisRaw)
+	if raw == "0" {
+		return "0px"
+	}
+	lower := strings.ToLower(raw)
+	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(raw, ")") {
+		return raw
+	}
+	inner := strings.TrimSpace(raw[len("calc(") : len(raw)-1])
+	hasPct := strings.Contains(inner, "%")
+	hasUnit := false
+	for _, unit := range []string{"px", "em", "rem", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "ch", "ex", "lh", "rlh", "cqw", "cqh", "cqi", "cqb"} {
+		if strings.Contains(lower, unit) {
+			hasUnit = true
+			break
+		}
+	}
+	if hasPct && hasUnit {
+		if len, ok := css.EvalFuncWithBaseAndRem("calc", inner, cs.FontSize, 16, 0, 0, 0); !ok || len != 0 {
+			return raw
+		}
+	}
+	em := cs.FontSize
+	if em <= 0 {
+		em = 16
+	}
+	if hasPct {
+		if v, ok := css.EvalFuncWithBaseAndRem("calc", inner, em, 16, 0, 0, 100); ok {
+			if v < 0 {
+				v = 0
+			}
+			return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + "%"
+		}
+		return raw
+	}
+	if v, ok := css.EvalFuncWithRem("calc", inner, em, 16, 0, 0); ok {
+		if v < 0 {
+			v = 0
+		}
+		return trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + "px"
+	}
+	return raw
 }
 
 func canonicalFlexCalc(value string, evaluate bool) string {
