@@ -1517,6 +1517,15 @@ func derivedBorderValue(node *dom.Node, name string) (string, bool) {
 	return "", false
 }
 
+
+func inlineStyleAttributeValue(node *dom.Node) string {
+	if node == nil {
+		return ""
+	}
+	value, _ := node.GetAttributeNS("", "style")
+	return value
+}
+
 func (r *Runtime) styleDeclaration(node *dom.Node) *goja.Object {
 	if r.styleObjects == nil {
 		r.styleObjects = make(map[*dom.Node]*goja.Object)
@@ -1603,7 +1612,7 @@ func (r *Runtime) setInlineStyleText(node *dom.Node, value string) {
 	}
 	value = normalizeInlineBackgroundClip(value)
 	value = serializeInlineStyle(value)
-	before, had := node.GetAttribute("style"), node.HasAttribute("style")
+	before, had := node.GetAttributeNS("", "style")
 	if value == "" {
 		if had {
 			node.SetAttribute("style", "")
@@ -1633,9 +1642,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	}
 	switch key {
 	case "cssText":
-		return s.runtime.vm.ToValue(serializeInlineStyle(s.node.GetAttribute("style")))
+		return s.runtime.vm.ToValue(serializeInlineStyle(inlineStyleAttributeValue(s.node)))
 	case "length":
-		return s.runtime.vm.ToValue(len(parseInlineStyle(s.node.GetAttribute("style"))))
+		return s.runtime.vm.ToValue(len(parseInlineStyle(inlineStyleAttributeValue(s.node))))
 	case "parentRule":
 		return goja.Null()
 	case "item":
@@ -1644,7 +1653,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 				return s.runtime.vm.ToValue("")
 			}
 			i, err := strconv.Atoi(call.Arguments[0].String())
-			decls := parseInlineStyle(s.node.GetAttribute("style"))
+			decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 			if err != nil || i < 0 || i >= len(decls) {
 				return s.runtime.vm.ToValue("")
 			}
@@ -1704,7 +1713,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		})
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		decls := parseInlineStyle(s.node.GetAttribute("style"))
+		decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 		if i >= 0 && i < len(decls) {
 			return s.runtime.vm.ToValue(decls[i].name)
 		}
@@ -1768,7 +1777,7 @@ func (s *inlineStyleDeclaration) Has(key string) bool {
 		return true
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		return i >= 0 && i < len(parseInlineStyle(s.node.GetAttribute("style")))
+		return i >= 0 && i < len(parseInlineStyle(inlineStyleAttributeValue(s.node)))
 	}
 	return idlCSSPropertyName(key) != ""
 }
@@ -1778,7 +1787,7 @@ func (s *inlineStyleDeclaration) Delete(key string) bool {
 		return false
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		decls := parseInlineStyle(s.node.GetAttribute("style"))
+		decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 		if i >= 0 && i < len(decls) {
 			s.replaceProperty(decls[i].name, "", "", true)
 		}
@@ -1792,7 +1801,7 @@ func (s *inlineStyleDeclaration) Delete(key string) bool {
 }
 
 func (s *inlineStyleDeclaration) Keys() []string {
-	decls := parseInlineStyle(s.node.GetAttribute("style"))
+	decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 	keys := make([]string, len(decls))
 	for i := range decls {
 		keys[i] = strconv.Itoa(i)
@@ -1893,7 +1902,7 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 }
 
 func (s *inlineStyleDeclaration) replaceProperty(name, value, priority string, remove bool) {
-	decls := parseInlineStyle(s.node.GetAttribute("style"))
+	decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 	updated := make([]inlineDeclaration, 0, len(decls)+1)
 	inserted := false
 	for _, decl := range decls {
@@ -2054,7 +2063,7 @@ func topLevelColon(text string) int {
 
 func inlineProperty(node *dom.Node, name string) inlineDeclaration {
 	name = normalizeInlineProperty(name)
-	decls := parseInlineStyle(node.GetAttribute("style"))
+	decls := parseInlineStyle(inlineStyleAttributeValue(node))
 	for i := len(decls) - 1; i >= 0; i-- {
 		if sameInlineProperty(decls[i].name, name) {
 			return decls[i]
