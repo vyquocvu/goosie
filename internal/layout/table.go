@@ -112,7 +112,21 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if autoWidth {
 		intrinsicContainingW = 0
 	}
-	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW)
+	fixedLayout := !autoWidth && s.TableLayout == "fixed"
+	firstFixedRow := -1
+	if fixedLayout {
+		firstFixedRow = 0
+		for i, r := range rows {
+			p := a.Get(r.id).Parent
+			if p != 0 {
+				if ps := a.Get(p).Style; ps != nil && ps.Display == style.DisplayTableHeaderGroup {
+					firstFixedRow = i
+					break
+				}
+			}
+		}
+	}
+	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
 	percent := tableColumnPercents(a, id, cells, colCount)
 	if autoWidth {
@@ -336,9 +350,33 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			if cell.W < 0 {
 				cell.W = 0
 			}
+			minCellH := float32(-1)
+			if cell.DefiniteH >= 0 {
+				minCellH = cell.DefiniteH
+			}
 			blockIntoSized(a, cid, cellW)
 			inlineInto(a, cid)
 			cell = a.Get(cid)
+			if minCellH >= 0 {
+				contentBottom := cellContentBottom(a, cid)
+				if contentBottom > cell.H {
+					savedH := cell.Style.Height
+					savedCalcSet := cell.Style.HeightCalc.Set
+					cell.Style.Height = -1
+					cell.Style.HeightCalc.Set = false
+					cell.DefiniteH = -1
+					cell.H = 0
+					blockIntoSized(a, cid, cellW)
+					inlineInto(a, cid)
+					cell = a.Get(cid)
+					cell.Style.Height = savedH
+					cell.Style.HeightCalc.Set = savedCalcSet
+					if cell.H < minCellH {
+						cell.H = minCellH
+				}
+					cell.DefiniteH = minCellH
+				}
+			}
 			c.usedH = cell.H
 			if s.BorderCollapse {
 				cell.BorderRight = 0
@@ -867,13 +905,16 @@ func tableColumnPercents(a *Arena, id ObjectID, cells []tableCell, colCount int)
 	return percent
 }
 
-func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32, []bool) {
+func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32, firstFixedRow int) ([]float32, []float32, []bool) {
 	colMin := make([]float32, colCount)
 	colMax := make([]float32, colCount)
 	fixed := make([]bool, colCount)
 	for i := range cells {
 		c := &cells[i]
 		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW)
+		if firstFixedRow >= 0 && c.row != firstFixedRow {
+			continue
+		}
 		if c.colSpan == 1 {
 			if c.col < colCount {
 				if c.minW > colMin[c.col] {
@@ -1251,3 +1292,30 @@ func declaredOuterW(s *style.ComputedStyle) float32 {
 	}
 	return w
 }
+
+func cellContentBottom(a *Arena, cellID ObjectID) float32 {
+	cell := a.Get(cellID)
+	contentY := cell.Y + cell.BorderTop + cell.PaddingTop
+	bottom := float32(0)
+	for kid := cell.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && k.Style.Display == style.DisplayNone {
+			continue
+		}
+		if k.Style != nil && (k.Style.Position == style.PositionAbsolute || k.Style.Position == style.PositionFixed) {
+			continue
+		}
+		b := k.Y + k.BorderH() + k.MarginBottom - contentY
+		if b > bottom {
+			bottom = b
+		}
+	}
+	if cell.floatBottomL > bottom {
+		bottom = cell.floatBottomL
+	}
+	if cell.floatBottomR > bottom {
+		bottom = cell.floatBottomR
+	}
+	return bottom
+}
+
