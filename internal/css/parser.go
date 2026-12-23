@@ -31,6 +31,7 @@ type Rule struct {
 	ScopeLimit     string
 	StartingStyle  bool
 	Import         *ImportRule
+	FontPalette    *FontPaletteValuesRule
 }
 
 type ImportRule struct {
@@ -57,7 +58,7 @@ type FontPaletteValuesRule struct {
 	Name           string
 	FontFamily     string
 	BasePalette    string
-	OverrideColors map[int]string
+	OverrideColors string
 }
 
 type Stylesheet struct {
@@ -1100,6 +1101,23 @@ func supportsFeatureTrue(test string) bool {
 	}
 	if value == "" {
 		return false
+	}
+	switch prop {
+	case "font-weight":
+		_, ok := FontWeightValue(value, false, false)
+		return ok
+	case "font-stretch", "font-width":
+		_, ok := FontStretchValue(value, false, false)
+		return ok
+	case "font-style":
+		_, ok := FontStyleValue(value, false, false)
+		return ok
+	case "font-family":
+		_, ok := FontFamilyList(value)
+		return ok
+	case "font":
+		_, ok := FontShorthandValue(value)
+		return ok
 	}
 	if prop == "display" {
 		switch value {
@@ -2355,6 +2373,18 @@ func parseDeclarations(s string) []Declaration {
 
 		if !strings.HasPrefix(prop, "--") {
 			prop = strings.ToLower(prop)
+		}
+		if !strings.HasPrefix(prop, "--") {
+			switch prop {
+			case "font-family":
+				if _, ok := FontFamilyList(val); !ok {
+					continue
+				}
+			case "font":
+				if _, ok := FontShorthandValue(val); !ok {
+					continue
+				}
+			}
 		}
 		decls = append(decls, Declaration{
 			Property:  prop,

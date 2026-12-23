@@ -263,6 +263,7 @@ type RareStyle struct {
 	FontWidth              string
 	FontLanguageOverride   string
 	MathStyle              string
+	MathDepth              int
 	inheritedOnly          bool
 }
 
@@ -291,7 +292,8 @@ func (r *RareStyle) hasInherited() bool {
 		r.FontStretch != "" ||
 		r.FontWidth != "" ||
 		r.FontLanguageOverride != "" ||
-		r.MathStyle != ""
+		r.MathStyle != "" ||
+		r.MathDepth != 0
 }
 
 func (s *ComputedStyle) EnsureRare() *RareStyle {
@@ -495,6 +497,7 @@ type ComputedStyle struct {
 	BackgroundPosX           float32
 	BackgroundPosY           float32
 	FontSize                 float32
+	MathFontSize             bool
 	rootFontSize             float32
 	FontWeight               FontWeight
 	LineHeight               float32
@@ -3020,6 +3023,17 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 		cs.firstLineSpecified |= parent.firstLineSpecified
 	}
 
+	if cs.MathFontSize {
+		parentDepth := 0
+		if parent != nil && parent.Rare != nil {
+			parentDepth = parent.Rare.MathDepth
+		}
+		depth := 0
+		if cs.Rare != nil {
+			depth = cs.Rare.MathDepth
+		}
+		cs.FontSize = clampFontSize(cs.FontSize * float32(math.Pow(0.71, float64(depth-parentDepth))))
+	}
 	if cs.LineHeightRatio > 0 {
 		cs.LineHeight = cs.LineHeightRatio * cs.FontSize
 	}
@@ -4289,6 +4303,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 			cr.FontWidth = pr.FontWidth
 			cr.FontLanguageOverride = pr.FontLanguageOverride
 			cr.MathStyle = pr.MathStyle
+			cr.MathDepth = pr.MathDepth
 			cr.inheritedOnly = true
 		}
 	}
@@ -5606,6 +5621,41 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "math-style":
 		cs.ensureRare().MathStyle = strings.ToLower(strings.TrimSpace(value))
 
+	case "math-depth":
+		parentDepth := 0
+		if cs.Rare != nil {
+			parentDepth = cs.Rare.MathDepth
+		}
+		v := strings.ToLower(strings.TrimSpace(value))
+		setDepth := func(n int) {
+			cs.ensureRare().MathDepth = n
+		}
+		switch {
+		case v == "auto-add":
+			depth := parentDepth
+			if cs.ensureRare().MathStyle == "compact" {
+				depth++
+			}
+			setDepth(depth)
+		case strings.HasPrefix(v, "add(") && strings.HasSuffix(v, ")"):
+			inner := strings.TrimSpace(v[len("add(") : len(v)-1])
+			if n, err := strconv.Atoi(inner); err == nil {
+				setDepth(parentDepth + n)
+			} else if strings.HasPrefix(inner, "calc(") {
+				if f, ok := css.EvalCalc(inner, 16, 0, 0); ok {
+					setDepth(parentDepth + int(math.Round(float64(f))))
+				}
+			}
+		case strings.HasPrefix(v, "calc("):
+			if f, ok := css.EvalCalc(v, 16, 0, 0); ok {
+				setDepth(int(math.Round(float64(f))))
+			}
+		default:
+			if n, err := strconv.Atoi(v); err == nil {
+				setDepth(n)
+			}
+		}
+
 	case "color-scheme":
 		cs.ColorScheme = strings.ToLower(strings.TrimSpace(value))
 	case "color":
@@ -5765,6 +5815,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.firstLineSpecified |= firstLineFontFamily
 		}
 	case "font-size":
+		if strings.EqualFold(strings.TrimSpace(value), "math") {
+			cs.FontSize = clampFontSize(parentFontSize)
+			cs.MathFontSize = true
+			break
+		}
 		sizeValue := parsed
 		if resolved, changed := resolveLineHeightUnits(value, cs.LineHeight); changed {
 			sizeValue = css.ParseValue(resolved)
@@ -8485,8 +8540,8 @@ func cssWideKeywordAheadOfTheSize(parts []string, sizeIdx int) bool {
 }
 
 func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSize float32, fonts *CustomFonts) (uint8, bool) {
-	parts := strings.Fields(v)
-	if kw, wide := cssWideKeyword(parts); wide {
+	rawParts := strings.Fields(v)
+	if kw, wide := cssWideKeyword(rawParts); wide {
 		if kw == "initial" {
 			cs.writeFontGroup(fontGroupInitial())
 			resetFontLonghands(cs)
@@ -8495,6 +8550,27 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 		cs.writeFontGroup(cs.inheritedFont)
 		return 0, true
 	}
+	canonical, ok := css.FontShorthandValue(v)
+	if !ok {
+		return 0, false
+	}
+	switch strings.ToLower(canonical) {
+	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
+		cs.FontStyle = FontStyleNormal
+		cs.FontStyleRaw = "normal"
+		cs.FontWeight = WeightNormal
+		rare := cs.ensureRare()
+		rare.FontStretch = "normal"
+		rare.FontWidth = "normal"
+		cs.FontStretchSpecified = false
+		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = -1, 0, 0
+		resetFontLonghands(cs)
+		cs.FontSize = 13
+		cs.FontFamily, cs.CustomFamily = parseFontFamily("sans-serif", fonts)
+		cs.FontFamilyRaw = "sans-serif"
+		return firstLineFontShorthandMask, true
+	}
+	parts := css.SplitFontTokens(canonical)
 	sizeIdx := -1
 	for i, p := range parts {
 		if isFontShorthandSize(p) {
@@ -8502,26 +8578,75 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 			break
 		}
 	}
-	if sizeIdx < 0 || cssWideKeywordAheadOfTheSize(parts, sizeIdx) {
+	if sizeIdx < 0 {
 		return 0, false
 	}
-	for _, p := range parts[:sizeIdx] {
+	cs.FontStyle = FontStyleNormal
+	cs.FontStyleRaw = "normal"
+	parentWeight := cs.FontWeight
+	cs.FontWeight = WeightNormal
+	rare := cs.ensureRare()
+	rare.FontStretch = "normal"
+	rare.FontWidth = "normal"
+	cs.FontStretchSpecified = false
+	cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = -1, 0, 0
+	resetFontLonghands(cs)
+	for i := 0; i < sizeIdx; i++ {
+		p := parts[i]
 		switch strings.ToLower(p) {
-		case "italic":
-			cs.FontStyle = FontStyleItalic
-		case "oblique":
-			cs.FontStyle = FontStyleOblique
-		case "bold", "bolder", "normal":
-			cs.FontWeight = parseFontWeight(p)
+		case "italic", "oblique":
+			raw := p
+			if strings.EqualFold(p, "oblique") && i+1 < sizeIdx {
+				if _, ok := css.FontStyleValue("oblique "+parts[i+1], false, false); ok {
+					i++
+					raw += " " + parts[i]
+				}
+			}
+			if canonical, ok := css.FontStyleValue(raw, false, false); ok {
+				cs.FontStyleRaw = canonical
+				if strings.HasPrefix(canonical, "oblique") {
+					cs.FontStyle = FontStyleOblique
+				} else if canonical == "italic" {
+					cs.FontStyle = FontStyleItalic
+				}
+			}
+		case "small-caps":
+			rare.FontVariant = "small-caps"
+		case "bold":
+			cs.FontWeight = WeightBold
+		case "bolder":
+			cs.FontWeight = relativeFontWeight(parentWeight, true)
+		case "lighter":
+			cs.FontWeight = relativeFontWeight(parentWeight, false)
 		default:
-			if css.ParseValue(p).Type == css.ValueNumber {
-				cs.FontWeight = parseFontWeight(p)
+			if canonical, ok := css.FontWeightValue(p, false, false); ok {
+				if strings.HasPrefix(canonical, "calc(") {
+					if v, ok := css.EvalCalc(canonical, 16, 0, 0); ok {
+						if v < 1 {
+							v = 1
+						}
+						if v > 1000 {
+							v = 1000
+						}
+						cs.FontWeight = FontWeight(v)
+					}
+				} else {
+					cs.FontWeight = parseFontWeight(canonical)
+				}
+			} else if stretch, ok := css.FontStretchValue(p, false, false); ok {
+				rare.FontStretch = stretch
+				rare.FontWidth = stretch
+				cs.FontStretchSpecified = true
 			}
 		}
 	}
 	sizeTok, line := parts[sizeIdx], ""
 	if j := strings.Index(sizeTok, "/"); j >= 0 {
-		sizeTok, line = sizeTok[:j], line+sizeTok[j+1:]
+		sizeTok, line = sizeTok[:j], sizeTok[j+1:]
+	}
+	if line == "" && sizeIdx+2 < len(parts) && parts[sizeIdx+1] == "/" {
+		line = parts[sizeIdx+2]
+		sizeIdx += 2
 	}
 	sizeValue := css.ParseValue(sizeTok)
 	if !acceptedFirstLineFontSize(sizeValue) {
@@ -8533,16 +8658,22 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 		if !acceptedFirstLineLineHeight(parsed) {
 			return 0, false
 		}
-		cs.LineHeight = resolveLineHeight(parsed, cs.FontSize)
+		lh := resolveLineHeight(parsed, cs.FontSize)
+		if lh <= 0 {
+			lh = -2
+		}
+		cs.LineHeight = lh
 		cs.LineHeightRatio = lineHeightRatio(parsed)
 		cs.LineHeightEm = lineHeightEm(parsed)
 	} else {
 		cs.LineHeight, cs.LineHeightRatio, cs.LineHeightEm = -1, 0, 0
 	}
-	if fam := strings.TrimSpace(strings.Join(parts[sizeIdx+1:], " ")); fam != "" {
-		cs.FontFamily, cs.CustomFamily = parseFontFamily(fam, fonts)
+	fam := strings.TrimSpace(strings.Join(parts[sizeIdx+1:], " "))
+	if fam == "" {
+		return 0, false
 	}
-	resetFontLonghands(cs)
+	cs.FontFamily, cs.CustomFamily = parseFontFamily(fam, fonts)
+	cs.FontFamilyRaw = fam
 	return firstLineFontShorthandMask, true
 }
 
@@ -8568,16 +8699,7 @@ func isFontShorthandSize(tok string) bool {
 	if j := strings.Index(tok, "/"); j >= 0 {
 		tok = tok[:j]
 	}
-	switch parsed := css.ParseValue(tok); parsed.Type {
-	case css.ValueLength, css.ValuePercentage:
-		return true
-	case css.ValueKeyword:
-		switch parsed.Str {
-		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger":
-			return true
-		}
-	}
-	return false
+	return css.IsFontSizeValue(tok)
 }
 
 func parseBorderRadius(cs *ComputedStyle, v string) {
@@ -9566,6 +9688,12 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		} else if cs.Rare != nil {
 			cs.Rare.MathStyle = ""
 		}
+	case "math-depth":
+		if src.Rare != nil {
+			cs.ensureRare().MathDepth = src.Rare.MathDepth
+		} else if cs.Rare != nil {
+			cs.Rare.MathDepth = 0
+		}
 	case "width", "height", "inline-size", "block-size",
 		"min-width", "min-height", "min-inline-size", "min-block-size",
 		"max-width", "max-height", "max-inline-size", "max-block-size":
@@ -9587,7 +9715,7 @@ func propertyInherits(prop string) bool {
 		"list-style-image", "border-collapse", "border-spacing", "caption-side", "empty-cells",
 		"word-spacing", "letter-spacing", "text-align", "text-indent", "text-transform",
 		"cursor", "quotes", "tab-size", "hyphens", "word-break", "overflow-wrap", "word-wrap", "writing-mode",
-		"text-orientation", "pointer-events", "user-select", "accent-color", "image-rendering":
+		"text-orientation", "pointer-events", "user-select", "accent-color", "image-rendering", "math-depth":
 		return true
 	}
 	return false

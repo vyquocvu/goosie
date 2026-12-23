@@ -164,6 +164,23 @@ func evalSupportsProperty(prop, val string) bool {
 		return true
 	}
 	switch prop {
+	case "font-weight":
+		_, ok := css.FontWeightValue(val, false, false)
+		return ok
+	case "font-stretch", "font-width":
+		_, ok := css.FontStretchValue(val, false, false)
+		return ok
+	case "font-style":
+		_, ok := css.FontStyleValue(val, false, false)
+		return ok
+	case "font-family":
+		_, ok := css.FontFamilyList(val)
+		return ok
+	case "font":
+		_, ok := css.FontShorthandValue(val)
+		return ok
+	}
+	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",
 		"margin", "padding", "border", "font-size", "opacity", "transform",
 		"flex", "grid", "popover", "container", "overflow", "z-index":

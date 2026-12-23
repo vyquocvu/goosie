@@ -260,7 +260,29 @@ func (r *Runtime) setupFontFace() {
 		_ = proto.DefineAccessorProperty(name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return r.vm.ToValue(state(call.This).descriptors[name])
 		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			state(call.This).descriptors[name] = call.Argument(0).String()
+			st := state(call.This)
+			text := call.Argument(0).String()
+			switch name {
+			case "weight":
+				canonical, ok := css.FontWeightDescriptorValue(text)
+				if !ok {
+					panic(namedError(r, "SyntaxError", "FontFace.weight: invalid value"))
+				}
+				text = canonical
+			case "stretch":
+				canonical, ok := css.FontStretchValue(text, true, true)
+				if !ok {
+					panic(namedError(r, "SyntaxError", "FontFace.stretch: invalid value"))
+				}
+				text = canonical
+			case "style":
+				canonical, ok := css.FontStyleValue(text, true, true)
+				if !ok {
+					panic(namedError(r, "SyntaxError", "FontFace.style: invalid value"))
+				}
+				text = canonical
+			}
+			st.descriptors[name] = text
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
@@ -428,10 +450,7 @@ func serializeFontFaceStretch(value string) string {
 	return strings.Join(fields, " ")
 }
 func namedError(r *Runtime, name, message string) goja.Value {
-	e := r.vm.NewObject()
-	_ = e.Set("name", name)
-	_ = e.Set("message", message)
-	return e
+	return r.domError(name, message)
 }
 
 func isStringValue(v goja.Value) bool {

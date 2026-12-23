@@ -2045,6 +2045,10 @@ func validInlineStyleValue(name, value string) bool {
 	case "inherit", "initial", "unset", "revert", "revert-layer", "currentcolor":
 		return true
 	}
+	lowerValue := strings.ToLower(value)
+	if strings.Contains(lowerValue, "var(") || strings.Contains(lowerValue, "env(") {
+		return true
+	}
 	if name == "color" || (strings.HasSuffix(name, "-color") && name != "border-color") {
 		lowerValue := strings.ToLower(strings.TrimSpace(value))
 		if isInlineSystemColor(lowerValue) {
@@ -2054,6 +2058,20 @@ func validInlineStyleValue(name, value string) bool {
 			return true
 		}
 		_, ok := css.ParseColor(value)
+		return ok
+	}
+	switch name {
+	case "font-weight":
+		_, ok := css.FontWeightValue(value, false, false)
+		return ok
+	case "font-stretch", "font-width":
+		_, ok := css.FontStretchValue(value, false, false)
+		return ok
+	case "font-style":
+		_, ok := css.FontStyleValue(value, false, false)
+		return ok
+	case "font-family":
+		_, ok := css.FontFamilyList(value)
 		return ok
 	}
 	return true
@@ -2280,6 +2298,29 @@ func (s *ruleStyleDeclaration) mutateSet(rawName, value, priority string) {
 		s.mutateRemove(name)
 		return
 	}
+	if s.isFontFaceRule() {
+		switch name {
+		case "font-weight":
+			canonical, ok := css.FontWeightDescriptorValue(value)
+			if !ok {
+				return
+			}
+			value = canonical
+		case "font-width", "font-stretch":
+			canonical, ok := css.FontStretchValue(value, true, true)
+			if !ok {
+				return
+			}
+			name = "font-width"
+			value = canonical
+		case "font-style":
+			canonical, ok := css.FontStyleValue(value, true, true)
+			if !ok {
+				return
+			}
+			value = canonical
+		}
+	}
 	decls := s.declarations()
 	out := make([]css.Declaration, 0, len(decls)+1)
 	replaced := false
@@ -2297,6 +2338,18 @@ func (s *ruleStyleDeclaration) mutateSet(rawName, value, priority string) {
 		out = append(out, css.Declaration{Property: name, Value: value, Important: important})
 	}
 	s.store(out)
+}
+
+func (s *ruleStyleDeclaration) isFontFaceRule() bool {
+	if s == nil || s.runtime == nil || s.ruleWrapper == nil {
+		return false
+	}
+	info, ok := s.runtime.cssRuleWrappers[s.ruleWrapper]
+	if !ok {
+		return false
+	}
+	rule, ok := info.rule()
+	return ok && isFontFaceCSSRule(rule)
 }
 
 func (s *ruleStyleDeclaration) mutateRemove(rawName string) string {
@@ -2412,6 +2465,9 @@ func (s *ruleStyleDeclaration) Get(key string) goja.Value {
 	}
 	decl, ok := ruleDeclarationValue(decls, name)
 	if !ok {
+		if css.SupportsProperty(name) {
+			return s.runtime.vm.ToValue("")
+		}
 		return nil
 	}
 	return s.runtime.vm.ToValue(serializeDeclarationValue(decl.Property, decl.Value))

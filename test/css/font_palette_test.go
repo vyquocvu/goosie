@@ -23,16 +23,13 @@ func TestFontPaletteValuesRuleParsing(t *testing.T) {
 	if fp.Name != "--BrandPalette" {
 		t.Errorf("expected name '--BrandPalette', got %q", fp.Name)
 	}
-	if fp.FontFamily != "CoolFont" {
-		t.Errorf("expected font-family 'CoolFont', got %q", fp.FontFamily)
+	if fp.FontFamily != "\"CoolFont\"" {
+		t.Errorf("expected font-family '\"CoolFont\"', got %q", fp.FontFamily)
 	}
 	if fp.BasePalette != "2" {
 		t.Errorf("expected base-palette '2', got %q", fp.BasePalette)
 	}
-	if fp.OverrideColors[0] != "#ff0000" {
-		t.Errorf("expected color 0 to be #ff0000, got %q", fp.OverrideColors[0])
-	}
-	if fp.OverrideColors[1] != "#00ff00" {
-		t.Errorf("expected color 1 to be #00ff00, got %q", fp.OverrideColors[1])
+	if fp.OverrideColors != "0 rgb(255, 0, 0), 1 rgb(0, 255, 0)" {
+		t.Errorf("expected override colors '0 rgb(255, 0, 0), 1 rgb(0, 255, 0)', got %q", fp.OverrideColors)
 	}
 }

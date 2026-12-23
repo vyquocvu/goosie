@@ -330,6 +330,7 @@ type Runtime struct {
 	cssStyleRuleProto                  *goja.Object
 	cssImportRuleProto                 *goja.Object
 	cssFontFeatureValuesRuleProto      *goja.Object
+	cssFontPaletteValuesRuleProto      *goja.Object
 	windowProto                        *goja.Object
 	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object

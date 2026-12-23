@@ -33,6 +33,9 @@ func (p *parser) parsePropertyRule(sheet *Stylesheet) {
 	p.skipWhitespace()
 	preludeStart := p.pos
 	for p.pos < len(p.input) && p.input[p.pos] != '{' && p.input[p.pos] != ';' {
+		if p.input[p.pos] == '\\' && p.pos+1 < len(p.input) {
+			p.pos++
+		}
 		p.pos++
 	}
 	if p.pos >= len(p.input) || p.input[p.pos] != '{' {
@@ -175,6 +178,9 @@ func (p *parser) parseFontPaletteValuesRule(sheet *Stylesheet) {
 	p.skipWhitespace()
 	preludeStart := p.pos
 	for p.pos < len(p.input) && p.input[p.pos] != '{' && p.input[p.pos] != ';' {
+		if p.input[p.pos] == '\\' && p.pos+1 < len(p.input) {
+			p.pos++
+		}
 		p.pos++
 	}
 	if p.pos >= len(p.input) || p.input[p.pos] != '{' {
@@ -199,30 +205,145 @@ func (p *parser) parseFontPaletteValuesRule(sheet *Stylesheet) {
 		return
 	}
 	body := p.input[bodyStart:bodyEnd]
-
-	rule := FontPaletteValuesRule{
-		Name:           name,
-		OverrideColors: make(map[int]string),
+	if !strings.HasPrefix(name, "--") || !validIdent(name) {
+		return
 	}
 
-	decls := parseDeclarations(body)
-	for _, d := range decls {
-		switch strings.ToLower(d.Property) {
+	rule := FontPaletteValuesRule{Name: name}
+	for _, d := range parseDeclarations(body) {
+		switch strings.ToLower(strings.TrimSpace(d.Property)) {
 		case "font-family":
-			rule.FontFamily = strings.Trim(strings.TrimSpace(d.Value), `"'`)
+			if family, ok := fontPaletteFamily(d.Value); ok {
+				rule.FontFamily = family
+			}
 		case "base-palette":
-			rule.BasePalette = strings.TrimSpace(d.Value)
+			if base, ok := fontPaletteBase(d.Value); ok {
+				rule.BasePalette = base
+			}
 		case "override-colors":
-			items := strings.Split(d.Value, ",")
-			for _, item := range items {
-				fields := strings.Fields(strings.TrimSpace(item))
-				if len(fields) >= 2 {
-					if idx, err := strconv.Atoi(fields[0]); err == nil {
-						rule.OverrideColors[idx] = fields[1]
-					}
-				}
+			if colors, ok := fontPaletteOverrideColors(d.Value); ok {
+				rule.OverrideColors = colors
 			}
 		}
 	}
 	sheet.FontPalettes = append(sheet.FontPalettes, rule)
+}
+
+func fontPaletteFamily(value string) (string, bool) {
+	canonical, ok := FontFamilyList(value)
+	if !ok {
+		return "", false
+	}
+	for _, part := range splitFontFamilyParts(canonical) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return "", false
+		}
+		if part[0] == '"' || part[0] == '\'' {
+			continue
+		}
+		for _, tok := range splitFontTokens(part) {
+			if fontGenericFamilies[strings.ToLower(tok)] {
+				return "", false
+			}
+		}
+	}
+	return canonical, true
+}
+
+func fontPaletteBase(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return "", false
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return "", false
+	}
+	return strconv.Itoa(n), true
+}
+
+func paletteColorValid(value string) bool {
+	v := strings.TrimSpace(value)
+	lower := strings.ToLower(v)
+	if v == "" || strings.Contains(lower, "currentcolor") || strings.HasPrefix(lower, "light-dark(") {
+		return false
+	}
+	if _, ok := parseSystemColor(lower, ""); ok {
+		return false
+	}
+	if strings.HasPrefix(lower, "color-mix(") {
+		if !strings.HasSuffix(v, ")") {
+			return false
+		}
+		inner := v[len("color-mix(") : len(v)-1]
+		parts := splitTopLevel(inner, ',')
+		if len(parts) < 3 {
+			return false
+		}
+		for _, part := range parts[1:] {
+			fields := splitFontTokens(strings.TrimSpace(part))
+			if len(fields) == 0 || !paletteColorValid(fields[0]) {
+				return false
+			}
+		}
+		return true
+	}
+	if strings.HasPrefix(lower, "lab(") || strings.HasPrefix(lower, "lch(") || strings.HasPrefix(lower, "oklab(") ||
+		strings.HasPrefix(lower, "oklch(") || strings.HasPrefix(lower, "color(") || strings.HasPrefix(lower, "hwb(") {
+		_, ok := CanonicalSpecifiedColor(v)
+		return ok
+	}
+	_, ok := ParseColor(v)
+	return ok
+}
+
+func fontPaletteOverrideColors(value string) (string, bool) {
+	items := splitTopLevel(value, ',')
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		fields := splitFontTokens(strings.TrimSpace(item))
+		if len(fields) < 2 {
+			return "", false
+		}
+		index, err := strconv.Atoi(fields[0])
+		if err != nil || index < 0 {
+			return "", false
+		}
+		color, ok := fontPaletteColor(strings.Join(fields[1:], " "))
+		if !ok {
+			return "", false
+		}
+		out = append(out, strconv.Itoa(index)+" "+color)
+	}
+	return strings.Join(out, ", "), true
+}
+
+func fontPaletteColor(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	lower := strings.ToLower(v)
+	if !paletteColorValid(v) {
+		return "", false
+	}
+	if strings.HasPrefix(lower, "color-mix(") {
+		return v, true
+	}
+	if strings.HasPrefix(lower, "lab(") || strings.HasPrefix(lower, "lch(") || strings.HasPrefix(lower, "oklab(") ||
+		strings.HasPrefix(lower, "oklch(") || strings.HasPrefix(lower, "color(") || strings.HasPrefix(lower, "hwb(") {
+		if canonical, ok := CanonicalSpecifiedColor(v); ok {
+			return canonical, true
+		}
+		return "", false
+	}
+	c, ok := ParseColor(v)
+	if !ok {
+		return "", false
+	}
+	if c.A == 0 && c.R == 0 && c.G == 0 && c.B == 0 {
+		return "rgba(0, 0, 0, 0)", true
+	}
+	if c.A == 255 {
+		return "rgb(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ")", true
+	}
+	return "rgba(" + strconv.Itoa(int(c.R)) + ", " + strconv.Itoa(int(c.G)) + ", " + strconv.Itoa(int(c.B)) + ", " + strconv.Itoa(int(c.A)) + ")", true
 }

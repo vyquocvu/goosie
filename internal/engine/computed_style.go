@@ -306,10 +306,15 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	if cs.FontWeight > 0 && cs.FontWeight != style.WeightNormal {
 		fontParts = append(fontParts, formatCSSNumber(float64(cs.FontWeight)))
 	}
-	if cs.FontSize > 0 {
+	if rare.FontStretch != "" && !strings.EqualFold(rare.FontStretch, "normal") {
+		fontParts = append(fontParts, rare.FontStretch)
+	}
+	if cs.FontSize >= 0 {
 		size := px(cs.FontSize)
 		if cs.LineHeight > 0 {
-			size += "/" + px(cs.LineHeight)
+			size += " / " + px(cs.LineHeight)
+		} else if cs.LineHeight == -2 {
+			size += " / normal"
 		}
 		fontParts = append(fontParts, size)
 	}
@@ -607,8 +612,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	fontWidth := canonicalFontWidthComputed(rare.FontWidth)
 	put("font-width", fontWidth)
 	_ = cs.FontStretchSpecified
-	put("font-palette", defaultKeyword(cs.FontPalette, "normal"))
+	put("font-palette", computedFontPalette(cs.FontPalette))
 	put("math-style", defaultKeyword(rare.MathStyle, "normal"))
+	put("math-depth", strconv.Itoa(rare.MathDepth))
 	put("font-language-override", canonicalLanguageOverride(fontInitial(rare.FontLanguageOverride, "normal")))
 
 	for name, value := range cs.Custom {
@@ -1776,6 +1782,16 @@ func validFontSizeAdjust(value string) bool {
 	return err == nil && n >= 0
 }
 
+func computedFontPalette(value string) string {
+	if value == "" {
+		return "normal"
+	}
+	if canonical, ok := css.FontPaletteValue(value, true); ok {
+		return canonical
+	}
+	return value
+}
+
 func canonicalFontWeight(value string) string {
 	raw := strings.ToLower(strings.TrimSpace(value))
 	if !strings.HasPrefix(raw, "calc(") {
@@ -2002,87 +2018,6 @@ func canonicalFontSettingsSpecified(value string, variation bool) string {
 		out = append(out, canonicalTag)
 	}
 	return strings.Join(out, ", ")
-}
-
-var fontVariantTokens = map[string]bool{
-	"all-small-caps": true, "petite-caps": true, "titling-caps": true, "unicase": true,
-	"lining-nums": true, "oldstyle-nums": true, "proportional-nums": true,
-	"tabular-nums": true, "diagonal-fractions": true, "stacked-fractions": true,
-	"ordinal": true, "slashed-zero": true, "common-ligatures": true,
-	"no-common-ligatures": true, "discretionary-ligatures": true,
-	"no-discretionary-ligatures": true, "historical-ligatures": true,
-	"no-historical-ligatures": true, "contextual": true, "no-contextual": true,
-	"full-width": true, "full-size-kana": true,
-}
-
-func validFontShorthand(value string) bool {
-	lower := strings.ToLower(strings.TrimSpace(value))
-	switch lower {
-	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
-		return true
-	}
-	rawFields := splitTopLevelSpaceTokens(value)
-	fields := make([]string, 0, len(rawFields))
-	for _, raw := range rawFields {
-		fields = append(fields, strings.Split(raw, "/")...)
-	}
-	styles, weights, stretches, variants, sizes := 0, 0, 0, 0, 0
-	normals := 0
-	for i, field := range fields {
-		token := strings.ToLower(field)
-		if token == "/" {
-			continue
-		}
-		if fontVariantTokens[token] {
-			return false
-		}
-		switch token {
-		case "normal":
-			normals++
-			continue
-		case "italic", "oblique":
-			styles++
-			continue
-		case "small-caps":
-			variants++
-			continue
-		case "bold", "bolder", "lighter":
-			weights++
-			continue
-		case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
-			"semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
-			stretches++
-			continue
-		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger":
-			sizes++
-			if sizes > 1 || i+1 >= len(fields) {
-				return false
-			}
-			continue
-		}
-		parsed := css.ParseValue(field)
-		switch parsed.Type {
-		case css.ValueLength, css.ValuePercentage:
-			sizes++
-			if sizes > 1 || i+1 >= len(fields) {
-				return false
-			}
-		case css.ValueFunc:
-			if strings.HasPrefix(token, "calc(") || strings.HasPrefix(token, "min(") || strings.HasPrefix(token, "max(") || strings.HasPrefix(token, "clamp(") {
-				sizes++
-				if sizes > 1 || i+1 >= len(fields) {
-					return false
-				}
-			}
-		}
-	}
-	if styles > 1 || weights > 1 || stretches > 1 || variants > 1 || normals > 4 || sizes != 1 {
-		return false
-	}
-	if styles+weights+stretches+variants+normals > 4 {
-		return false
-	}
-	return true
 }
 
 func validFontLanguageOverride(value string) bool {
@@ -5366,7 +5301,8 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	switch prop {
 	case "font":
-		return true, validFontShorthand(value)
+		_, ok := css.FontShorthandValue(value)
+		return true, ok
 	case "font-family":
 		return true, validFontFamilyList(value)
 	case "font-feature-settings":
@@ -5462,10 +5398,8 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 	case "font-variant-emoji":
 		return true, matchKeywords(normalized, "normal", "text", "emoji", "unicode")
 	case "font-palette":
-		if normalized == "normal" || normalized == "light" || normalized == "dark" || strings.HasPrefix(normalized, "--") || strings.HasPrefix(normalized, "palette-mix(") {
-			return true, true
-		}
-		return true, false
+		_, ok := css.FontPaletteValue(value, false)
+		return true, ok
 	}
 	return false, false
 }
@@ -5480,49 +5414,8 @@ func matchKeywords(value string, allowed ...string) bool {
 }
 
 func validFontFamilyList(value string) bool {
-	generic := map[string]bool{"serif": true, "sans-serif": true, "monospace": true, "cursive": true, "fantasy": true, "system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true, "math": true, "emoji": true, "fangsong": true}
-	for _, family := range splitFontFamilyList(value) {
-		family = strings.TrimSpace(family)
-		if family == "" {
-			return false
-		}
-		if family[0] == '"' || family[0] == '\'' {
-			quote := family[0]
-			end := strings.IndexByte(family[1:], quote)
-			if end < 0 || strings.TrimSpace(family[end+2:]) != "" {
-				return false
-			}
-			continue
-		}
-		fields := strings.Fields(family)
-		if len(fields) == 0 {
-			return false
-		}
-		for _, field := range fields {
-			switch strings.ToLower(field) {
-			case "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default":
-				return false
-			}
-		}
-		genericCount := 0
-		for _, field := range fields {
-			lower := strings.ToLower(field)
-			if generic[lower] {
-				genericCount++
-				continue
-			}
-			for i := 0; i < len(field); i++ {
-				c := field[i]
-				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_' || c >= 0x80) {
-					return false
-				}
-			}
-		}
-		if genericCount > 1 || (genericCount == 1 && len(fields) != 1) {
-			return false
-		}
-	}
-	return true
+	_, ok := css.FontFamilyList(value)
+	return ok
 }
 
 func validFontSettingList(value string, requireValue bool) bool {
@@ -5615,6 +5508,18 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
 		}
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font") {
+		if canonical, ok := css.FontShorthandValue(value); ok {
+			return canonical, true
+		}
+		return "", false
+	}
+	if strings.EqualFold(strings.TrimSpace(prop), "font-palette") {
+		if canonical, ok := css.FontPaletteValue(value, false); ok {
+			return canonical, true
+		}
+		return "", false
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font-width") || strings.EqualFold(strings.TrimSpace(prop), "font-stretch") {
 		return canonicalFontWidthSpecified(strings.TrimSpace(value)), true
@@ -5829,8 +5734,19 @@ func canonicalFontFamily(value string) string {
 		}
 		if family[0] == '"' || family[0] == '\'' {
 			quote := family[0]
-			if end := strings.IndexByte(family[1:], quote); end >= 0 {
-				content := family[1 : 1+end]
+			end := -1
+			for i := 1; i < len(family); i++ {
+				if family[i] == '\\' {
+					i++
+					continue
+				}
+				if family[i] == quote {
+					end = i
+					break
+				}
+			}
+			if end > 0 {
+				content := family[1:end]
 				if serializableFontFamilyName(content) {
 					family = content
 				} else {
@@ -6789,9 +6705,7 @@ func computedFontStyle(cs *style.ComputedStyle) string {
 func obliqueAngleDegrees(token string) (float64, bool) {
 	token = strings.TrimSpace(strings.ToLower(token))
 	if strings.HasPrefix(token, "calc(") {
-		eval := strings.ReplaceAll(token, "deg", "")
-		v, ok := css.EvalCalc(eval, 16, 0, 0)
-		return float64(v), ok
+		return css.EvalAngleDegrees(token)
 	}
 	unit := "deg"
 	for _, candidate := range []string{"grad", "rad", "turn", "deg"} {
@@ -6925,10 +6839,33 @@ func canonicalFontWidthComputed(value string) string {
 			if v < 0 {
 				v = 0
 			}
-			return strconv.FormatFloat(float64(v), 'f', -1, 32) + "%"
+			return formatFontWidthPercent(float64(v)) + "%"
+		}
+	}
+	if strings.HasSuffix(raw, "%") {
+		if n, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
+			return formatFontWidthPercent(n) + "%"
 		}
 	}
 	return fontInitial(raw, "100%")
+}
+
+func formatFontWidthPercent(v float64) string {
+	if math.Abs(v) >= 1e6 {
+		s := strconv.FormatFloat(v, 'e', -1, 64)
+		if i := strings.IndexByte(s, 'e'); i >= 0 {
+			mant, exp := s[:i], s[i+1:]
+			sign := ""
+			if len(exp) > 0 && (exp[0] == '+' || exp[0] == '-') {
+				sign, exp = exp[:1], exp[1:]
+			}
+			for len(exp) < 3 {
+				exp = "0" + exp
+			}
+			return mant + "e" + sign + exp
+		}
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 func evalFontWidthSign(expr string) string {

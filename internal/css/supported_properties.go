@@ -162,6 +162,7 @@ var supportedProperties = map[string]bool{
 	"font-optical-sizing":                true,
 	"font-palette":                       true,
 	"math-style":                         true,
+	"math-depth":                         true,
 	"font-size":                          true,
 	"font-size-adjust":                   true,
 	"font-stretch":                       true,

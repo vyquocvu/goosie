@@ -19,7 +19,11 @@ func cssomStylesheetRuleCount(sheet *css.Stylesheet) int {
 	if sheet == nil {
 		return 0
 	}
-	return len(sheet.Rules) + len(sheet.Imports)
+	count := len(sheet.Rules) + len(sheet.Imports)
+	if len(sheet.Rules) == 0 {
+		count += len(sheet.FontFaces) + len(sheet.FontFeatureValues) + len(sheet.FontPalettes)
+	}
+	return count
 }
 
 func (r *Runtime) sheetBaseURL(owner *dom.Node) string {

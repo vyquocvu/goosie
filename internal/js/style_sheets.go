@@ -48,6 +48,46 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	_ = ctorObj.Set("prototype", r.cssFontFeatureValuesRuleProto)
 	_ = r.cssFontFeatureValuesRuleProto.Set("constructor", ctor)
 	_ = r.vm.GlobalObject().Set("CSSFontFeatureValuesRule", ctor)
+	r.cssFontPaletteValuesRuleProto = r.vm.NewObject()
+	_ = r.cssFontPaletteValuesRuleProto.SetPrototype(r.cssRuleProto)
+	paletteCtor, _ := r.vm.RunString(`(function CSSFontPaletteValuesRule() { throw new TypeError("Illegal constructor"); })`)
+	paletteCtorObj := paletteCtor.ToObject(r.vm)
+	_ = paletteCtorObj.Set("prototype", r.cssFontPaletteValuesRuleProto)
+	_ = r.cssFontPaletteValuesRuleProto.Set("constructor", paletteCtor)
+	_ = r.vm.GlobalObject().Set("CSSFontPaletteValuesRule", paletteCtor)
+	fontPalette := func(this goja.Value) *css.FontPaletteValuesRule {
+		info := r.requireCSSRuleInfo(this)
+		rule, ok := info.rule()
+		if !ok || rule.FontPalette == nil {
+			return nil
+		}
+		return rule.FontPalette
+	}
+	_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty("name", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		palette := fontPalette(call.This)
+		if palette == nil {
+			return r.vm.ToValue("")
+		}
+		return r.vm.ToValue(css.DecodeEscapes(palette.Name))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	for _, accessor := range []struct {
+		name string
+		get  func(*css.FontPaletteValuesRule) string
+	}{
+		{"fontFamily", func(p *css.FontPaletteValuesRule) string { return p.FontFamily }},
+		{"basePalette", func(p *css.FontPaletteValuesRule) string { return p.BasePalette }},
+		{"overrideColors", func(p *css.FontPaletteValuesRule) string { return p.OverrideColors }},
+	} {
+		accessor := accessor
+		_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty(accessor.name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			palette := fontPalette(call.This)
+			if palette == nil {
+				return r.vm.ToValue("")
+			}
+			return r.vm.ToValue(accessor.get(palette))
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+	r.defineInterfaceToStringTag("CSSFontPaletteValuesRule", r.cssFontPaletteValuesRuleProto)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		info := r.requireCSSRuleInfo(call.This)
 		if rule, ok := info.rule(); ok && rule.Import != nil {
@@ -730,7 +770,7 @@ func cssRulesForCSSOM(text string) []css.Rule {
 		parsed.Rules = valid
 	}
 	if len(parsed.Rules) == 0 {
-		rules := make([]css.Rule, 0, len(imports)+len(parsed.FontFaces)+len(parsed.FontFeatureValues))
+		rules := make([]css.Rule, 0, len(imports)+len(parsed.FontFaces)+len(parsed.FontFeatureValues)+len(parsed.FontPalettes))
 		rules = append(rules, imports...)
 		for _, face := range parsed.FontFaces {
 			raw := "@font-face {" + face.Raw + "}"
@@ -738,6 +778,10 @@ func cssRulesForCSSOM(text string) []css.Rule {
 		}
 		for _, feature := range parsed.FontFeatureValues {
 			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values})
+		}
+		for i := range parsed.FontPalettes {
+			palette := parsed.FontPalettes[i]
+			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-palette-values"}, FontPalette: &palette})
 		}
 		return rules
 	}
@@ -998,6 +1042,8 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
 		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
 		r.installFontFeatureValueMaps(obj, rule)
+	} else if rule, ok := info.rule(); ok && rule.FontPalette != nil {
+		_ = obj.SetPrototype(r.cssFontPaletteValuesRuleProto)
 	}
 	r.cssRuleWrappers[obj] = info
 	return obj
@@ -2224,6 +2270,9 @@ func isHexDigit(c byte) bool {
 }
 
 func cssRuleStyleText(rule css.Rule) string {
+	if rule.FontPalette != nil {
+		return cssFontPaletteRuleText(*rule.FontPalette)
+	}
 	if rule.Raw != "" {
 		return normalizeFontFaceRuleText(rule.Raw)
 	}
@@ -2232,6 +2281,23 @@ func cssRuleStyleText(rule css.Rule) string {
 		return cssRuleSelectorText(rule) + " { }"
 	}
 	return cssRuleSelectorText(rule) + " { " + decls + " }"
+}
+
+func cssFontPaletteRuleText(rule css.FontPaletteValuesRule) string {
+	body := ""
+	if rule.FontFamily != "" {
+		body += "font-family: " + rule.FontFamily + "; "
+	}
+	if rule.BasePalette != "" {
+		body += "base-palette: " + rule.BasePalette + "; "
+	}
+	if rule.OverrideColors != "" {
+		body += "override-colors: " + rule.OverrideColors + "; "
+	}
+	if body == "" {
+		return "@font-palette-values " + rule.Name + " { }"
+	}
+	return "@font-palette-values " + rule.Name + " { " + body + "}"
 }
 
 func normalizeSelectorFunctionWhitespace(selector string) string {
