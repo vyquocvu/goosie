@@ -814,6 +814,10 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			measureW = cb.w
 		}
 	}
+	if explicitH && obj.DefiniteH < 0 && s.Display != style.DisplayTable && s.Display != style.DisplayInlineTable {
+		obj.DefiniteH = h
+		obj.H = h
+	}
 	if shrinkW {
 		state := setPctBase(a, pctBase(a, cb.w), cb.h)
 		blockIntoSized(a, id, measureW)

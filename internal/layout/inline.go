@@ -1375,7 +1375,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			clampHeight(a, obj, definiteH(a, obj.Parent))
 			obj = a.Get(id)
 		}
-	} else if obj.Style != nil && obj.Style.Height < 0 && lineH > 0 {
+	} else if obj.Style != nil && obj.Style.Height < 0 && obj.DefiniteH < 0 && lineH > 0 {
 		if obj.H == 0 {
 			obj.H = lineH
 		}

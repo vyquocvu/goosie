@@ -230,6 +230,7 @@ func (a *Arena) allocAnonBlockStyle(parent *style.ComputedStyle) *style.Computed
 type NaturalSize struct {
 	W, H       float32
 	FromSource bool
+	Fallback   bool
 }
 
 func NewArena() *Arena {
