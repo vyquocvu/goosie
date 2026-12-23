@@ -15,6 +15,7 @@ import (
 type layoutStyleKey struct {
 	Display, Position, Float, Clear               uint8
 	FlowRoot                                      bool
+	FixedCB                                       bool
 	Overflow, OverflowX, OverflowY                uint8
 	BoxSizing                                     uint8
 	Visibility, ContentVisibility                 string
@@ -30,6 +31,7 @@ type layoutStyleKey struct {
 	LineClamp                                     int
 	ShapeMargin                                   float32
 	Width, Height, MinWidth, MinHeight            float32
+	WidthStretch, HeightStretch                   bool
 	MinWidthAuto                                  bool
 	MaxWidth, MaxHeight                           float32
 	MarginTop, MarginRight                        float32
@@ -178,6 +180,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 	return layoutStyleKey{
 		Display: uint8(s.Display), Position: uint8(s.Position), Float: uint8(s.Float), Clear: uint8(s.Clear),
 		FlowRoot: s.FlowRoot,
+		FixedCB:  style.EstablishesFixedContainingBlock(s),
 		Overflow: uint8(s.Overflow), OverflowX: uint8(s.OverflowX), OverflowY: uint8(s.OverflowY), BoxSizing: uint8(s.BoxSizing),
 		Visibility: s.Visibility, ContentVisibility: s.ContentVisibility,
 		ContainIntrinsicWidth: s.ContainIntrinsicWidth, ContainIntrinsicHeight: s.ContainIntrinsicHeight,
@@ -187,6 +190,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		TextWrap: s.TextWrap, ViewTransitionName: s.ViewTransitionName, ShapeOutside: s.ShapeOutside,
 		LineClamp: s.LineClamp, ShapeMargin: s.ShapeMargin,
 		Width: s.Width, Height: s.Height, MinWidth: s.MinWidth, MinHeight: s.MinHeight, MaxWidth: s.MaxWidth, MaxHeight: s.MaxHeight,
+		WidthStretch: s.WidthStretch, HeightStretch: s.HeightStretch,
 		MinWidthAuto: s.MinWidthAuto,
 		MarginTop:    s.MarginTop, MarginRight: s.MarginRight, MarginBottom: s.MarginBottom, MarginLeft: s.MarginLeft,
 		MarginLeftAuto: s.MarginLeftAuto, MarginRightAuto: s.MarginRightAuto,
@@ -282,8 +286,10 @@ func layoutStyleKeyEqual(a, b *style.ComputedStyle) bool {
 	}
 	return a.Display == b.Display && a.Position == b.Position && a.Float == b.Float && a.Clear == b.Clear &&
 		a.FlowRoot == b.FlowRoot &&
+		style.EstablishesFixedContainingBlock(a) == style.EstablishesFixedContainingBlock(b) &&
 		a.Overflow == b.Overflow && a.OverflowX == b.OverflowX && a.OverflowY == b.OverflowY && a.BoxSizing == b.BoxSizing &&
 		a.Width == b.Width && a.Height == b.Height && a.MinWidth == b.MinWidth && a.MinHeight == b.MinHeight &&
+		a.WidthStretch == b.WidthStretch && a.HeightStretch == b.HeightStretch &&
 		a.MaxWidth == b.MaxWidth && a.MaxHeight == b.MaxHeight && a.MinWidthAuto == b.MinWidthAuto &&
 		a.MarginTop == b.MarginTop && a.MarginRight == b.MarginRight && a.MarginBottom == b.MarginBottom && a.MarginLeft == b.MarginLeft &&
 		a.MarginLeftAuto == b.MarginLeftAuto && a.MarginRightAuto == b.MarginRightAuto &&

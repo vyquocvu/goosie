@@ -25,10 +25,10 @@ func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 			anchors[obj.Style.AnchorName] = ObjectID(i)
 		}
 	}
-	positionSubtree(a, root, icb, icb, anchors, anchorNodes, nil)
+	positionSubtree(a, root, icb, icb, icb, anchors, anchorNodes, nil)
 }
 
-func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
+func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
 	if s != nil && s.Display == style.DisplayNone {
@@ -77,7 +77,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 			obj = a.Get(id)
 		case style.PositionFixed:
 			a.HasViewportDependentPos = true
-			placeOutOfFlow(a, id, icb, anchors, anchorNodes, nil)
+			placeOutOfFlow(a, id, fixedCB, anchors, anchorNodes, nil)
 			obj = a.Get(id)
 		}
 		if s.OffsetPath != "" && s.OffsetPath != "none" && s.OffsetDistance != 0 {
@@ -91,7 +91,24 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 
 	childCB := cb
 	if element && s != nil && s.Position != style.PositionStatic {
-		childCB = containingBlock{
+		if s.Display == style.DisplayInline && len(obj.InlineFragments) > 0 {
+			first := obj.InlineFragments[0]
+			last := obj.InlineFragments[len(obj.InlineFragments)-1]
+			x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
+			x1, y1 := maxF(first.X1, last.X1), maxF(first.Y1, last.Y1)
+			childCB = containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
+		} else {
+			childCB = containingBlock{
+				x0: obj.X + obj.BorderLeft,
+				y0: obj.Y + obj.BorderTop,
+				w:  obj.W + obj.PaddingLeft + obj.PaddingRight,
+				h:  obj.H + obj.PaddingTop + obj.PaddingBottom,
+			}
+		}
+	}
+	childFixedCB := fixedCB
+	if element && s != nil && style.EstablishesFixedContainingBlock(s) {
+		childFixedCB = containingBlock{
 			x0: obj.X + obj.BorderLeft,
 			y0: obj.Y + obj.BorderTop,
 			w:  obj.W + obj.PaddingLeft + obj.PaddingRight,
@@ -99,7 +116,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 		}
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		positionSubtree(a, kid, childCB, icb, anchors, anchorNodes, obj)
+		positionSubtree(a, kid, childCB, icb, childFixedCB, anchors, anchorNodes, obj)
 	}
 }
 
@@ -192,16 +209,38 @@ func subtreeMarginBox(a *Arena, root ObjectID) (float32, float32, float32, float
 	return x0, y0, x1, y1, found
 }
 
+func stickyOrigin(a *Arena, obj *Object) (float32, float32) {
+	if obj == nil || obj.Style == nil || obj.Style.Display != style.DisplayInline || obj.W != 0 || obj.H != 0 {
+		return obj.X, obj.Y
+	}
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
+			continue
+		}
+		x0, y0, x1, y1 := k.BorderRect()
+		if x1 > x0 || y1 > y0 {
+			return x0, y0
+		}
+	}
+	return obj.X, obj.Y
+}
+
 func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float32, float32) {
 	s := obj.Style
 	parentObj := a.Get(obj.Parent)
 	hasParent := parentObj != nil && parentObj.Style != nil
 	var px0, py0, px1, py1 float32
 	if hasParent {
-		px0, py0, px1, py1 = parentObj.ContentRect()
+		cbObj := parentObj
+		for cbObj != nil && cbObj.Style != nil && cbObj.Style.Display == style.DisplayInline && cbObj.Parent != 0 {
+			cbObj = a.Get(cbObj.Parent)
+		}
+		px0, py0, px1, py1 = cbObj.ContentRect()
 	}
 	bw := obj.BorderW()
 	bh := obj.BorderH()
+	ox, oy := stickyOrigin(a, obj)
 	var dx, dy float32
 	if s.HasTop || s.HasBottom {
 		pb, scrollY := scrollportFor(a, id, true, icb)
@@ -214,7 +253,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 		}
 		if s.HasTop {
 			inset := pctLenV(a, s.Top, pb.h)
-			topDy := pb.y0 + scrollY + inset - (obj.Y + dy)
+			topDy := pb.y0 + scrollY + inset - (oy + dy)
 			if topDy > 0 {
 				dy += topDy
 			}
@@ -230,11 +269,11 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 			}
 		}
 		if hasParent {
-			maxDy := py1 - (obj.Y + bh + obj.MarginBottom)
+			maxDy := py1 - (oy + bh + obj.MarginBottom)
 			if dy > maxDy {
 				dy = maxDy
 			}
-			minDy := py0 - (obj.Y - obj.MarginTop)
+			minDy := py0 - (oy - obj.MarginTop)
 			if dy < minDy {
 				dy = minDy
 			}
@@ -251,7 +290,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 		}
 		if s.HasLeft {
 			inset := pctLen(a, s.Left, pb.w)
-			leftDx := pb.x0 + scrollX + inset - (obj.X + dx)
+			leftDx := pb.x0 + scrollX + inset - (ox + dx)
 			if leftDx > 0 {
 				dx += leftDx
 			}
@@ -267,11 +306,11 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 			}
 		}
 		if hasParent {
-			maxDx := px1 - (obj.X + bw + obj.MarginRight)
+			maxDx := px1 - (ox + bw + obj.MarginRight)
 			if dx > maxDx {
 				dx = maxDx
 			}
-			minDx := px0 - (obj.X - obj.MarginLeft)
+			minDx := px0 - (ox - obj.MarginLeft)
 			if dx < minDx {
 				dx = minDx
 			}
@@ -567,11 +606,15 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 
 	x := obj.StaticX
 	w := obj.W
-	shrinkW := pctLen(a, s.Width, cb.w) < 0
+	shrinkW := resolveBoxWidth(a, s, cb.w) < 0
 	if shrinkW {
 		if rw, _, replaced := replacedSize(a, obj, cb.w); replaced {
-			w = rw
-			shrinkW = false
+			stretchReplaced := isIntrinsicSizedControl(obj.Node) && s.HasLeft && s.HasRight &&
+				!(normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight)
+			if !stretchReplaced {
+				w = rw
+				shrinkW = false
+			}
 		}
 	}
 	centerX := normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight
@@ -614,7 +657,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		case s.HasRight:
 			x = cb.x0 + cb.w - obj.MarginRight - insetR - (w + extra)
 		}
-	} else if s.HasLeft && s.HasRight && !centerX {
+	} else if s.HasLeft && s.HasRight && !centerX && !s.MarginLeftAuto && !s.MarginRightAuto {
 		ml, mr := float32(0), float32(0)
 		if !s.MarginLeftAuto {
 			ml = obj.MarginLeft
@@ -666,7 +709,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		y = cb.y0 + obj.MarginTop
 	}
 	h := obj.H
-	explicitH := pctLenV(a, s.Height, sizeH) >= 0
+	explicitH := resolveBoxHeight(a, s, sizeH) >= 0
 	centerY := normalizeAxis(s.AlignSelf) == "center" && s.HasTop && s.HasBottom
 	if explicitH {
 		mt, mb := obj.MarginTop, obj.MarginBottom
@@ -697,7 +740,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		case s.HasBottom:
 			y = cb.y0 + cb.h - obj.MarginBottom - insetB - (h + vExtra)
 		}
-	} else if s.HasTop && s.HasBottom && !centerY {
+	} else if s.HasTop && s.HasBottom && !centerY && !s.MarginTopAuto && !s.MarginBottomAuto {
 		mt, mb := float32(0), float32(0)
 		if !s.MarginTopAuto {
 			mt = obj.MarginTop
@@ -917,6 +960,29 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		}
 	}
+	if shrinkW && s.HasLeft && s.HasRight && (s.MarginLeftAuto || s.MarginRightAuto) {
+		rem := cb.w - insetL - insetR - (obj.W + extra)
+		ml, mr := obj.MarginLeft, obj.MarginRight
+		if s.MarginLeftAuto && s.MarginRightAuto {
+			if rem < 0 {
+				if ltr {
+					ml, mr = 0, rem
+				} else {
+					ml, mr = rem, 0
+				}
+			} else {
+				ml = rem / 2
+				mr = rem - ml
+			}
+		} else if s.MarginLeftAuto {
+			ml = rem - mr
+		} else {
+			mr = rem - ml
+		}
+		obj.MarginLeft, obj.MarginRight = ml, mr
+		shiftSubtree(a, id, cb.x0+ml+insetL-obj.X, 0)
+		obj = a.Get(id)
+	}
 	if explicitH {
 		if s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable {
 			if obj.H < h {
@@ -925,8 +991,27 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		} else {
 			obj.H = h
 		}
-	} else if s.HasBottom {
+	} else if s.HasBottom && !(s.HasTop && (s.MarginTopAuto || s.MarginBottomAuto)) {
 		shiftSubtree(a, id, 0, cb.y0+cb.h-obj.MarginBottom-insetB-obj.BorderH()-obj.Y)
+		obj = a.Get(id)
+	}
+	if explicitH && (s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable) && obj.H > h && s.HasBottom && !s.HasTop {
+		shiftSubtree(a, id, 0, cb.y0+cb.h-obj.MarginBottom-insetB-obj.BorderH()-obj.Y)
+		obj = a.Get(id)
+	}
+	if !explicitH && s.HasTop && s.HasBottom && (s.MarginTopAuto || s.MarginBottomAuto) {
+		rem := cb.h - insetT - insetB - (obj.H + vExtra)
+		mt, mb := obj.MarginTop, obj.MarginBottom
+		if s.MarginTopAuto && s.MarginBottomAuto {
+			mt = rem / 2
+			mb = rem - mt
+		} else if s.MarginTopAuto {
+			mt = rem - mb
+		} else {
+			mb = rem - mt
+		}
+		obj.MarginTop, obj.MarginBottom = mt, mb
+		shiftSubtree(a, id, 0, cb.y0+mt+insetT-obj.Y)
 		obj = a.Get(id)
 	}
 	if centerX {
@@ -945,8 +1030,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 	if obj.Node != nil && obj.Node.Element() && obj.Node.IsPopoverOpen && obj.Node.HasAttribute("popover") &&
 		s.Position == style.PositionFixed && !s.HasTop && !s.HasRight && !s.HasBottom && !s.HasLeft {
-		x := cb.x0 + (cb.w-obj.BorderW())/2
-		y := cb.y0 + (cb.h-obj.BorderH())/2
+		x, y := topLayerStaticCorner(s, obj, cb)
 		shiftSubtree(a, id, x-obj.X, y-obj.Y)
 		obj = a.Get(id)
 	}
@@ -964,7 +1048,35 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		}
 	}
+	if stretched && obj.W != w {
+		obj.W = w
+	}
 	clampAbsPosGeometry(a, id)
+}
+
+func topLayerStaticCorner(s *style.ComputedStyle, obj *Object, cb containingBlock) (float32, float32) {
+	rtl := s.Direction == "rtl"
+	right, bottom := false, false
+	switch s.WritingMode {
+	case "vertical-rl", "sideways-rl":
+		right = true
+		bottom = rtl
+	case "vertical-lr":
+		bottom = rtl
+	case "sideways-lr":
+		bottom = !rtl
+	default:
+		right = rtl
+	}
+	x := cb.x0 + obj.MarginLeft
+	if right {
+		x = cb.x0 + cb.w - obj.MarginRight - obj.BorderW()
+	}
+	y := cb.y0 + obj.MarginTop
+	if bottom {
+		y = cb.y0 + cb.h - obj.MarginBottom - obj.BorderH()
+	}
+	return x, y
 }
 
 func positionAreaOffset(tokens []string, obj, anchor *Object) (float32, float32, bool) {

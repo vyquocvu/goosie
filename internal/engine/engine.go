@@ -207,6 +207,7 @@ type Session struct {
 	Animations *AnimationController
 
 	pendingTransitionEnds []*ActiveTransition
+	pendingAnimationEnds  []AnimationEvent
 
 	workCounts  pipelineWorkCounts
 	styleDirty  atomic.Bool
@@ -3735,6 +3736,10 @@ func (s *Session) tickCSSAnimations(now time.Time) bool {
 		revision := s.Animations.Revision()
 		s.TickAnimations(now)
 		changed = s.Animations.Revision() != revision
+		if ends := s.Animations.TakeEndEvents(); len(ends) > 0 {
+			s.pendingAnimationEnds = append(s.pendingAnimationEnds, ends...)
+			changed = true
+		}
 	}
 	if s.tickCSSTransitions(now) {
 		changed = true

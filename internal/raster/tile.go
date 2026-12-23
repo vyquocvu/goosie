@@ -154,14 +154,19 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	}
 	switch c.Kind {
 	case paint.CmdFill:
+		rect := c.Rect.Translate(dx, dy)
+		if !c.Clip.Empty() {
+			rect = rect.Intersection(cmdClip)
+			if rect.Empty() {
+				return nil
+			}
+		}
 		if c.Mask != nil {
 			drawMaskedFill(dst, c.Rect.Translate(dx, dy), applyOpacity(c.Color, c.Opacity), c.Mask, cmdClip)
-		} else if r := c.Rect.Translate(dx, dy).Intersection(cmdClip); !r.Empty() {
-			if c.Radius.Empty() {
-				dst.FillRect(r, applyOpacity(c.Color, c.Opacity), nil)
-			} else {
-				dst.FillRounded(r, c.Radius, applyOpacity(c.Color, c.Opacity), nil)
-			}
+		} else if c.Radius.Empty() {
+			dst.FillRect(rect, applyOpacity(c.Color, c.Opacity), nil)
+		} else {
+			dst.FillRounded(rect, c.Radius, applyOpacity(c.Color, c.Opacity), nil)
 		}
 	case paint.CmdBorder:
 		drawBorder(dst, &c, dx, dy, cmdClip)

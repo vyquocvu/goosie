@@ -21,6 +21,7 @@ type LayoutBoxInfo struct {
 	Positioned                                           bool
 	FixedPosition                                        bool
 	PaintOrder                                           int
+	Fragments                                            [][4]float64
 }
 
 type LayoutGeometryProvider func(node *dom.Node) (info LayoutBoxInfo, ok bool)
@@ -324,6 +325,18 @@ func (r *Runtime) installElementGeometryMethods() {
 		info, ok := provider(node)
 		if !ok {
 			return r.newDOMRectList(nil)
+		}
+		if len(info.Fragments) > 0 {
+			rects := make([]*goja.Object, 0, len(info.Fragments))
+			for _, f := range info.Fragments {
+				frag := info
+				frag.Fragments = nil
+				frag.X, frag.Y = f[0], f[1]
+				frag.Width, frag.Height = f[2]-f[0], f[3]-f[1]
+				rect := r.clientRectFromNodeInfo(node, frag)
+				rects = append(rects, r.newDOMRect(rect[0], rect[1], rect[2], rect[3]))
+			}
+			return r.newDOMRectList(rects)
 		}
 		rect := r.clientRectFromNodeInfo(node, info)
 		return r.newDOMRectList([]*goja.Object{r.newDOMRect(rect[0], rect[1], rect[2], rect[3])})

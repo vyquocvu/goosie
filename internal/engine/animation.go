@@ -54,8 +54,23 @@ type ActiveAnimation struct {
 }
 
 type AnimationController struct {
-	active   []ActiveAnimation
-	revision uint64
+	active      []ActiveAnimation
+	revision    uint64
+	pendingEnds []AnimationEvent
+}
+
+type AnimationEvent struct {
+	NodeID dom.NodeID
+	Name   string
+}
+
+func (ac *AnimationController) TakeEndEvents() []AnimationEvent {
+	if len(ac.pendingEnds) == 0 {
+		return nil
+	}
+	events := ac.pendingEnds
+	ac.pendingEnds = nil
+	return events
 }
 
 func (ac *AnimationController) Add(nodeID dom.NodeID, name string, keyframes []css.KeyframeStop, duration, delay time.Duration, timing css.TimingFunc, iterCount int, dir AnimationDirection, fill AnimationFillMode, now time.Time) {
@@ -149,6 +164,7 @@ func (ac *AnimationController) Update(now time.Time) bool {
 			a.iteration = 0
 			a.offset = finalOffset(a)
 			ac.note(previousOffset, previousIteration, previousFinished, a)
+			ac.noteEnd(previousFinished, a)
 			continue
 		}
 
@@ -159,6 +175,7 @@ func (ac *AnimationController) Update(now time.Time) bool {
 			a.iteration = a.IterCount - 1
 			a.offset = finalOffset(a)
 			ac.note(previousOffset, previousIteration, previousFinished, a)
+			ac.noteEnd(previousFinished, a)
 			continue
 		}
 
@@ -174,6 +191,12 @@ func (ac *AnimationController) Update(now time.Time) bool {
 		anyActive = true
 	}
 	return anyActive
+}
+
+func (ac *AnimationController) noteEnd(previousFinished bool, a *ActiveAnimation) {
+	if !previousFinished {
+		ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name})
+	}
 }
 
 func (ac *AnimationController) note(previousOffset float32, previousIteration int, previousFinished bool, a *ActiveAnimation) {

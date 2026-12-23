@@ -1181,33 +1181,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			continue
 		}
 		if k.Node != nil && k.Node.Data == "br" {
-			bc.firstLineOpen = false
-			if len(current.runs) > 0 {
-				trimTrailingSpaces(a, &current)
-				if len(current.runs) > 0 {
-					h := current.h
-					commitLineBox(&lines, &current)
-					bc.nextLine(h)
-				}
-			} else {
-				s := k.Style
-				if s == nil {
-					s = a.Get(id).Style
-				}
-				if bc.firstLine != nil {
-					s = style.FirstLineMetrics(s, bc.firstLine)
-				}
-				size, lineHeight := float32(16), float32(0)
-				var slot frame.FontSlot
-				if s != nil {
-					size, lineHeight, slot = s.FontSize, s.LineHeight, s.FontSlot()
-				}
-				h, _ := runHeights(a.Metrics, size, slot, lineHeight)
-				lines = append(lines, lineBox{h: h, emptyH: h})
-				bc.nextLine(h)
-			}
-			resetLineBox(&current)
-			bc.startLine(bc.yTop, strut)
+			lineBreak(a, k, &lines, &current, bc, strut)
 			continue
 		}
 		collectInline(a, kid, &lines, &current, bc, edges)
@@ -1395,9 +1369,43 @@ func computeJustifyExtra(line lineBox, contentW float32, a *Arena) float32 {
 	return (contentW - line.w) / float32(spaceCount)
 }
 
+func lineBreak(a *Arena, k *Object, lines *[]lineBox, current *lineBox, bc *breakCtx, strut float32) {
+	bc.firstLineOpen = false
+	if len(current.runs) > 0 {
+		trimTrailingSpaces(a, current)
+		if len(current.runs) > 0 {
+			h := current.h
+			commitLineBox(lines, current)
+			bc.nextLine(h)
+		}
+	} else {
+		s := k.Style
+		if s == nil {
+			s = a.Get(k.Parent).Style
+		}
+		if bc.firstLine != nil {
+			s = style.FirstLineMetrics(s, bc.firstLine)
+		}
+		size, lineHeight := float32(16), float32(0)
+		var slot frame.FontSlot
+		if s != nil {
+			size, lineHeight, slot = s.FontSize, s.LineHeight, s.FontSlot()
+		}
+		h, _ := runHeights(a.Metrics, size, slot, lineHeight)
+		*lines = append(*lines, lineBox{h: h, emptyH: h})
+		bc.nextLine(h)
+	}
+	resetLineBox(current)
+	bc.startLine(bc.yTop, strut)
+}
+
 func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox, bc *breakCtx, edges *inlineEdges) {
 	k := a.Get(nodeID)
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
+		return
+	}
+	if k.Node != nil && k.Node.Element() && k.Node.Data == "br" {
+		lineBreak(a, k, lines, current, bc, bc.strut)
 		return
 	}
 	if isOutOfFlow(k.Style) && !bc.vertical && (k.Node == nil || !k.Node.Text() || k.flags&flagAnonymous != 0) {

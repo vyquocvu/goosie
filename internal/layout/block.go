@@ -5292,6 +5292,12 @@ func resolveBoxWidth(a *Arena, s *style.ComputedStyle, containingW float32) floa
 	if s == nil {
 		return -1
 	}
+	if s.WidthStretch {
+		if containingW < 0 {
+			return -1
+		}
+		return containingW
+	}
 	if s.WidthCalc.Set {
 		if v, ok := s.WidthCalc.Resolve(pctBase(a, containingW), a.ViewportW, a.ViewportH); ok {
 			return v
@@ -5304,6 +5310,12 @@ func resolveBoxWidth(a *Arena, s *style.ComputedStyle, containingW float32) floa
 func resolveBoxHeight(a *Arena, s *style.ComputedStyle, containingH float32) float32 {
 	if s == nil {
 		return -1
+	}
+	if s.HeightStretch {
+		if containingH < 0 {
+			return -1
+		}
+		return containingH
 	}
 	if s.HeightCalc.Set {
 		if v, ok := s.HeightCalc.Resolve(pctBaseV(a, containingH), a.ViewportW, a.ViewportH); ok {

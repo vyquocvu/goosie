@@ -100,6 +100,12 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		MarginBottom:  float64(obj.MarginBottom),
 		MarginLeft:    float64(obj.MarginLeft),
 	}
+	if computed != nil && computed.Display == style.DisplayInline && len(obj.InlineFragments) > 0 {
+		info.Fragments = make([][4]float64, 0, len(obj.InlineFragments))
+		for _, f := range obj.InlineFragments {
+			info.Fragments = append(info.Fragments, [4]float64{float64(f.X0), float64(f.Y0), float64(f.X1), float64(f.Y1)})
+		}
+	}
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(arena, obj)
 	info.ScrollContainer = computed != nil &&
 		(computed.OverflowX != style.OverflowVisible || computed.OverflowY != style.OverflowVisible)

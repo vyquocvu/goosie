@@ -50,6 +50,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	}
 	var cs *style.ComputedStyle
 	var boxW, boxH float32
+	var usedMargins [4]float32
 	hasBox := false
 	if n.Doc == s.Doc {
 		s.opMu.Lock()
@@ -66,6 +67,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 			if id, ok := s.Arena.ForNode(n.ID); ok {
 				if o := s.Arena.Get(id); o != nil {
 					boxW, boxH, hasBox = o.W, o.H, true
+					usedMargins = [4]float32{o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft}
 				}
 			}
 		}
@@ -92,6 +94,13 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if hasBox && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed) {
+		for i, prop := range []string{"margin-top", "margin-right", "margin-bottom", "margin-left"} {
+			if values[prop] == "auto" {
+				values[prop] = px(usedMargins[i])
+			}
+		}
+	}
 	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
 		fs := ""
 		if cs.Rare != nil {

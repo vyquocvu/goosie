@@ -236,17 +236,27 @@ func (s *Session) tickCSSTransitions(now time.Time) bool {
 }
 
 func (s *Session) flushTransitionEndEvents() {
-	if len(s.pendingTransitionEnds) == 0 {
-		return
-	}
-	pending := s.pendingTransitionEnds
-	s.pendingTransitionEnds = nil
-	for _, at := range pending {
-		node := s.nodeByID(at.NodeID)
-		if node == nil {
-			continue
+	if len(s.pendingTransitionEnds) > 0 {
+		pending := s.pendingTransitionEnds
+		s.pendingTransitionEnds = nil
+		for _, at := range pending {
+			node := s.nodeByID(at.NodeID)
+			if node == nil {
+				continue
+			}
+			dom.DispatchEvent(node, dom.NewTrustedEvent("transitionend", true, false))
 		}
-		dom.DispatchEvent(node, dom.NewTrustedEvent("transitionend", true, false))
+	}
+	if len(s.pendingAnimationEnds) > 0 {
+		pending := s.pendingAnimationEnds
+		s.pendingAnimationEnds = nil
+		for _, at := range pending {
+			node := s.nodeByID(at.NodeID)
+			if node == nil {
+				continue
+			}
+			dom.DispatchEvent(node, dom.NewTrustedEvent("animationend", true, false))
+		}
 	}
 }
 

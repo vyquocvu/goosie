@@ -3899,6 +3899,13 @@ func (r *Runtime) jsPrepend(call goja.FunctionCall) goja.Value {
 	ref := node.FirstChild
 	for _, arg := range call.Arguments {
 		if kidNode := r.getNode(arg); kidNode != nil {
+			if kidNode.DocumentFragment() {
+				for c := kidNode.FirstChild; c != nil; c = c.NextSibling {
+					plan = append(plan, pending{c, ref})
+					kids = append(kids, c)
+				}
+				continue
+			}
 			if kidNode == ref {
 				ref = kidNode.NextSibling
 				continue
@@ -3938,6 +3945,12 @@ func (r *Runtime) jsAppend(call goja.FunctionCall) goja.Value {
 	var kids []*dom.Node
 	for _, arg := range call.Arguments {
 		if kidNode := r.getNode(arg); kidNode != nil {
+			if kidNode.DocumentFragment() {
+				for c := kidNode.FirstChild; c != nil; c = c.NextSibling {
+					kids = append(kids, c)
+				}
+				continue
+			}
 			kids = append(kids, kidNode)
 			continue
 		}

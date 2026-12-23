@@ -197,10 +197,16 @@ func appendZKey(path string, z, order uint32) string {
 }
 
 func zIndexOf(s *style.ComputedStyle) (uint32, bool) {
-	if s == nil || !s.HasZIndex || s.ZIndex <= 0 || s.Position == style.PositionStatic {
+	if s == nil || s.Position == style.PositionStatic {
 		return 0, false
 	}
-	return uint32(s.ZIndex), true
+	if s.HasZIndex {
+		if s.ZIndex < 0 {
+			return 0, false
+		}
+		return uint32(s.ZIndex), true
+	}
+	return 0, true
 }
 
 func (b *Builder) isCleanFadedGroup(obj *layout.Object) bool {
@@ -331,7 +337,11 @@ func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip
 	b.paintReplacedElement(obj, box.opacity, clip)
 	b.paintProgressMeter(obj, box.rect, box.opacity)
 	if obj.Node != nil && obj.Node.Namespace == svgNamespace && isSVGShape(obj.Node.Data) {
+		start := b.list.Len()
 		b.paintSVGShape(obj, box.opacity)
+		if clip != nil {
+			clipCommands(b.list, start, *clip)
+		}
 	}
 	if b.focus.object != nil && obj == b.focus.object {
 		b.paintFocus(obj, clip)
@@ -439,19 +449,7 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *
 }
 
 func establishesFixedContainingBlock(s *style.ComputedStyle) bool {
-	if s == nil {
-		return false
-	}
-	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
-		return true
-	}
-	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
-		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
-		return true
-	}
-	willChange := s.WillChange
-	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
-		strings.Contains(willChange, "perspective")
+	return style.EstablishesFixedContainingBlock(s)
 }
 
 func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity float32, fixedCB bool) {

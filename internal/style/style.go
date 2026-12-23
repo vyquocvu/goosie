@@ -548,6 +548,8 @@ type ComputedStyle struct {
 	HasZIndex                bool
 	WidthFitContent          bool
 	HeightContentSized       bool
+	WidthStretch             bool
+	HeightStretch            bool
 	MinWidthAuto             bool
 	MinHeightAuto            bool
 	MarginTopAuto            bool
@@ -633,6 +635,22 @@ func AnonymousBlockStyle(parent *ComputedStyle) *ComputedStyle {
 	var s ComputedStyle
 	InitAnonymousBlockStyle(&s, parent)
 	return &s
+}
+
+func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
+		return true
+	}
+	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
+		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
+		return true
+	}
+	willChange := s.WillChange
+	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
+		strings.Contains(willChange, "perspective")
 }
 
 func resetAnonymousItemStyle(s *ComputedStyle) {
@@ -856,6 +874,7 @@ blockquote { display: block; margin: 1em 40px; }
 hr { display: block; margin-top: 0.5em; margin-bottom: 0.5em; border-top: 1px solid; }
 br { display: inline; }
 img { display: inline; }
+svg { overflow: hidden; }
 b, strong { font-weight: 700; }
 i, em { font-style: italic; }
 u { text-decoration: underline; }
@@ -2627,7 +2646,7 @@ func inheritStyle(parent *ComputedStyle) *ComputedStyle {
 }
 
 func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedStyle {
-	if parent.Display == DisplayInline {
+	if parent.Display == DisplayInline && parent.Position == PositionStatic {
 		return parent
 	}
 	switch parent.Display {
@@ -2646,12 +2665,14 @@ func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedSty
 		*cs = *parent
 		cs.Display = DisplayInline
 		cs.Float = FloatNone
+		cs.Position = PositionStatic
 		cs.firstLineSpecified = 0
 		return cs
 	}
 	cs := *parent
 	cs.Display = DisplayInline
 	cs.Float = FloatNone
+	cs.Position = PositionStatic
 	cs.firstLineSpecified = 0
 	return &cs
 }
@@ -2981,6 +3002,17 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 			cs.Display = DisplayBlock
 		case DisplayInlineGrid:
 			cs.Display = DisplayGrid
+		}
+	}
+
+	if cs.Position == PositionAbsolute || cs.Position == PositionFixed {
+		switch cs.Display {
+		case DisplayInline, DisplayInlineBlock, DisplayInlineFlex:
+			cs.Display = DisplayBlock
+		case DisplayInlineGrid:
+			cs.Display = DisplayGrid
+		case DisplayInlineTable:
+			cs.Display = DisplayTable
 		}
 	}
 
@@ -3500,7 +3532,9 @@ func isSizeProperty(prop string) bool {
 
 func resetSizeSlots(cs *ComputedStyle) {
 	cs.Width, cs.WidthCalc, cs.WidthFitContent, cs.WidthAnchor = -1, DeferredLength{}, false, ""
+	cs.WidthStretch = false
 	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
+	cs.HeightStretch = false
 	cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = 0, DeferredLength{}, true
 	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
 	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
@@ -3546,6 +3580,9 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 		case "fit-content", "-moz-fit-content", "max-content", "min-content":
 			cs.Width = -1
 			cs.WidthFitContent = true
+		case "stretch":
+			cs.Width = -1
+			cs.WidthStretch = true
 		default:
 			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
 			cs.WidthFitContent = false
@@ -3565,6 +3602,10 @@ func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 		case "max-content", "min-content", "fit-content", "-moz-fit-content":
 			cs.Height = -1
 			cs.HeightContentSized = true
+			return
+		case "stretch":
+			cs.Height = -1
+			cs.HeightStretch = true
 			return
 		}
 		cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
@@ -3669,16 +3710,20 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 		if srcHeight {
 			cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
 			cs.HeightAnchor = src.HeightAnchor
+			cs.HeightStretch = src.HeightStretch
 		} else {
 			cs.Height, cs.HeightCalc = src.Width, src.WidthCalc
 			cs.HeightAnchor = src.WidthAnchor
+			cs.HeightStretch = src.WidthStretch
 		}
 	} else if srcHeight {
 		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Height, src.HeightCalc, false
 		cs.WidthAnchor = src.HeightAnchor
+		cs.WidthStretch = src.HeightStretch
 	} else {
 		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
 		cs.WidthAnchor = src.WidthAnchor
+		cs.WidthStretch = src.WidthStretch
 	}
 }
 
