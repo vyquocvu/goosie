@@ -96,6 +96,17 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 			last := obj.InlineFragments[len(obj.InlineFragments)-1]
 			x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
 			x1, y1 := maxF(first.X1, last.X1), maxF(first.Y1, last.Y1)
+			if flexWritingVertical(s) {
+				if verticalInlineReverse(s) {
+					y0, y1 = last.Y0, first.Y1
+				} else {
+					y0, y1 = first.Y0, last.Y1
+				}
+			} else if s.Direction == "rtl" {
+				x0, x1 = last.X0, first.X1
+			} else {
+				x0, x1 = first.X0, last.X1
+			}
 			childCB = containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
 		} else {
 			childCB = containingBlock{
@@ -290,18 +301,30 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 	}
 	if s.HasLeft || s.HasRight {
 		pb, scrollX := scrollportFor(a, id, false, icb)
-		if s.HasRight {
-			inset := pctLen(a, s.Right, pb.w)
-			dx = pb.x0 + pb.w - inset + scrollX - (obj.X + bw)
-			if dx > 0 {
-				dx = 0
-			}
-		}
-		if s.HasLeft {
+		rtl := hasParent && parentObj.Style != nil && !flexWritingVertical(parentObj.Style) && parentObj.Style.Direction == "rtl"
+		if rtl && s.HasLeft && s.HasRight {
 			inset := pctLen(a, s.Left, pb.w)
-			leftDx := pb.x0 + scrollX + inset - (ox + dx)
-			if leftDx > 0 {
-				dx += leftDx
+			if d := pb.x0 + scrollX + inset - (ox + dx); d > 0 {
+				dx += d
+			}
+			inset = pctLen(a, s.Right, pb.w)
+			if d := pb.x0 + pb.w - inset + scrollX - (ox + dx + bw); d < 0 {
+				dx += d
+			}
+		} else {
+			if s.HasRight {
+				inset := pctLen(a, s.Right, pb.w)
+				dx = pb.x0 + pb.w - inset + scrollX - (obj.X + bw)
+				if dx > 0 {
+					dx = 0
+				}
+			}
+			if s.HasLeft {
+				inset := pctLen(a, s.Left, pb.w)
+				leftDx := pb.x0 + scrollX + inset - (ox + dx)
+				if leftDx > 0 {
+					dx += leftDx
+				}
 			}
 		}
 		if hasParent && axisScrollContainer(parentObj.Style, false) {
@@ -1195,6 +1218,10 @@ func shiftSubtree(a *Arena, id ObjectID, dx, dy float32) {
 	obj := a.Get(id)
 	obj.X += dx
 	obj.Y += dy
+	if obj.flags&flagOutOfFlow != 0 {
+		obj.StaticX += dx
+		obj.StaticY += dy
+	}
 	for i := range obj.InlineFragments {
 		obj.InlineFragments[i].X0 += dx
 		obj.InlineFragments[i].Y0 += dy

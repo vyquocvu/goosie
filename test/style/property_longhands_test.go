@@ -21,7 +21,7 @@ func TestClearAndOverflowLonghands(t *testing.T) {
 		{"overflow: scroll", "OverflowScroll"},
 		{"overflow: auto", "OverflowAuto"},
 		{"overflow: visible", "OverflowVisible"},
-		{"overflow: clip", "OverflowVisible"},
+		{"overflow: clip", "OverflowClip"},
 	} {
 		t.Run(tc.decl, func(t *testing.T) {
 			s := styleFor(t, `<html><body><div class="x">x</div></body></html>`, `.x { `+tc.decl+` }`, "div")
@@ -48,6 +48,8 @@ func TestClearAndOverflowLonghands(t *testing.T) {
 					got = "OverflowAuto"
 				case style.OverflowVisible:
 					got = "OverflowVisible"
+				case style.OverflowClip:
+					got = "OverflowClip"
 				}
 			}
 			if got != tc.want {
@@ -63,8 +65,8 @@ func TestOverflowAxesSetIndependently(t *testing.T) {
 	if s.OverflowX != style.OverflowAuto {
 		t.Errorf("OverflowX = %v, want auto", s.OverflowX)
 	}
-	if s.OverflowY != style.OverflowVisible {
-		t.Errorf("OverflowY = %v, want the default visible; overflow-x must not set both axes", s.OverflowY)
+	if s.OverflowY != style.OverflowAuto {
+		t.Errorf("OverflowY = %v, want auto; a visible axis computes to auto beside a scrolling one", s.OverflowY)
 	}
 }
 

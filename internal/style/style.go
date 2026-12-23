@@ -58,7 +58,24 @@ const (
 	OverflowHidden
 	OverflowScroll
 	OverflowAuto
+	OverflowClip
 )
+
+func scrollContainerOverflow(o Overflow) bool {
+	return o == OverflowHidden || o == OverflowScroll || o == OverflowAuto
+}
+
+func (s *ComputedStyle) ScrollsX() bool {
+	return s != nil && (scrollContainerOverflow(s.OverflowX) || scrollContainerOverflow(s.Overflow))
+}
+
+func (s *ComputedStyle) ScrollsY() bool {
+	return s != nil && (scrollContainerOverflow(s.OverflowY) || scrollContainerOverflow(s.Overflow))
+}
+
+func (s *ComputedStyle) ScrollContainer() bool {
+	return s.ScrollsX() || s.ScrollsY()
+}
 
 type Float uint8
 
@@ -3056,11 +3073,23 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	if parent == nil {
 		cs.rootFontSize = cs.FontSize
 	}
+	normalizeOverflowAxes(cs)
 	if mpcEligible && mpcSlot >= 0 {
 		index.storeMPC(mpcSlot, parent, matched, cs)
 	}
 
 	return cs
+}
+
+func normalizeOverflowAxes(cs *ComputedStyle) {
+	if cs == nil {
+		return
+	}
+	if cs.OverflowX == OverflowVisible && scrollContainerOverflow(cs.OverflowY) {
+		cs.OverflowX = OverflowAuto
+	} else if cs.OverflowY == OverflowVisible && scrollContainerOverflow(cs.OverflowX) {
+		cs.OverflowY = OverflowAuto
+	}
 }
 
 func declaresTextAlign(normal, important []cascadeEntry) bool {
@@ -4693,9 +4722,21 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "clear":
 		cs.Clear = parseClear(value)
 	case "overflow":
-		cs.Overflow = parseOverflowProp(value)
-		cs.OverflowX = cs.Overflow
-		cs.OverflowY = cs.Overflow
+		fields := strings.Fields(strings.ToLower(value))
+		if len(fields) == 0 {
+			break
+		}
+		x := parseOverflowProp(fields[0])
+		y := x
+		if len(fields) > 1 {
+			y = parseOverflowProp(fields[1])
+		}
+		cs.OverflowX, cs.OverflowY = x, y
+		if x == y {
+			cs.Overflow = x
+		} else {
+			cs.Overflow = OverflowVisible
+		}
 	case "overflow-x":
 		cs.OverflowX = parseOverflowProp(value)
 	case "overflow-y":
@@ -6996,6 +7037,8 @@ func parseOverflowProp(v string) Overflow {
 		return OverflowScroll
 	case "auto":
 		return OverflowAuto
+	case "clip":
+		return OverflowClip
 	}
 	return OverflowVisible
 }

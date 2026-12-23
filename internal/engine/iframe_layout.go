@@ -387,7 +387,6 @@ func (s *Session) iframeLayoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		MarginLeft:    float64(obj.MarginLeft),
 	}
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(l.arena, obj)
-	info.ScrollContainer = computed != nil &&
-		(computed.OverflowX != style.OverflowVisible || computed.OverflowY != style.OverflowVisible)
+	info.ScrollContainer = computed != nil && computed.ScrollContainer()
 	return info, true
 }

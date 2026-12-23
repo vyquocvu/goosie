@@ -723,6 +723,9 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 			if k.Style == nil || k.Style.Display == style.DisplayNone {
 				continue
 			}
+			if isOutOfFlow(k.Style) {
+				continue
+			}
 			if k.Node != nil && k.Node.Text() {
 				if strings.ContainsFunc(k.Node.DataContent, isBidiStrongRTL) {
 					ok = false
@@ -851,6 +854,7 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			justifyExtra = computeJustifyExtra(*line, effCap, a)
 		}
 		pen := alignOffset
+		oofIdx := 0
 		for _, run := range line.runs {
 			if run.atomic {
 				pen += run.w
@@ -882,13 +886,18 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			} else {
 				wy = contentY + pen + run.lead
 			}
+			for oofIdx < len(line.oof) && line.oof[oofIdx].pen <= pen+0.01 {
+				oof := a.Get(line.oof[oofIdx].obj)
+				oof.StaticX, oof.StaticY = wx, wy
+				oofIdx++
+			}
 			runObj.X = wx
 			runObj.Y = wy
 			runObj.W = run.contentH
 			runObj.H = wordW
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && (len(g.Style.BoxShadow) > 0 || g.Style.Position != style.PositionStatic)) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
@@ -896,6 +905,15 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 			pen += run.lead + wordW
 			if justifyExtra > 0 && isSpaceWord(run.text) {
 				pen += justifyExtra
+			}
+		}
+		for ; oofIdx < len(line.oof); oofIdx++ {
+			oof := a.Get(line.oof[oofIdx].obj)
+			oof.StaticX = stripX
+			if reverse {
+				oof.StaticY = contentY + effCap - pen
+			} else {
+				oof.StaticY = contentY + pen
 			}
 		}
 		cum += line.h
@@ -1313,7 +1331,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			runObj.H = run.contentH
 			if gen, ok := inlineFragmentGenerator(a, runObj); ok {
 				g := a.Get(gen)
-				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && len(g.Style.BoxShadow) > 0) {
+				if g.BorderTop > 0 || g.BorderRight > 0 || g.BorderBottom > 0 || g.BorderLeft > 0 || (g.Style != nil && (len(g.Style.BoxShadow) > 0 || g.Style.Position != style.PositionStatic)) {
 					fx0, fy0, fx1, fy1 := runObj.BorderRect()
 					a.recordInlineFrag(gen, li, frame.RectF4(fx0, fy0, fx1, fy1))
 				}
@@ -1408,8 +1426,17 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		lineBreak(a, k, lines, current, bc, bc.strut)
 		return
 	}
-	if isOutOfFlow(k.Style) && !bc.vertical && (k.Node == nil || !k.Node.Text() || k.flags&flagAnonymous != 0) {
-		recordOutOfFlowStatic(a, nodeID, current, bc, edges)
+	if isOutOfFlow(k.Style) && (k.Node == nil || !k.Node.Text() || k.flags&flagAnonymous != 0) {
+		if bc.vertical {
+			pen := current.w
+			if edges != nil {
+				pen += edges.left
+			}
+			k.flags |= flagOutOfFlow
+			current.oof = append(current.oof, oofStatic{obj: nodeID, pen: pen})
+		} else {
+			recordOutOfFlowStatic(a, nodeID, current, bc, edges)
+		}
 		return
 	}
 	if isBlock(k) {
@@ -1678,9 +1705,15 @@ type inlineEdges struct {
 	left, right float32
 }
 
+type oofStatic struct {
+	obj ObjectID
+	pen float32
+}
+
 type lineBox struct {
 	runs     []textRun
 	trailing []textRun
+	oof      []oofStatic
 	w, h     float32
 	emptyH   float32
 }

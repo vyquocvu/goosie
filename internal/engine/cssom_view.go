@@ -107,8 +107,7 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		}
 	}
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(arena, obj)
-	info.ScrollContainer = computed != nil &&
-		(computed.OverflowX != style.OverflowVisible || computed.OverflowY != style.OverflowVisible)
+	info.ScrollContainer = computed != nil && computed.ScrollContainer()
 	if width, height, ok := s.textControlScrollExtents(n, obj); ok {
 		info.ScrollWidth, info.ScrollHeight = width, height
 		info.ScrollContainer = true
@@ -344,6 +343,11 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	s.clearDetachedFocus()
 	_ = s.flushCSSOMStyles(false)
 	s.opMu.Lock()
+	if s.jsRT != nil && s.Arena != nil && s.Arena.HasViewportDependentPos {
+		if float32(s.jsRT.WindowScrollX()) != s.Arena.RootScrollX || float32(s.jsRT.WindowScrollY()) != s.Arena.RootScrollY {
+			s.layoutDirty.Store(true)
+		}
+	}
 	pending := s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || s.Doc != nil && s.Doc.FullStyleDirty
 	s.opMu.Unlock()
 	if !pending {

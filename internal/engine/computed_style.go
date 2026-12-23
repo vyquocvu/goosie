@@ -6733,6 +6733,8 @@ func overflowKeyword(o style.Overflow) string {
 		return "scroll"
 	case style.OverflowAuto:
 		return "auto"
+	case style.OverflowClip:
+		return "clip"
 	}
 	return ""
 }
