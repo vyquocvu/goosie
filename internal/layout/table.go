@@ -490,29 +490,48 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	if obj.DefiniteH > 0 && len(rows) > 0 {
-		target := obj.DefiniteH
+	minH := resolveBoxMinHeight(a, s, definiteH(a, obj.Parent))
+	maxH := resolveBoxMaxHeight(a, s, definiteH(a, obj.Parent))
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		extra := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+		if minH >= 0 {
+			minH -= extra
+		}
+		if maxH >= 0 {
+			maxH -= extra
+		}
+	}
+	effectiveH := obj.DefiniteH
+	if minH > 0 && (effectiveH < 0 || minH > effectiveH) {
+		effectiveH = minH
+	}
+	if maxH >= 0 && effectiveH > maxH {
+		effectiveH = maxH
+	}
+	if effectiveH > 0 && len(rows) > 0 {
+		target := effectiveH - captionH
 		live := len(rows)
 		if hasCollapsedRow {
 			for _, collapsed := range collapsedRows {
 				if collapsed {
-					target -= obj.DefiniteH / float32(len(rows))
+					target -= effectiveH / float32(len(rows))
 					live--
 				}
 			}
 		}
-		total := spacingV * float32(max(live-1, 0))
-		for _, h := range rowHeights {
-			total += h
+		if !s.BorderCollapse {
+			target -= spacingV * float32(live+1)
 		}
-		if live > 0 && target > total {
-			base := float32(0)
-			for i := range rowHeights {
-				if !collapsedRows[i] {
-					base += rowHeights[i]
-				}
-			}
-			deficit := target - total
+		if target < 0 {
+			target = 0
+		}
+		rowTotal := float32(0)
+		for _, h := range rowHeights {
+			rowTotal += h
+		}
+		if live > 0 && target > rowTotal {
+			base := rowTotal
+			deficit := target - rowTotal
 			for i := range rowHeights {
 				if collapsedRows[i] {
 					continue
@@ -561,6 +580,49 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	rowsTop := contentY + captionH
+	if !s.BorderCollapse {
+		rowsTop += spacingV
+	}
+	rowsBottom := rowsTop
+	if len(rows) > 0 {
+		rowsBottom = placed[len(rows)-1].y + placed[len(rows)-1].h
+	}
+	rowsH := rowsBottom - rowsTop
+	if rowsH < 0 {
+		rowsH = 0
+	}
+	layoutTableColumns(a, id, colX, colW, spacingH, s.BorderCollapse, collapsedCols, rowsTop, rowsH)
+
+	// Position empty row groups (no rows) that were not sized above.
+	var positionEmptyGroups func(parentID ObjectID)
+	positionEmptyGroups = func(parentID ObjectID) {
+		for kid := a.Get(parentID).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+				if _, ok := groupStart[kid]; !ok {
+					k.X = contentX
+					k.Y = rowsTop
+					k.W = 0
+					k.H = 0
+					if !s.BorderCollapse {
+						k.X += spacingH
+					}
+				}
+			case style.DisplayTableColumnGroup, style.DisplayTableColumn, style.DisplayTableCaption:
+				// skip
+			default:
+				// anonymous wrappers etc - recurse
+				positionEmptyGroups(kid)
+			}
+		}
+	}
+	positionEmptyGroups(id)
+
 	for i := range cells {
 		c := &cells[i]
 		last := c.row + c.rowSpan
@@ -586,8 +648,12 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				spanHasCollapsed = true
 			}
 		}
-		if inner <= cell.H && !spanHasCollapsed {
+		pctH := cell.Style != nil && isPctLength(cell.Style.Height)
+		if inner <= cell.H && !spanHasCollapsed && !pctH {
 			continue
+		}
+		if inner < 0 {
+			inner = 0
 		}
 		grow := inner - cell.H
 		cell.H = inner
@@ -607,6 +673,12 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cursor += k.BorderH()
 	}
 	height := cursor - contentY
+	if minH > 0 && height < minH {
+		height = minH
+	}
+	if maxH >= 0 && height > maxH {
+		height = maxH
+	}
 
 	obj = a.Get(id)
 	obj.W = available + gaps
@@ -620,6 +692,100 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	obj.H = height
 	return height
+}
+
+func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacingH float32, collapse bool, collapsedCols []bool, rowsTop, rowsH float32) {
+	colCount := len(colW)
+	index := 0
+	var walk func(pid ObjectID)
+	walk = func(pid ObjectID) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				span := tableSpan(a, kid, "span")
+				if span < 1 {
+					span = 1
+				}
+				start := index
+				end := index + span
+				if end > colCount {
+					end = colCount
+				}
+				if start < colCount {
+					x := colX[start]
+					w := float32(0)
+					for i := start; i < end; i++ {
+						w += colW[i]
+						if i > start {
+							if collapse {
+								// no spacing
+							} else if i-1 >= len(collapsedCols) || !collapsedCols[i-1] {
+								w += spacingH
+							}
+						}
+					}
+					// include spacing between columns within span
+					// recompute properly
+					w = 0
+					for i := start; i < end; i++ {
+						w += colW[i]
+					}
+					if !collapse {
+						// add spacing between visible columns inside the span
+						visible := 0
+						for i := start; i < end; i++ {
+							if i >= len(collapsedCols) || !collapsedCols[i] {
+								visible++
+							}
+						}
+						if visible > 1 {
+							w += spacingH * float32(visible-1)
+						}
+					}
+					k.X = x
+					k.Y = rowsTop
+					k.W = w
+					k.H = rowsH
+				}
+				index += span
+			case style.DisplayTableColumnGroup:
+				groupStart := index
+				walk(kid)
+				groupEnd := index
+				if groupEnd > colCount {
+					groupEnd = colCount
+				}
+				if groupStart < colCount {
+					x := colX[groupStart]
+					w := float32(0)
+					for i := groupStart; i < groupEnd; i++ {
+						w += colW[i]
+					}
+					if !collapse {
+						visible := 0
+						for i := groupStart; i < groupEnd; i++ {
+							if i >= len(collapsedCols) || !collapsedCols[i] {
+								visible++
+							}
+						}
+						if visible > 1 {
+							w += spacingH * float32(visible-1)
+						}
+					}
+					k.X = x
+					k.Y = rowsTop
+					k.W = w
+					k.H = rowsH
+				}
+			}
+		}
+	}
+	walk(tableID)
+	_ = colCount
 }
 
 func centerCellContent(s *style.ComputedStyle) bool {
