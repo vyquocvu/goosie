@@ -407,6 +407,9 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 			break
 		}
 		i = newI
+		if (cond.Type == CondType || cond.Type == CondUniversal) && len(current.Conditions) > 0 {
+			ok = false
+		}
 		if !validCondition(cond, s[condStart:newI], b) {
 			ok = false
 		}
@@ -564,21 +567,12 @@ func validAttrCondition(c Condition, raw string) bool {
 	inner = strings.TrimPrefix(inner, "[")
 	inner = strings.TrimSuffix(inner, "]")
 	eq := strings.IndexByte(inner, '=')
-	if eq < 0 || eq+1 >= len(inner) {
+	if eq < 0 || eq+1 > len(inner) {
 		return false
 	}
-	val := trimAttrValueWhitespace(inner[eq+1:])
-	if n := len(val); n >= 2 && (val[n-2] == ' ' || val[n-2] == '\t') &&
-		(val[n-1] == 'i' || val[n-1] == 'I' || val[n-1] == 's' || val[n-1] == 'S') {
-		val = strings.TrimSpace(val[:n-1])
-	}
-	if val == "" {
-		return false
-	}
-	if val[0] == '"' || val[0] == '\'' {
-		return strings.TrimSpace(val[quotedRunEnd(val, 0):]) == ""
-	}
-	return validUnquotedAttrValue(val)
+	val := inner[eq+1:]
+	_, _, _, ok := parseAttrValueAndModifier(val)
+	return ok
 }
 
 func validUnquotedAttrValue(val string) bool {
@@ -908,6 +902,236 @@ func nthHasOfClause(arg string) bool {
 	return false
 }
 
+func parseAttrValueAndModifier(raw string) (value string, caseInsensitive bool, caseSensitive bool, ok bool) {
+	s := raw
+	i := 0
+	skipAttrWSComments := func() {
+		for i < len(s) {
+			if isCSSWhitespace(s[i]) {
+				i++
+				continue
+			}
+			if i+1 < len(s) && s[i] == '/' && s[i+1] == '*' {
+				j := i + 2
+				for j+1 < len(s) && !(s[j] == '*' && s[j+1] == '/') {
+					j++
+				}
+				if j+1 >= len(s) {
+					i = len(s)
+					return
+				}
+				i = j + 2
+				continue
+			}
+			break
+		}
+	}
+	skipAttrWSComments()
+	if i >= len(s) {
+		return "", false, false, false
+	}
+	if s[i] == '"' || s[i] == '\'' {
+		end := quotedRunEnd(s, i)
+		if end <= i+1 || end > len(s) || s[end-1] != s[i] {
+			return "", false, false, false
+		}
+		value = DecodeEscapes(s[i+1 : end-1])
+		i = end
+	} else {
+		start := i
+		for i < len(s) {
+			if s[i] == '\\' {
+				j := i + 1
+				if j >= len(s) {
+					return "", false, false, false
+				}
+				if isCSSHex(s[j]) {
+					j++
+					for k := 0; k < 5 && j < len(s) && isCSSHex(s[j]); k++ {
+						j++
+					}
+					if j < len(s) && isCSSWhitespace(s[j]) {
+						// consume one whitespace after hex escape
+						j++
+					}
+					i = j
+					continue
+				}
+				r, size := utf8.DecodeRuneInString(s[j:])
+				if r == utf8.RuneError && size <= 1 {
+					return "", false, false, false
+				}
+				if r == '\n' || r == '\r' || r == '\f' {
+					return "", false, false, false
+				}
+				i = j + size
+				continue
+			}
+			if isCSSWhitespace(s[i]) || (i+1 < len(s) && s[i] == '/' && s[i+1] == '*') || s[i] == ']' {
+				break
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) || r == '"' || r == '\'' || r == '(' || r == ')' || r == ',' {
+				return "", false, false, false
+			}
+			if size == 0 {
+				return "", false, false, false
+			}
+			i += size
+		}
+		if i == start {
+			return "", false, false, false
+		}
+		rawVal := s[start:i]
+		if !validUnquotedAttrValue(rawVal) {
+			return "", false, false, false
+		}
+		value = DecodeEscapes(rawVal)
+	}
+	skipAttrWSComments()
+	if i >= len(s) {
+		return value, false, false, true
+	}
+	mod, modEnd, modOK := consumeCSSIdentLike(s, i)
+	if !modOK {
+		return "", false, false, false
+	}
+	if len(mod) != 1 {
+		return "", false, false, false
+	}
+	c := mod[0]
+	if c != 'i' && c != 'I' && c != 's' && c != 'S' {
+		return "", false, false, false
+	}
+	i = modEnd
+	skipAttrWSComments()
+	if i != len(s) {
+		return "", false, false, false
+	}
+	return value, c == 'i' || c == 'I', c == 's' || c == 'S', true
+}
+
+func consumeCSSIdentLike(s string, i int) (string, int, bool) {
+	start := i
+	if i >= len(s) {
+		return "", start, false
+	}
+	if i < len(s) && s[i] == '-' {
+		// could be ident starting with -
+		// but only valid if followed by ident-start or escape; for our use (i/s) not needed
+	}
+	// parse ident
+	j := i
+	var b strings.Builder
+	// optional leading --
+	if j+1 < len(s) && s[j] == '-' && s[j+1] == '-' {
+		b.WriteString("--")
+		j += 2
+	} else if j < len(s) && s[j] == '-' {
+		// - followed by ident-start/escape
+		if j+1 < len(s) && (isIdentStart(s[j+1]) || s[j+1] == '\\' || s[j+1] == '-') {
+			b.WriteByte('-')
+			j++
+		} else {
+			return "", start, false
+		}
+	}
+	if j >= len(s) {
+		return "", start, false
+	}
+	// first char
+	if isIdentStart(s[j]) || s[j] > 127 {
+		r, size := utf8.DecodeRuneInString(s[j:])
+		b.WriteRune(r)
+		j += size
+	} else if s[j] == '\\' {
+		r, nj, ok := consumeCSSEscape(s, j)
+		if !ok {
+			return "", start, false
+		}
+		b.WriteRune(r)
+		j = nj
+	} else {
+		return "", start, false
+	}
+	for j < len(s) {
+		if isIdentChar(s[j]) || s[j] > 127 {
+			r, size := utf8.DecodeRuneInString(s[j:])
+			b.WriteRune(r)
+			j += size
+			continue
+		}
+		if s[j] == '\\' {
+			r, nj, ok := consumeCSSEscape(s, j)
+			if !ok {
+				return "", start, false
+			}
+			b.WriteRune(r)
+			j = nj
+			continue
+		}
+		break
+	}
+	if b.Len() == 0 {
+		return "", start, false
+	}
+	return b.String(), j, true
+}
+
+func consumeCSSEscape(s string, i int) (rune, int, bool) {
+	// i points at backslash
+	if i+1 >= len(s) {
+		return 0, i, false
+	}
+	j := i + 1
+	if isCSSHex(s[j]) {
+		hex := 0
+		k := j
+		for k < len(s) && k < j+6 && isCSSHex(s[k]) {
+			h := s[k]
+			hex <<= 4
+			switch {
+			case h >= '0' && h <= '9':
+				hex += int(h - '0')
+			case h >= 'a' && h <= 'f':
+				hex += int(h - 'a') + 10
+			default:
+				hex += int(h - 'A') + 10
+			}
+			k++
+		}
+		if hex == 0 || hex > 0x10FFFF || (hex >= 0xD800 && hex <= 0xDFFF) {
+			r := rune('\uFFFD')
+			if k < len(s) && isCSSWhitespace(s[k]) {
+				k++
+				if s[k-1] == '\r' && k < len(s) && s[k] == '\n' {
+					k++
+				}
+			}
+			return r, k, true
+		}
+		r := rune(hex)
+		if k < len(s) && isCSSWhitespace(s[k]) {
+			// consume one whitespace; CRLF counts as one
+			if s[k] == '\r' && k+1 < len(s) && s[k+1] == '\n' {
+				k += 2
+			} else {
+				k++
+			}
+		}
+		return r, k, true
+	}
+	// not hex, not newline
+	r, size := utf8.DecodeRuneInString(s[j:])
+	if r == '\n' || r == '\r' || r == '\f' {
+		return 0, i, false
+	}
+	if r == utf8.RuneError && size <= 1 {
+		return 0, i, false
+	}
+	return r, j + size, true
+}
+
 func unquoteCSSValue(v string) string {
 	if n := len(v); n >= 2 && (v[0] == '"' || v[0] == '\'') && v[n-1] == v[0] && quotedRunEnd(v, 0) == n {
 		return DecodeEscapes(v[1 : n-1])
@@ -1003,17 +1227,15 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 				op = rest[:2]
 				val = rest[2:]
 			}
-			valStr := trimAttrValueWhitespace(val)
-			caseInsensitive := false
-			if strings.HasSuffix(valStr, " i") || strings.HasSuffix(valStr, " I") {
-				caseInsensitive = true
-				valStr = strings.TrimSpace(valStr[:len(valStr)-2])
-			} else if strings.HasSuffix(valStr, " s") || strings.HasSuffix(valStr, " S") {
-				valStr = strings.TrimSpace(valStr[:len(valStr)-2])
+			valStr, caseInsensitive, caseSensitive, ok := parseAttrValueAndModifier(val)
+			if !ok {
+				// Keep raw for validation to reject.
+				return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: trimAttrValueWhitespace(val)}, i
 			}
-			valStr = unquoteCSSValue(valStr)
+			_ = caseSensitive
 			return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
 		}
+		body = trimAttrValueWhitespace(body)
 		return Condition{Type: CondAttr, Attr: body, Namespace: ns}, i
 
 	case ':':
@@ -1534,6 +1756,54 @@ func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
 	return "", false
 }
 
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiHasPrefixFold(s, prefix string) bool {
+	if len(prefix) > len(s) {
+		return false
+	}
+	return asciiEqualFold(s[:len(prefix)], prefix)
+}
+
+func asciiHasSuffixFold(s, suffix string) bool {
+	if len(suffix) > len(s) {
+		return false
+	}
+	return asciiEqualFold(s[len(s)-len(suffix):], suffix)
+}
+
+func asciiContainsFold(s, sub string) bool {
+	if sub == "" {
+		return true
+	}
+	if len(sub) > len(s) {
+		return false
+	}
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if asciiEqualFold(s[i:i+len(sub)], sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchAttr(c *Condition, n *dom.Node) bool {
 	val, found := lookupCSSAttribute(n, c.Namespace, c.Attr)
 	if !found {
@@ -1543,27 +1813,57 @@ func matchAttr(c *Condition, n *dom.Node) bool {
 		return true
 	}
 	targetVal := c.Value
-	if c.CaseInsensitive || (c.Namespace == "" && strings.EqualFold(c.Attr, "lang")) {
+	foldASCII := c.CaseInsensitive
+	foldUnicode := !foldASCII && c.Namespace == "" && strings.EqualFold(c.Attr, "lang")
+	if foldUnicode {
 		val = strings.ToLower(val)
 		targetVal = strings.ToLower(targetVal)
 	}
 	switch c.Op {
 	case "=":
+		if foldASCII {
+			return asciiEqualFold(val, targetVal)
+		}
 		return val == targetVal
 	case "~=":
 		for _, v := range strings.Fields(val) {
-			if v == targetVal {
+			if foldASCII {
+				if asciiEqualFold(v, targetVal) {
+					return true
+				}
+			} else if v == targetVal {
 				return true
 			}
 		}
 		return false
 	case "|=":
+		if foldASCII {
+			return asciiEqualFold(val, targetVal) || (len(val) > len(targetVal) && asciiHasPrefixFold(val, targetVal) && val[len(targetVal)] == '-')
+		}
 		return val == targetVal || strings.HasPrefix(val, targetVal+"-")
 	case "^=":
+		if targetVal == "" {
+			return false
+		}
+		if foldASCII {
+			return asciiHasPrefixFold(val, targetVal)
+		}
 		return strings.HasPrefix(val, targetVal)
 	case "$=":
+		if targetVal == "" {
+			return false
+		}
+		if foldASCII {
+			return asciiHasSuffixFold(val, targetVal)
+		}
 		return strings.HasSuffix(val, targetVal)
 	case "*=":
+		if targetVal == "" {
+			return false
+		}
+		if foldASCII {
+			return asciiContainsFold(val, targetVal)
+		}
 		return strings.Contains(val, targetVal)
 	}
 	return false
@@ -2648,6 +2948,14 @@ func nthIndexFiltered(n *dom.Node, ofType bool, of []string) (index, total int) 
 
 func nthIndexFilteredSel(n *dom.Node, ofType bool, filters []Selector, ix *SiblingIndex, fkey any) (index, total int) {
 	if n.Parent == nil {
+		if len(filters) == 0 {
+			return 1, 1
+		}
+		for _, f := range filters {
+			if f.MatchesIndexed(n, ix) {
+				return 1, 1
+			}
+		}
 		return 0, 0
 	}
 	if ix == nil {
@@ -2735,7 +3043,10 @@ func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total in
 	}
 	scope := siblingScope(n)
 	if scope == nil {
-		return 0, 0
+		if !counts(n) {
+			return 0, 0
+		}
+		return 1, 1
 	}
 	for c := scope.FirstChild; c != nil; c = c.NextSibling {
 		if !counts(c) {
@@ -2883,7 +3194,7 @@ func CanonicalNth(arg string) (string, bool) {
 
 func isFirstElementChild(n *dom.Node) bool {
 	if n.Parent == nil {
-		return false
+		return true
 	}
 	for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
 		if c.Element() {
@@ -2895,7 +3206,7 @@ func isFirstElementChild(n *dom.Node) bool {
 
 func isLastElementChild(n *dom.Node) bool {
 	if n.Parent == nil {
-		return false
+		return true
 	}
 	for c := n.Parent.LastChild; c != nil; c = c.PrevSibling {
 		if c.Element() {
