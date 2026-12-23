@@ -89,24 +89,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	collectRows(a, id, &rows)
 	colCount := 0
 	cells := buildTableGrid(a, rows, &colCount)
-	if colCount == 0 {
-		obj = a.Get(id)
-		obj.W = 0
-		obj.H = captionH
-		return obj.H
-	}
 
-	visibleCols := colCount
-	for _, collapsedCol := range collapsedTableColumns(a, id, colCount) {
-		if collapsedCol {
-			visibleCols--
-		}
-	}
-	gaps := spacingH * float32(visibleCols+1)
-	available := contentW - gaps
-	if s.BorderCollapse {
-		available = contentW
-	}
 	autoWidth := pctLen(a, s.Width, containingW) < 0
 	intrinsicContainingW := containingW
 	if autoWidth {
@@ -128,6 +111,22 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	if colCount == 0 || len(rows) == 0 {
+		emptyTableSize(a, id, s, containingW, captionH)
+		return a.Get(id).H
+	}
+
+	visibleCols := colCount
+	for _, collapsedCol := range collapsedTableColumns(a, id, colCount) {
+		if collapsedCol {
+			visibleCols--
+		}
+	}
+	gaps := spacingH * float32(visibleCols+1)
+	available := contentW - gaps
+	if s.BorderCollapse {
+		available = contentW
+	}
 	percent := tableColumnPercents(a, id, cells, colCount)
 	if autoWidth {
 		percentSum := float32(0)
@@ -692,6 +691,43 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	obj.H = height
 	return height
+}
+
+func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, captionH float32) {
+	obj := a.Get(id)
+	innerExtra := obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
+	w := float32(0)
+	if widthVal := resolveBoxWidth(a, s, containingW); widthVal >= 0 {
+		w = widthVal
+		if s.BoxSizing == style.BoxSizingBorderBox {
+			w -= innerExtra
+		}
+	}
+	if minW := resolveBoxMinWidth(a, s, containingW); minW > 0 {
+		if s.BoxSizing == style.BoxSizingBorderBox {
+			minW -= innerExtra
+		}
+		if w < minW {
+			w = minW
+		}
+	}
+	if maxW := resolveBoxMaxWidth(a, s, containingW); maxW >= 0 {
+		if s.BoxSizing == style.BoxSizingBorderBox {
+			maxW -= innerExtra
+		}
+		if w > maxW {
+			w = maxW
+		}
+	}
+	if w < 0 {
+		w = 0
+	}
+	h := captionH
+	if obj.H > h {
+		h = obj.H
+	}
+	obj.W = w
+	obj.H = h
 }
 
 func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacingH float32, collapse bool, collapsedCols []bool, rowsTop, rowsH float32) {

@@ -72,6 +72,47 @@ func wrapTextRuns(a *Arena, id ObjectID) {
 	flush()
 }
 
+func isTableInternalDisplay(d style.Display) bool {
+	switch d {
+	case style.DisplayTableRow, style.DisplayTableRowGroup, style.DisplayTableHeaderGroup,
+		style.DisplayTableFooterGroup, style.DisplayTableCell, style.DisplayTableCaption,
+		style.DisplayTableColumn, style.DisplayTableColumnGroup:
+		return true
+	}
+	return false
+}
+
+func wrapStrayTableBoxes(a *Arena, id ObjectID) {
+	obj := a.Get(id)
+	if obj.Style == nil {
+		return
+	}
+	switch obj.Style.Display {
+	case style.DisplayTable, style.DisplayInlineTable,
+		style.DisplayTableRow, style.DisplayTableRowGroup, style.DisplayTableHeaderGroup,
+		style.DisplayTableFooterGroup, style.DisplayTableCell, style.DisplayTableCaption,
+		style.DisplayTableColumn, style.DisplayTableColumnGroup:
+		return
+	}
+	var runBuf [8]ObjectID
+	run := runBuf[:0]
+	flush := func() {
+		if len(run) > 0 && tableRunHasContent(a, run) {
+			spliceAnonymousBlock(a, id, run, style.AnonymousTableStyle(obj.Style, style.DisplayTable))
+		}
+		run = runBuf[:0]
+	}
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || !isTableInternalDisplay(k.Style.Display) || k.Style.Display == style.DisplayTableCell {
+			flush()
+			continue
+		}
+		run = append(run, kid)
+	}
+	flush()
+}
+
 func runGeneratesContent(a *Arena, kids []ObjectID) bool {
 	for _, kid := range kids {
 		k := a.Get(kid)

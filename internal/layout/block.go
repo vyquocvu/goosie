@@ -156,6 +156,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	} else if !isTableStructure(obj.Style) || obj.Style.Display == style.DisplayTableCell {
 		wrapInlineRuns(a, id)
 	}
+	wrapStrayTableBoxes(a, id)
 	obj = a.Get(id)
 	y := float32(0)
 	prevBottomMargin := marginSet{}

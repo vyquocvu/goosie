@@ -402,16 +402,16 @@ func (r *Runtime) installElementGeometryMethods() {
 				if parent != nil {
 					if parentInfo, pok := provider(parent); pok {
 						if prop == "offsetTop" {
-							return r.vm.ToValue(info.Y - parentInfo.Y - parentInfo.BorderTop)
+							return r.vm.ToValue(math.Round(info.Y - parentInfo.Y - parentInfo.BorderTop))
 						}
-						return r.vm.ToValue(info.X - parentInfo.X - parentInfo.BorderLeft)
+						return r.vm.ToValue(math.Round(info.X - parentInfo.X - parentInfo.BorderLeft))
 					}
 				}
 			}
 			if prop == "offsetTop" {
-				return r.vm.ToValue(info.Y)
+				return r.vm.ToValue(math.Round(info.Y))
 			}
-			return r.vm.ToValue(info.X)
+			return r.vm.ToValue(math.Round(info.X))
 		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	}
 
@@ -431,9 +431,9 @@ func (r *Runtime) installElementGeometryMethods() {
 				return r.vm.ToValue(0)
 			}
 			if prop == "offsetWidth" {
-				return r.vm.ToValue(info.Width)
+				return r.vm.ToValue(math.Round(info.Width))
 			}
-			return r.vm.ToValue(info.Height)
+			return r.vm.ToValue(math.Round(info.Height))
 		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	}
 
