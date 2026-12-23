@@ -127,6 +127,16 @@ type ShadowRoot struct {
 
 func (n *Node) Element() bool { return n.Type == NodeElement }
 
+func (n *Node) IsTopLayerElement() bool {
+	if n == nil || !n.Element() {
+		return false
+	}
+	if n.IsPopoverOpen {
+		return true
+	}
+	return n.Data == "dialog" && n.IsModal && n.HasAttribute("open")
+}
+
 func InputValueMode(typ string) bool {
 	switch strings.ToLower(typ) {
 	case "hidden", "checkbox", "radio", "file", "submit", "image", "reset", "button":
@@ -2007,7 +2017,7 @@ func (d *Document) MarkStylesheetDirty() {
 }
 
 func (d *Document) StyleSheetElements() []*Node {
-	if d == nil || d.IsXML {
+	if d == nil {
 		return nil
 	}
 	if !d.sheetCandidatesInit {
@@ -2241,7 +2251,7 @@ func (n *Node) noteAttrMutation() {
 		return
 	}
 	n.classValid = false
-	n.MarkStyleDirty()
+	n.MarkSiblingsAndSelfStyleDirty()
 	if !n.Element() || n.Doc == nil {
 		return
 	}

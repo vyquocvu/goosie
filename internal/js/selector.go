@@ -25,13 +25,11 @@ func compileSelectorPlan(raw string) *selectorPlan {
 		p.syntaxErr = "The provided selector is empty."
 		return p
 	}
-	candidate := raw
-	if repaired, ok := repairSelector(raw); ok {
-		candidate = repaired
-	}
-	sels, err := css.ParseSelectorList(candidate)
-	if err != nil && candidate != raw {
-		sels, err = css.ParseSelectorList(raw)
+	sels, err := css.ParseSelectorList(raw)
+	if err != nil {
+		if repaired, ok := repairSelector(raw); ok {
+			sels, err = css.ParseSelectorList(repaired)
+		}
 	}
 	if err != nil {
 		p.syntaxErr = "'" + raw + "' is not a valid selector."
@@ -68,12 +66,6 @@ func repairSelector(raw string) (string, bool) {
 				quote = 0
 			}
 			continue
-		}
-		if ch == '/' && i+1 < len(raw) && raw[i+1] == '*' {
-			if end := strings.Index(raw[i+2:], "*/"); end >= 0 {
-				i += end + 3
-				continue
-			}
 		}
 		switch ch {
 		case '\'', '"':

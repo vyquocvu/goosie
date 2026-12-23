@@ -67,11 +67,13 @@ type Condition struct {
 	Type            ConditionType
 	Value           string
 	Namespace       string
+	NamespaceURI    string
 	Attr            string
 	Op              string
 	Pseudo          string
 	HasArg          bool
 	CaseInsensitive bool
+	CaseSensitive   bool
 	ClassPrefix     bool
 	compiled        *pseudoCompiled
 	scope           *dom.Node
@@ -105,7 +107,7 @@ func (c *Condition) precompile(b *selBudget) {
 			}
 		}
 		c.compiled = &pseudoCompiled{sels: sels}
-	case "not", "host":
+	case "not", "host", "host-context":
 		var sels []Selector
 		for _, selStr := range splitSelectorList(c.Pseudo) {
 			if sel, ok := parseSelector(selStr, b); ok {
@@ -282,16 +284,40 @@ func CompareSpecificity(a1, b1, c1, a2, b2, c2 int) int {
 }
 
 type selBudget struct {
-	depth  int
-	work   int
-	inHas  bool
-	strict bool
+	depth      int
+	work       int
+	inHas      bool
+	strict     bool
+	namespaces map[string]string
 }
 
 const (
 	maxSelectorDepth = 32
 	maxSelectorWork  = 1 << 14
 )
+
+func (b *selBudget) attrNamespace(prefix string) string {
+	switch prefix {
+	case "", "|":
+		return ""
+	case "*":
+		return "*"
+	}
+	if b == nil || b.namespaces == nil {
+		return ""
+	}
+	return b.namespaces[prefix]
+}
+
+func (b *selBudget) typeNamespace(prefix string) string {
+	if prefix == "|" || prefix == "*" {
+		return b.attrNamespace(prefix)
+	}
+	if b == nil || b.namespaces == nil {
+		return ""
+	}
+	return b.namespaces[prefix]
+}
 
 func (b *selBudget) spend(n int) bool {
 	if b == nil {
@@ -310,6 +336,7 @@ func ParseSelectorList(s string) ([]Selector, error) {
 	if s == "" {
 		return nil, errors.New("css: the provided selector is empty")
 	}
+	s = stripComments(s)
 	s = strings.ReplaceAll(s, "\x00", "\uFFFD")
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
@@ -330,6 +357,7 @@ func ParseSelectorListStrict(s string) ([]Selector, error) {
 	if s == "" {
 		return nil, errors.New("css: the provided selector is empty")
 	}
+	s = stripComments(s)
 	alts, ok := splitSelectorListExact(s)
 	if !ok || len(alts) == 0 {
 		return nil, fmt.Errorf("css: %q is not a valid selector list", s)
@@ -444,7 +472,7 @@ func validCondition(c Condition, raw string, b *selBudget) bool {
 	case CondUniversal:
 		return c.Namespace == "" || c.Namespace == "*" || c.Namespace == "|"
 	case CondType:
-		if c.Namespace != "" && c.Namespace != "*" && c.Namespace != "|" {
+		if c.Namespace != "" && c.Namespace != "*" && c.Namespace != "|" && c.NamespaceURI == "" {
 			return false
 		}
 		return validIdent(c.Value)
@@ -559,7 +587,7 @@ func trimAttrValueWhitespace(val string) string {
 }
 
 func validAttrCondition(c Condition, raw string) bool {
-	if c.Namespace != "" && c.Namespace != "*" {
+	if c.Namespace != "" && c.Namespace != "*" && c.NamespaceURI == "" {
 		return false
 	}
 	if !validIdent(c.Attr) {
@@ -1205,9 +1233,14 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 		return Condition{Type: CondClass, Value: value}, end
 
 	case '[':
+		bracket := i
 		i++
 		start := i
-		i = attrConditionEnd(s, i)
+		end := attrConditionEnd(s, i)
+		if end >= len(s) {
+			return Condition{}, bracket
+		}
+		i = end
 		attr := trimAttrValueWhitespace(s[start:i])
 		if i < len(s) {
 			i++
@@ -1223,6 +1256,7 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 			ns = body[:idx]
 			body = body[idx+1:]
 		}
+		nsURI := b.attrNamespace(ns)
 		if eqIdx := strings.IndexAny(body, "=~|^$*"); eqIdx >= 0 {
 			name := strings.TrimSpace(body[:eqIdx])
 			rest := body[eqIdx:]
@@ -1235,13 +1269,12 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 			valStr, caseInsensitive, caseSensitive, ok := parseAttrValueAndModifier(val)
 			if !ok {
 				// Keep raw for validation to reject.
-				return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: trimAttrValueWhitespace(val)}, i
+				return Condition{Type: CondAttr, Attr: name, Namespace: ns, NamespaceURI: nsURI, Op: op, Value: trimAttrValueWhitespace(val)}, i
 			}
-			_ = caseSensitive
-			return Condition{Type: CondAttr, Attr: name, Namespace: ns, Op: op, Value: valStr, CaseInsensitive: caseInsensitive}, i
+			return Condition{Type: CondAttr, Attr: name, Namespace: ns, NamespaceURI: nsURI, Op: op, Value: valStr, CaseInsensitive: caseInsensitive, CaseSensitive: caseSensitive}, i
 		}
 		body = trimAttrValueWhitespace(body)
-		return Condition{Type: CondAttr, Attr: body, Namespace: ns}, i
+		return Condition{Type: CondAttr, Attr: body, Namespace: ns, NamespaceURI: nsURI}, i
 
 	case ':':
 		colon := i
@@ -1351,7 +1384,7 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 			value, end, _ := consumeCSSIdent(s, i)
 			if end < len(s) && s[end] == '|' && (end+1 >= len(s) || (s[end+1] != '=' && s[end+1] != '|')) {
 				local, next, _ := consumeCSSIdent(s, end+1)
-				return Condition{Type: CondType, Value: local, Namespace: value}, next
+				return Condition{Type: CondType, Value: local, Namespace: value, NamespaceURI: b.typeNamespace(value)}, next
 			}
 			return Condition{Type: CondType, Value: value}, end
 		}
@@ -1661,7 +1694,7 @@ func matchCondition(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case CondUniversal:
 		return true
 	case CondType:
-		if c.Namespace != "" && !matchTypeNamespace(n, c.Namespace) {
+		if c.Namespace != "" && !matchTypeNamespace(n, c.Namespace, c.NamespaceURI) {
 			return false
 		}
 		local := n.Data
@@ -1730,45 +1763,74 @@ func matchCondition(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	return false
 }
 
-func matchTypeNamespace(n *dom.Node, namespace string) bool {
+func matchTypeNamespace(n *dom.Node, namespace, uri string) bool {
 	switch namespace {
-	case "", "*":
+	case "":
+		if uri == "" {
+			return true
+		}
+		return elementNamespaceURI(n) == uri
+	case "*":
 		return true
 	case "|":
-		return n.NamespaceURI == ""
+		return elementNamespaceURI(n) == ""
 	}
-	return false
+	if uri == "" {
+		return false
+	}
+	return elementNamespaceURI(n) == uri
 }
 
-func lookupCSSAttribute(n *dom.Node, namespace, name string) (string, bool) {
-	if len(n.Attr) == 0 {
-		return "", false
+func elementNamespaceURI(n *dom.Node) string {
+	if n == nil {
+		return ""
 	}
-	html := n.Namespace == dom.NSHTML && (n.Doc == nil || !n.Doc.IsXML)
-	if namespace == "" {
-		nlen := len(name)
-		for i := range n.Attr {
-			a := &n.Attr[i]
-			if a.NamespaceURI != "" {
-				continue
-			}
-			if a.Name == name || (html && len(a.Name) == nlen && strings.EqualFold(a.Name, name)) {
-				return a.Value, true
-			}
-		}
-		return "", false
+	if n.Namespace == dom.NSHTML {
+		return "http://www.w3.org/1999/xhtml"
 	}
+	return n.NamespaceURI
+}
+
+type attrMatchValue struct {
+	value     string
+	namespace string
+}
+
+func attributeMatchLocalName(a *dom.Attribute) string {
+	if a.NamespaceURI == "" {
+		return a.Name
+	}
+	if idx := strings.LastIndexByte(a.Name, ':'); idx >= 0 {
+		return a.Name[idx+1:]
+	}
+	return a.Name
+}
+
+func lookupCSSAttributes(n *dom.Node, namespaceURI, name string) []attrMatchValue {
+	if n == nil || len(n.Attr) == 0 {
+		return nil
+	}
+	var values []attrMatchValue
 	for i := range n.Attr {
 		a := &n.Attr[i]
-		local := a.Name
-		if idx := strings.LastIndexByte(local, ':'); idx >= 0 {
-			local = local[idx+1:]
+		if namespaceURI == "*" {
+			if attributeMatchLocalName(a) == name {
+				values = append(values, attrMatchValue{value: a.Value, namespace: a.NamespaceURI})
+			}
+			continue
 		}
-		if local == name || (html && len(local) == len(name) && strings.EqualFold(local, name)) {
-			return a.Value, true
+		if a.NamespaceURI != namespaceURI {
+			continue
+		}
+		local := a.Name
+		if namespaceURI != "" {
+			local = attributeMatchLocalName(a)
+		}
+		if local == name {
+			values = append(values, attrMatchValue{value: a.Value, namespace: a.NamespaceURI})
 		}
 	}
-	return "", false
+	return values
 }
 
 func asciiEqualFold(a, b string) bool {
@@ -1820,16 +1882,33 @@ func asciiContainsFold(s, sub string) bool {
 }
 
 func matchAttr(c *Condition, n *dom.Node) bool {
-	val, found := lookupCSSAttribute(n, c.Namespace, c.Attr)
-	if !found {
+	values := lookupCSSAttributes(n, c.NamespaceURI, c.Attr)
+	if len(values) == 0 {
 		return false
 	}
 	if c.Op == "" {
 		return true
 	}
+	for _, attr := range values {
+		if matchAttrValue(c, n, attr) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchAttrValue(c *Condition, n *dom.Node, attr attrMatchValue) bool {
+	val := attr.value
 	targetVal := c.Value
 	foldASCII := c.CaseInsensitive
-	foldUnicode := !foldASCII && c.Namespace == "" && strings.EqualFold(c.Attr, "lang")
+	foldUnicode := false
+	if !foldASCII && !c.CaseSensitive {
+		if attr.namespace == "" && n.Namespace == dom.NSHTML && n.Doc != nil && !n.Doc.IsXML && htmlCaseInsensitiveAttribute(c.Attr) {
+			foldASCII = true
+		} else if attr.namespace == "" && strings.EqualFold(c.Attr, "lang") {
+			foldUnicode = true
+		}
+	}
 	if foldUnicode {
 		val = strings.ToLower(val)
 		targetVal = strings.ToLower(targetVal)
@@ -1880,6 +1959,19 @@ func matchAttr(c *Condition, n *dom.Node) bool {
 			return asciiContainsFold(val, targetVal)
 		}
 		return strings.Contains(val, targetVal)
+	}
+	return false
+}
+
+func htmlCaseInsensitiveAttribute(name string) bool {
+	switch strings.ToLower(name) {
+	case "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked",
+		"clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction", "disabled",
+		"enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language", "link", "media",
+		"method", "multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev",
+		"rules", "scope", "scrolling", "selected", "shape", "target", "text", "type", "valign",
+		"valuetype", "vlink":
+		return true
 	}
 	return false
 }
@@ -1990,6 +2082,30 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 			}
 		}
 		return false
+	case "host-context":
+		if n.ShadowRoot == nil || c.Pseudo == "" {
+			return false
+		}
+		if c.compiled != nil && len(c.compiled.sels) > 0 {
+			for current := n; current != nil; current = current.Parent {
+				for _, sel := range c.compiled.sels {
+					if sel.MatchesIndexed(current, ix) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		selectors := splitSelectorList(c.Pseudo)
+		for current := n; current != nil; current = current.Parent {
+			for _, selStr := range selectors {
+				sel := ParseSelector(selStr)
+				if sel.MatchesIndexed(current, ix) {
+					return true
+				}
+			}
+		}
+		return false
 	case "hover":
 		return IsHovered(n)
 	case "focus":
@@ -2024,6 +2140,8 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 			return true
 		}
 		return n.Data == "dialog" && n.IsModal && n.HasAttribute("open") && n.IsConnected()
+	case "fullscreen":
+		return n.Doc != nil && n.Doc.FullscreenElement == n
 	case "checked":
 		return matchesChecked(n)
 	case "required":
@@ -2304,6 +2422,9 @@ func matchesFocusWithin(n *dom.Node) bool {
 		return true
 	}
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if child.IsTopLayerElement() {
+			continue
+		}
 		if matchesFocusWithin(child) {
 			return true
 		}
@@ -2914,12 +3035,20 @@ func (l *siblingList) tagRankOf(n *dom.Node) (int, int) {
 		l.tagRank = make(map[*dom.Node]int, len(l.elems))
 		l.tagTotal = make(map[string]int)
 		for _, c := range l.elems {
-			key := string(c.Namespace) + "\x00" + c.Data
+			key := elementTypeKey(c)
 			l.tagTotal[key]++
 			l.tagRank[c] = l.tagTotal[key]
 		}
 	}
-	return l.tagRank[n], l.tagTotal[string(n.Namespace)+"\x00"+n.Data]
+	return l.tagRank[n], l.tagTotal[elementTypeKey(n)]
+}
+
+func elementTypeKey(n *dom.Node) string {
+	namespace := n.NamespaceURI
+	if n.Namespace == dom.NSHTML {
+		namespace = "http://www.w3.org/1999/xhtml"
+	}
+	return namespace + "\x00" + n.Data
 }
 
 func (ix *SiblingIndex) filteredOf(parent *dom.Node, key any, filters []Selector) *filteredSibs {
@@ -3043,7 +3172,7 @@ func (ix *SiblingIndex) siblingScope(n *dom.Node) *dom.Node {
 
 func nthIndexLive(n *dom.Node, ofType bool, filters []Selector) (index, total int) {
 	counts := func(c *dom.Node) bool {
-		if !c.Element() || (ofType && (c.Data != n.Data || c.Namespace != n.Namespace)) {
+		if !c.Element() || (ofType && elementTypeKey(c) != elementTypeKey(n)) {
 			return false
 		}
 		if len(filters) == 0 {

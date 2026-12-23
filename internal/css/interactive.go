@@ -21,8 +21,11 @@ var (
 	focusState sync.Map
 
 	focusVisibleState sync.Map
-	keyboardModality  atomic.Bool
-	keyboardByDoc     sync.Map
+
+	focusHostState sync.Map
+
+	keyboardModality atomic.Bool
+	keyboardByDoc    sync.Map
 
 	activeState sync.Map
 
@@ -158,8 +161,29 @@ func SetFocusVisible(n *dom.Node, visible bool) {
 	interactiveStateSeq.Add(1)
 }
 
+func SetFocusHost(n *dom.Node, host bool) {
+	if n != nil && n.Doc != nil {
+		n.Doc.FullStyleDirty = true
+	}
+	if n == nil {
+		return
+	}
+	if host {
+		focusState.Store(n, true)
+		focusHostState.Store(n, true)
+	} else {
+		focusState.Delete(n)
+		focusHostState.Delete(n)
+		focusVisibleState.Delete(n)
+	}
+	interactiveStateSeq.Add(1)
+}
+
 func IsFocusVisible(n *dom.Node) bool {
 	if !IsFocused(n) {
+		return false
+	}
+	if _, ok := focusHostState.Load(n); ok {
 		return false
 	}
 	v, ok := focusVisibleState.Load(n)

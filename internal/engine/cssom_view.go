@@ -336,17 +336,24 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	if s == nil {
 		return
 	}
+	s.clearDetachedFocus()
 	_ = s.flushCSSOMStyles(false)
-	if !s.layoutDirty.Load() {
+	s.opMu.Lock()
+	pending := s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || s.Doc != nil && s.Doc.FullStyleDirty
+	s.opMu.Unlock()
+	if !pending {
 		return
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if !s.layoutDirty.Load() || s.Doc == nil {
+	if s.Doc == nil || (!s.layoutDirty.Load() && !s.styleDirty.Load() && !s.focusStylePending && !s.Doc.FullStyleDirty) {
 		return
 	}
 	if s.focusStylePending {
 		s.focusStylePending = false
+		s.styleDirty.Store(true)
+	}
+	if s.Doc.FullStyleDirty || s.HasPendingDOMMutation() {
 		s.styleDirty.Store(true)
 	}
 	treeSeq := s.Doc.TreeSeq()

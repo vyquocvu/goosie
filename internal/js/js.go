@@ -2048,6 +2048,21 @@ func (r *Runtime) setupDOM() {
 	}
 
 	r.domDoc = r.opts.DOM
+	r.domDoc.RegisterBeforeNodeRemovalCallback(func(_, child *dom.Node) {
+		fullscreen := r.domDoc.FullscreenElement
+		if fullscreen == nil || child == nil {
+			return
+		}
+		for current := fullscreen; current != nil; current = current.Parent {
+			if current == child {
+				fullscreen.MarkSiblingsAndSelfStyleDirty()
+				r.domDoc.FullscreenElement = nil
+				r.notifyMutation()
+				r.queueFullscreenChange()
+				return
+			}
+		}
+	})
 	r.mu.Lock()
 	locURL := r.locURL
 	r.mu.Unlock()
@@ -2202,6 +2217,7 @@ func (r *Runtime) setupDOM() {
 			return p.obj
 		}
 		r.domDoc.FullscreenElement = node
+		node.MarkSiblingsAndSelfStyleDirty()
 		r.notifyMutation()
 		r.queueFullscreenChange()
 		r.resolvePromise(p, goja.Undefined())

@@ -150,6 +150,8 @@ func (r *Runtime) setLocation(raw string) {
 			fragmentChanged = true
 		}
 	}
-	_ = fragmentChanged
+	if fragmentChanged {
+		r.notifyMutation()
+	}
 	r.mu.Lock()
 }

@@ -637,6 +637,7 @@ func (r *Runtime) markCustomElementInstance(node *dom.Node, def *customElementDe
 	wasUndefined := node.CustomElementUndefined
 	node.CustomElementUndefined = false
 	if wasUndefined {
+		node.MarkSiblingsAndSelfStyleDirty()
 		r.notifyMutation()
 	}
 	node.FormAssociatedCustomElement = def.formAssociated
@@ -1969,6 +1970,7 @@ func (r *Runtime) failCustomElementConstruction(node *dom.Node, fallback *goja.O
 		r.mu.Unlock()
 		node.CustomElementUndefined = false
 		if wasUndefined {
+			node.MarkSiblingsAndSelfStyleDirty()
 			r.notifyMutation()
 		}
 	}

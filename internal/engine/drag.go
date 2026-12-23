@@ -61,6 +61,7 @@ func (s *Session) TestDriverPointerAction(action string, x, y float32, button in
 		s.opMu.Unlock()
 		return false
 	case "move":
+		s.SetHover(x, y)
 		s.opMu.Lock()
 		candidate := s.testDriverDrag
 		active := s.drag != nil

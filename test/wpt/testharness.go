@@ -269,6 +269,9 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		}
 		for cur := node; cur != nil && cur.Element(); cur = cur.Parent {
 			css.SetActive(cur, active)
+			if cur.IsTopLayerElement() {
+				break
+			}
 		}
 	}
 	fetchWorkerScript := func(resourceURL string) ([]byte, error) {
@@ -1115,6 +1118,26 @@ const wptTestDriverInputShim = `(function () {
   const activePointers = new Map();
   const suppressedPointers = new Set();
   let navigationAnchor = null;
+  const goosieTabFocusables = doc => Array.from(doc.querySelectorAll("a[href],area[href],button,input,select,textarea,iframe,[tabindex]"))
+    .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+  const goosieTabNavigate = (backwards, win, doc) => {
+    win = win || window;
+    doc = doc || document;
+    const before = doc.activeElement;
+    if (navigationAnchor && typeof win.__goosieTabNavigationFrom === "function") {
+      win.__goosieTabNavigationFrom(navigationAnchor, backwards);
+      navigationAnchor = null;
+    } else if (typeof win.__goosieTabNavigation === "function") {
+      win.__goosieTabNavigation(backwards);
+    }
+    if (doc.activeElement !== before) return;
+    const list = goosieTabFocusables(doc);
+    if (!list.length) return;
+    let at = list.indexOf(before);
+    if (at < 0 && before && before.isSameNode) at = list.findIndex(el => el.isSameNode(before));
+    const delta = backwards ? -1 : 1;
+    list[(at + delta + list.length) % list.length].focus();
+  };
   const numberEdits = new WeakMap();
   const emailEdits = new WeakMap();
   function inConnectedDocument(element) {
@@ -1330,18 +1353,7 @@ const wptTestDriverInputShim = `(function () {
           }
           if (down && !defaultPrevented) {
             if (key === "Tab") {
-              if (navigationAnchor && typeof window.__goosieTabNavigationFrom === "function") {
-                window.__goosieTabNavigationFrom(navigationAnchor, shift);
-                navigationAnchor = null;
-              } else if (typeof window.__goosieTabNavigation === "function") window.__goosieTabNavigation(shift);
-              else {
-                const list = focusables();
-                if (list.length) {
-                  const at = list.indexOf(document.activeElement);
-                  const delta = shift ? -1 : 1;
-                  list[(at + delta + list.length) % list.length].focus();
-                }
-              }
+              goosieTabNavigate(shift, window, document);
             } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
               radioArrow(document.activeElement, key);
             } else if (key === "Enter" && target && typeof target.click === "function") {
@@ -1502,17 +1514,21 @@ const wptTestDriverInputShim = `(function () {
       const clickableFocus = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary", "label"].includes(element.localName);
       if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(clickableFocus ? false : true);
       if (typeof targetWindow.__goosieGrantUserActivation === "function") targetWindow.__goosieGrantUserActivation();
-      if (typeof targetWindow.__goosieTestDriverClick === "function") targetWindow.__goosieTestDriverClick(element);
-      else element.click();
-      const focusable = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary"].includes(element.localName);
-      if (focusable && typeof element.focus === "function" && element.ownerDocument && element.ownerDocument.activeElement !== element) {
-        element.focus();
+      if (typeof targetWindow.__goosieTestDriverClick === "function") {
+        targetWindow.__goosieTestDriverClick(element);
+      } else {
+        element.click();
+        const focusable = element.hasAttribute("tabindex") || ["input", "textarea", "select", "button", "summary"].includes(element.localName);
+        if (focusable && typeof element.focus === "function" && element.ownerDocument && element.ownerDocument.activeElement !== element) {
+          element.focus();
+        }
       }
     });
   };
   window.test_driver.send_keys = function (element, keys) {
     const targetWindow = element && element.ownerDocument && element.ownerDocument.defaultView || window;
-    if (typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(true);
+    const modifierOnly = String(keys).length > 0 && Array.from(String(keys)).every(key => ["\uE008", "\uE009", "\uE00A", "\uE03D"].includes(key));
+    if (!modifierOnly && typeof targetWindow.__goosieSetKeyboardModality === "function") targetWindow.__goosieSetKeyboardModality(true);
     const activeEditableAncestor = document.activeElement && document.activeElement !== element &&
       document.activeElement.isContentEditable && document.activeElement.contains && document.activeElement.contains(element);
     if (element && document.activeElement !== element && !activeEditableAncestor && typeof element.focus === "function") {
@@ -1577,12 +1593,7 @@ const wptTestDriverInputShim = `(function () {
       }
       if (keyName === "Tab" && !keydown.defaultPrevented) {
         const backwards = !!(keydown.shiftKey || heldKeys.has("Shift"));
-        if (navigationAnchor && typeof window.__goosieTabNavigationFrom === "function") {
-          window.__goosieTabNavigationFrom(navigationAnchor, backwards);
-          navigationAnchor = null;
-        } else if (typeof window.__goosieTabNavigation === "function") {
-          window.__goosieTabNavigation(backwards);
-        }
+        goosieTabNavigate(backwards);
       }
       const inputTypeForImplicitSubmission = element.localName === "input" ? String(element.type || "text").toLowerCase() : "";
       const supportsImplicitSubmission = element.localName === "input" &&

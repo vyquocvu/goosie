@@ -5205,6 +5205,7 @@ func (s *Session) refreshStylesForCSSOMRead() {
 	if s == nil {
 		return
 	}
+	s.clearDetachedFocus()
 	if err := s.flushCSSOMStyles(false); err != nil {
 		return
 	}
@@ -5214,7 +5215,8 @@ func (s *Session) refreshStylesForCSSOMRead() {
 		s.focusStylePending = false
 	}
 	s.opMu.Unlock()
-	if focusPending {
+	full := s.Doc != nil && s.Doc.FullStyleDirty
+	if focusPending || s.HasPendingDOMMutation() || full {
 		s.styleDirty.Store(true)
 	}
 	if !s.styleDirty.Swap(false) {

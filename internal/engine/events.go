@@ -392,10 +392,14 @@ func IsSpaceActivatable(n *dom.Node) bool {
 
 func markKeyboardActive(n *dom.Node) []*dom.Node {
 	var marked []*dom.Node
+	boundary := topLayerBoundary(n)
 	for cur := n; cur != nil && cur.Element(); cur = cur.Parent {
 		if !css.IsActive(cur) {
 			css.SetActive(cur, true)
 			marked = append(marked, cur)
+		}
+		if cur == boundary {
+			break
 		}
 	}
 	return marked
@@ -413,10 +417,14 @@ func (s *Session) SetKeyboardActive(n *dom.Node, active bool) {
 		}
 		s.clearKeyboardActiveLocked()
 		s.keyboardActive = n
+		boundary := topLayerBoundary(n)
 		for cur := n; cur != nil && cur.Element(); cur = cur.Parent {
 			if !css.IsActive(cur) {
 				css.SetActive(cur, true)
 				s.keyboardActiveMarked = append(s.keyboardActiveMarked, cur)
+			}
+			if cur == boundary {
+				break
 			}
 		}
 		return

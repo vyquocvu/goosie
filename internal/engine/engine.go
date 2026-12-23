@@ -118,6 +118,7 @@ type Session struct {
 
 	focus                  *dom.Node
 	focusState             atomic.Pointer[dom.Node]
+	removalObservedDoc     *dom.Document
 	hovered                *dom.Node
 	active                 *dom.Node
 	keyboardActive         *dom.Node
@@ -718,6 +719,12 @@ func (s *Session) fetchScript(fetchCtx ScriptFetchContext, base, url string) ([]
 
 func (s *Session) bindJSRuntime(doc *dom.Document) {
 	s.Doc = doc
+	if doc != nil && s.removalObservedDoc != doc {
+		s.removalObservedDoc = doc
+		doc.RegisterBeforeNodeRemovalCallback(func(_, child *dom.Node) {
+			s.focusRemovalFixup(child)
+		})
+	}
 	s.initImageMaps()
 	if s.jsRT == nil || doc == nil {
 		return
@@ -3506,7 +3513,8 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		mutated = mutated || !s.inv.Empty()
 		s.inv.Reset()
 	}
-	if !mutated && !layoutPending && !animChanged {
+	if !mutated && !layoutPending && !animChanged && !s.styleDirty.Load() && !s.layoutDirty.Load() {
+		s.fixupHiddenFocus()
 		if s.jsRT.ApplyInitialScrollSnaps() {
 			return true
 		}
@@ -3537,7 +3545,8 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	s.restyleDeferredAt = time.Time{}
 	wasFocusPending := s.focusStylePending
 	s.focusStylePending = false
-	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
+	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && (s.Doc == nil || !s.Doc.FullStyleDirty) && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
+		s.fixupHiddenFocus()
 		s.jsRT.ApplyInitialScrollSnaps()
 		return true
 	}
@@ -3546,6 +3555,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	if err := s.RestyleAndReflow(viewportW); err != nil {
 		return false
 	}
+	s.fixupHiddenFocus()
 	s.lastRestyleStart = restyleStart
 	s.lastRestyleDuration = time.Since(restyleStart)
 	if animChanged && s.workCounts.layoutBuilds.Load() == layouts {

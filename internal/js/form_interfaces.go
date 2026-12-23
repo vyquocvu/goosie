@@ -929,6 +929,9 @@ func (r *Runtime) activateLinkFragment(href string) {
 		return
 	}
 	resolved := base.ResolveReference(reference)
+	if reference.Fragment == "" && reference.RawFragment == "" && strings.Contains(href, "#") {
+		resolved.Fragment, resolved.RawFragment = "", ""
+	}
 	if !strings.EqualFold(base.Scheme, resolved.Scheme) || !strings.EqualFold(base.Host, resolved.Host) || base.EscapedPath() != resolved.EscapedPath() || base.RawQuery != resolved.RawQuery {
 		return
 	}
@@ -1209,6 +1212,9 @@ func (r *Runtime) testDriverClick(target goja.Value) {
 			r.testDriverPointerDown["mouse"] = node
 		} else if typ == "pointerup" {
 			r.handleTestDriverPointerUp(node, "mouse", 0)
+		}
+		if typ == "mousedown" && r.opts.OnFocusChange != nil && dialogFocusCandidate(node, true) {
+			r.opts.OnFocusChange(node, true)
 		}
 	}
 	r.clickHTMLElement(goja.FunctionCall{This: target})

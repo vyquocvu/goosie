@@ -21,8 +21,19 @@ func (n *Node) Directionality() string {
 		if current.Data == "bdi" {
 			return current.AutoDirectionality()
 		}
+		if current.Data == "input" && !current.HasAttribute("dir") && strings.EqualFold(strings.TrimSpace(current.GetAttribute("type")), "tel") {
+			return "ltr"
+		}
 	}
 	return "ltr"
+}
+
+func inputUsesValueForDirectionality(n *Node) bool {
+	switch strings.ToLower(strings.TrimSpace(n.GetAttribute("type"))) {
+	case "", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button", "hidden":
+		return true
+	}
+	return false
 }
 
 func (n *Node) AutoDirectionality() string {
@@ -30,6 +41,9 @@ func (n *Node) AutoDirectionality() string {
 		return "ltr"
 	}
 	if n.Data == "input" || n.Data == "textarea" {
+		if n.Data == "input" && !inputUsesValueForDirectionality(n) {
+			return "ltr"
+		}
 		value := n.InputControlValue()
 		if dir := firstStrongDirection(value); dir != "" {
 			return dir
@@ -55,7 +69,10 @@ func firstStrongIn(root, current *Node) string {
 		return ""
 	}
 	if current != root && current.Element() && current.HasAttribute("dir") {
-		return ""
+		switch strings.ToLower(strings.TrimSpace(current.GetAttribute("dir"))) {
+		case "ltr", "rtl":
+			return ""
+		}
 	}
 	if current != root && current.Element() && current.Data == "bdi" {
 		return ""

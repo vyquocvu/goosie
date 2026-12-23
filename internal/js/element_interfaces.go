@@ -151,6 +151,9 @@ func (r *Runtime) setupProtoChain() {
 	_ = r.documentProto.Set("exitFullscreen", func(call goja.FunctionCall) goja.Value {
 		p := r.newPromiseObj()
 		if r.domDoc != nil {
+			if previous := r.domDoc.FullscreenElement; previous != nil {
+				previous.MarkSiblingsAndSelfStyleDirty()
+			}
 			r.domDoc.FullscreenElement = nil
 			r.notifyMutation()
 			r.queueFullscreenChange()
@@ -3335,7 +3338,57 @@ func (r *Runtime) installHTMLElementAccessors() {
 	r.installBoolReflection(p, "hidden", "hidden")
 	r.installBoolReflection(p, "autofocus", "autofocus")
 	r.installBoolReflection(p, "inert", "inert")
-	r.installLongReflection(p, "tabIndex", "tabindex", -1)
+	r.installTabIndexReflection(p)
+}
+
+func defaultTabIndex(node *dom.Node) int64 {
+	if node == nil || !node.Element() {
+		return -1
+	}
+	if dom.IsContentEditable(node) {
+		return 0
+	}
+	switch node.Data {
+	case "a", "area":
+		if node.HasAttribute("href") {
+			return 0
+		}
+	case "input":
+		if !strings.EqualFold(node.GetAttribute("type"), "hidden") {
+			return 0
+		}
+	case "button", "select", "textarea", "summary", "iframe", "object", "embed":
+		return 0
+	case "audio", "video":
+		if node.HasAttribute("controls") {
+			return 0
+		}
+	}
+	return -1
+}
+
+func (r *Runtime) installTabIndexReflection(p *goja.Object) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(int64(-1))
+		}
+		if node.HasAttribute("tabindex") {
+			if v, ok := parseHTMLInteger(node.GetAttribute("tabindex")); ok {
+				return r.vm.ToValue(v)
+			}
+		}
+		return r.vm.ToValue(defaultTabIndex(node))
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		r.setReflectedAttribute(node, "tabindex", strconv.FormatInt(call.Argument(0).ToInteger(), 10), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty("tabIndex", getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func asciiEqualFold(value, keyword string) bool {

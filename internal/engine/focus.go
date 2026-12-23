@@ -11,6 +11,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 type EditAction uint8
@@ -211,7 +212,10 @@ func (s *Session) focusNode(n *dom.Node, scroll bool) bool {
 	if focusTarget != nil && focusTarget.CustomSubmitBehavior && s.customSubmitBehaviorDisabled(focusTarget) {
 		return false
 	}
-	if !programmaticallyFocusable(focusTarget) && !(focusTarget != nil && s.Doc != nil && focusTarget == s.Doc.Body) && !(focusTarget != nil && focusTarget.Element() && focusTarget.Data == "dialog" && focusTarget.HasAttribute("open")) {
+	if !programmaticallyFocusable(focusTarget) && !(focusTarget != nil && focusTarget.Element() && focusTarget.Data == "dialog" && focusTarget.HasAttribute("open")) {
+		return false
+	}
+	if focusTarget != nil && !focusTarget.IsConnected() {
 		return false
 	}
 	if modal := topmostModalDialog(s.Doc); modal != nil && !nodeWithin(focusTarget, modal) && !(focusTarget != nil && s.Doc != nil && focusTarget == s.Doc.Body && modal.HasAttribute("inert")) {
@@ -256,6 +260,22 @@ func (s *Session) fixupDisabledFocus() {
 	s.opMu.Unlock()
 	if disabled {
 		s.BlurNode(focused)
+	}
+}
+
+func (s *Session) fixupHiddenFocus() {
+	s.opMu.Lock()
+	focused := s.focus
+	styles := s.Styles
+	s.opMu.Unlock()
+	if focused == nil || styles == nil {
+		return
+	}
+	for current := focused; current != nil; current = current.Parent {
+		if cs := styles[current.ID]; cs != nil && cs.Display == style.DisplayNone {
+			s.BlurNode(focused)
+			return
+		}
 	}
 }
 
@@ -471,8 +491,7 @@ func (s *Session) focusBlurEventsLocked(related *dom.Node) []trustedEvent {
 	css.SetFocus(prev, false)
 	css.SetFocusVisible(prev, false)
 	if previousHost != nil {
-		css.SetFocus(previousHost, false)
-		css.SetFocusVisible(previousHost, false)
+		css.SetFocusHost(previousHost, false)
 	}
 	events = append(events, trustedEvent{prev, dom.NewTrustedFocusEvent("blur", false, false, related)})
 	if previousHost != nil {
@@ -518,8 +537,7 @@ func (s *Session) applyFocusLocked(n, related *dom.Node) []trustedEvent {
 	css.SetFocusVisible(n, visible)
 	events := []trustedEvent{{n, dom.NewTrustedFocusEvent("focus", false, false, related)}}
 	if nextHost != nil {
-		css.SetFocus(nextHost, true)
-		css.SetFocusVisible(nextHost, visible)
+		css.SetFocusHost(nextHost, true)
 		events = append(events, trustedEvent{nextHost, dom.NewTrustedFocusEvent("focus", false, false, related)})
 	}
 	events = append(events, trustedEvent{n, dom.NewTrustedFocusEvent("focusin", true, false, related)})
@@ -596,12 +614,40 @@ func (s *Session) focusDetachedLocked() bool {
 	return true
 }
 
+func (s *Session) focusRemovalFixup(removed *dom.Node) {
+	if removed == nil {
+		return
+	}
+	s.opMu.Lock()
+	focused := s.focus
+	s.opMu.Unlock()
+	if focused == nil {
+		return
+	}
+	for current := focused; current != nil; current = current.Parent {
+		if current == removed {
+			s.setFocusedNodeUnlocked(nil)
+			if s.Doc != nil {
+				s.Doc.FullStyleDirty = true
+			}
+			s.styleDirty.Store(true)
+			s.layoutDirty.Store(true)
+			return
+		}
+	}
+}
+
 func (s *Session) clearDetachedFocus() {
 	s.opMu.Lock()
 	detached := s.focusDetachedLocked()
 	s.opMu.Unlock()
 	if detached {
 		s.setFocusedNodeUnlocked(nil)
+		if s.Doc != nil {
+			s.Doc.FullStyleDirty = true
+		}
+		s.styleDirty.Store(true)
+		s.layoutDirty.Store(true)
 	}
 }
 
@@ -3333,6 +3379,13 @@ func (s *Session) SetHover(x, y float32) bool {
 	}
 	leave, enter := hoverBoundaryChains(prev, target)
 	s.hovered = target
+	if boundary := topLayerBoundary(target); boundary != nil {
+		for n := boundary.Parent; n != nil; n = n.Parent {
+			if n.Element() && css.IsHovered(n) {
+				css.SetHover(n, false)
+			}
+		}
+	}
 	for _, n := range leave {
 		if n.Element() {
 			css.SetHover(n, false)
@@ -3366,14 +3419,27 @@ func (s *Session) hoverTargetAt(x, y float32) *dom.Node {
 	return nil
 }
 
+func topLayerBoundary(n *dom.Node) *dom.Node {
+	for current := n; current != nil; current = current.Parent {
+		if current.IsTopLayerElement() {
+			return current
+		}
+	}
+	return nil
+}
+
 func hoverBoundaryChains(prev, next *dom.Node) (leave, enter []*dom.Node) {
 	if prev != nil {
 		inNext := make(map[*dom.Node]bool)
 		for c := next; c != nil; c = c.Parent {
 			inNext[c] = true
 		}
+		boundary := topLayerBoundary(prev)
 		for c := prev; c != nil && !inNext[c]; c = c.Parent {
 			leave = append(leave, c)
+			if c == boundary {
+				break
+			}
 		}
 	}
 	if next != nil {
@@ -3381,8 +3447,12 @@ func hoverBoundaryChains(prev, next *dom.Node) (leave, enter []*dom.Node) {
 		for c := prev; c != nil; c = c.Parent {
 			inPrev[c] = true
 		}
+		boundary := topLayerBoundary(next)
 		for c := next; c != nil && !inPrev[c]; c = c.Parent {
 			enter = append(enter, c)
+			if c == boundary {
+				break
+			}
 		}
 		for i, j := 0, len(enter)-1; i < j; i, j = i+1, j-1 {
 			enter[i], enter[j] = enter[j], enter[i]
@@ -3452,8 +3522,12 @@ func (s *Session) SetActiveAt(x, y float32, pressed bool) bool {
 		css.SetActive(n, false)
 	}
 	s.active = active
+	boundary := topLayerBoundary(active)
 	for n := active; n != nil && n.Element(); n = n.Parent {
 		css.SetActive(n, true)
+		if n == boundary {
+			break
+		}
 	}
 	return true
 }

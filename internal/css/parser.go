@@ -20,6 +20,7 @@ type Declaration struct {
 
 type Rule struct {
 	Raw            string
+	AtRule         string
 	FeatureValues  map[string]map[string][]int
 	Selectors      []Selector
 	SelectorStrs   []string
@@ -166,6 +167,7 @@ type parser struct {
 	currentScopeRoot      string
 	currentScopeLimit     string
 	anonLayerCount        int
+	namespaces            map[string]string
 }
 
 func (p *parser) parse() *Stylesheet {
@@ -190,6 +192,8 @@ func (p *parser) parseInto(sheet *Stylesheet) {
 				} else {
 					p.skipAtRule()
 				}
+			case "namespace":
+				p.parseNamespaceRule(sheet)
 			case "media":
 				seenOther = true
 				p.parseMediaRule(sheet)
@@ -285,6 +289,66 @@ func (p *parser) parseImportRule(sheet *Stylesheet) {
 		return
 	}
 	sheet.Imports = append(sheet.Imports, imp)
+}
+
+func (p *parser) parseNamespaceRule(sheet *Stylesheet) {
+	p.pos++
+	for p.pos < len(p.input) && !isCSSWhitespace(p.input[p.pos]) {
+		p.pos++
+	}
+	start := p.pos
+	for p.pos < len(p.input) && p.input[p.pos] != ';' && p.input[p.pos] != '{' {
+		if p.input[p.pos] == '"' || p.input[p.pos] == '\'' {
+			p.pos = quotedRunEnd(p.input, p.pos)
+			continue
+		}
+		p.pos++
+	}
+	prelude := strings.TrimSpace(p.input[start:p.pos])
+	if p.pos < len(p.input) && p.input[p.pos] == ';' {
+		p.pos++
+	} else {
+		p.skipAtRule()
+	}
+	prefix, uri, ok := parseNamespacePrelude(prelude)
+	if !ok {
+		return
+	}
+	if p.namespaces == nil {
+		p.namespaces = make(map[string]string)
+	}
+	p.namespaces[prefix] = uri
+	sheet.Rules = append(sheet.Rules, Rule{AtRule: "@namespace " + prelude})
+}
+
+func parseNamespacePrelude(prelude string) (prefix, uri string, ok bool) {
+	s := strings.TrimSpace(prelude)
+	if s == "" {
+		return "", "", false
+	}
+	if s[0] != '"' && s[0] != '\'' && !strings.HasPrefix(strings.ToLower(s), "url(") {
+		id, end, identOK := consumeCSSIdent(s, 0)
+		if !identOK || id == "" {
+			return "", "", false
+		}
+		prefix = id
+		s = strings.TrimSpace(s[end:])
+	}
+	if len(s) >= 4 && strings.EqualFold(s[:4], "url(") {
+		tok, urlOK := ScanURLAt(s, 0)
+		if !urlOK || strings.TrimSpace(s[tok.End:]) != "" {
+			return "", "", false
+		}
+		return prefix, URLPayload(tok), true
+	}
+	if len(s) > 1 && (s[0] == '"' || s[0] == '\'') {
+		end := quotedRunEnd(s, 0)
+		if end <= 1 || end > len(s) || s[end-1] != s[0] || strings.TrimSpace(s[end:]) != "" {
+			return "", "", false
+		}
+		return prefix, DecodeEscapes(s[1 : end-1]), true
+	}
+	return "", "", false
 }
 
 func importStatementEnd(s string, start int) int {
@@ -694,6 +758,7 @@ func (p *parser) parseMediaRule(sheet *Stylesheet) {
 			currentScopeRoot:      p.currentScopeRoot,
 			currentScopeLimit:     p.currentScopeLimit,
 			anonLayerCount:        p.anonLayerCount,
+			namespaces:            p.namespaces,
 		}
 		inner.parseInto(sheet)
 		p.anonLayerCount = inner.anonLayerCount
@@ -747,6 +812,7 @@ func (p *parser) parseSupportsRule(sheet *Stylesheet) {
 			currentScopeRoot:      p.currentScopeRoot,
 			currentScopeLimit:     p.currentScopeLimit,
 			anonLayerCount:        p.anonLayerCount,
+			namespaces:            p.namespaces,
 		}
 		inner.parseInto(sheet)
 		p.anonLayerCount = inner.anonLayerCount
@@ -1706,10 +1772,9 @@ func (p *parser) parseRule() (Rule, []Rule) {
 		if sel == "" {
 			continue
 		}
-		parsed, ok := parseSelector(sel, &selBudget{})
+		parsed, ok := parseSelector(sel, &selBudget{namespaces: p.namespaces})
 		if !ok {
-			lower := strings.ToLower(sel)
-			if strings.Contains(lower, "::x-") || strings.Contains(lower, "::slotted") {
+			if !isVendorPrefixedSelector(sel) {
 				selectorValid = false
 				break
 			}
@@ -2230,6 +2295,16 @@ func ExpandSingleNestedSelector(parent, nested string) string {
 		return parent + trimmed
 	}
 	return parent + " " + trimmed
+}
+
+func isVendorPrefixedSelector(sel string) bool {
+	lower := strings.ToLower(sel)
+	for _, prefix := range []string{":-webkit-", "::-webkit-", ":-moz-", "::-moz-", ":-ms-", "::-ms-", ":-o-", "::-o-", ":-internal-", "::-internal-"} {
+		if strings.Contains(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func splitSelectors(s string) []string {

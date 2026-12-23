@@ -3852,6 +3852,9 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 	if dir == "auto" || n.Data == "bdi" && dir == "" {
 		dir = n.Directionality()
 	}
+	if dir == "" && n.Data == "input" && strings.EqualFold(strings.TrimSpace(n.GetAttribute("type")), "tel") {
+		dir = "ltr"
+	}
 	if dir == "ltr" || dir == "rtl" {
 		out = append(out, css.Declaration{Property: "direction", Value: dir, Parsed: css.ParseValue(dir)})
 	}

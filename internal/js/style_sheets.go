@@ -467,7 +467,7 @@ func (r *Runtime) newStyleSheetCollection(doc *dom.Document) goja.Value {
 }
 
 func styleSheetOwners(doc *dom.Document) []*dom.Node {
-	if doc == nil || doc.IsXML {
+	if doc == nil {
 		return nil
 	}
 	candidates := doc.StyleSheetElements()
