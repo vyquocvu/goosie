@@ -517,6 +517,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		return nil, err
 	}
 	s.viewportW = viewportW
+	if s.jsRT != nil {
+		s.jsRT.SetFontFaceLoader(s.LoadJSFontFace)
+	}
 	s.authorCSS = append([]string(nil), authorCSS...)
 	if s.dpr <= 0 {
 		s.dpr = 1.0

@@ -498,6 +498,47 @@ func blurCoverage(x, depth, sigma float32) float32 {
 	return float32(0.5 * (1 + math.Erf(z)))
 }
 
+const (
+	maxTransformedFillMaskDim    = 8192
+	maxTransformedFillMaskPixels = 1 << 21
+	transformedFillMaskSamples   = 4
+)
+
+func transformedFillMask(local frame.RectF, mat frame.Matrix3x2, scale float32) (frame.Rect, image.Image, bool) {
+	if scale <= 0 || local.X1 <= local.X0 || local.Y1 <= local.Y0 {
+		return frame.Rect{}, nil, false
+	}
+	bbox := mat.TransformRect(local).ToDevice(scale)
+	w, h := bbox.W(), bbox.H()
+	if w <= 0 || h <= 0 || w > maxTransformedFillMaskDim || h > maxTransformedFillMaskDim || int64(w)*int64(h) > maxTransformedFillMaskPixels {
+		return frame.Rect{}, nil, false
+	}
+	mask := image.NewAlpha(image.Rect(0, 0, int(w), int(h)))
+	inv := mat.Inverse()
+	invScale := 1 / scale
+	const total = transformedFillMaskSamples * transformedFillMaskSamples
+	for j := int32(0); j < h; j++ {
+		row := j * int32(mask.Stride)
+		for i := int32(0); i < w; i++ {
+			covered := 0
+			for sy := 0; sy < transformedFillMaskSamples; sy++ {
+				py := (float32(bbox.Y0+j) + (float32(sy)+0.5)/transformedFillMaskSamples) * invScale
+				for sx := 0; sx < transformedFillMaskSamples; sx++ {
+					px := (float32(bbox.X0+i) + (float32(sx)+0.5)/transformedFillMaskSamples) * invScale
+					lx, ly := inv.TransformPoint(px, py)
+					if lx >= local.X0 && lx <= local.X1 && ly >= local.Y0 && ly <= local.Y1 {
+						covered++
+					}
+				}
+			}
+			if covered > 0 {
+				mask.Pix[row+i] = uint8(covered * 255 / total)
+			}
+		}
+	}
+	return bbox, mask, true
+}
+
 func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1, by1 float32) {
 	s := obj.Style
 	if s == nil || len(s.Transform) == 0 {
@@ -527,6 +568,12 @@ func (b *Builder) applyTransform(obj *layout.Object, cmdStart int, bx0, by0, bx1
 		)
 		transformed := mat.TransformRect(lr)
 		cmds[i].Rect = transformed.ToDevice(b.scale)
+		if cmds[i].Kind == CmdFill && (mat.B != 0 || mat.C != 0) && cmds[i].Mask == nil && cmds[i].Radius.Empty() {
+			if bbox, mask, ok := transformedFillMask(lr, mat, b.scale); ok {
+				cmds[i].Rect = bbox
+				cmds[i].Mask = mask
+			}
+		}
 
 		if cmds[i].Kind == CmdText && len(cmds[i].Text.Glyphs) > 0 && mat.A == 1 && mat.B == 0 && mat.C == 0 && mat.D == 1 {
 			for j := range cmds[i].Text.Glyphs {

@@ -206,6 +206,44 @@ func validFontFaceSource(src string) bool {
 	return false
 }
 
+var supportedFontFaceFormats = map[string]bool{
+	"woff": true, "truetype": true, "opentype": true, "woff2": true,
+	"woff-variations": true, "truetype-variations": true,
+	"opentype-variations": true, "woff2-variations": true,
+}
+
+func fontFaceSourceFormatSupported(source string) bool {
+	lower := strings.ToLower(source)
+	for {
+		at := strings.Index(lower, "format(")
+		if at < 0 {
+			return true
+		}
+		rest := source[at+len("format("):]
+		end := strings.IndexByte(rest, ')')
+		if end < 0 {
+			return false
+		}
+		token := strings.ToLower(strings.TrimSpace(rest[:end]))
+		token = strings.Trim(token, "\"'")
+		token = strings.TrimSpace(token)
+		if !supportedFontFaceFormats[token] {
+			return false
+		}
+		source = rest[end+1:]
+		lower = strings.ToLower(source)
+	}
+}
+
+func (r *Runtime) SetFontFaceLoader(loader func(family, source string, data []byte, descriptors map[string]string) error) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.opts.FontFaceLoader = loader
+	r.mu.Unlock()
+}
+
 func (r *Runtime) setupFontFace() {
 	proto := r.vm.NewObject()
 	if r.fontFaceStates == nil {
@@ -322,7 +360,14 @@ func (r *Runtime) setupFontFace() {
 		if st.status == "loaded" || st.status == "error" || st.status == "loading" {
 			return st.loaded.obj
 		}
+		if !fontFaceSourceFormatSupported(st.source) {
+			st.status = "error"
+			r.rejectPromise(st.loaded, r.domError("SyntaxError", "FontFace.load: unsupported font format."))
+			return st.loaded.obj
+		}
+		r.mu.Lock()
 		loader := r.opts.FontFaceLoader
+		r.mu.Unlock()
 		if loader == nil {
 			st.status = "error"
 			r.rejectPromise(st.loaded, r.domError("NetworkError", "FontFace.load: font loading is unavailable."))

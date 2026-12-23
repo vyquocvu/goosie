@@ -1223,6 +1223,10 @@ func normalizeContainerName(value string) string {
 	return strings.Join(names, " ")
 }
 
+func ContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
+	return getContainingBlockWidth(n, result, vp)
+}
+
 func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
 	if n == nil {
 		if vp.W > 0 {

@@ -94,6 +94,12 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if !hasBox && cs.Width <= -9000 {
+		s.opMu.Lock()
+		base := style.ContainingBlockWidth(n, s.Styles, s.styleViewport())
+		s.opMu.Unlock()
+		values["width"] = px((-10000 - cs.Width) * base / 100)
+	}
 	if hasBox && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed) {
 		for i, prop := range []string{"margin-top", "margin-right", "margin-bottom", "margin-left"} {
 			if values[prop] == "auto" {

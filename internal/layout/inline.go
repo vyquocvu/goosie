@@ -2522,7 +2522,7 @@ func splitCollapsedWords(text string) []string {
 	start := -1
 	spaced := false
 	for i, r := range text {
-		if unicode.IsSpace(r) {
+		if isBreakSpace(r) {
 			if start >= 0 {
 				out = append(out, text[start:i])
 				start = -1

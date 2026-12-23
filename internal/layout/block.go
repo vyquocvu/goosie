@@ -275,7 +275,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					resolveBoxSizes(a, k, contentW, childH)
 					k = a.Get(kid)
 					k.StaticX = contentX + k.MarginLeft
-					k.StaticY = contentY + y
+					k.StaticY = contentY + y + prevBottomMargin.value() + k.MarginTop
 					k.flags |= flagOutOfFlow
 					continue
 				}
