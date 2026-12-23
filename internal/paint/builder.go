@@ -16,6 +16,7 @@ type Builder struct {
 	listbox        *ListBox
 	inspect        *InspectHighlight
 	scrollOffset   func(obj *layout.Object, prop string) float64
+	scrollExtent   func(obj *layout.Object) (float64, float64)
 	rootScrollX    float32
 	rootScrollY    float32
 	canvasOwner    layout.ObjectID
@@ -81,6 +82,10 @@ func (b *Builder) SetFind(marks []FindMark) {
 
 func (b *Builder) SetScrollOffsetProvider(fn func(obj *layout.Object, prop string) float64) {
 	b.scrollOffset = fn
+}
+
+func (b *Builder) SetScrollExtentProvider(fn func(obj *layout.Object) (float64, float64)) {
+	b.scrollExtent = fn
 }
 
 func (b *Builder) SetRootScroll(x, y float64) {

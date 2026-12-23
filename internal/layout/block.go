@@ -540,7 +540,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				} else {
 					topMargin = combineMargins(prevBottomMargin, carryTop(a, kid))
 				}
-				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); y+topMargin.value() < f {
+				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); f > 0 && y+topMargin.value() < f {
 					y = f - topMargin.value()
 				}
 				blockifiedInline := k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)

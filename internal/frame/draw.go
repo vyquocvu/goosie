@@ -70,6 +70,14 @@ func (b *Bitmap) BlitMask(mask *image.Alpha, origin Point, c Color, clip Rect, w
 }
 
 func (b *Bitmap) ScaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64) {
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, false)
+}
+
+func (b *Bitmap) ScaleOverNearest(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64) {
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, true)
+}
+
+func (b *Bitmap) scaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64, nearest bool) {
 	if src == nil || cov == 0 {
 		return
 	}
@@ -99,54 +107,41 @@ func (b *Bitmap) ScaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, 
 		pix, stride, direct = rgba.Pix, rgba.Stride, true
 		base = -int(sb.Min.Y)*stride - int(sb.Min.X)*4
 	}
-	if cov == 255 {
-		for dy := int32(0); dy < dr.H(); dy++ {
-			fy := (dy+offY)*syStep + syStep/2
-			sy0 := clamp32(srcRect.Y0+(fy>>16), yLo, yHi)
-			sy1 := clamp32(srcRect.Y0+(fy>>16)+1, yLo, yHi)
-			wy := uint32((fy & 0xFFFF) >> 10)
-			for dx := int32(0); dx < dr.W(); dx++ {
-				fx := (dx+offX)*sxStep + sxStep/2
-				sx0 := clamp32(srcRect.X0+(fx>>16), xLo, xHi)
-				sx1 := clamp32(srcRect.X0+(fx>>16)+1, xLo, xHi)
-				wx := uint32((fx & 0xFFFF) >> 10)
-				c := blendBilinear(
-					sample(src, pix, stride, direct, base, sx0, sy0), sample(src, pix, stride, direct, base, sx1, sy0),
-					sample(src, pix, stride, direct, base, sx0, sy1), sample(src, pix, stride, direct, base, sx1, sy1), wx, wy)
-				o := int(dy+dr.Y0)*b.Stride + int(dx+dr.X0)*4
-				p := b.RGBA[o : o+4 : o+4]
-				dstC := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
-				out := BlendOver(dstC, c)
-				p[0] = byte(out >> 24)
-				p[1] = byte(out >> 16)
-				p[2] = byte(out >> 8)
-				p[3] = byte(out)
-			}
+	samplePixel := func(fx, fy int32) Color {
+		if nearest {
+			return sample(src, pix, stride, direct, base,
+				clamp32(srcRect.X0+(fx>>16), xLo, xHi),
+				clamp32(srcRect.Y0+(fy>>16), yLo, yHi))
 		}
-		return
+		sx0 := clamp32(srcRect.X0+(fx>>16), xLo, xHi)
+		sx1 := clamp32(srcRect.X0+(fx>>16)+1, xLo, xHi)
+		sy0 := clamp32(srcRect.Y0+(fy>>16), yLo, yHi)
+		sy1 := clamp32(srcRect.Y0+(fy>>16)+1, yLo, yHi)
+		wx := uint32((fx & 0xFFFF) >> 10)
+		wy := uint32((fy & 0xFFFF) >> 10)
+		return blendBilinear(
+			sample(src, pix, stride, direct, base, sx0, sy0), sample(src, pix, stride, direct, base, sx1, sy0),
+			sample(src, pix, stride, direct, base, sx0, sy1), sample(src, pix, stride, direct, base, sx1, sy1), wx, wy)
+	}
+	blit := func(dx, dy int32, c Color) {
+		o := int(dy+dr.Y0)*b.Stride + int(dx+dr.X0)*4
+		p := b.RGBA[o : o+4 : o+4]
+		dstC := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
+		out := BlendOver(dstC, c)
+		p[0] = byte(out >> 24)
+		p[1] = byte(out >> 16)
+		p[2] = byte(out >> 8)
+		p[3] = byte(out)
 	}
 	for dy := int32(0); dy < dr.H(); dy++ {
 		fy := (dy+offY)*syStep + syStep/2
-		sy0 := clamp32(srcRect.Y0+(fy>>16), yLo, yHi)
-		sy1 := clamp32(srcRect.Y0+(fy>>16)+1, yLo, yHi)
-		wy := uint32((fy & 0xFFFF) >> 10)
 		for dx := int32(0); dx < dr.W(); dx++ {
 			fx := (dx+offX)*sxStep + sxStep/2
-			sx0 := clamp32(srcRect.X0+(fx>>16), xLo, xHi)
-			sx1 := clamp32(srcRect.X0+(fx>>16)+1, xLo, xHi)
-			wx := uint32((fx & 0xFFFF) >> 10)
-			c := blendBilinear(
-				sample(src, pix, stride, direct, base, sx0, sy0), sample(src, pix, stride, direct, base, sx1, sy0),
-				sample(src, pix, stride, direct, base, sx0, sy1), sample(src, pix, stride, direct, base, sx1, sy1), wx, wy)
-			c = ScaleAlpha(c, cov)
-			o := int(dy+dr.Y0)*b.Stride + int(dx+dr.X0)*4
-			p := b.RGBA[o : o+4 : o+4]
-			dstC := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
-			out := BlendOver(dstC, c)
-			p[0] = byte(out >> 24)
-			p[1] = byte(out >> 16)
-			p[2] = byte(out >> 8)
-			p[3] = byte(out)
+			c := samplePixel(fx, fy)
+			if cov != 255 {
+				c = ScaleAlpha(c, cov)
+			}
+			blit(dx, dy, c)
 		}
 	}
 }

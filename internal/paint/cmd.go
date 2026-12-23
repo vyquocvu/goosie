@@ -110,8 +110,9 @@ func (t TextRun) Bounds(scale int32) frame.Rect {
 }
 
 type ImageSpec struct {
-	Src    image.Image
-	SrcBox image.Rectangle
+	Src     image.Image
+	SrcBox  image.Rectangle
+	Nearest bool
 }
 
 type DisplayCmd struct {

@@ -156,10 +156,12 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	case paint.CmdFill:
 		if c.Mask != nil {
 			drawMaskedFill(dst, c.Rect.Translate(dx, dy), applyOpacity(c.Color, c.Opacity), c.Mask, cmdClip)
-		} else if c.Radius.Empty() {
-			dst.FillRect(c.Rect.Translate(dx, dy), applyOpacity(c.Color, c.Opacity), nil)
-		} else {
-			dst.FillRounded(c.Rect.Translate(dx, dy), c.Radius, applyOpacity(c.Color, c.Opacity), nil)
+		} else if r := c.Rect.Translate(dx, dy).Intersection(cmdClip); !r.Empty() {
+			if c.Radius.Empty() {
+				dst.FillRect(r, applyOpacity(c.Color, c.Opacity), nil)
+			} else {
+				dst.FillRounded(r, c.Radius, applyOpacity(c.Color, c.Opacity), nil)
+			}
 		}
 	case paint.CmdBorder:
 		drawBorder(dst, &c, dx, dy, cmdClip)
@@ -375,10 +377,17 @@ func drawBorder(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame
 		if s.spec.Width <= 0 || s.box.Empty() || s.spec.Color.A() == 0 {
 			continue
 		}
+		box := s.box
+		if !clip.Empty() {
+			box = box.Intersection(clip)
+		}
+		if box.Empty() {
+			continue
+		}
 		if s.spec.Style == paint.BorderStyleRidge || s.spec.Style == paint.BorderStyleGroove {
 			outerWidth := (widths[s.idx] + 1) / 2
 			outerColor, innerColor := splitBorderColors(s.spec, s.idx, c.Opacity)
-			outerBox, innerBox := splitSideRect(s.box, int32(s.idx), outerWidth)
+			outerBox, innerBox := splitSideRect(box, int32(s.idx), outerWidth)
 			if !outerBox.Empty() && outerColor.A() != 0 {
 				out.FillRect(outerBox, outerColor, nil)
 			}
@@ -389,7 +398,7 @@ func drawBorder(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame
 		}
 		colour := borderEdgeColor(s.spec, s.idx, c.Opacity)
 		if colour.A() != 0 {
-			out.FillRect(s.box, colour, nil)
+			out.FillRect(box, colour, nil)
 		}
 	}
 }
@@ -732,6 +741,10 @@ func drawImage(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.
 		return
 	}
 	dst := c.Rect.Translate(dx, dy)
+	if c.Image.Nearest {
+		out.ScaleOverNearest(src, rectOf(box), dst, clip, opacityCoverage(c.Opacity), nil)
+		return
+	}
 	out.ScaleOver(src, rectOf(box), dst, clip, opacityCoverage(c.Opacity), nil)
 }
 

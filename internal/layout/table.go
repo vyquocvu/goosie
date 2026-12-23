@@ -177,19 +177,42 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if fixedAssign {
 		colW = make([]float32, colCount)
 		fixedSum := float32(0)
+		flexCount := 0
 		for i := range colW {
-			if percent[i] > 0 {
+			switch {
+			case percent[i] > 0:
 				colW[i] = percent[i] * available
-			} else {
+				fixedSum += colW[i]
+			case colFixed[i]:
 				colW[i] = colMax[i]
-				fixedSum += colMax[i]
+				fixedSum += colW[i]
+			default:
+				flexCount++
 			}
 		}
-		excess := available - sumOf(colW)
-		if excess > 0 && fixedSum > 0 {
+		excess := available - fixedSum
+		if flexCount > 0 {
+			share := excess / float32(flexCount)
+			if share < 0 {
+				share = 0
+			}
+			for i := range colW {
+				if percent[i] <= 0 && !colFixed[i] {
+					colW[i] = share
+				}
+			}
+		} else if excess > 0 {
+			nonPctSum := float32(0)
 			for i := range colW {
 				if percent[i] <= 0 {
-					colW[i] += excess * colMax[i] / fixedSum
+					nonPctSum += colMax[i]
+				}
+			}
+			if nonPctSum > 0 {
+				for i := range colW {
+					if percent[i] <= 0 {
+						colW[i] += excess * colMax[i] / nonPctSum
+					}
 				}
 			}
 		}
@@ -284,6 +307,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	type rowBox struct{ y, h float32 }
 	placed := make([]rowBox, len(rows))
 	reserved := make([]float32, len(rows))
+	rowAuto := make([]bool, len(rows))
 	cursor := contentY + captionH
 	if !s.BorderCollapse {
 		cursor += spacingV
@@ -329,6 +353,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if rs := rowObj.Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
 			rowH = rs.Height
 		}
+		rowAuto[ri] = rowObj.Style == nil || rowObj.Style.Height < 0
 		for _, cid := range rows[ri].cells {
 			c := cellByRef(cells, cid)
 			if c == nil || c.col >= colCount {
@@ -345,6 +370,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				cellW += cell.Style.UsedBorderWidths()[1]
 			}
 			resolveBoxSizes(a, cell, cellW, definiteH(a, cell.Parent))
+			if cell.DefiniteH >= 0 {
+				rowAuto[ri] = false
+			}
 			cell.W = cellW - (cell.BorderLeft + cell.PaddingLeft + cell.PaddingRight + cell.BorderRight)
 			if cell.W < 0 {
 				cell.W = 0
@@ -370,6 +398,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 					cell = a.Get(cid)
 					cell.Style.Height = savedH
 					cell.Style.HeightCalc.Set = savedCalcSet
+					if cell.H < contentBottom {
+						cell.H = contentBottom
+					}
 					if cell.H < minCellH {
 						cell.H = minCellH
 					}
@@ -529,15 +560,43 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			rowTotal += h
 		}
 		if live > 0 && target > rowTotal {
-			base := rowTotal
 			deficit := target - rowTotal
+			autoTotal := float32(0)
+			autoCount := 0
 			for i := range rowHeights {
-				if collapsedRows[i] {
+				if collapsedRows[i] || !rowAuto[i] {
 					continue
 				}
-				if base > 0 {
-					rowHeights[i] += deficit * rowHeights[i] / base
-				} else {
+				autoTotal += rowHeights[i]
+				autoCount++
+			}
+			switch {
+			case autoCount > 0 && autoTotal > 0:
+				for i := range rowHeights {
+					if collapsedRows[i] || !rowAuto[i] {
+						continue
+					}
+					rowHeights[i] += deficit * rowHeights[i] / autoTotal
+				}
+			case autoCount > 0:
+				for i := range rowHeights {
+					if collapsedRows[i] || !rowAuto[i] {
+						continue
+					}
+					rowHeights[i] += deficit / float32(autoCount)
+				}
+			case rowTotal > 0:
+				for i := range rowHeights {
+					if collapsedRows[i] {
+						continue
+					}
+					rowHeights[i] += deficit * rowHeights[i] / rowTotal
+				}
+			default:
+				for i := range rowHeights {
+					if collapsedRows[i] {
+						continue
+					}
 					rowHeights[i] += deficit / float32(live)
 				}
 			}
@@ -1436,11 +1495,16 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
 			if own := declaredOuterW(k.Style); own >= 0 {
-				if own > subMax {
+				if k.Style.Width > 0 || k.Style.WidthCalc.Set {
 					subMax = own
-				}
-				if own > subMin {
 					subMin = own
+				} else {
+					if own > subMax {
+						subMax = own
+					}
+					if own > subMin {
+						subMin = own
+					}
 				}
 			}
 			if floor := flexMargin(k.Style.MinWidth); floor > subMin {

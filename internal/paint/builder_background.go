@@ -204,7 +204,7 @@ func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
 			b.list.Append(DisplayCmd{
 				Kind:    CmdImage,
 				Rect:    dst,
-				Image:   ImageSpec{Src: src, SrcBox: image.Rect(int(sx0), int(sy0), int(sx1), int(sy1))},
+				Image:   ImageSpec{Src: src, SrcBox: image.Rect(int(sx0), int(sy0), int(sx1), int(sy1)), Nearest: nearestImage(s)},
 				Opacity: opacity,
 			})
 		}
@@ -360,6 +360,17 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 	if localAttachment(s) && b.scrollOffset != nil && obj.Node != nil {
 		sx := float32(b.scrollOffset(obj, "scrollLeft"))
 		sy := float32(b.scrollOffset(obj, "scrollTop"))
+		if b.scrollExtent != nil {
+			padX0, padY0, padX1, padY1 := obj.BgAreaRect(style.BgBoxPadding)
+			if ew, eh := b.scrollExtent(obj); ew > 0 && eh > 0 {
+				if extra := float32(ew) - (padX1 - padX0); extra > 0 {
+					px1 += extra
+				}
+				if extra := float32(eh) - (padY1 - padY0); extra > 0 {
+					py1 += extra
+				}
+			}
+		}
 		px0 -= sx
 		px1 -= sx
 		py0 -= sy
@@ -633,4 +644,11 @@ func subtractRect(outer, inner frame.Rect) []frame.Rect {
 		}
 	}
 	return out
+}
+
+func nearestImage(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	return s.ImageRendering == "pixelated" || s.ImageRendering == "crisp-edges"
 }

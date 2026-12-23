@@ -472,8 +472,27 @@ func (b *Builder) paintChildren(obj *layout.Object, clip *frame.Rect, opacity fl
 	cmdStart := b.list.Len()
 	item := 0
 	hasStaticFloat := false
+	hasNegativeZ := false
 	for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
 		child := b.arena.Get(kid)
+		if child.Style != nil && child.Style.HasZIndex && child.Style.ZIndex < 0 && child.Style.Position != style.PositionStatic {
+			hasNegativeZ = true
+			break
+		}
+	}
+	if hasNegativeZ {
+		for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+			child := b.arena.Get(kid)
+			if child.Style != nil && child.Style.HasZIndex && child.Style.ZIndex < 0 && child.Style.Position != style.PositionStatic {
+				b.paintBox(kid, clip, 0, opacity, fixedCB)
+			}
+		}
+	}
+	for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
+		child := b.arena.Get(kid)
+		if child.Style != nil && child.Style.HasZIndex && child.Style.ZIndex < 0 && child.Style.Position != style.PositionStatic {
+			continue
+		}
 		if child.Style != nil && child.Style.Float != style.FloatNone && child.Style.Position == style.PositionStatic {
 			hasStaticFloat = true
 			continue

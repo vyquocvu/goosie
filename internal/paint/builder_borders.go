@@ -271,7 +271,7 @@ func (b *Builder) paintBorderImage(obj *layout.Object, rect frame.Rect, opacity 
 		b.list.Append(DisplayCmd{
 			Kind:    CmdImage,
 			Rect:    frame.Rect4(c.dx0, c.dy0, c.dx1, c.dy1),
-			Image:   ImageSpec{Src: src, SrcBox: image.Rect(c.sx0, c.sy0, c.sx1, c.sy1)},
+			Image:   ImageSpec{Src: src, SrcBox: image.Rect(c.sx0, c.sy0, c.sx1, c.sy1), Nearest: nearestImage(s)},
 			Opacity: opacity,
 		})
 	}

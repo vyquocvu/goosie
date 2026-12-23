@@ -51,6 +51,12 @@ func (s *Session) Paint(scale float32) *paint.List {
 			}
 			return s.jsRT.ElementScrollOffset(obj.Node, prop)
 		})
+		b.SetScrollExtentProvider(func(obj *layout.Object) (float64, float64) {
+			if obj == nil {
+				return 0, 0
+			}
+			return scrollableOverflow(s.Arena, obj)
+		})
 	}
 	if s.focus != nil {
 		if obj := s.objectFor(s.focus); obj != nil {

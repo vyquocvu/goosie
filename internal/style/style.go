@@ -399,6 +399,7 @@ type ComputedStyle struct {
 	AlignItems               string
 	AlignSelf                string
 	ObjectFit                string
+	ImageRendering           string
 	GridTemplateColumns      string
 	GridTemplateRows         string
 	GridTemplateAreas        string
@@ -2644,11 +2645,13 @@ func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedSty
 		index.styleSlabIdx++
 		*cs = *parent
 		cs.Display = DisplayInline
+		cs.Float = FloatNone
 		cs.firstLineSpecified = 0
 		return cs
 	}
 	cs := *parent
 	cs.Display = DisplayInline
+	cs.Float = FloatNone
 	cs.firstLineSpecified = 0
 	return &cs
 }
@@ -4190,6 +4193,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 		cs.Direction = "ltr"
 	}
 	cs.Visibility = parent.Visibility
+	cs.ImageRendering = parent.ImageRendering
 	cs.WhiteSpace = parent.WhiteSpace
 	cs.WordSpacing = parent.WordSpacing
 	cs.LetterSpacing = parent.LetterSpacing
@@ -6122,6 +6126,12 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "object-fit":
 		cs.ObjectFit = value
+	case "image-rendering":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "auto", "crisp-edges", "pixelated", "optimizequality", "optimizespeed", "high-quality", "smooth":
+			cs.ImageRendering = v
+		}
 	case "gap", "grid-gap":
 		var partsBuf [8]string
 		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
@@ -9529,7 +9539,7 @@ func propertyInherits(prop string) bool {
 		"list-style-image", "border-collapse", "border-spacing", "caption-side", "empty-cells",
 		"word-spacing", "letter-spacing", "text-align", "text-indent", "text-transform",
 		"cursor", "quotes", "tab-size", "hyphens", "word-break", "overflow-wrap", "word-wrap", "writing-mode",
-		"text-orientation", "pointer-events", "user-select", "accent-color":
+		"text-orientation", "pointer-events", "user-select", "accent-color", "image-rendering":
 		return true
 	}
 	return false
