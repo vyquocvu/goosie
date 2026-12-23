@@ -1533,7 +1533,7 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 			case dom.NodeElement:
 				return false
 			case dom.NodeText, dom.NodeCDATASection:
-				if c.Data != "" {
+				if c.DataContent != "" {
 					return false
 				}
 			}
@@ -2089,7 +2089,15 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 			if !sib.Element() {
 				continue
 			}
-			return walkHasCandidate(sib, visit)
+			for cand := sib; cand != nil; cand = cand.NextSibling {
+				if !cand.Element() {
+					continue
+				}
+				if walkHasCandidate(cand, visit) {
+					return true
+				}
+			}
+			return false
 		}
 		return false
 	case '~':

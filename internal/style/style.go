@@ -546,6 +546,7 @@ type ComputedStyle struct {
 	HasClip                  bool
 	HasZIndex                bool
 	WidthFitContent          bool
+	HeightContentSized       bool
 	MinWidthAuto             bool
 	MinHeightAuto            bool
 	MarginTopAuto            bool
@@ -2064,7 +2065,7 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 	if r == nil || r.index == nil || doc == nil {
 		return out, false
 	}
-	if !r.hasFullResolve || styles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
+	if !r.hasFullResolve || styles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 || r.index.hasHas {
 		return out, false
 	}
 	r.mu.Lock()
@@ -2193,7 +2194,7 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 	if r == nil || r.index == nil || doc == nil {
 		return nil, nil, 0, false
 	}
-	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
+	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 || r.index.hasHas {
 		styles := r.ResolveViewport(doc, vp, fonts)
 		pseudos := r.ResolvePseudoElements(doc, styles, fonts)
 		return styles, pseudos, len(styles), false
@@ -3550,14 +3551,17 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 }
 
 func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
+	cs.HeightContentSized = false
 	if isAnchorSizeFunc(value) {
 		cs.HeightAnchor = extractAnchorArgs(value)
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.HeightCalc, cs.Height = d, -1
 	} else {
 		cs.HeightCalc = DeferredLength{}
-		if strings.EqualFold(strings.TrimSpace(value), "max-content") {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "max-content", "min-content", "fit-content", "-moz-fit-content":
 			cs.Height = -1
+			cs.HeightContentSized = true
 			return
 		}
 		cs.Height = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)

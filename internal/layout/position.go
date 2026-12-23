@@ -39,17 +39,29 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb containingBlock, anchors map
 		switch s.Position {
 		case style.PositionRelative:
 			rel := containingBlock{cb.x0, cb.y0, cb.w, cb.h}
-			if parent := a.Get(obj.Parent); parent != nil && parent.Style != nil {
+			parentID := obj.Parent
+			if parent := a.Get(parentID); parent != nil && parent.Style != nil {
 				x0, y0, x1, y1 := parent.ContentRect()
 				rel = containingBlock{x0, y0, x1 - x0, y1 - y0}
+			}
+			relH := rel.h
+			if !relativePctHeightDefinite(a, parentID) {
+				relH = -1
 			}
 			dx := -pctLen(a, s.Right, rel.w)
 			if s.HasLeft {
 				dx = pctLen(a, s.Left, rel.w)
 			}
-			dy := -pctLenV(a, s.Bottom, rel.h)
+			dy := -pctLenV(a, s.Bottom, relH)
 			if s.HasTop {
-				dy = pctLenV(a, s.Top, rel.h)
+				dy = pctLenV(a, s.Top, relH)
+			}
+			if relH < 0 {
+				if s.HasTop && isPctLength(s.Top) {
+					dy = 0
+				} else if !s.HasTop && isPctLength(s.Bottom) {
+					dy = 0
+				}
 			}
 			shiftSubtree(a, id, dx, dy)
 			obj = a.Get(id)
@@ -793,6 +805,30 @@ func absposContentW(a *Arena, id ObjectID) (float32, bool) {
 		return 0, false
 	}
 	return maxX - minX, true
+}
+
+func relativePctHeightDefinite(a *Arena, id ObjectID) bool {
+	if a == nil || id == 0 || id == rootID {
+		return false
+	}
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return false
+	}
+	s := obj.Style
+	if obj.DefiniteH >= 0 {
+		if s.HeightContentSized {
+			return false
+		}
+		return true
+	}
+	if s.Height >= 0 {
+		return true
+	}
+	if isPctLength(s.Height) {
+		return relativePctHeightDefinite(a, obj.Parent)
+	}
+	return false
 }
 
 func shiftSubtree(a *Arena, id ObjectID, dx, dy float32) {

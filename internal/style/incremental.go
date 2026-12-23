@@ -25,7 +25,7 @@ type InteractiveResolution struct {
 
 func (r *Resolver) ResolveInteractiveStates(doc *dom.Document, vp Viewport, fonts *CustomFonts, styles map[dom.NodeID]*ComputedStyle, pseudos map[PseudoKey]*ComputedStyle) (InteractiveResolution, bool) {
 	var out InteractiveResolution
-	if r == nil || r.index == nil || doc == nil || styles == nil || pseudos == nil || !r.incrementalInteractiveSafe || !r.hasSnapshot {
+	if r == nil || r.index == nil || doc == nil || styles == nil || pseudos == nil || !r.incrementalInteractiveSafe || !r.hasSnapshot || r.index.hasHas {
 		return out, false
 	}
 	r.mu.Lock()
