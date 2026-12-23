@@ -20,8 +20,32 @@ func (r *Runtime) setupFonts() {
 
 	_ = fonts.Set("status", "loaded")
 	_ = fonts.Set("onloading", goja.Null())
-	_ = fonts.Set("onloadingdone", goja.Null())
-	_ = fonts.Set("onloadingerror", goja.Null())
+	for _, eventName := range []string{"onloadingdone", "onloadingerror"} {
+		eventName := eventName
+		var handler goja.Value = goja.Null()
+		_ = fonts.DefineAccessorProperty(eventName, r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+			return handler
+		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			handler = call.Argument(0)
+			if eventName == "onloadingdone" {
+				if fn, ok := goja.AssertFunction(handler); ok {
+					r.queueMicrotask(func() error {
+						event := r.vm.NewObject()
+						_ = event.Set("type", "loadingdone")
+						matches := r.fontFacesForFamily("")
+						values := make([]interface{}, len(matches))
+						for i, face := range matches {
+							values[i] = face
+						}
+						_ = event.Set("fontfaces", r.vm.NewArray(values...))
+						_, err := fn(goja.Undefined(), event)
+						return err
+					})
+				}
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
 
 	_ = fonts.Set("load", func(call goja.FunctionCall) goja.Value {
 		p := r.newPromiseObj()
@@ -364,9 +388,10 @@ func fontShorthandFamily(spec string) string {
 }
 
 func (r *Runtime) fontFacesForFamily(family string) []*goja.Object {
-	if r == nil || r.domDoc == nil || family == "" {
+	if r == nil || r.domDoc == nil {
 		return nil
 	}
+	all := strings.TrimSpace(family) == ""
 	family = strings.ToLower(strings.Trim(strings.TrimSpace(family), "\"'"))
 	var faces []*goja.Object
 	var walk func(*dom.Node)
@@ -380,7 +405,7 @@ func (r *Runtime) fontFacesForFamily(family string) []*goja.Object {
 						decls[strings.ToLower(d.Property)] = strings.TrimSpace(d.Value)
 					}
 					name := strings.ToLower(strings.Trim(strings.TrimSpace(decls["font-family"]), "\"'"))
-					if name != family {
+					if !all && name != family {
 						continue
 					}
 					face := r.vm.NewObject()

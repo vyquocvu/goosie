@@ -67,8 +67,70 @@ func decodeFontData(data []byte) ([]byte, error) {
 		return decodeWOFF1(data)
 	case woff2Signature:
 		return decodeWOFF2(data)
+	case ttcFontTag:
+		return decodeFontCollection(data)
 	}
 	return data, nil
+}
+
+func decodeFontCollection(data []byte) ([]byte, error) {
+	if len(data) < 16 {
+		return nil, errFontDataTruncated
+	}
+	numFonts := binary.BigEndian.Uint32(data[8:])
+	if numFonts == 0 {
+		return nil, errFontDataInvalid
+	}
+	base := uint64(binary.BigEndian.Uint32(data[12:]))
+	if base+12 > uint64(len(data)) {
+		return nil, errFontDataTruncated
+	}
+	sfnt := data[base:]
+	numTables := int(binary.BigEndian.Uint16(sfnt[4:]))
+	if numTables == 0 || numTables > maxFontTables {
+		return nil, errFontDataInvalid
+	}
+	headerLen := 12 + numTables*16
+	if base+uint64(headerLen) > uint64(len(data)) {
+		return nil, errFontDataTruncated
+	}
+	type collectionTable struct {
+		tag      uint32
+		checksum uint32
+		data     []byte
+	}
+	tables := make([]collectionTable, numTables)
+	for i := 0; i < numTables; i++ {
+		rec := sfnt[12+i*16:]
+		offset := uint64(binary.BigEndian.Uint32(rec[8:]))
+		length := uint64(binary.BigEndian.Uint32(rec[12:]))
+		if offset+length > uint64(len(data)) {
+			return nil, errFontDataInvalid
+		}
+		tables[i] = collectionTable{
+			tag:      binary.BigEndian.Uint32(rec),
+			checksum: binary.BigEndian.Uint32(rec[4:]),
+			data:     data[offset : offset+length],
+		}
+	}
+	header := make([]byte, headerLen)
+	copy(header, sfnt[:headerLen])
+	body := make([]byte, 0, maxDecodedFontBytes/4)
+	for i, table := range tables {
+		for len(body)%4 != 0 {
+			body = append(body, 0)
+		}
+		offset := headerLen + len(body)
+		binary.BigEndian.PutUint32(header[12+i*16:], table.tag)
+		binary.BigEndian.PutUint32(header[12+i*16+4:], table.checksum)
+		binary.BigEndian.PutUint32(header[12+i*16+8:], uint32(offset))
+		binary.BigEndian.PutUint32(header[12+i*16+12:], uint32(len(table.data)))
+		body = append(body, table.data...)
+	}
+	if headerLen+len(body) > maxDecodedFontBytes {
+		return nil, errFontDataTooLarge
+	}
+	return append(header, body...), nil
 }
 
 func parseFontData(data []byte) (*opentype.Font, error) {
