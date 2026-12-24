@@ -859,8 +859,57 @@ func flexWrapKeyword(w style.FlexWrap) string {
 		return "wrap"
 	case style.FlexWrapReverse:
 		return "wrap-reverse"
+	case style.FlexWrapBalance:
+		return "balance"
+	case style.FlexWrapReverseBalance:
+		return "wrap-reverse balance"
 	}
 	return "nowrap"
+}
+
+func canonicalFlexWrap(value string) (string, bool) {
+	parts := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(parts) == 0 {
+		return "", false
+	}
+	wrap := ""
+	balance := false
+	for _, p := range parts {
+		switch p {
+		case "nowrap":
+			if wrap != "" || balance || len(parts) != 1 {
+				return "", false
+			}
+			return "nowrap", true
+		case "wrap":
+			if wrap != "" {
+				return "", false
+			}
+			wrap = "wrap"
+		case "wrap-reverse":
+			if wrap != "" {
+				return "", false
+			}
+			wrap = "wrap-reverse"
+		case "balance":
+			if balance {
+				return "", false
+			}
+			balance = true
+		default:
+			return "", false
+		}
+	}
+	if balance {
+		if wrap == "wrap-reverse" {
+			return "wrap-reverse balance", true
+		}
+		return "balance", true
+	}
+	if wrap != "" {
+		return wrap, true
+	}
+	return "", false
 }
 
 func listStyleTypeKeyword(t style.ListStyleType) string {
@@ -5777,6 +5826,11 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
 		}
+	case "flex-wrap":
+		if canonical, ok := canonicalFlexWrap(value); ok {
+			return canonical, true
+		}
+		return "", false
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font") {
 		if canonical, ok := css.FontShorthandValue(value); ok {
@@ -6050,6 +6104,13 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if strings.Contains(value, "var(") || strings.Contains(value, "env(") {
 		return true
+	}
+	if prop == "flex-wrap" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, ok := canonicalFlexWrap(value)
+		return ok
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {

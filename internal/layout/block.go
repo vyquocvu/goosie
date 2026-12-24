@@ -1488,7 +1488,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	wrapReverse := wrap == style.FlexWrapReverse
+	wrapReverse := wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance
 	firstGroups := make([]baselineGroup, lineCount)
 	lastGroups := make([]baselineGroup, lineCount)
 	for i := range items {
@@ -1581,7 +1581,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	placedLine := make([]bool, lineCount)
 	for order := 0; order < lineCount; order++ {
 		l := order
-		if wrap == style.FlexWrapReverse {
+		if wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance {
 			l = lineCount - 1 - order
 		}
 		var line []int
@@ -2989,7 +2989,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	if crossRemaining < 0 {
 		crossRemaining = 0
 	}
-	wrapReverse := wrap == style.FlexWrapReverse
+	wrapReverse := wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance
 	crossStartLeft := obj.Style.Direction != "rtl"
 	if flexWritingVertical(obj.Style) {
 		crossStartLeft = writingSide(obj.Style) == 1

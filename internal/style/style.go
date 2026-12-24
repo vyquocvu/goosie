@@ -228,6 +228,8 @@ const (
 	FlexNowrap FlexWrap = iota
 	FlexWrapValue
 	FlexWrapReverse
+	FlexWrapBalance
+	FlexWrapReverseBalance
 )
 
 type StartingStyle struct {
@@ -3172,7 +3174,9 @@ func resolveStartingStyle(matched []*indexedSelector, vp Viewport, fonts *Custom
 					st.HasOpacity = true
 				}
 			case "display":
-				st.Display = parseDisplay(val)
+				if d, ok := parseDisplay(val); ok {
+					st.Display = d
+				}
 			}
 		}
 	}
@@ -6942,56 +6946,62 @@ func resolveLineHeight(v css.Value, fontSize float32) float32 {
 
 func applyDisplay(cs *ComputedStyle, value string) {
 	cs.FlowRoot = value == "flow-root"
-	cs.Display = parseDisplay(value)
+	d, ok := parseDisplay(value)
+	if !ok {
+		return
+	}
+	cs.Display = d
 	if cs.FlowRoot {
 		cs.Display = DisplayBlock
 	}
 }
 
-func parseDisplay(v string) Display {
+func parseDisplay(v string) (Display, bool) {
 	switch v {
 	case "none":
-		return DisplayNone
+		return DisplayNone, true
 	case "block":
-		return DisplayBlock
+		return DisplayBlock, true
 	case "inline":
-		return DisplayInline
+		return DisplayInline, true
 	case "inline-block":
-		return DisplayInlineBlock
+		return DisplayInlineBlock, true
 	case "flex":
-		return DisplayFlex
+		return DisplayFlex, true
 	case "inline-flex":
-		return DisplayInlineFlex
+		return DisplayInlineFlex, true
 	case "grid":
-		return DisplayGrid
+		return DisplayGrid, true
 	case "inline-grid":
-		return DisplayInlineGrid
+		return DisplayInlineGrid, true
 	case "contents":
-		return DisplayContents
+		return DisplayContents, true
 	case "list-item":
-		return DisplayListItem
+		return DisplayListItem, true
 	case "table":
-		return DisplayTable
+		return DisplayTable, true
 	case "inline-table":
-		return DisplayInlineTable
+		return DisplayInlineTable, true
 	case "table-row":
-		return DisplayTableRow
+		return DisplayTableRow, true
 	case "table-cell":
-		return DisplayTableCell
+		return DisplayTableCell, true
 	case "table-row-group":
-		return DisplayTableRowGroup
+		return DisplayTableRowGroup, true
 	case "table-header-group":
-		return DisplayTableHeaderGroup
+		return DisplayTableHeaderGroup, true
 	case "table-footer-group":
-		return DisplayTableFooterGroup
+		return DisplayTableFooterGroup, true
 	case "table-column":
-		return DisplayTableColumn
+		return DisplayTableColumn, true
 	case "table-column-group":
-		return DisplayTableColumnGroup
+		return DisplayTableColumnGroup, true
 	case "table-caption":
-		return DisplayTableCaption
+		return DisplayTableCaption, true
+	case "flow-root":
+		return DisplayBlock, true
 	}
-	return DisplayInline
+	return DisplayInline, false
 }
 
 func parsePosition(v string) Position {
@@ -7666,24 +7676,94 @@ func parseFlexDirection(v string) FlexDirection {
 }
 
 func parseFlexWrap(v string) FlexWrap {
-	switch v {
-	case "wrap":
-		return FlexWrapValue
-	case "wrap-reverse":
-		return FlexWrapReverse
+	s := strings.ToLower(strings.TrimSpace(v))
+	parts := strings.Fields(s)
+	wrap := -1
+	balance := false
+	for _, p := range parts {
+		switch p {
+		case "nowrap":
+			if wrap >= 0 || balance || len(parts) != 1 {
+				return FlexNowrap
+			}
+			wrap = int(FlexNowrap)
+		case "wrap":
+			if wrap >= 0 {
+				return FlexNowrap
+			}
+			wrap = int(FlexWrapValue)
+		case "wrap-reverse":
+			if wrap >= 0 {
+				return FlexNowrap
+			}
+			wrap = int(FlexWrapReverse)
+		case "balance":
+			if balance {
+				return FlexNowrap
+			}
+			balance = true
+		default:
+			return FlexNowrap
+		}
+	}
+	if balance {
+		if wrap == int(FlexWrapReverse) {
+			return FlexWrapReverseBalance
+		}
+		if wrap < 0 || wrap == int(FlexWrapValue) {
+			return FlexWrapBalance
+		}
+	}
+	if wrap >= 0 {
+		return FlexWrap(wrap)
 	}
 	return FlexNowrap
 }
 
 func parseFlexFlow(cs *ComputedStyle, v string) {
+	wrap := -1
+	balance := false
+	dirSet := false
 	for _, part := range splitTopLevelSpace(v) {
 		switch lower := strings.ToLower(strings.TrimSpace(part)); lower {
 		case "row", "row-reverse", "column", "column-reverse":
 			cs.FlexDirection = parseFlexDirection(lower)
-		case "nowrap", "wrap", "wrap-reverse":
-			cs.FlexWrap = parseFlexWrap(lower)
+			dirSet = true
+		case "nowrap":
+			if wrap >= 0 || balance {
+				return
+			}
+			wrap = int(FlexNowrap)
+		case "wrap":
+			if wrap >= 0 {
+				return
+			}
+			wrap = int(FlexWrapValue)
+		case "wrap-reverse":
+			if wrap >= 0 {
+				return
+			}
+			wrap = int(FlexWrapReverse)
+		case "balance":
+			if balance {
+				return
+			}
+			balance = true
 		}
 	}
+	if balance {
+		if wrap == int(FlexWrapReverse) {
+			cs.FlexWrap = FlexWrapReverseBalance
+		} else {
+			cs.FlexWrap = FlexWrapBalance
+		}
+		_ = dirSet
+		return
+	}
+	if wrap >= 0 {
+		cs.FlexWrap = FlexWrap(wrap)
+	}
+	_ = dirSet
 }
 
 func parseColorValue(v string) css.Color {

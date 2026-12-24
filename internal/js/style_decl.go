@@ -1487,13 +1487,26 @@ func borderShorthandsForClear(name string) []string {
 
 func flexFlowParts(value string) (direction, wrap string) {
 	direction, wrap = "row", "nowrap"
+	wrapSeen := ""
+	balance := false
 	for _, field := range splitInlineStyleTokens(strings.ToLower(strings.TrimSpace(value))) {
 		switch field {
 		case "row", "row-reverse", "column", "column-reverse":
 			direction = field
 		case "nowrap", "wrap", "wrap-reverse":
-			wrap = field
+			wrapSeen = field
+		case "balance":
+			balance = true
 		}
+	}
+	if balance {
+		if wrapSeen == "wrap-reverse" {
+			wrap = "wrap-reverse balance"
+		} else {
+			wrap = "balance"
+		}
+	} else if wrapSeen != "" {
+		wrap = wrapSeen
 	}
 	return
 }
@@ -2240,7 +2253,25 @@ func normalizeInlineProperty(name string) string {
 			return "border-" + corner + "-radius"
 		}
 	}
+	if alias, ok := webkitLegacyNameAliases[lower]; ok {
+		return alias
+	}
 	return lower
+}
+
+var webkitLegacyNameAliases = map[string]string{
+	"-webkit-align-content":  "align-content",
+	"-webkit-align-items":    "align-items",
+	"-webkit-align-self":     "align-self",
+	"-webkit-flex":           "flex",
+	"-webkit-flex-basis":     "flex-basis",
+	"-webkit-flex-direction": "flex-direction",
+	"-webkit-flex-flow":      "flex-flow",
+	"-webkit-flex-grow":      "flex-grow",
+	"-webkit-flex-shrink":    "flex-shrink",
+	"-webkit-flex-wrap":      "flex-wrap",
+	"-webkit-justify-content": "justify-content",
+	"-webkit-order":          "order",
 }
 
 func sameInlineProperty(a, b string) bool {

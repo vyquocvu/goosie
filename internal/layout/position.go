@@ -462,7 +462,7 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	case "last baseline":
 		align = "end"
 	}
-	crossReverse := s.FlexWrap == style.FlexWrapReverse
+	crossReverse := s.FlexWrap == style.FlexWrapReverse || s.FlexWrap == style.FlexWrapReverseBalance
 	if vertical && !row && s.WritingMode == "vertical-rl" {
 		crossReverse = !crossReverse
 	}
