@@ -1946,7 +1946,7 @@ func (r *Runtime) importChildNode(child *Runtime, source *goja.Object, node *dom
 	target := r.vm.NewObject()
 	proxy := r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		GetPrototypeOf: func(*goja.Object) *goja.Object {
-			prototype := r.importChildValue(child, source.Prototype(), make(map[*goja.Object]*goja.Object), depth+1)
+			prototype := r.importChildValue(child, source.Prototype(), make(map[*goja.Object]*goja.Object), 0)
 			if prototype == nil || goja.IsNull(prototype) || goja.IsUndefined(prototype) {
 				return nil
 			}
@@ -1961,10 +1961,10 @@ func (r *Runtime) importChildNode(child *Runtime, source *goja.Object, node *dom
 			if property == "attributes" && node.Element() {
 				return r.attributesObject(node)
 			}
-			return r.importChildValue(child, source.Get(property), make(map[*goja.Object]*goja.Object), depth+1)
+			return r.importChildValue(child, source.Get(property), make(map[*goja.Object]*goja.Object), 0)
 		},
 		GetSym: func(_ *goja.Object, property *goja.Symbol, _ goja.Value) goja.Value {
-			return r.importChildValue(child, source.GetSymbol(property), make(map[*goja.Object]*goja.Object), depth+1)
+			return r.importChildValue(child, source.GetSymbol(property), make(map[*goja.Object]*goja.Object), 0)
 		},
 		Set: func(_ *goja.Object, property string, assigned goja.Value, _ goja.Value) bool {
 			if err := source.Set(property, child.importParentValue(r, assigned)); err != nil {
@@ -2567,17 +2567,17 @@ func (r *Runtime) importChildBroadcastChannel(child *Runtime, source *goja.Objec
 	target := r.vm.NewObject()
 	proxy := r.vm.NewProxy(target, &goja.ProxyTrapConfig{
 		GetPrototypeOf: func(*goja.Object) *goja.Object {
-			prototype := r.importChildValue(child, source.Prototype(), make(map[*goja.Object]*goja.Object), depth+1)
+			prototype := r.importChildValue(child, source.Prototype(), make(map[*goja.Object]*goja.Object), 0)
 			if prototype == nil || goja.IsNull(prototype) || goja.IsUndefined(prototype) {
 				return nil
 			}
 			return prototype.ToObject(r.vm)
 		},
 		Get: func(_ *goja.Object, property string, _ goja.Value) goja.Value {
-			return r.importChildValue(child, source.Get(property), make(map[*goja.Object]*goja.Object), depth+1)
+			return r.importChildValue(child, source.Get(property), make(map[*goja.Object]*goja.Object), 0)
 		},
 		GetSym: func(_ *goja.Object, property *goja.Symbol, _ goja.Value) goja.Value {
-			return r.importChildValue(child, source.GetSymbol(property), make(map[*goja.Object]*goja.Object), depth+1)
+			return r.importChildValue(child, source.GetSymbol(property), make(map[*goja.Object]*goja.Object), 0)
 		},
 		Set: func(_ *goja.Object, property string, assigned goja.Value, _ goja.Value) bool {
 			return source.Set(property, child.importParentValue(r, assigned)) == nil
