@@ -5278,7 +5278,11 @@ func (r *Runtime) installInputValueAccessors(p *goja.Object) {
 		return r.vm.ToValue(node != nil && node.Data == "input" && node.InputIndeterminate)
 	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		if node := r.getNode(call.This); node != nil && node.Data == "input" {
-			node.InputIndeterminate = call.Argument(0).ToBoolean()
+			next := call.Argument(0).ToBoolean()
+			if node.InputIndeterminate != next {
+				node.InputIndeterminate = next
+				r.notifyMutation()
+			}
 		}
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE)

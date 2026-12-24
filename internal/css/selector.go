@@ -2090,7 +2090,7 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 	case "dir":
 		return matchesDirectionality(n, c.Pseudo)
 	case "default":
-		return isDefaultButton(n)
+		return isDefaultButton(n) || isDefaultCheckedControl(n)
 	case "state":
 		return n.CustomStates != nil && n.CustomStates[c.Pseudo]
 	case "heading":
@@ -2187,6 +2187,8 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 		return n.Doc != nil && n.Doc.FullscreenElement == n
 	case "checked":
 		return matchesChecked(n)
+	case "indeterminate":
+		return matchesIndeterminate(n)
 	case "required":
 		return isConstraintControl(n) && n.HasAttribute("required")
 	case "optional":
@@ -2195,22 +2197,22 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 		if n.Data == "form" || n.Data == "fieldset" {
 			return formHasInvalidControl(n)
 		}
-		return isConstraintControl(n) && constraintControlInvalid(n)
+		return isConstraintCandidate(n) && constraintControlInvalid(n)
 	case "valid":
 		if n.Data == "form" || n.Data == "fieldset" {
 			return !formHasInvalidControl(n)
 		}
-		return isConstraintControl(n) && !constraintControlInvalid(n)
+		return isConstraintCandidate(n) && !constraintControlInvalid(n)
 	case "user-invalid":
 		if n.Data == "form" || n.Data == "fieldset" {
 			return false
 		}
-		return isConstraintControl(n) && n.UserInteracted && constraintControlInvalid(n)
+		return isConstraintCandidate(n) && n.UserInteracted && constraintControlInvalid(n)
 	case "user-valid":
 		if n.Data == "form" || n.Data == "fieldset" {
 			return false
 		}
-		return isConstraintControl(n) && n.UserInteracted && !constraintControlInvalid(n)
+		return isConstraintCandidate(n) && n.UserInteracted && !constraintControlInvalid(n)
 	case "in-range":
 		return constraintControlInRange(n, false)
 	case "out-of-range":
@@ -2270,6 +2272,45 @@ func matchesReadWrite(n *dom.Node) bool {
 		return !isDisabled(n) && !n.HasAttribute("readonly")
 	}
 	return dom.IsContentEditable(n)
+}
+
+func isConstraintCandidate(n *dom.Node) bool {
+	if !isConstraintControl(n) {
+		return false
+	}
+	if isDisabled(n) || n.HasAttribute("readonly") {
+		return false
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Element() && p.Namespace == dom.NSHTML && strings.EqualFold(p.Data, "datalist") {
+			return false
+		}
+	}
+	return true
+}
+
+func isDefaultCheckedControl(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Namespace != dom.NSHTML || n.Data != "input" {
+		return false
+	}
+	typ := strings.ToLower(n.GetAttribute("type"))
+	if typ != "checkbox" && typ != "radio" {
+		return false
+	}
+	return n.HasAttribute("checked")
+}
+
+func matchesIndeterminate(n *dom.Node) bool {
+	if n == nil || !n.Element() || n.Namespace != dom.NSHTML {
+		return false
+	}
+	switch n.Data {
+	case "input":
+		return strings.EqualFold(n.GetAttribute("type"), "checkbox") && n.InputIndeterminate
+	case "progress":
+		return !n.HasAttribute("value")
+	}
+	return false
 }
 
 func isConstraintControl(n *dom.Node) bool {
