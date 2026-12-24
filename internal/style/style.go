@@ -563,6 +563,7 @@ type ComputedStyle struct {
 	FlexGrow                 float32
 	FlexShrink               float32
 	FlexBasis                float32
+	FlexLineCount            int
 	RowGap                   float32
 	ColumnGap                float32
 	BorderSpacingH           float32
@@ -717,6 +718,7 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 func resetAnonymousItemStyle(s *ComputedStyle) {
 	s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 1, -1
 	s.FlexBasisRaw = ""
+	s.FlexLineCount = 1
 	s.Order = 0
 	s.AlignSelf = ""
 	s.GridColumnSpan, s.GridRowSpan = 0, 0
@@ -736,6 +738,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.Height = -1
 	s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight = 0, 0, -1, -1
 	s.MinWidthAuto = true
+	s.FlexLineCount = 1
 	s.MarginTop, s.MarginRight, s.MarginBottom, s.MarginLeft = 0, 0, 0, 0
 	s.MarginLeftAuto, s.MarginRightAuto = false, false
 	s.PaddingTop, s.PaddingRight, s.PaddingBottom, s.PaddingLeft = 0, 0, 0, 0
@@ -794,6 +797,7 @@ func defaultStyleInit() ComputedStyle {
 		Visibility:             "visible",
 		WhiteSpace:             WhiteSpaceNormal,
 		FlexBasis:              -1,
+		FlexLineCount:          1,
 		Content:                "normal",
 		ContentRaw:             "normal",
 		BackgroundOrigin:       BgBoxPadding,
@@ -6509,6 +6513,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "flex-basis":
 		cs.FlexBasis = resolveLength(parsed, -1)
 		cs.FlexBasisRaw = strings.TrimSpace(value)
+	case "flex-line-count":
+		if n, ok := ParseFlexLineCount(value); ok {
+			cs.FlexLineCount = n
+		}
 	case "order":
 		if parsed.Type == css.ValueNumber && parsed.Num == math.Trunc(parsed.Num) {
 			cs.Order = int(parsed.Num)
@@ -9187,6 +9195,45 @@ func flexFactor(v string) (float32, bool) {
 	return clampFloat32(float64(f), 0, maxFlexFactor), true
 }
 
+func ParseFlexLineCount(value string) (int, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, false
+	}
+	if n, err := strconv.Atoi(trimmed); err == nil {
+		if n < 1 {
+			return 0, false
+		}
+		return n, true
+	}
+	parsed := css.ParseValue(trimmed)
+	if parsed.Type != css.ValueFunc {
+		return 0, false
+	}
+	lower := strings.ToLower(parsed.Func)
+	if lower != "calc" && lower != "round" && lower != "min" && lower != "max" && lower != "clamp" {
+		return 0, false
+	}
+	v, ok := css.EvalFunc(parsed.Func, parsed.Str, 16, 1440, 900)
+	if !ok {
+		return 0, false
+	}
+	if math.IsNaN(float64(v)) {
+		return 1, true
+	}
+	if math.IsInf(float64(v), 1) {
+		return 1 << 30, true
+	}
+	if math.IsInf(float64(v), -1) {
+		return 1, true
+	}
+	n := int(math.Floor(float64(v) + 0.5))
+	if n < 1 {
+		return 1, true
+	}
+	return n, true
+}
+
 func parseFlexShorthand(cs *ComputedStyle, v string) {
 	var partsBuf [8]string
 	parts := splitTopLevelSpaceBuf(v, partsBuf[:0])
@@ -9807,6 +9854,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FlexShrink = src.FlexShrink
 	case "flex-basis":
 		cs.FlexBasis, cs.FlexBasisRaw = src.FlexBasis, src.FlexBasisRaw
+	case "flex-line-count":
+		cs.FlexLineCount = src.FlexLineCount
 	case "flex":
 		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisRaw
 	case "order":

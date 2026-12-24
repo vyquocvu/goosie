@@ -601,6 +601,8 @@ func (p *calcExpr) length(tok string) (float32, bool) {
 		return float32(math.Pi), true
 	case "e":
 		return float32(math.E), true
+	case "nan":
+		return float32(math.NaN()), true
 	case "infinity", "inf":
 		return float32(math.Inf(1)), true
 	case "-infinity", "-inf":

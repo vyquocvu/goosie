@@ -662,6 +662,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("flex-basis", basis)
 	put("flex", formatCSSNumber(float64(cs.FlexGrow))+" "+formatCSSNumber(float64(cs.FlexShrink))+" "+basis)
+	lineCount := cs.FlexLineCount
+	if lineCount < 1 {
+		lineCount = 1
+	}
+	put("flex-line-count", strconv.Itoa(lineCount))
 	put("order", strconv.Itoa(cs.Order))
 	rowGap, columnGap := "normal", "normal"
 	if cs.RowGap != 0 {
@@ -5855,6 +5860,11 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 			return canonical, true
 		}
 		return "", false
+	case "flex-line-count":
+		if n, ok := style.ParseFlexLineCount(value); ok {
+			return strconv.Itoa(n), true
+		}
+		return "", false
 	}
 	if strings.EqualFold(strings.TrimSpace(prop), "font") {
 		if canonical, ok := css.FontShorthandValue(value); ok {
@@ -6568,9 +6578,8 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 	case "flex-line-count":
-		if n, err := strconv.Atoi(normalized); err == nil && n >= 1 {
-			return true
-		}
+		_, ok := style.ParseFlexLineCount(value)
+		return ok
 	case "overlay":
 		switch normalized {
 		case "auto", "none":
