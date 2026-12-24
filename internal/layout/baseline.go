@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/style"
@@ -90,15 +91,22 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		asc, _, _ := fontHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
 		return asc, true
 	}
-	var off float32
-	found := false
-	hasKids := false
+	kids := make([]ObjectID, 0, 4)
 	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		c := a.Get(kid)
 		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
 			continue
 		}
-		hasKids = true
+		kids = append(kids, kid)
+	}
+	if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
+		kids = flexBaselineCandidates(a, k, kids, last)
+	}
+	var off float32
+	found := false
+	hasKids := len(kids) > 0
+	for _, kid := range kids {
+		c := a.Get(kid)
 		o, ok := objectBaseline(a, kid, last)
 		if !ok {
 			continue
@@ -115,6 +123,77 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		return k.BorderH(), true
 	}
 	return off, found
+}
+
+func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []ObjectID {
+	if len(kids) == 0 || k.Style == nil {
+		return kids
+	}
+	ordered := make([]ObjectID, len(kids))
+	copy(ordered, kids)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return a.Get(ordered[i]).Style.Order < a.Get(ordered[j]).Style.Order
+	})
+	dir := k.Style.FlexDirection
+	reverse := dir == style.FlexRowReverse || dir == style.FlexColumnReverse
+	verticalMain := dir == style.FlexColumn || dir == style.FlexColumnReverse
+	wrap := k.Style.FlexWrap
+	wraps := wrap == style.FlexWrapValue || wrap == style.FlexWrapReverse || wrap == style.FlexWrapBalance || wrap == style.FlexWrapReverseBalance
+	var lines [][]ObjectID
+	if !wraps {
+		lines = [][]ObjectID{ordered}
+	} else {
+		limit := k.W
+		if verticalMain {
+			limit = k.H
+		}
+		base := k.W
+		var cur []ObjectID
+		var used float32
+		for _, kid := range ordered {
+			it := a.Get(kid)
+			var outer float32
+			if verticalMain {
+				outer = flexMarginTop(a, it.Style, base) + flexMarginBottom(a, it.Style, base) + it.BorderH()
+			} else {
+				outer = flexMarginLeft(a, it.Style, base) + flexMarginRight(a, it.Style, base) + it.BorderW()
+			}
+			if len(cur) > 0 && limit > 0 && used+outer > limit+0.5 {
+				lines = append(lines, cur)
+				cur = nil
+				used = 0
+			}
+			cur = append(cur, kid)
+			used += outer
+		}
+		if len(cur) > 0 {
+			lines = append(lines, cur)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	visualLines := lines
+	if wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance {
+		visualLines = make([][]ObjectID, len(lines))
+		for i := range lines {
+			visualLines[len(lines)-1-i] = lines[i]
+		}
+	}
+	var line []ObjectID
+	if last {
+		line = visualLines[len(visualLines)-1]
+	} else {
+		line = visualLines[0]
+	}
+	out := make([]ObjectID, len(line))
+	copy(out, line)
+	if reverse {
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+	}
+	return out
 }
 
 func writingSide(s *style.ComputedStyle) int {

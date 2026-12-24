@@ -1300,11 +1300,6 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		mainStartRight = !mainStartRight
 	}
 	reverse := mainStartRight
-	if orderReverse {
-		for l, r := 0, n-1; l < r; l, r = l+1, r-1 {
-			items[l], items[r] = items[r], items[l]
-		}
-	}
 
 	wrap := a.Get(id).Style.FlexWrap
 	lineOf := make([]int, n)
@@ -1622,7 +1617,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if autoMargins > 0 {
 			lead = 0
 		}
-		if mainStartRight && !orderReverse {
+		if mainStartRight {
 			for l, r := 0, len(line)-1; l < r; l, r = l+1, r-1 {
 				line[l], line[r] = line[r], line[l]
 			}

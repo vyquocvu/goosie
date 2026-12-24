@@ -2062,7 +2062,7 @@ func demandOfRun(a *Arena, r textRun, sm strutMetrics) runDemand {
 	asc, desc, lineH := fontHeights(a.Metrics, r.size, r.slot, r.lineH)
 	k := a.Get(r.obj)
 	if rm, ok := a.Metrics.(RuneMetrics); ok {
-		declaredLineHeight := k.Style != nil && (k.Style.LineHeight > 0 || k.Style.LineHeightRatio > 0 || k.Style.LineHeightEm > 0)
+		declaredLineHeight := k.Style != nil && (k.Style.LineHeight >= 0 || k.Style.LineHeightRatio > 0 || k.Style.LineHeightEm > 0)
 		runes := []rune(r.text)
 		probed := make(map[rune]bool, len(runes))
 		for i, rn := range runes {
@@ -2319,7 +2319,7 @@ func fontHeights(m Metrics, size float32, slot frame.FontSlot, styleLineHeight f
 		asc, desc, normal = size*0.8, size*0.2, size*1.2
 	}
 	lineH = normal
-	if styleLineHeight > 0 {
+	if styleLineHeight >= 0 {
 		lineH = styleLineHeight
 	}
 	return asc, desc, lineH
