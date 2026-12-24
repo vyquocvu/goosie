@@ -5577,50 +5577,51 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 		var partsBuf [8]string
 		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
+		applyInset := func(dst *float32, has *bool, pct *bool, calc *string, v css.Value, raw string) {
+			*dst = resolveLengthEm(v, 0, cs.FontSize, cs.rootFontSize)
+			*has = lengthSpecified(v)
+			*pct = v.Type == css.ValuePercentage
+			*calc = insetCalcString(v, raw)
+		}
+		ensureInsetCalc := func() *RareStyle {
+			r := cs.ensureRare()
+			return r
+		}
 		switch len(parts) {
 		case 1:
 			v := css.ParseValue(parts[0])
-			val := resolveLengthEm(v, 0, cs.FontSize, cs.rootFontSize)
-			has := lengthSpecified(v)
-			cs.Top, cs.Right, cs.Bottom, cs.Left = val, val, val, val
-			cs.HasTop, cs.HasRight, cs.HasBottom, cs.HasLeft = has, has, has, has
+			r := ensureInsetCalc()
+			applyInset(&cs.Top, &cs.HasTop, &cs.TopPct, &r.TopCalc, v, parts[0])
+			applyInset(&cs.Right, &cs.HasRight, &cs.RightPct, &r.RightCalc, v, parts[0])
+			applyInset(&cs.Bottom, &cs.HasBottom, &cs.BottomPct, &r.BottomCalc, v, parts[0])
+			applyInset(&cs.Left, &cs.HasLeft, &cs.LeftPct, &r.LeftCalc, v, parts[0])
 		case 2:
 			v0 := css.ParseValue(parts[0])
 			v1 := css.ParseValue(parts[1])
-			tb := resolveLengthEm(v0, 0, cs.FontSize, cs.rootFontSize)
-			rl := resolveLengthEm(v1, 0, cs.FontSize, cs.rootFontSize)
-			hasTB := lengthSpecified(v0)
-			hasRL := lengthSpecified(v1)
-			cs.Top, cs.Bottom = tb, tb
-			cs.Right, cs.Left = rl, rl
-			cs.HasTop, cs.HasBottom = hasTB, hasTB
-			cs.HasRight, cs.HasLeft = hasRL, hasRL
+			r := ensureInsetCalc()
+			applyInset(&cs.Top, &cs.HasTop, &cs.TopPct, &r.TopCalc, v0, parts[0])
+			applyInset(&cs.Bottom, &cs.HasBottom, &cs.BottomPct, &r.BottomCalc, v0, parts[0])
+			applyInset(&cs.Right, &cs.HasRight, &cs.RightPct, &r.RightCalc, v1, parts[1])
+			applyInset(&cs.Left, &cs.HasLeft, &cs.LeftPct, &r.LeftCalc, v1, parts[1])
 		case 3:
 			v0 := css.ParseValue(parts[0])
 			v1 := css.ParseValue(parts[1])
 			v2 := css.ParseValue(parts[2])
-			t := resolveLengthEm(v0, 0, cs.FontSize, cs.rootFontSize)
-			rl := resolveLengthEm(v1, 0, cs.FontSize, cs.rootFontSize)
-			b := resolveLengthEm(v2, 0, cs.FontSize, cs.rootFontSize)
-			cs.Top = t
-			cs.Right, cs.Left = rl, rl
-			cs.Bottom = b
-			cs.HasTop = lengthSpecified(v0)
-			cs.HasRight, cs.HasLeft = lengthSpecified(v1), lengthSpecified(v1)
-			cs.HasBottom = lengthSpecified(v2)
+			r := ensureInsetCalc()
+			applyInset(&cs.Top, &cs.HasTop, &cs.TopPct, &r.TopCalc, v0, parts[0])
+			applyInset(&cs.Right, &cs.HasRight, &cs.RightPct, &r.RightCalc, v1, parts[1])
+			applyInset(&cs.Left, &cs.HasLeft, &cs.LeftPct, &r.LeftCalc, v1, parts[1])
+			applyInset(&cs.Bottom, &cs.HasBottom, &cs.BottomPct, &r.BottomCalc, v2, parts[2])
 		case 4:
 			v0 := css.ParseValue(parts[0])
 			v1 := css.ParseValue(parts[1])
 			v2 := css.ParseValue(parts[2])
 			v3 := css.ParseValue(parts[3])
-			cs.Top = resolveLengthEm(v0, 0, cs.FontSize, cs.rootFontSize)
-			cs.Right = resolveLengthEm(v1, 0, cs.FontSize, cs.rootFontSize)
-			cs.Bottom = resolveLengthEm(v2, 0, cs.FontSize, cs.rootFontSize)
-			cs.Left = resolveLengthEm(v3, 0, cs.FontSize, cs.rootFontSize)
-			cs.HasTop = lengthSpecified(v0)
-			cs.HasRight = lengthSpecified(v1)
-			cs.HasBottom = lengthSpecified(v2)
-			cs.HasLeft = lengthSpecified(v3)
+			r := ensureInsetCalc()
+			applyInset(&cs.Top, &cs.HasTop, &cs.TopPct, &r.TopCalc, v0, parts[0])
+			applyInset(&cs.Right, &cs.HasRight, &cs.RightPct, &r.RightCalc, v1, parts[1])
+			applyInset(&cs.Bottom, &cs.HasBottom, &cs.BottomPct, &r.BottomCalc, v2, parts[2])
+			applyInset(&cs.Left, &cs.HasLeft, &cs.LeftPct, &r.LeftCalc, v3, parts[3])
 		}
 	case "inset-block":
 		a, b := logicalPair(value, 0, cs.FontSize, cs.rootFontSize)

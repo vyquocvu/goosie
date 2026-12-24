@@ -83,6 +83,9 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	info := js.LayoutBoxInfo{
 		Positioned:    positioned,
 		FixedPosition: computed != nil && computed.Position == style.PositionFixed,
+		Sticky:        computed != nil && computed.Position == style.PositionSticky,
+		StaticX:       float64(obj.StaticX),
+		StaticY:       float64(obj.StaticY),
 		PaintOrder:    paintOrder,
 		X:             float64(bx0),
 		Y:             float64(by0),

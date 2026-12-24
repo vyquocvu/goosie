@@ -20,6 +20,8 @@ type LayoutBoxInfo struct {
 	ScrollContainer                                      bool
 	Positioned                                           bool
 	FixedPosition                                        bool
+	Sticky                                               bool
+	StaticX, StaticY                                     float64
 	PaintOrder                                           int
 	Fragments                                            [][4]float64
 	TransformedRect                                      [4]float64
@@ -1780,8 +1782,12 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	curTop := r.elementScrollOffset(ancestor, "scrollTop")
 	curLeft := r.elementScrollOffset(ancestor, "scrollLeft")
 
-	relY := tInfo.Y - (aInfo.Y + aInfo.BorderTop)
-	relX := tInfo.X - (aInfo.X + aInfo.BorderLeft)
+	targetX, targetY := tInfo.X, tInfo.Y
+	if tInfo.Sticky {
+		targetX, targetY = tInfo.StaticX, tInfo.StaticY
+	}
+	relY := targetY - (aInfo.Y + aInfo.BorderTop)
+	relX := targetX - (aInfo.X + aInfo.BorderLeft)
 
 	clientH := aInfo.Height - aInfo.BorderTop - aInfo.BorderBottom
 	clientW := aInfo.Width - aInfo.BorderLeft - aInfo.BorderRight
@@ -1841,8 +1847,12 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 	padLeft := scrollPaddingPx(style, "scroll-padding-left")
 	padRight := scrollPaddingPx(style, "scroll-padding-right")
 
-	relY := tInfo.Y - originY
-	relX := tInfo.X - originX
+	targetX, targetY := tInfo.X, tInfo.Y
+	if tInfo.Sticky {
+		targetX, targetY = tInfo.StaticX, tInfo.StaticY
+	}
+	relY := targetY - originY
+	relX := targetX - originX
 
 	newY := scrollAxisTarget(relY, tInfo.Height, float64(vh), padTop, padBottom, curY, block)
 	newX := scrollAxisTarget(relX, tInfo.Width, float64(vw), padLeft, padRight, curX, inline)
