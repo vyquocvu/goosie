@@ -2105,7 +2105,7 @@ func flexRatio(a *Arena, it *Object) float32 {
 	}
 	var w, h float32
 	if a.NaturalSizes != nil {
-		if ns, ok := a.NaturalSizes[it.Node.ID]; ok && !ns.Fallback {
+		if ns, ok := a.NaturalSizes[it.Node.ID]; ok && !ns.Fallback && !ns.NoRatio {
 			w, h = ns.W, ns.H
 		}
 	}
