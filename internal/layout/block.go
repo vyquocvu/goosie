@@ -1207,7 +1207,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		var floor float32
 		if it.Style.MinWidthAuto {
-			if hasSizeContainment(it.Style) {
+			if hasSizeContainment(it.Style) || it.Style.ScrollsX() {
 				floor = 0
 			} else {
 				floor = inlineMinWidth(a, items[i].id, contentW) + extra
@@ -1304,8 +1304,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		items[i].contentW = contentWidth
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		minW := float32(0)
+		scrollMainW := it.Style == nil || it.Style.ScrollsX()
 		if it.Style.MinWidthAuto {
-			if !hasSizeContainment(it.Style) {
+			if !hasSizeContainment(it.Style) && !scrollMainW {
 				minW = inlineMinWidth(a, items[i].id, contentW) + extra
 			}
 		} else {
@@ -1314,7 +1315,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				minW += extra
 			}
 		}
-		if transferredW >= 0 && it.Style.MinWidthAuto {
+		if it.Style.MinWidthAuto && scrollMainW {
+			minW = 0
+		} else if transferredW >= 0 && it.Style.MinWidthAuto {
 			if transferredW+extra < minW {
 				minW = transferredW + extra
 			}
@@ -2888,8 +2891,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				items[i].minAutoMain = minMain
 			}
 		}
-		if !heightDeclared && it.Style.MinHeightAuto && !isReplacedElement(it) && it.Style.Overflow == style.OverflowVisible &&
-			it.Style.OverflowX == style.OverflowVisible && it.Style.OverflowY == style.OverflowVisible {
+		if !heightDeclared && it.Style.MinHeightAuto && !isReplacedElement(it) && !it.Style.ScrollsY() {
 			if minMain := it.BorderH(); minMain > items[i].minAutoMain {
 				items[i].minAutoMain = minMain
 			}
@@ -2897,8 +2899,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		if items[i].declared {
 			s := it.Style
 			if items[i].basis == 0 && items[i].grow > 0 && s != nil && s.Height == -1 && !s.HeightCalc.Set &&
-				s.MinHeightAuto && !isReplacedElement(it) && s.Overflow == style.OverflowVisible &&
-				s.OverflowX == style.OverflowVisible && s.OverflowY == style.OverflowVisible {
+				s.MinHeightAuto && !isReplacedElement(it) && !s.ScrollsY() {
 				items[i].minAutoMain = it.BorderH()
 			}
 			continue
@@ -3616,8 +3617,11 @@ func probeCrossW(a *Arena, id ObjectID, contentX, contentY, avail float32) (floa
 	contentWidth := float32(-1)
 	if srcX, right, ok := inlineExtent(a, id); ok {
 		contentWidth = right - srcX
-	} else if w := itemMaxContentW(a, id); w > 0 {
-		contentWidth = w
+	}
+	if contentWidth <= 0 {
+		if w := itemMaxContentW(a, id); w > 0 {
+			contentWidth = w
+		}
 	}
 	clearInlineLaidOut(a, id)
 	if contentWidth < 0 || contentWidth+boxW >= avail {
