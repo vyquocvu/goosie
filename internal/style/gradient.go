@@ -36,6 +36,10 @@ func (g Gradient) Empty() bool { return len(g.Stops) < 2 }
 
 func (g RadialGradient) Empty() bool { return len(g.Stops) < 2 }
 
+func ParseGradient(v string) Gradient { return parseGradient(v) }
+
+func ParseRadialGradient(v string) RadialGradient { return parseRadialGradient(v) }
+
 func parseBackground(v string) (css.Color, Gradient, RadialGradient) {
 	return parseBackgroundWithScheme(v, "")
 }

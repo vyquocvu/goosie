@@ -51,6 +51,12 @@ func ParseBorderImageSource(value string) string {
 	if u, ok := borderImageURL(v); ok {
 		return u
 	}
+	lower := strings.ToLower(v)
+	for _, prefix := range []string{"linear-gradient(", "radial-gradient(", "conic-gradient(", "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient("} {
+		if strings.HasPrefix(lower, prefix) {
+			return v
+		}
+	}
 	return ""
 }
 

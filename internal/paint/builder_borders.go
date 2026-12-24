@@ -161,8 +161,12 @@ func (b *Builder) paintBorderImage(obj *layout.Object, rect frame.Rect, opacity 
 	if s == nil || s.BorderImage.Source == "" {
 		return false
 	}
-	src, ok := obj.BorderImage.(image.Image)
-	if !ok || src == nil {
+	bi := s.BorderImage
+	src, _ := obj.BorderImage.(image.Image)
+	if src == nil {
+		src = rasterizeBorderImageSource(bi.Source, obj, rect, b.scale)
+	}
+	if src == nil {
 		return false
 	}
 	sb := src.Bounds()
@@ -170,7 +174,6 @@ func (b *Builder) paintBorderImage(obj *layout.Object, rect frame.Rect, opacity 
 	if sw <= 0 || sh <= 0 {
 		return false
 	}
-	bi := s.BorderImage
 	cut := [4]float32{}
 	for i := range cut {
 		v := bi.Slice[i]
@@ -368,4 +371,142 @@ func biTileCells(src [4]int, mode css.BorderImageRepeat, span0, span1 float64, c
 		emit(axis0, axis0+srcLen, span0, span1)
 	}
 	return out
+}
+
+func rasterizeBorderImageSource(source string, obj *layout.Object, rect frame.Rect, scale float32) image.Image {
+	g := style.ParseGradient(source)
+	rg := style.ParseRadialGradient(source)
+	if g.Empty() && rg.Empty() {
+		return nil
+	}
+	w := int(rect.W())
+	h := int(rect.H())
+	if obj != nil && obj.Style != nil {
+		bi := obj.Style.BorderImage
+		bw := obj.Style.UsedBorderWidths()
+		ox := [4]float32{}
+		if bi.HasOutset {
+			for i := range ox {
+				if bi.OutsetN[i] {
+					ox[i] = bi.Outset[i] * bw[i]
+				} else {
+					ox[i] = bi.Outset[i]
+				}
+			}
+		}
+		areaW := obj.W + obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight + ox[1] + ox[3]
+		areaH := obj.H + obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom + ox[0] + ox[2]
+		if areaW > 0 && areaH > 0 {
+			w = int(areaW*scale + 0.5)
+			h = int(areaH*scale + 0.5)
+		}
+	}
+	if w <= 0 {
+		w = 1
+	}
+	if h <= 0 {
+		h = 1
+	}
+	if w > 4096 {
+		w = 4096
+	}
+	if h > 4096 {
+		h = 4096
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	if !rg.Empty() {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				c := sampleRadialBorderGradient(rg, w, h, x, y)
+				off := y*img.Stride + x*4
+				img.Pix[off+0] = c.R
+				img.Pix[off+1] = c.G
+				img.Pix[off+2] = c.B
+				img.Pix[off+3] = c.A
+			}
+		}
+		return img
+	}
+	angle := float64(g.Angle) * math.Pi / 180
+	dirX := math.Sin(angle)
+	dirY := -math.Cos(angle)
+	half := (math.Abs(float64(w)*dirX) + math.Abs(float64(h)*dirY)) / 2
+	if half <= 0 {
+		half = 1
+	}
+	cx := float64(w) / 2
+	cy := float64(h) / 2
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			p := (float64(x)+0.5-cx)*dirX + (float64(y)+0.5-cy)*dirY
+			t := float32((p + half) / (2 * half))
+			if t < 0 {
+				t = 0
+			}
+			if t > 1 {
+				t = 1
+			}
+			c := sampleGradientStops(g.Stops, t)
+			off := y*img.Stride + x*4
+			img.Pix[off+0] = c.R
+			img.Pix[off+1] = c.G
+			img.Pix[off+2] = c.B
+			img.Pix[off+3] = c.A
+		}
+	}
+	return img
+}
+
+func sampleRadialBorderGradient(rg style.RadialGradient, w, h, x, y int) css.Color {
+	rx, ry, cxp, cyp := radialRadii(rg, float32(w), float32(h))
+	rxPx := rx * float32(w) * 0.5
+	ryPx := ry * float32(h) * 0.5
+	if rxPx <= 0 {
+		rxPx = 1
+	}
+	if ryPx <= 0 {
+		ryPx = 1
+	}
+	dx := (float32(x) + 0.5 - cxp*float32(w)) / rxPx
+	dy := (float32(y) + 0.5 - cyp*float32(h)) / ryPx
+	t := float32(math.Sqrt(float64(dx*dx + dy*dy)))
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	return sampleGradientStops(rg.Stops, t)
+}
+
+func sampleGradientStops(stops []style.GradientStop, t float32) css.Color {
+	if len(stops) == 0 {
+		return css.Color{}
+	}
+	if t <= stops[0].At {
+		return stops[0].Color
+	}
+	last := stops[len(stops)-1]
+	if t >= last.At {
+		return last.Color
+	}
+	for i := 0; i < len(stops)-1; i++ {
+		a := stops[i]
+		bb := stops[i+1]
+		if t < a.At || t > bb.At {
+			continue
+		}
+		span := bb.At - a.At
+		if span <= 0 {
+			return bb.Color
+		}
+		f := (t - a.At) / span
+		return css.Color{
+			R: uint8(float32(a.Color.R) + (float32(bb.Color.R)-float32(a.Color.R))*f + 0.5),
+			G: uint8(float32(a.Color.G) + (float32(bb.Color.G)-float32(a.Color.G))*f + 0.5),
+			B: uint8(float32(a.Color.B) + (float32(bb.Color.B)-float32(a.Color.B))*f + 0.5),
+			A: uint8(float32(a.Color.A) + (float32(bb.Color.A)-float32(a.Color.A))*f + 0.5),
+		}
+	}
+	return last.Color
 }

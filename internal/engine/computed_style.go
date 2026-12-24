@@ -5674,6 +5674,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		}
 	}
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(prop)), "-color") || strings.EqualFold(strings.TrimSpace(prop), "color") {
+		if strings.EqualFold(strings.TrimSpace(value), "transparent") {
+			return "transparent", true
+		}
 		if converted := canonicalOpaqueColor(value); converted != value {
 			return converted, true
 		}

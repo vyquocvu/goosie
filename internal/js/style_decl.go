@@ -725,7 +725,7 @@ func parseBgLayer(tokens []string, isFinal bool) (bgLayer, bool) {
 		clip:       "border-box",
 	}
 	if isFinal {
-		l.color = "rgba(0, 0, 0, 0)"
+		l.color = ""
 	}
 	var pos []string
 	var boxes []string
@@ -861,7 +861,7 @@ func parseBackgroundShorthand(value string) ([]bgLayer, bool) {
 			return nil, false
 		}
 		if len(toks) == 1 && strings.EqualFold(toks[0], "none") && len(layers) == 1 {
-			l := bgLayer{image: "none", position: "0% 0%", size: "auto", repeat: "repeat", attachment: "scroll", origin: "padding-box", clip: "border-box", color: "transparent"}
+			l := bgLayer{image: "none", position: "0% 0%", size: "auto", repeat: "repeat", attachment: "scroll", origin: "padding-box", clip: "border-box", color: "rgba(0, 0, 0, 0)"}
 			return []bgLayer{l}, true
 		}
 		parsed, ok := parseBgLayer(toks, i == len(layers)-1)
@@ -1190,7 +1190,7 @@ func expandBackgroundInlineShorthand(value string) ([]string, []string, bool) {
 			if strings.TrimSpace(l.color) != "" {
 				color = bgSerializeColor(l.color)
 			} else {
-				color = "rgba(0, 0, 0, 0)"
+				color = "transparent"
 			}
 		}
 	}
