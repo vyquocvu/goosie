@@ -101,6 +101,30 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 	}
 	if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
 		kids = flexBaselineCandidates(a, k, kids, last)
+		if writingSide(k.Style) == 0 && (k.Style.FlexDirection == style.FlexRow || k.Style.FlexDirection == style.FlexRowReverse) {
+			wantKind := flexBaselineFirst
+			if last {
+				wantKind = flexBaselineLast
+			}
+			for pass := 0; pass < 2; pass++ {
+				kind := wantKind
+				if pass == 1 {
+					kind = flexBaselineFirst
+					if wantKind == flexBaselineFirst {
+						kind = flexBaselineLast
+					}
+				}
+				for _, kid := range kids {
+					c := a.Get(kid)
+					if flexBaselineKind(flexAlignName(c.Style, k.Style.AlignItems)) != kind {
+						continue
+					}
+					if o, ok := objectBaseline(a, kid, kind == flexBaselineLast); ok {
+						return c.Y - k.Y + o, true
+					}
+				}
+			}
+		}
 	}
 	var off float32
 	found := false
