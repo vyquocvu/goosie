@@ -9178,8 +9178,22 @@ func flexFactor(v string) (float32, bool) {
 		}
 		return clampFloat32(p.Num, 0, maxFlexFactor), true
 	}
-	lower := strings.ToLower(strings.TrimSpace(v))
+	raw := strings.TrimSpace(v)
+	lower := strings.ToLower(raw)
 	if !strings.HasPrefix(lower, "calc(") || !strings.HasSuffix(lower, ")") {
+		return 0, false
+	}
+	if strings.Contains(lower, "sign(") {
+		if computedHasLengthUnitOutsideSign(raw) {
+			return 0, false
+		}
+		inner := lower[len("calc(") : len(lower)-1]
+		if f, ok := css.EvalCalc(inner, 16, 1440, 900); ok {
+			return clampFloat32(float64(f), 0, maxFlexFactor), true
+		}
+		if f, ok := resolveSignLengthExpression(raw, 16); ok {
+			return clampFloat32(float64(f), 0, maxFlexFactor), true
+		}
 		return 0, false
 	}
 	inner := lower[len("calc(") : len(lower)-1]
