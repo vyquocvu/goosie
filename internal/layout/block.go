@@ -1606,8 +1606,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		autoShare := float32(0)
+		autoTotal := float32(0)
 		if autoMargins > 0 {
 			if remaining > 0 {
+				autoTotal = remaining
 				autoShare = remaining / float32(autoMargins)
 			}
 			remaining = 0
@@ -1624,18 +1626,29 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 
 		cursor := contentX + lead
-		for _, i := range line {
+		autoSeen := 0
+		for lineIdx, i := range line {
 			it := a.Get(items[i].id)
 			mTop := flexMarginTop(a, it.Style, contentW)
 			mLeft := flexMarginLeft(a, it.Style, contentW)
 			mRight := flexMarginRight(a, it.Style, contentW)
+			autoMargin := func() float32 {
+				autoSeen++
+				if autoSeen == autoMargins {
+					return autoTotal - autoShare*float32(autoMargins-1)
+				}
+				return autoShare
+			}
 			if it.Style.MarginLeftAuto {
-				mLeft = autoShare
+				mLeft = autoMargin()
 			}
 			if it.Style.MarginRightAuto {
-				mRight = autoShare
+				mRight = autoMargin()
 			}
 			finalX := cursor + mLeft
+			if autoMargins > 0 && lineIdx == len(line)-1 && it.Style.MarginLeftAuto && !it.Style.MarginRightAuto {
+				finalX = contentX + contentW - mRight - it.BorderW()
+			}
 			prevX, prevY := it.X, it.Y
 			if it.Style.Height < 0 {
 				align := it.Style.AlignSelf
