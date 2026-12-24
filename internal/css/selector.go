@@ -1299,6 +1299,10 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 				depth := 1
 				argStart := i
 				for i < len(s) && depth > 0 {
+					if s[i] == '\\' && i+1 < len(s) {
+						i += 2
+						continue
+					}
 					if s[i] == '(' {
 						depth++
 					} else if s[i] == ')' {
@@ -1325,6 +1329,10 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 			depth := 1
 			argStart := i
 			for i < len(s) && depth > 0 {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
 				if s[i] == '(' {
 					depth++
 				} else if s[i] == ')' {
