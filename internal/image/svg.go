@@ -1221,6 +1221,38 @@ func SVGIntrinsicKind(data []byte) (hasDims, hasRatio bool) {
 	}
 }
 
+func SVGAbsoluteDims(data []byte) (w, h float64, hasW, hasH bool) {
+	if err := rejectSVGAttackSurface(data); err != nil {
+		return 0, 0, false, false
+	}
+	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimSpace(data)))
+	dec.Strict = true
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, 0, false, false
+		}
+		if start, ok := tok.(xml.StartElement); ok {
+			if start.Name.Local != "svg" {
+				return 0, 0, false, false
+			}
+			rawW := strings.TrimSpace(svgAttr(start, "width"))
+			rawH := strings.TrimSpace(svgAttr(start, "height"))
+			if rawW != "" && !strings.HasSuffix(rawW, "%") {
+				if v, ok := svgLength(rawW, 0); ok && v > 0 {
+					w, hasW = v, true
+				}
+			}
+			if rawH != "" && !strings.HasSuffix(rawH, "%") {
+				if v, ok := svgLength(rawH, 0); ok && v > 0 {
+					h, hasH = v, true
+				}
+			}
+			return w, h, hasW, hasH
+		}
+	}
+}
+
 func SVGDefersBothSides(data []byte) bool {
 	if err := rejectSVGAttackSurface(data); err != nil {
 		return false

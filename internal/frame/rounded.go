@@ -13,6 +13,36 @@ func (c Corners) Scaled(scale float32) Corners {
 	return Corners{TL: mul(c.TL), TR: mul(c.TR), BR: mul(c.BR), BL: mul(c.BL)}
 }
 
+func (c Corners) Normalized(w, h float32) Corners {
+	if c.Empty() || w <= 0 || h <= 0 {
+		return c
+	}
+	k := float32(1)
+	fit := func(sum, side float32) float32 {
+		if sum <= side || sum <= 0 {
+			return 1
+		}
+		return side / sum
+	}
+	if v := fit(c.TL.X+c.TR.X, w); v < k {
+		k = v
+	}
+	if v := fit(c.BL.X+c.BR.X, w); v < k {
+		k = v
+	}
+	if v := fit(c.TL.Y+c.BL.Y, h); v < k {
+		k = v
+	}
+	if v := fit(c.TR.Y+c.BR.Y, h); v < k {
+		k = v
+	}
+	if k >= 1 {
+		return c
+	}
+	scale := func(r Radius) Radius { return Radius{X: r.X * k, Y: r.Y * k} }
+	return Corners{TL: scale(c.TL), TR: scale(c.TR), BR: scale(c.BR), BL: scale(c.BL)}
+}
+
 func (c Corners) Shrunk(top, right, bottom, left int32) Corners {
 	sub := func(r Radius, w, h int32) Radius {
 		out := Radius{}
@@ -109,7 +139,7 @@ func (b *Bitmap) StrokeRounded(r Rect, rad Corners, top, right, bottom, left int
 		return
 	}
 	inner := Rect{X0: r.X0 + left, Y0: r.Y0 + top, X1: r.X1 - right, Y1: r.Y1 - bottom}
-	innerRad := rad.Shrunk(top, right, bottom, left)
+	innerRad := rad.Shrunk(top, right, bottom, left).Normalized(float32(inner.W()), float32(inner.H()))
 	if writes != nil {
 		*writes += int64(bounds.W()) * int64(bounds.H())
 	}

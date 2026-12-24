@@ -1774,14 +1774,29 @@ func (s *Session) attachVectorBackground(candidate *layout.Arena, i int, abs str
 	}
 	if obj.Style.BackgroundSize == style.BgSizeAuto {
 		if hasDims, _ := imgdec.SVGIntrinsicKind(data); !hasDims {
-			if rw, rh, ok := imgdec.SVGRatio(data); ok {
+			aw, ah, hasW, hasH := imgdec.SVGAbsoluteDims(data)
+			rw, rh, hasRatio := imgdec.SVGRatio(data)
+			switch {
+			case hasW && hasH:
+				natW, natH = float32(aw), float32(ah)
+			case hasW && hasRatio && rw > 0:
+				natW, natH = float32(aw), float32(aw*rh/rw)
+			case hasH && hasRatio && rh > 0:
+				natW, natH = float32(ah*rw/rh), float32(ah)
+			case hasW:
+				natW, natH = float32(aw), areaH
+			case hasH:
+				natW, natH = areaW, float32(ah)
+			case hasRatio && rw > 0 && rh > 0:
 				scale := areaW / float32(rw)
 				if s := areaH / float32(rh); s < scale {
 					scale = s
 				}
 				natW, natH = float32(rw)*scale, float32(rh)*scale
-			} else if imgdec.SVGDefersBothSides(data) {
-				natW, natH = areaW, areaH
+			default:
+				if imgdec.SVGDefersBothSides(data) {
+					natW, natH = areaW, areaH
+				}
 			}
 		}
 	}

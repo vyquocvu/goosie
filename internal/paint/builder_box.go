@@ -250,7 +250,7 @@ func (b *Builder) paintContextFor(obj *layout.Object, opacity float32) boxPaintC
 		backgroundClip: backgroundClip,
 		clipRadius: radius.Shrunk(
 			backgroundClip.Y0-rect.Y0, rect.X1-backgroundClip.X1,
-			rect.Y1-backgroundClip.Y1, backgroundClip.X0-rect.X0),
+			rect.Y1-backgroundClip.Y1, backgroundClip.X0-rect.X0).Normalized(float32(backgroundClip.W()), float32(backgroundClip.H())),
 		opacity: opacity,
 		hidden:  obj.Style.HasClip && (obj.Style.ClipTop >= obj.Style.ClipBottom || obj.Style.ClipLeft >= obj.Style.ClipRight),
 	}
@@ -295,10 +295,51 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 	}
 }
 
+func uniformStopsColor(stops []style.GradientStop) (css.Color, bool) {
+	if len(stops) < 2 {
+		return css.Color{}, false
+	}
+	c := stops[0].Color
+	for i := 1; i < len(stops); i++ {
+		if stops[i].Color != c {
+			return css.Color{}, false
+		}
+	}
+	return c, true
+}
+
+func textClipColor(s *style.ComputedStyle) (css.Color, bool) {
+	if s == nil || s.BackgroundClip != style.BgBoxText {
+		return css.Color{}, false
+	}
+	raw := strings.TrimSpace(s.BackgroundImageRaw)
+	lower := strings.ToLower(raw)
+	hasURL := raw != "" && s.BackgroundGradient.Empty() && s.BackgroundRadialGradient.Empty()
+	if hasURL {
+		return css.Color{}, false
+	}
+	if strings.Contains(lower, "url(") {
+		return css.Color{}, false
+	}
+	gradientCount := strings.Count(lower, "linear-gradient(") + strings.Count(lower, "radial-gradient(") + strings.Count(lower, "conic-gradient(")
+	if gradientCount > 1 {
+		return css.Color{}, false
+	}
+	if !s.BackgroundGradient.Empty() {
+		return uniformStopsColor(s.BackgroundGradient.Stops)
+	}
+	if !s.BackgroundRadialGradient.Empty() {
+		return uniformStopsColor(s.BackgroundRadialGradient.Stops)
+	}
+	if raw == "" && s.BackgroundColor.A > 0 {
+		return s.BackgroundColor, true
+	}
+	return css.Color{}, false
+}
+
 func solidTextClip(s *style.ComputedStyle) bool {
-	return s != nil && s.BackgroundClip == style.BgBoxText && s.BackgroundColor.A > 0 &&
-		strings.TrimSpace(s.BackgroundImageRaw) == "" &&
-		s.BackgroundGradient.Empty() && s.BackgroundRadialGradient.Empty()
+	_, ok := textClipColor(s)
+	return ok
 }
 
 func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) {

@@ -45,16 +45,16 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 		b.paintTextShadow(text, rect, s, opacity, order, levels)
 	}
 	color := s.Color
-	if solidTextClip(s) {
-		color = compositeOverBackground(color, s.BackgroundColor)
+	if clipBG, ok := textClipColor(s); ok {
+		color = compositeOverBackground(color, clipBG)
 	} else {
 		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
 			parent := b.arena.Get(pid)
 			if parent == nil || parent.Style == nil {
 				break
 			}
-			if solidTextClip(parent.Style) {
-				color = compositeOverBackground(color, parent.Style.BackgroundColor)
+			if clipBG, ok := textClipColor(parent.Style); ok {
+				color = compositeOverBackground(color, clipBG)
 				break
 			}
 		}

@@ -224,55 +224,67 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 	if areaW <= 0 || areaH <= 0 {
 		return
 	}
+	var ring *[4]float32
+	if s.BackgroundClip == style.BgBoxBorderArea && radius.Empty() {
+		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
+		ring = &[4]float32{px0, py0, px1, py1}
+	}
 	for _, t := range b.tilesFor(s, obj, areaW, areaH, true) {
-		dst := frame.RectF4(float32(t.vx0), float32(t.vy0), float32(t.vx1), float32(t.vy1)).ToDevice(b.scale)
-		if dst.Empty() {
-			continue
+		pieces := [][4]float64{{t.vx0, t.vy0, t.vx1, t.vy1}}
+		if ring != nil {
+			pieces = splitSlice([4]float64{t.vx0, t.vy0, t.vx1, t.vy1}, ring)
 		}
-		w, h := float32(t.vx1-t.vx0), float32(t.vy1-t.vy0)
-		offX := float32(t.vx0) - t.cx
-		offY := float32(t.vy0) - t.cy
-		if srg != nil {
-			rx, ry, cx, cy := radialRadii(*srg, t.tw, t.th)
-			rg := radialGradient(*srg, rx, ry, cx, cy, opacity)
-			if w > 0 && h > 0 {
-				rg.Cx = (cx*t.tw - offX) / w
-				rg.Cy = (cy*t.th - offY) / h
+		for _, pc := range pieces {
+			vx0, vy0, vx1, vy1 := pc[0], pc[1], pc[2], pc[3]
+			dst := frame.RectF4(float32(vx0), float32(vy0), float32(vx1), float32(vy1)).ToDevice(b.scale)
+			if dst.Empty() {
+				continue
 			}
-			b.list.Append(DisplayCmd{
-				Kind:           CmdRadialGradient,
-				Rect:           dst,
-				RadialGradient: rg,
-				Radius:         radius,
-				Mask:           b.resolveMaskImage(obj, dst),
-			})
-		} else {
-			fullLen := gradientLineLength(sg.Angle, t.tw, t.th)
-			g := gradient(*sg, fullLen, opacity)
-			pieceLen := gradientLineLength(sg.Angle, w, h)
-			if pieceLen > 0 && fullLen > 0 {
-				a := float64(sg.Angle) * math.Pi / 180
-				dirX, dirY := float32(math.Sin(a)), float32(-math.Cos(a))
-				pcx := (float32(t.vx0) + float32(t.vx1)) / 2
-				pcy := float32(t.vy0+t.vy1) / 2
-				tcx := t.cx + t.tw/2
-				tcy := t.cy + t.th/2
-				shift := (pcx-tcx)*dirX + (pcy-tcy)*dirY + (fullLen-pieceLen)/2
-				for i := range g.Stops {
-					at := g.Stops[i].At
-					if at > 1 {
-						at /= fullLen
-					}
-					g.Stops[i].At = (at*fullLen - shift) / pieceLen
+			w, h := float32(vx1-vx0), float32(vy1-vy0)
+			offX := float32(vx0) - t.cx
+			offY := float32(vy0) - t.cy
+			if srg != nil {
+				rx, ry, cx, cy := radialRadii(*srg, t.tw, t.th)
+				rg := radialGradient(*srg, rx, ry, cx, cy, opacity)
+				if w > 0 && h > 0 {
+					rg.Cx = (cx*t.tw - offX) / w
+					rg.Cy = (cy*t.th - offY) / h
 				}
+				b.list.Append(DisplayCmd{
+					Kind:           CmdRadialGradient,
+					Rect:           dst,
+					RadialGradient: rg,
+					Radius:         radius,
+					Mask:           b.resolveMaskImage(obj, dst),
+				})
+			} else {
+				fullLen := gradientLineLength(sg.Angle, t.tw, t.th)
+				g := gradient(*sg, fullLen, opacity)
+				pieceLen := gradientLineLength(sg.Angle, w, h)
+				if pieceLen > 0 && fullLen > 0 {
+					a := float64(sg.Angle) * math.Pi / 180
+					dirX, dirY := float32(math.Sin(a)), float32(-math.Cos(a))
+					pcx := (float32(vx0) + float32(vx1)) / 2
+					pcy := float32(vy0+vy1) / 2
+					tcx := t.cx + t.tw/2
+					tcy := t.cy + t.th/2
+					shift := (pcx-tcx)*dirX + (pcy-tcy)*dirY + (fullLen-pieceLen)/2
+					for i := range g.Stops {
+						at := g.Stops[i].At
+						if at > 1 {
+							at /= fullLen
+						}
+						g.Stops[i].At = (at*fullLen - shift) / pieceLen
+					}
+				}
+				b.list.Append(DisplayCmd{
+					Kind:     CmdGradient,
+					Rect:     dst,
+					Gradient: g,
+					Radius:   radius,
+					Mask:     b.resolveMaskImage(obj, dst),
+				})
 			}
-			b.list.Append(DisplayCmd{
-				Kind:     CmdGradient,
-				Rect:     dst,
-				Gradient: g,
-				Radius:   radius,
-				Mask:     b.resolveMaskImage(obj, dst),
-			})
 		}
 	}
 }
