@@ -446,6 +446,17 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 		if !validCondition(cond, s[condStart:newI], b) {
 			ok = false
 		}
+		if ok && b != nil && b.strict && lastPseudoElement == "part" && cond.Type == CondPseudoClass &&
+			(cond.Value == "is" || cond.Value == "where") {
+			for _, nested := range splitSelectorList(cond.Pseudo) {
+				nested = strings.TrimSpace(nested)
+				inner, innerOK := parseSelector(nested, b)
+				if !innerOK || len(inner.Parts) != 1 || selectorHasTypeOrUniversal(inner) {
+					ok = false
+					break
+				}
+			}
+		}
 		if lastPseudoElement != "" && cond.Type == CondPseudoClass {
 			if lastPseudoElement == "slotted" || cond.Value == "state" && lastPseudoElement != "part" || cond.Value == "has" {
 				ok = false
@@ -904,6 +915,17 @@ func validForgivingSelectorList(s string, b *selBudget) bool {
 		}
 	}
 	return true
+}
+
+func selectorHasTypeOrUniversal(sel Selector) bool {
+	for _, part := range sel.Parts {
+		for _, c := range part.Conditions {
+			if c.Type == CondType || c.Type == CondUniversal {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasPseudoElement(sel Selector) bool {
