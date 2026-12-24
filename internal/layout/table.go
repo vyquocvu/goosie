@@ -800,7 +800,7 @@ func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, 
 			w -= innerExtra
 		}
 	}
-	if minW := resolveBoxMinWidth(a, s, containingW); minW > 0 {
+	if minW := resolveMinWidthFor(a, obj, containingW); minW > 0 {
 		if s.BoxSizing == style.BoxSizingBorderBox {
 			minW -= innerExtra
 		}
@@ -808,7 +808,7 @@ func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, 
 			w = minW
 		}
 	}
-	if maxW := resolveBoxMaxWidth(a, s, containingW); maxW >= 0 {
+	if maxW := resolveMaxWidthFor(a, obj, containingW); maxW >= 0 {
 		if s.BoxSizing == style.BoxSizingBorderBox {
 			maxW -= innerExtra
 		}
@@ -1465,7 +1465,7 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 			maxW = w
 		}
 	}
-	if maxWidth := resolveBoxMaxWidth(a, s, containingW); maxWidth >= 0 {
+	if maxWidth := resolveMaxWidthFor(a, obj, containingW); maxWidth >= 0 {
 		maxWidth += widthChrome
 		if maxW > maxWidth {
 			maxW = maxWidth
@@ -1474,7 +1474,7 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 			minW = maxWidth
 		}
 	}
-	if minWidth := resolveBoxMinWidth(a, s, containingW); minWidth > 0 {
+	if minWidth := resolveMinWidthFor(a, obj, containingW); minWidth > 0 {
 		minWidth += widthChrome
 		if minW < minWidth {
 			minW = minWidth

@@ -1216,7 +1216,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			}
 		} else {
-			floor = resolveBoxMinWidth(a, it.Style, contentW)
+			floor = resolveMinWidthFor(a, it, contentW)
 			if it.Style.BoxSizing != style.BoxSizingBorderBox {
 				floor += extra
 			}
@@ -1310,7 +1310,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				minW = inlineMinWidth(a, items[i].id, contentW) + extra
 			}
 		} else {
-			minW = resolveBoxMinWidth(a, it.Style, contentW)
+			minW = resolveMinWidthFor(a, it, contentW)
 			if it.Style.BoxSizing != style.BoxSizingBorderBox {
 				minW += extra
 			}
@@ -2172,8 +2172,8 @@ func flexClampContentW(a *Arena, it *Object, w, containingW float32) float32 {
 	if s == nil {
 		return w
 	}
-	minW := resolveBoxMinWidth(a, s, containingW)
-	maxW := resolveBoxMaxWidth(a, s, containingW)
+	minW := resolveMinWidthFor(a, it, containingW)
+	maxW := resolveMaxWidthFor(a, it, containingW)
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		if minW >= 0 {
@@ -2422,10 +2422,10 @@ func flexStretchTransferW(a *Arena, it *Object, containingW, contentW, defH floa
 		return 0, false
 	}
 	w := defH * rw / rh
-	if maxW := resolveBoxMaxWidth(a, it.Style, contentW); maxW >= 0 && w > maxW {
+	if maxW := resolveMaxWidthFor(a, it, contentW); maxW >= 0 && w > maxW {
 		w = maxW
 	}
-	if minW := resolveBoxMinWidth(a, it.Style, contentW); minW >= 0 && w < minW {
+	if minW := resolveMinWidthFor(a, it, contentW); minW >= 0 && w < minW {
 		w = minW
 	}
 	return w, true
@@ -2475,8 +2475,8 @@ func flexContentBounds(a *Arena, obj *Object, containingW float32) (float32, flo
 	if s == nil {
 		return 0, -1
 	}
-	lo := resolveBoxMinWidth(a, s, containingW)
-	hi := resolveBoxMaxWidth(a, s, containingW)
+	lo := resolveMinWidthFor(a, obj, containingW)
+	hi := resolveMaxWidthFor(a, obj, containingW)
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		extra := obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
 		if lo >= 0 {
@@ -4089,8 +4089,8 @@ func clampIntrinsicContentWidth(a *Arena, obj *Object, width float32) float32 {
 		return width
 	}
 	extra := s.PaddingLeft + s.PaddingRight + s.UsedBorderWidths()[1] + s.UsedBorderWidths()[3]
-	minWidth := resolveBoxMinWidth(a, s, a.ViewportW)
-	maxWidth := resolveBoxMaxWidth(a, s, a.ViewportW)
+	minWidth := resolveMinWidthFor(a, obj, a.ViewportW)
+	maxWidth := resolveMaxWidthFor(a, obj, a.ViewportW)
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		if minWidth >= 0 {
 			minWidth -= extra
@@ -4722,7 +4722,7 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 	if h < 0 {
 		h = 0
 	}
-	minW, maxW := resolveBoxMinWidth(a, s, containingW), resolveBoxMaxWidth(a, s, containingW)
+	minW, maxW := resolveMinWidthFor(a, obj, containingW), resolveMaxWidthFor(a, obj, containingW)
 	minH, maxH := resolveBoxMinHeight(a, s, containingH), resolveBoxMaxHeight(a, s, containingH)
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		minW, maxW = replacedMinMax(minW, maxW, extraX)
@@ -4842,7 +4842,7 @@ func svgContentSize(a *Arena, obj *Object, containingW float32) (w, h float32, o
 	}
 	if w > 0 && h > 0 && obj.Style != nil {
 		r := h / w
-		if cw := clampReplaced(w, resolveBoxMinWidth(a, obj.Style, containingW), resolveBoxMaxWidth(a, obj.Style, containingW)); cw != w {
+		if cw := clampReplaced(w, resolveMinWidthFor(a, obj, containingW), resolveMaxWidthFor(a, obj, containingW)); cw != w {
 			w = cw
 			h = w * r
 		}
@@ -5000,8 +5000,8 @@ func clampWidth(a *Arena, obj *Object, containingW float32) {
 	if s == nil {
 		return
 	}
-	minW := resolveBoxMinWidth(a, s, containingW)
-	maxW := resolveBoxMaxWidth(a, s, containingW)
+	minW := resolveMinWidthFor(a, obj, containingW)
+	maxW := resolveMaxWidthFor(a, obj, containingW)
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		extra := obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
 		if minW >= 0 {
@@ -5530,6 +5530,72 @@ func resolveBoxHeight(a *Arena, s *style.ComputedStyle, containingH float32) flo
 		return -1
 	}
 	return pctLenV(a, s.Height, containingH)
+}
+
+func resolveMinWidthFor(a *Arena, obj *Object, containingW float32) float32 {
+	if obj == nil || obj.Style == nil {
+		return -1
+	}
+	if obj.Style.MinWidthIntrinsic != style.IntrinsicSizeNone {
+		return intrinsicSizeWidth(a, obj, obj.Style.MinWidthIntrinsic, containingW)
+	}
+	return resolveBoxMinWidth(a, obj.Style, containingW)
+}
+
+func resolveMaxWidthFor(a *Arena, obj *Object, containingW float32) float32 {
+	if obj == nil || obj.Style == nil {
+		return -1
+	}
+	if obj.Style.MaxWidthIntrinsic != style.IntrinsicSizeNone {
+		return intrinsicSizeWidth(a, obj, obj.Style.MaxWidthIntrinsic, containingW)
+	}
+	return resolveBoxMaxWidth(a, obj.Style, containingW)
+}
+
+func intrinsicSizeWidth(a *Arena, obj *Object, kind style.IntrinsicSize, containingW float32) float32 {
+	id, ok := objectID(a, obj)
+	if !ok {
+		return 0
+	}
+	s := obj.Style
+	savedMin, savedMax := s.MinWidthIntrinsic, s.MaxWidthIntrinsic
+	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = style.IntrinsicSizeNone, style.IntrinsicSizeNone
+	minW := inlineMinWidth(a, id, containingW)
+	maxW := maxContentW(a, id, true)
+	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = savedMin, savedMax
+	if minW < 0 {
+		minW = 0
+	}
+	if maxW < minW {
+		maxW = minW
+	}
+	switch kind {
+	case style.IntrinsicSizeMinContent:
+		return minW
+	case style.IntrinsicSizeMaxContent:
+		return maxW
+	case style.IntrinsicSizeFitContent:
+		if containingW < 0 {
+			return maxW
+		}
+		if containingW < minW {
+			return minW
+		}
+		if containingW > maxW {
+			return maxW
+		}
+		return containingW
+	}
+	return 0
+}
+
+func objectID(a *Arena, obj *Object) (ObjectID, bool) {
+	for i := range a.Objects {
+		if &a.Objects[i] == obj {
+			return ObjectID(i), true
+		}
+	}
+	return 0, false
 }
 
 func resolveBoxMinWidth(a *Arena, s *style.ComputedStyle, containingW float32) float32 {

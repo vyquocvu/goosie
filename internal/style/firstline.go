@@ -211,6 +211,8 @@ func filterFirstLineProperties(cs *ComputedStyle) {
 	cs.MinHeight = 0
 	cs.MaxWidth = 0
 	cs.MaxHeight = 0
+	cs.MinWidthIntrinsic = IntrinsicSizeNone
+	cs.MaxWidthIntrinsic = IntrinsicSizeNone
 
 	cs.Display = DisplayInline
 	cs.Position = PositionStatic

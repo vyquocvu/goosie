@@ -61,6 +61,39 @@ const (
 	OverflowClip
 )
 
+type IntrinsicSize uint8
+
+const (
+	IntrinsicSizeNone IntrinsicSize = iota
+	IntrinsicSizeMinContent
+	IntrinsicSizeMaxContent
+	IntrinsicSizeFitContent
+)
+
+func (k IntrinsicSize) Keyword() string {
+	switch k {
+	case IntrinsicSizeMinContent:
+		return "min-content"
+	case IntrinsicSizeMaxContent:
+		return "max-content"
+	case IntrinsicSizeFitContent:
+		return "fit-content"
+	}
+	return ""
+}
+
+func parseIntrinsicSizeKeyword(value string) IntrinsicSize {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "min-content":
+		return IntrinsicSizeMinContent
+	case "max-content":
+		return IntrinsicSizeMaxContent
+	case "fit-content", "-moz-fit-content":
+		return IntrinsicSizeFitContent
+	}
+	return IntrinsicSizeNone
+}
+
 func scrollContainerOverflow(o Overflow) bool {
 	return o == OverflowHidden || o == OverflowScroll || o == OverflowAuto
 }
@@ -493,6 +526,8 @@ type ComputedStyle struct {
 	MinHeight                float32
 	MaxWidth                 float32
 	MaxHeight                float32
+	MinWidthIntrinsic        IntrinsicSize
+	MaxWidthIntrinsic        IntrinsicSize
 	MarginTop                float32
 	MarginRight              float32
 	MarginBottom             float32
@@ -628,6 +663,7 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	s.Width = -1
 	s.Height = -1
 	s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight = 0, 0, -1, -1
+	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = IntrinsicSizeNone, IntrinsicSizeNone
 	s.MinWidthAuto = true
 	s.MarginTop, s.MarginRight, s.MarginBottom, s.MarginLeft = 0, 0, 0, 0
 	s.MarginLeftAuto, s.MarginRightAuto = false, false
@@ -3602,6 +3638,7 @@ func resetSizeSlots(cs *ComputedStyle) {
 	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
 	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
 	cs.MaxHeight, cs.MaxHeightCalc = -1, DeferredLength{}
+	cs.MinWidthIntrinsic, cs.MaxWidthIntrinsic = IntrinsicSizeNone, IntrinsicSizeNone
 }
 
 func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varExpander) {
@@ -3676,10 +3713,11 @@ func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 }
 
 func applyMinWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
-	if isFitContentKeyword(value) {
-		cs.MinWidthCalc, cs.MinWidth, cs.MinWidthAuto = DeferredLength{}, 0, true
+	if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
+		cs.MinWidthCalc, cs.MinWidth, cs.MinWidthAuto, cs.MinWidthIntrinsic = DeferredLength{}, 0, false, kw
 		return
 	}
+	cs.MinWidthIntrinsic = IntrinsicSizeNone
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MinWidthCalc, cs.MinWidth = d, 0
 		cs.MinWidthAuto = false
@@ -3705,10 +3743,11 @@ func applyMinHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 }
 
 func applyMaxWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
-	if isFitContentKeyword(value) {
-		cs.MaxWidthCalc, cs.MaxWidth = DeferredLength{}, -1
+	if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
+		cs.MaxWidthCalc, cs.MaxWidth, cs.MaxWidthIntrinsic = DeferredLength{}, -1, kw
 		return
 	}
+	cs.MaxWidthIntrinsic = IntrinsicSizeNone
 	if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.MaxWidthCalc, cs.MaxWidth = d, -1
 	} else {
@@ -3750,8 +3789,10 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 			}
 		} else if srcHeight {
 			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinHeight, src.MinHeightCalc, src.MinHeightAuto
+			cs.MinWidthIntrinsic = IntrinsicSizeNone
 		} else {
 			cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = src.MinWidth, src.MinWidthCalc, src.MinWidthAuto
+			cs.MinWidthIntrinsic = src.MinWidthIntrinsic
 		}
 		return
 	}
@@ -3764,8 +3805,10 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 			}
 		} else if srcHeight {
 			cs.MaxWidth, cs.MaxWidthCalc = src.MaxHeight, src.MaxHeightCalc
+			cs.MaxWidthIntrinsic = IntrinsicSizeNone
 		} else {
 			cs.MaxWidth, cs.MaxWidthCalc = src.MaxWidth, src.MaxWidthCalc
+			cs.MaxWidthIntrinsic = src.MaxWidthIntrinsic
 		}
 		return
 	}

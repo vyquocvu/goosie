@@ -528,7 +528,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("fill", cssColor(cs.FillColor))
 	put("stroke", cssColor(cs.StrokeColor))
 
-	if cs.MinWidthAuto {
+	if cs.MinWidthIntrinsic != style.IntrinsicSizeNone {
+		put("min-width", cs.MinWidthIntrinsic.Keyword())
+	} else if cs.MinWidthAuto {
 		put("min-width", "auto")
 	} else if cs.MinWidth >= 0 {
 		put("min-width", px(cs.MinWidth))
@@ -538,7 +540,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else if cs.MinHeight >= 0 {
 		put("min-height", px(cs.MinHeight))
 	}
-	if cs.MaxWidth >= 0 {
+	if cs.MaxWidthIntrinsic != style.IntrinsicSizeNone {
+		put("max-width", cs.MaxWidthIntrinsic.Keyword())
+	} else if cs.MaxWidth >= 0 {
 		put("max-width", px(cs.MaxWidth))
 	} else {
 		put("max-width", "none")
