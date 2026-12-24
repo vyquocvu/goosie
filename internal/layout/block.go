@@ -1097,7 +1097,7 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 	depending := func(val float32, calc style.DeferredLength) bool {
 		return isPctLength(val) || calc.FuncHasPercent()
 	}
-	if depending(s.Height, s.HeightCalc) ||
+	if s.HeightStretch || depending(s.Height, s.HeightCalc) ||
 		depending(s.MinHeight, s.MinHeightCalc) ||
 		depending(s.MaxHeight, s.MaxHeightCalc) ||
 		s.MarginTop == style.MarginAuto || s.MarginBottom == style.MarginAuto {
