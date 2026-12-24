@@ -1179,6 +1179,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		switch {
 		case s.FlexBasis >= 0:
 			basis = s.FlexBasis
+			if isPctLength(s.Width) {
+				items[i].pct = -10000 - s.Width
+			}
 		case isPctLength(s.FlexBasis):
 			basis = pctLen(a, s.FlexBasis, contentW)
 		case s.Width >= 0:
