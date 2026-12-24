@@ -1693,10 +1693,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			prevX, prevY := it.X, it.Y
 			if it.Style.Height < 0 {
-				align := it.Style.AlignSelf
-				if align == "" {
-					align = alignItems
-				}
+				align := flexAlignName(it.Style, alignItems)
 				if align == "" {
 					align = "stretch"
 				}
@@ -1883,10 +1880,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			it := a.Get(items[i].id)
 			mTop := flexMarginTop(a, it.Style, contentW)
 			mBottom := flexMarginBottom(a, it.Style, contentW)
-			align := it.Style.AlignSelf
-			if align == "" {
-				align = alignItems
-			}
+			align := flexAlignName(it.Style, alignItems)
 			if align == "" {
 				align = "stretch"
 			}
@@ -2289,11 +2283,7 @@ func flexIsStretch(s *style.ComputedStyle, alignItems string) bool {
 	if s == nil {
 		return false
 	}
-	align := s.AlignSelf
-	if align == "" {
-		align = alignItems
-	}
-	n := normalizeAxis(align)
+	n := normalizeAxis(flexAlignName(s, alignItems))
 	return n == "" || n == "stretch"
 }
 
@@ -3358,10 +3348,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			it := a.Get(items[i].id)
 			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !(flexWritingVertical(obj.Style) && hasIntrinsicRatio(it))
 			if lineCross[l] < contentW || stretchReplaced || (!flexWritingVertical(obj.Style) && !flexWritingVertical(it.Style) && items[i].crossW < lineCross[l]) {
-				alignN := it.Style.AlignSelf
-				if alignN == "" {
-					alignN = alignItems
-				}
+				alignN := flexAlignName(it.Style, alignItems)
 				if normalizeAxis(alignN) == "" && it.Style.Width < 0 && !isPctLength(it.Style.Width) {
 					w := lineCross[l] - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
 					if w < 0 {
@@ -3577,10 +3564,7 @@ func fitContentCrossW(a *Arena, id ObjectID, contentX, contentY, avail float32, 
 	if s == nil || s.Width >= 0 || isPctLength(s.Width) {
 		return 0, false
 	}
-	align := s.AlignSelf
-	if align == "" {
-		align = alignItems
-	}
+	align := flexAlignName(s, alignItems)
 	switch normalizeAxis(align) {
 	case "center", "flex-start", "flex-end":
 	default:
