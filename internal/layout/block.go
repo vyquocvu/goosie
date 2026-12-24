@@ -1350,12 +1350,16 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if free > 0 && growSum > 0 {
 			frozen := make([]bool, len(items))
 			for spare, weight := free, growSum; spare > 0 && weight > 0; {
+				shareSpace := spare
+				if weight < 1 {
+					shareSpace = spare * weight
+				}
 				var excess float32
 				for i := range items {
 					if lineOf[i] != l || items[i].grow <= 0 || frozen[i] {
 						continue
 					}
-					want := items[i].basis + spare*items[i].grow/weight
+					want := items[i].basis + shareSpace*items[i].grow/weight
 					if clamped := clampFlexBasis(a, a.Get(items[i].id), want, contentW); clamped < want {
 						excess += want - clamped
 						items[i].basis = clamped
@@ -3203,12 +3207,16 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				if weight <= 0 {
 					break
 				}
+				shareSpace := free
+				if weight < 1 {
+					shareSpace = free * weight
+				}
 				var leftover float32
 				for _, i := range line {
 					if items[i].grow <= 0 || frozen[i] {
 						continue
 					}
-					want := items[i].basis + free*items[i].grow/weight
+					want := items[i].basis + shareSpace*items[i].grow/weight
 					clamped := clampFlexMainH(a, a.Get(items[i].id), want, containerH)
 					if clamped < want-0.001 {
 						leftover += want - clamped
