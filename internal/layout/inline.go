@@ -1107,6 +1107,9 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.Style != nil && obj.Style.Display == style.DisplayNone {
 		return
 	}
+	if obj.Style != nil && hasSizeContainment(obj.Style) {
+		return
+	}
 	if obj.flags&flagInlineLaidOut != 0 {
 		return
 	}

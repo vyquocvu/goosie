@@ -117,6 +117,18 @@ func definiteH(a *Arena, id ObjectID) float32 {
 	return h
 }
 
+func hasSizeContainment(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	for _, field := range strings.Fields(strings.ToLower(s.Contain)) {
+		if field == "strict" || field == "size" {
+			return true
+		}
+	}
+	return false
+}
+
 func blockInto(a *Arena, id ObjectID, containingW float32) float32 {
 	return blockIntoInner(a, id, containingW, true)
 }
@@ -142,6 +154,15 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 		}
 		if obj.Style.Display == style.DisplayTableColumn || obj.Style.Display == style.DisplayTableColumnGroup {
 			return 0
+		}
+		if hasSizeContainment(obj.Style) {
+			if resolveBoxHeight(a, obj.Style, parentH) < 0 {
+				obj.H = 0
+			}
+			if resolveBoxWidth(a, obj.Style, containingW) < 0 && !obj.Style.WidthFitContent {
+				obj.W = 0
+			}
+			return obj.H
 		}
 		if w, h, ok := replacedSize(a, obj, containingW); ok {
 			if obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
@@ -1186,9 +1207,13 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		var floor float32
 		if it.Style.MinWidthAuto {
-			floor = inlineMinWidth(a, items[i].id, contentW) + extra
-			if items[i].basis < floor && it.Style.Width >= 0 {
-				floor = items[i].basis
+			if hasSizeContainment(it.Style) {
+				floor = 0
+			} else {
+				floor = inlineMinWidth(a, items[i].id, contentW) + extra
+				if items[i].basis < floor && it.Style.Width >= 0 {
+					floor = items[i].basis
+				}
 			}
 		} else {
 			floor = resolveBoxMinWidth(a, it.Style, contentW)
@@ -1226,15 +1251,20 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		inlineInto(a, items[i].id)
 		it = a.Get(items[i].id)
-		srcX, right, ok := inlineExtent(a, items[i].id)
 		contentWidth := float32(0)
-		if ok {
-			contentWidth = right - srcX
-		}
-		if !ok || contentWidth <= 0 {
-			if blockW := itemMaxContentW(a, items[i].id); blockW > 0 {
-				contentWidth = blockW
-				items[i].blockKids = true
+		var srcX float32
+		if !hasSizeContainment(it.Style) {
+			var right float32
+			var ok bool
+			srcX, right, ok = inlineExtent(a, items[i].id)
+			if ok {
+				contentWidth = right - srcX
+			}
+			if !ok || contentWidth <= 0 {
+				if blockW := itemMaxContentW(a, items[i].id); blockW > 0 {
+					contentWidth = blockW
+					items[i].blockKids = true
+				}
 			}
 		}
 		if contentWidth == 0 && isReplacedElement(it) {
@@ -1275,7 +1305,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		minW := float32(0)
 		if it.Style.MinWidthAuto {
-			minW = inlineMinWidth(a, items[i].id, contentW) + extra
+			if !hasSizeContainment(it.Style) {
+				minW = inlineMinWidth(a, items[i].id, contentW) + extra
+			}
 		} else {
 			minW = resolveBoxMinWidth(a, it.Style, contentW)
 			if it.Style.BoxSizing != style.BoxSizingBorderBox {
@@ -2071,6 +2103,9 @@ func flexRatio(a *Arena, it *Object) float32 {
 
 func flexIntrinsicContentH(a *Arena, it *Object) float32 {
 	if it == nil || it.Node == nil || !it.Node.Element() {
+		return 0
+	}
+	if it.Style != nil && hasSizeContainment(it.Style) {
 		return 0
 	}
 	if it.GeneratedImage {
@@ -3881,6 +3916,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 	state := setPctBase(a, -1, -1)
 	defer restorePctBase(a, state)
 	obj := a.Get(id)
+	if obj.Style != nil && hasSizeContainment(obj.Style) {
+		return 0
+	}
 	if obj.Node != nil && obj.Node.Text() {
 		return measureWord(obj.Node.DataContent, obj.Style.FontSize, a.Metrics, obj.Style.FontSlot(), obj.Style.LetterSpacing)
 	}
@@ -3921,6 +3959,14 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 				continue
 			}
 			lead, trailBox := intrinsicHorizontalEdges(a, k)
+			if k.Style != nil && hasSizeContainment(k.Style) {
+				if own := declaredOuterW(k.Style); own >= 0 {
+					if w := origin + trail + lead + own + trailBox; w > right {
+						right = w
+					}
+				}
+				continue
+			}
 			if k.Node != nil && k.Node.Text() {
 				wordW := intrinsicTextExtent(a, k, false)
 				if isSpaceWord(k.Node.DataContent) && run == 0 && shouldCollapseWhitespace(k) {
