@@ -2,6 +2,7 @@ package paint
 
 import (
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -141,6 +142,18 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 		}
 		var overflowClipBuf frame.Rect
 		childClip = b.overflowClip(obj, childClip, &overflowClipBuf)
+		var clipPathBuf frame.Rect
+		if obj.Style.Rare != nil && obj.Style.Rare.ClipPath != "" {
+			if cp, ok := b.resolveClipPathInsetRect(obj); ok {
+				clipCommands(b.list, start, cp)
+				if childClip == nil {
+					childClip = &cp
+				} else {
+					clipPathBuf = childClip.Intersection(cp)
+					childClip = &clipPathBuf
+				}
+			}
+		}
 	}
 	if recordThis {
 		b.groupHeadStack = append(b.groupHeadStack, int32(commandStart))
@@ -487,6 +500,86 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *
 	}
 	*dst = inherited.Intersection(clip)
 	return dst
+}
+
+func (b *Builder) clipPathClip(obj *layout.Object, inherited, dst *frame.Rect) *frame.Rect {
+	if obj == nil || obj.Style == nil || obj.Style.Rare == nil || obj.Style.Rare.ClipPath == "" {
+		return inherited
+	}
+	clip, ok := b.resolveClipPathInsetRect(obj)
+	if !ok {
+		return inherited
+	}
+	if inherited == nil {
+		*dst = clip
+		return dst
+	}
+	*dst = inherited.Intersection(clip)
+	return dst
+}
+
+func (b *Builder) resolveClipPathInsetRect(obj *layout.Object) (frame.Rect, bool) {
+	expr := strings.TrimSpace(obj.Style.Rare.ClipPath)
+	lower := strings.ToLower(expr)
+	if !strings.HasPrefix(lower, "inset(") {
+		return frame.Rect{}, false
+	}
+	rest := expr[len("inset("):]
+	end := strings.LastIndex(rest, ")")
+	if end < 0 {
+		return frame.Rect{}, false
+	}
+	body := strings.TrimSpace(rest[:end])
+	if roundIdx := strings.Index(strings.ToLower(body), "round"); roundIdx >= 0 {
+		body = strings.TrimSpace(body[:roundIdx])
+	}
+	fields := strings.Fields(body)
+	if len(fields) == 0 {
+		return frame.Rect{}, false
+	}
+	x0, y0, x1, y1 := obj.BorderRect()
+	w := x1 - x0
+	h := y1 - y0
+	parseLen := func(tok string, dim float32) (float32, bool) {
+		tok = strings.TrimSpace(tok)
+		if strings.HasSuffix(tok, "%") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return float32(v) * dim / 100.0, true
+		}
+		if strings.HasSuffix(tok, "px") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "px"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return float32(v), true
+		}
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			return 0, false
+		}
+		return float32(v), true
+	}
+	topV, ok := parseLen(fields[0], h)
+	if !ok {
+		return frame.Rect{}, false
+	}
+	rightV, ok := parseLen(fields[minInt(1, len(fields)-1)], w)
+	if !ok {
+		return frame.Rect{}, false
+	}
+	bottomV, ok := parseLen(fields[minInt(2, len(fields)-1)], h)
+	if !ok {
+		return frame.Rect{}, false
+	}
+	leftV, ok := parseLen(fields[minInt(3, len(fields)-1)], w)
+	if !ok {
+		return frame.Rect{}, false
+	}
+	clip := frame.RectF4(x0+leftV, y0+topV, x1-rightV, y1-bottomV).ToDevice(b.scale)
+	return clip, true
 }
 
 func establishesFixedContainingBlock(s *style.ComputedStyle) bool {

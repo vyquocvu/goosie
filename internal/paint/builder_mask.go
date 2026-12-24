@@ -48,8 +48,8 @@ func (b *Builder) resolveMaskImage(obj *layout.Object, clipRect frame.Rect) imag
 			isGrad = true
 		}
 		if src == nil && s.Rare.ClipPath != "" {
-			if poly := rasterClipPathPolygon(s.Rare.ClipPath, dw, dh, b.scale); poly != nil {
-				return poly
+			if m := rasterClipPathMask(s.Rare.ClipPath, dw, dh, b.scale); m != nil {
+				return m
 			}
 		}
 	}
@@ -352,6 +352,118 @@ func blitMaskTile(dst, src *image.RGBA, ox, oy, tw, th int) {
 			}
 		}
 	}
+}
+
+func rasterClipPathMask(expr string, w, h int, scale float32) *image.RGBA {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	lower := strings.ToLower(strings.TrimSpace(expr))
+	switch {
+	case strings.HasPrefix(lower, "inset("):
+		return rasterClipPathInset(expr, w, h, scale)
+	case strings.HasPrefix(lower, "polygon("):
+		return rasterClipPathPolygon(expr, w, h, scale)
+	default:
+		return nil
+	}
+}
+
+func rasterClipPathInset(expr string, w, h int, scale float32) *image.RGBA {
+	lower := strings.ToLower(strings.TrimSpace(expr))
+	idx := strings.Index(lower, "inset(")
+	if idx < 0 {
+		return nil
+	}
+	rest := expr[idx+len("inset("):]
+	end := strings.LastIndex(rest, ")")
+	if end < 0 {
+		return nil
+	}
+	body := strings.TrimSpace(rest[:end])
+	if roundIdx := strings.Index(strings.ToLower(body), "round"); roundIdx >= 0 {
+		body = strings.TrimSpace(body[:roundIdx])
+	}
+	fields := strings.Fields(body)
+	if len(fields) == 0 {
+		return nil
+	}
+	parseLen := func(tok string, dim float64) (float64, bool) {
+		tok = strings.TrimSpace(tok)
+		if strings.HasSuffix(tok, "%") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return v * dim / 100.0, true
+		}
+		if strings.HasSuffix(tok, "px") {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "px"), 64)
+			if err != nil {
+				return 0, false
+			}
+			return v * float64(scale), true
+		}
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			return 0, false
+		}
+		return v * float64(scale), true
+	}
+	topV, ok := parseLen(fields[0], float64(h))
+	if !ok {
+		return nil
+	}
+	rightV, ok := parseLen(fields[minInt(1, len(fields)-1)], float64(w))
+	if !ok {
+		return nil
+	}
+	bottomV, ok := parseLen(fields[minInt(2, len(fields)-1)], float64(h))
+	if !ok {
+		return nil
+	}
+	leftV, ok := parseLen(fields[minInt(3, len(fields)-1)], float64(w))
+	if !ok {
+		return nil
+	}
+	x0 := int(math.Floor(leftV))
+	y0 := int(math.Floor(topV))
+	x1 := int(math.Ceil(float64(w) - rightV))
+	y1 := int(math.Ceil(float64(h) - bottomV))
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x1 > w {
+		x1 = w
+	}
+	if y1 > h {
+		y1 = h
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	if x1 <= x0 || y1 <= y0 {
+		return out
+	}
+	for y := y0; y < y1; y++ {
+		rowOff := y * out.Stride
+		for x := x0; x < x1; x++ {
+			p := rowOff + x*4
+			out.Pix[p] = 255
+			out.Pix[p+1] = 255
+			out.Pix[p+2] = 255
+			out.Pix[p+3] = 255
+		}
+	}
+	return out
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func rasterClipPathPolygon(expr string, w, h int, scale float32) *image.RGBA {
