@@ -93,12 +93,13 @@ func (r *Runtime) installIFrameInterface(p *goja.Object) {
 		if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
 			return goja.Null()
 		}
-		if frame.IsConnected() {
-			if r.iframeConnectedContexts == nil {
-				r.iframeConnectedContexts = make(map[*dom.Node]bool)
+		if !frame.IsConnected() {
+			if r.iframeConnectedContexts[frame] {
+				return goja.Null()
 			}
-			r.iframeConnectedContexts[frame] = true
-		} else if r.iframeConnectedContexts[frame] {
+			return goja.Null()
+		}
+		if !r.iframeConnectedContexts[frame] {
 			return goja.Null()
 		}
 		return r.iframeWindow(frame)
@@ -3246,6 +3247,12 @@ func (r *Runtime) queueIFrameLoad(frame *dom.Node) {
 		return
 	}
 	r.installWindowFrameProperties()
+	if frame.IsConnected() {
+		if r.iframeConnectedContexts == nil {
+			r.iframeConnectedContexts = make(map[*dom.Node]bool)
+		}
+		r.iframeConnectedContexts[frame] = true
+	}
 	source := iframeSourceKey(frame)
 	if r.iframeLoadedSources[frame] == source {
 		return

@@ -1565,7 +1565,7 @@ func scriptChildText(node *dom.Node) string {
 	return builder.String()
 }
 
-func (r *Runtime) notifyConnected(newChild *dom.Node) {
+func (r *Runtime) notifyConnected(newChild *dom.Node, domInsertion bool) {
 	if newChild == nil {
 		return
 	}
@@ -1587,6 +1587,9 @@ func (r *Runtime) notifyConnected(newChild *dom.Node) {
 			r.prepareConnectedScript(node.Parent)
 		}
 		if connected && node.Element() && node.Namespace == dom.NSHTML {
+			if domInsertion && node.Data == "iframe" {
+				r.queueIFrameLoad(node)
+			}
 			r.maybeLoadImageInput(node, false)
 			r.prepareConnectedScript(node)
 			r.mu.Lock()

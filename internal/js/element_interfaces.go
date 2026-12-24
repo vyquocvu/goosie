@@ -2988,9 +2988,6 @@ func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domIn
 		return
 	}
 	if node.Element() {
-		if domInsertion && node.Data == "iframe" && node.IsConnected() {
-			r.queueIFrameLoad(node)
-		}
 		if domInsertion && node.Data == "script" && node.IsConnected() {
 			r.queueDynamicScript(node)
 		}
@@ -3013,7 +3010,7 @@ func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domIn
 			r.syncEventHandlerContentAttribute(node, attr.Name, attr.Value, true)
 		}
 	}
-	r.notifyConnected(node)
+	r.notifyConnected(node, domInsertion)
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
 		r.activateInsertedSubtreeWithDetailsPolicy(child, domInsertion)
 	}
