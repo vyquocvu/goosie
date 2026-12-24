@@ -272,6 +272,16 @@ func expandListStyleInlineShorthand(value string) ([]string, []string, bool) {
 	return longhands, []string{typ, position, image}, true
 }
 
+func preserveWholeShorthandValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	switch strings.ToLower(trimmed) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(lower, "var(") || strings.Contains(lower, "env(")
+}
+
 func expandInlineShorthand(name, value string) ([]string, []string, bool) {
 	if name == "border-width" || name == "border-style" || name == "border-color" {
 		return nil, nil, false
@@ -445,7 +455,7 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 			return "", false
 		}
 		for _, prop := range []struct {
-			name string
+			name     string
 			initials []string
 		}{
 			{"font-variant-ligatures", []string{"normal"}},
@@ -1903,12 +1913,14 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	if name == "list-style" && text != "" && !s.runtime.acceptsCSSOMDeclaration(name, text) {
 		return true
 	}
-	if longhands, values, ok := expandInlineShorthand(name, text); ok {
-		s.setProperty(name, "", "")
-		for i, longhand := range longhands {
-			s.setProperty(longhand, values[i], "")
+	if !preserveWholeShorthandValue(text) {
+		if longhands, values, ok := expandInlineShorthand(name, text); ok {
+			s.setProperty(name, "", "")
+			for i, longhand := range longhands {
+				s.setProperty(longhand, values[i], "")
+			}
+			return true
 		}
-		return true
 	}
 	s.setProperty(name, text, "")
 	return true
@@ -1982,12 +1994,14 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 			}
 		}
 	}
-	if longhands, values, ok := expandInlineShorthand(name, value); ok {
-		s.replaceProperty(name, "", "", true)
-		for i, longhand := range longhands {
-			s.replaceProperty(longhand, values[i], priority, values[i] == "")
+	if !preserveWholeShorthandValue(value) {
+		if longhands, values, ok := expandInlineShorthand(name, value); ok {
+			s.replaceProperty(name, "", "", true)
+			for i, longhand := range longhands {
+				s.replaceProperty(longhand, values[i], priority, values[i] == "")
+			}
+			return
 		}
-		return
 	}
 	if longhands, ok := inlineShorthandLonghands[name]; ok && value != "" {
 		for _, longhand := range longhands {
@@ -2260,18 +2274,18 @@ func normalizeInlineProperty(name string) string {
 }
 
 var webkitLegacyNameAliases = map[string]string{
-	"-webkit-align-content":  "align-content",
-	"-webkit-align-items":    "align-items",
-	"-webkit-align-self":     "align-self",
-	"-webkit-flex":           "flex",
-	"-webkit-flex-basis":     "flex-basis",
-	"-webkit-flex-direction": "flex-direction",
-	"-webkit-flex-flow":      "flex-flow",
-	"-webkit-flex-grow":      "flex-grow",
-	"-webkit-flex-shrink":    "flex-shrink",
-	"-webkit-flex-wrap":      "flex-wrap",
+	"-webkit-align-content":   "align-content",
+	"-webkit-align-items":     "align-items",
+	"-webkit-align-self":      "align-self",
+	"-webkit-flex":            "flex",
+	"-webkit-flex-basis":      "flex-basis",
+	"-webkit-flex-direction":  "flex-direction",
+	"-webkit-flex-flow":       "flex-flow",
+	"-webkit-flex-grow":       "flex-grow",
+	"-webkit-flex-shrink":     "flex-shrink",
+	"-webkit-flex-wrap":       "flex-wrap",
 	"-webkit-justify-content": "justify-content",
-	"-webkit-order":          "order",
+	"-webkit-order":           "order",
 }
 
 func sameInlineProperty(a, b string) bool {

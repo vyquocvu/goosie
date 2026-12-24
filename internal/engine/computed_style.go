@@ -5820,6 +5820,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	if isWideKeywordValue(value) {
 		return strings.TrimSpace(value), true
 	}
+	if lowerValue := strings.ToLower(value); strings.Contains(lowerValue, "var(") || strings.Contains(lowerValue, "env(") {
+		return strings.TrimSpace(value), true
+	}
 	counterProp := strings.ToLower(strings.TrimSpace(prop))
 	if counterProp == "counter-increment" || counterProp == "counter-reset" || counterProp == "counter-set" {
 		defaultValue := "1"
