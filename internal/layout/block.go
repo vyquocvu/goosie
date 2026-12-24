@@ -3375,8 +3375,21 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				if h < 0 {
 					h = 0
 				}
+				changed := h != it.H || it.DefiniteH != h
 				it.H = h
+				it.DefiniteH = h
 				it = a.Get(items[i].id)
+				if changed {
+					_, _, isFC := lookupPass(it.Style)
+					if isFC || hasStretchHeightDependency(a, items[i].id) {
+						clearInlineLaidOut(a, items[i].id)
+						blockIntoSized(a, items[i].id, it.W)
+						if !blockifiesChildren(a.Get(items[i].id).Style) {
+							inlineInto(a, items[i].id)
+						}
+						it = a.Get(items[i].id)
+					}
+				}
 			} else if it.Style.Height < 0 {
 				h := items[i].basis - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom
 				if h < 0 {
