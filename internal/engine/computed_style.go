@@ -409,6 +409,48 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	if cs.FontWeight > 0 {
 		put("font-weight", formatCSSNumber(float64(cs.FontWeight)))
 	}
+	fontShorthandOK := true
+	if v := strings.ToLower(strings.TrimSpace(rare.FontVariant)); v != "" && v != "normal" && v != "small-caps" {
+		fontShorthandOK = false
+	}
+	if v := strings.ToLower(strings.TrimSpace(rare.FontStretch)); v != "" && v != "normal" && v != "100%" {
+		switch v {
+		case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+		default:
+			fontShorthandOK = false
+		}
+	}
+	for _, v := range []struct {
+		val      string
+		initials []string
+	}{
+		{rare.FontVariantLigatures, []string{"", "normal"}},
+		{rare.FontVariantCaps, []string{"", "normal", "small-caps"}},
+		{cs.FontVariantNumeric, []string{"", "normal"}},
+		{rare.FontVariantEastAsian, []string{"", "normal"}},
+		{rare.FontVariantAlternates, []string{"", "normal"}},
+		{rare.FontVariantPosition, []string{"", "normal"}},
+		{rare.FontVariantEmoji, []string{"", "normal"}},
+		{rare.FontSizeAdjust, []string{"", "none"}},
+		{rare.FontKerning, []string{"", "auto"}},
+		{rare.FontFeatureSettings, []string{"", "normal"}},
+		{rare.FontVariationSettings, []string{"", "normal"}},
+		{rare.FontOpticalSizing, []string{"", "auto"}},
+		{rare.FontLanguageOverride, []string{"", "normal"}},
+	} {
+		val := strings.ToLower(strings.TrimSpace(v.val))
+		ok := false
+		for _, ini := range v.initials {
+			if val == ini {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			fontShorthandOK = false
+			break
+		}
+	}
 	fontParts := make([]string, 0, 6)
 	if cs.FontStyle != style.FontStyleNormal {
 		fontParts = append(fontParts, computedFontStyle(cs))
@@ -434,8 +476,12 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	if familyValue != "" {
 		fontParts = append(fontParts, familyValue)
 	}
-	if len(fontParts) > 0 {
-		put("font", strings.Join(fontParts, " "))
+	if fontShorthandOK {
+		if len(fontParts) > 0 {
+			put("font", strings.Join(fontParts, " "))
+		}
+	} else {
+		out["font"] = ""
 	}
 	if cs.LineHeight > 0 {
 		put("line-height", px(cs.LineHeight))

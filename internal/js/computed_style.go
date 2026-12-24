@@ -262,7 +262,7 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 	_ = obj.Set("cssText", "")
 	names := make([]string, 0, len(values))
 	for name, value := range values {
-		if value != "" {
+		if value != "" || name == "font" {
 			names = append(names, name)
 		}
 	}

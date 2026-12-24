@@ -34,6 +34,34 @@ func (r *Runtime) defineStyleAccessor(obj *goja.Object, node *dom.Node) {
 	_ = obj.DefineAccessorProperty("style", getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+var fontLonghandProperties = []string{
+	"font-style", "font-variant-ligatures", "font-variant-caps", "font-variant-numeric",
+	"font-variant-east-asian", "font-variant-alternates", "font-variant-position", "font-variant-emoji",
+	"font-weight", "font-stretch", "font-size", "line-height", "font-family",
+	"font-size-adjust", "font-kerning", "font-feature-settings", "font-variation-settings",
+	"font-language-override", "font-optical-sizing",
+}
+
+func isSystemFontKeyword(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "caption", "icon", "menu", "message-box", "small-caption", "status-bar", "-webkit-mini-control", "-webkit-small-control", "-webkit-control":
+		return true
+	}
+	return false
+}
+
+func isFontLonghandProperty(name string) bool {
+	switch name {
+	case "font-style", "font-variant", "font-variant-ligatures", "font-variant-caps", "font-variant-numeric",
+		"font-variant-east-asian", "font-variant-alternates", "font-variant-position", "font-variant-emoji",
+		"font-weight", "font-stretch", "font-width", "font-size", "line-height", "font-family",
+		"font-size-adjust", "font-kerning", "font-feature-settings", "font-variation-settings",
+		"font-language-override", "font-optical-sizing":
+		return true
+	}
+	return false
+}
+
 var inlineShorthandLonghands = map[string][]string{
 	"border-width": {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
 	"border-style": {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
@@ -415,6 +443,39 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 		base := inlineProperty(node, "font").value
 		if base == "" {
 			return "", false
+		}
+		for _, prop := range []struct {
+			name string
+			initials []string
+		}{
+			{"font-variant-ligatures", []string{"normal"}},
+			{"font-variant-caps", []string{"normal", "small-caps"}},
+			{"font-variant-numeric", []string{"normal"}},
+			{"font-variant-east-asian", []string{"normal"}},
+			{"font-variant-alternates", []string{"normal"}},
+			{"font-variant-position", []string{"normal"}},
+			{"font-variant-emoji", []string{"normal"}},
+			{"font-size-adjust", []string{"none"}},
+			{"font-kerning", []string{"auto"}},
+			{"font-feature-settings", []string{"normal"}},
+			{"font-variation-settings", []string{"normal"}},
+			{"font-optical-sizing", []string{"auto"}},
+			{"font-language-override", []string{"normal"}},
+		} {
+			v := strings.ToLower(strings.TrimSpace(inlineProperty(node, prop.name).value))
+			if v == "" {
+				continue
+			}
+			ok := false
+			for _, ini := range prop.initials {
+				if v == ini {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return "", true
+			}
 		}
 		variant := strings.ToLower(strings.TrimSpace(inlineProperty(node, "font-variant").value))
 		stretchValue := inlineProperty(node, "font-stretch").value
