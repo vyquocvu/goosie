@@ -1055,7 +1055,9 @@ func imposedHeightAffectsContent(a *Arena, id ObjectID) bool {
 	}
 	switch obj.Style.Display {
 	case style.DisplayFlex, style.DisplayInlineFlex:
-		return flexMainIsColumn(obj.Style) && normalizeAxis(obj.Style.JustifyContent) != ""
+		return flexMainIsColumn(obj.Style)
+	case style.DisplayGrid, style.DisplayInlineGrid:
+		return true
 	}
 	return false
 }
