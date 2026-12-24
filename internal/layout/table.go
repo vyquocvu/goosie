@@ -191,6 +191,20 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			switch {
 			case percent[i] > 0:
 				colW[i] = percent[i] * available
+				for _, c := range cells {
+					if c.col != i || c.colSpan != 1 || c.row != firstFixedRow {
+						continue
+					}
+					if cs := a.Get(c.id).Style; cs != nil && cs.BoxSizing == style.BoxSizingContentBox {
+						ubw := cs.UsedBorderWidths()
+						chrome := pctLen(a, cs.PaddingLeft, obj.W) + pctLen(a, cs.PaddingRight, obj.W) + ubw[3] + ubw[1]
+						if s.BorderCollapse {
+							chrome = pctLen(a, cs.PaddingLeft, obj.W) + pctLen(a, cs.PaddingRight, obj.W) + ubw[3]
+						}
+						colW[i] += chrome
+					}
+					break
+				}
 				fixedSum += colW[i]
 			case colFixed[i]:
 				colW[i] = colMax[i]
