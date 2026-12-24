@@ -2667,6 +2667,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	var items []item
 	containerH := definiteH(a, id)
 	gap = resolveGapV(a, obj.Style.RowGap, contentH, containerH >= 0)
+	mainDefinite := flexDefiniteCross(a, obj, contentH)
 	vMargins := float32(0)
 	growSum := float32(0)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -2705,13 +2706,19 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		var declared float32 = -1
 		switch {
 		case s.FlexBasis >= 0:
-			declared = s.FlexBasis
+			if !(!mainDefinite && strings.HasSuffix(strings.TrimSpace(s.FlexBasisRaw), "%")) {
+				declared = s.FlexBasis
+			}
 		case isPctLength(s.FlexBasis):
-			declared = pctLenV(a, s.FlexBasis, containerH)
+			if mainDefinite {
+				declared = pctLenV(a, s.FlexBasis, containerH)
+			}
 		case s.Height >= 0:
 			declared = s.Height
 		case isPctLength(s.Height):
-			declared = pctLenV(a, s.Height, containerH)
+			if mainDefinite {
+				declared = pctLenV(a, s.Height, containerH)
+			}
 		case s.HeightCalc.Set:
 			declared = resolveBoxHeight(a, s, containerH)
 		}
@@ -2747,7 +2754,6 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
-	mainDefinite := flexDefiniteCross(a, obj, contentH)
 	availForItems := contentH - vMargins - gap*float32(n-1)
 	if availForItems < 0 {
 		availForItems = 0
