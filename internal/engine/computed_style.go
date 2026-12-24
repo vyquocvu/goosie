@@ -15,6 +15,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/js"
+	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
@@ -147,18 +148,34 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 }
 
 func (s *Session) resolveStickyInsetUsedValues(n *dom.Node, cs *style.ComputedStyle, values map[string]string) {
-	if s == nil || n == nil || s.Arena == nil || cs == nil {
+	if s == nil || n == nil || cs == nil {
 		return
 	}
 	s.opMu.Lock()
 	a := s.Arena
-	id, ok := a.ForNode(n.ID)
+	id := layout.ObjectID(0)
+	ok := false
+	if a != nil {
+		id, ok = a.ForNode(n.ID)
+	}
+	s.opMu.Unlock()
 	if !ok {
+		s.refreshLayoutForCSSOMRead()
+		s.opMu.Lock()
+		a = s.Arena
+		if a == nil {
+			s.opMu.Unlock()
+			return
+		}
+		id, ok = a.ForNode(n.ID)
 		s.opMu.Unlock()
-		return
+		if !ok {
+			return
+		}
 	}
 	var vBase, hBase float32
 	var vOK, hOK bool
+	s.opMu.Lock()
 	for pid := a.Get(id).Parent; pid != 0; pid = a.Get(pid).Parent {
 		p := a.Get(pid)
 		if p == nil || p.Style == nil {
