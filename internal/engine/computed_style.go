@@ -1440,10 +1440,23 @@ func stripCalcSignCalls(field string) string {
 
 func calcExpressionHasUnit(field string) bool {
 	lower := strings.ToLower(stripCalcSignCalls(field))
-	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
-		if strings.Contains(lower, unit) {
+	for i := 0; i < len(lower); i++ {
+		if !(lower[i] >= '0' && lower[i] <= '9' || lower[i] == '.') {
+			continue
+		}
+		j := i
+		for j < len(lower) && (lower[j] >= '0' && lower[j] <= '9' || lower[j] == '.') {
+			j++
+		}
+		k := j
+		for k < len(lower) && (lower[k] >= 'a' && lower[k] <= 'z' || lower[k] == '%') {
+			k++
+		}
+		switch lower[j:k] {
+		case "%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr", "deg", "rad", "grad", "turn", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax":
 			return true
 		}
+		i = k - 1
 	}
 	return false
 }
@@ -1752,7 +1765,8 @@ func validFlexShorthand(value string) bool {
 			basisTokens++
 			continue
 		}
-		if strings.HasPrefix(field, "calc(") {
+		parsed := css.ParseValue(field)
+		if parsed.Type == css.ValueFunc {
 			if calcExpressionHasUnit(field) {
 				basisTokens++
 			} else {
@@ -1760,7 +1774,6 @@ func validFlexShorthand(value string) bool {
 			}
 			continue
 		}
-		parsed := css.ParseValue(field)
 		switch parsed.Type {
 		case css.ValueNumber:
 			if parsed.Num < 0 {
@@ -5851,6 +5864,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, true), true
 		}
+		if parsed := css.ParseValue(value); parsed.Type == css.ValueFunc {
+			return strings.TrimSpace(value), true
+		}
 	case "flex-basis":
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
@@ -6346,7 +6362,7 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		return true
 	}
 	if prop == "flex-grow" || prop == "flex-shrink" {
-		if strings.HasPrefix(normalized, "calc(") || strings.HasPrefix(normalized, "min(") || strings.HasPrefix(normalized, "max(") || strings.HasPrefix(normalized, "clamp(") {
+		if parsed := css.ParseValue(normalized); parsed.Type == css.ValueFunc {
 			return !calcExpressionHasUnit(normalized)
 		}
 		if strings.HasSuffix(normalized, ".") || strings.HasPrefix(normalized, "-") || strings.HasPrefix(normalized, "-+") {

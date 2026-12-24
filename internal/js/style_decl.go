@@ -127,10 +127,23 @@ func stripFlexSignCalls(token string) string {
 
 func flexCalcHasUnit(token string) bool {
 	lower := strings.ToLower(stripFlexSignCalls(token))
-	for _, unit := range []string{"%", "px", "em", "rem", "vw", "vh", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr"} {
-		if strings.Contains(lower, unit) {
+	for i := 0; i < len(lower); i++ {
+		if !(lower[i] >= '0' && lower[i] <= '9' || lower[i] == '.') {
+			continue
+		}
+		j := i
+		for j < len(lower) && (lower[j] >= '0' && lower[j] <= '9' || lower[j] == '.') {
+			j++
+		}
+		k := j
+		for k < len(lower) && (lower[k] >= 'a' && lower[k] <= 'z' || lower[k] == '%') {
+			k++
+		}
+		switch lower[j:k] {
+		case "%", "px", "em", "rem", "vw", "vh", "vmin", "vmax", "ex", "ch", "cm", "mm", "in", "pt", "pc", "fr", "deg", "rad", "grad", "turn", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax":
 			return true
 		}
+		i = k - 1
 	}
 	return false
 }
@@ -173,11 +186,18 @@ func expandFlexInlineShorthand(value string) ([]string, []string, bool) {
 			numbers = append(numbers, token)
 			continue
 		}
-		if parsed.Type == css.ValueFunc && !flexCalcHasUnit(token) && strings.HasPrefix(strings.ToLower(token), "calc(") {
-			if len(numbers) >= 2 {
+		if parsed.Type == css.ValueFunc {
+			if !flexCalcHasUnit(token) {
+				if len(numbers) >= 2 {
+					return nil, nil, false
+				}
+				numbers = append(numbers, token)
+				continue
+			}
+			if basis != "" {
 				return nil, nil, false
 			}
-			numbers = append(numbers, token)
+			basis = token
 			continue
 		}
 		if basis != "" {
