@@ -3864,6 +3864,8 @@ func isReplacedElement(obj *Object) bool {
 		return false
 	}
 	switch obj.Node.Data {
+	case "object":
+		return obj.Node.HasAttribute("data")
 	case "img", "input", "select", "textarea", "video", "audio", "canvas", "svg", "iframe":
 		return true
 	}
@@ -4330,7 +4332,7 @@ func replacedSize(a *Arena, obj *Object, containingW float32) (w, h float32, ok 
 		}
 		return w, h, true
 	}
-	if obj.Node.Data == "iframe" {
+	if obj.Node.Data == "iframe" || (obj.Node.Data == "object" && obj.Node.HasAttribute("data")) {
 		w, h = 300, 150
 		if wAttr := obj.Node.GetAttribute("width"); wAttr != "" {
 			if parsedW, err := strconv.ParseFloat(strings.TrimSuffix(wAttr, "px"), 32); err == nil && parsedW > 0 {
