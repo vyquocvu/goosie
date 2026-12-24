@@ -1243,6 +1243,10 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 				continue
 			}
 			spread := func(need float32, widths []float32) {
+				need -= spacingH * float32(covered-1)
+				if need < 0 {
+					need = 0
+				}
 				sum := float32(0)
 				zeros := 0
 				for col := c.col; col < int(end); col++ {
