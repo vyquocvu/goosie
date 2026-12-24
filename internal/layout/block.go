@@ -4504,12 +4504,14 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 	s := obj.Style
 	natW, natH := float32(0), float32(0)
 	sourceW, sourceH := float32(0), float32(0)
+	natNoRatio := false
 	if a.NaturalSizes != nil && obj.Node != nil {
 		if ns, found := a.NaturalSizes[obj.Node.ID]; found && !ns.Fallback {
 			if ns.FromSource {
 				sourceW, sourceH = ns.W, ns.H
 			} else {
 				natW, natH = ns.W, ns.H
+				natNoRatio = ns.NoRatio
 			}
 		}
 	}
@@ -4552,7 +4554,7 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 		ratio = 1.0 / s.AspectRatio
 	case sourceW > 0 && sourceH > 0:
 		ratio = sourceH / sourceW
-	case natW > 0 && natH > 0:
+	case !natNoRatio && natW > 0 && natH > 0:
 		ratio = natH / natW
 	case attrW > 0 && attrH > 0:
 		ratio = attrH / attrW

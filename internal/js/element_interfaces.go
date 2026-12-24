@@ -25,6 +25,7 @@ type LoadedImage struct {
 	Src           string
 	Err           error
 	Pixels        any
+	NoRatio       bool
 }
 
 func normalizeDocumentCharsetLabel(label string) string {
@@ -4546,7 +4547,7 @@ func (r *Runtime) applyImageResult(node *dom.Node, st *imageLoadState, res Loade
 	sink := r.opts.ImagePixelSink
 	r.mu.Unlock()
 	if sink != nil {
-		sink(node, st.src, res.Pixels)
+		sink(node, st.src, res)
 	}
 	dom.DispatchEvent(node, dom.NewTrustedEvent("load", false, false))
 }

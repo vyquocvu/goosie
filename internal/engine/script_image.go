@@ -138,29 +138,47 @@ func (s *Session) decodeScriptImage(src string, done func(js.LoadedImage)) {
 		return
 	}
 	w, h := b.Dx(), b.Dy()
-	if hasDims, hasRatio := imgdec.SVGIntrinsicKind(data); !hasDims && hasRatio {
-		if rw, rh, ok := imgdec.SVGRatio(data); ok && rw > 0 && rh > 0 {
-			scale := min(300/rw, 150/rh)
-			w, h = int(rw*scale+0.5), int(rh*scale+0.5)
+	noRatio := false
+	if imgdec.IsSVG(data) {
+		hasDims, hasRatio := imgdec.SVGIntrinsicKind(data)
+		if !hasDims && hasRatio {
+			if rw, rh, ok := imgdec.SVGRatio(data); ok && rw > 0 && rh > 0 {
+				scale := min(300/rw, 150/rh)
+				w, h = int(rw*scale+0.5), int(rh*scale+0.5)
+			}
+		}
+		if !hasRatio && !hasDims {
+			noRatio = true
 		}
 	}
-	done(js.LoadedImage{Src: src, Width: w, Height: h, Pixels: img})
+	done(js.LoadedImage{Src: src, Width: w, Height: h, Pixels: img, NoRatio: noRatio})
 }
 
 type scriptImagePixels struct {
-	node   *dom.Node
-	nodeID dom.NodeID
-	rawSrc string
-	image  stdimage.Image
-	w, h   int
+	node    *dom.Node
+	nodeID  dom.NodeID
+	rawSrc  string
+	image   stdimage.Image
+	w, h    int
+	noRatio bool
 }
 
 func (s *Session) retainScriptImage(node *dom.Node, rawSrc string, pixels any) {
 	if s == nil || node == nil || pixels == nil {
 		return
 	}
-	img, ok := pixels.(stdimage.Image)
-	if !ok {
+	noRatio := false
+	var img stdimage.Image
+	switch v := pixels.(type) {
+	case js.LoadedImage:
+		img, _ = v.Pixels.(stdimage.Image)
+		noRatio = v.NoRatio
+	case stdimage.Image:
+		img = v
+	default:
+		return
+	}
+	if img == nil {
 		return
 	}
 	b := img.Bounds()
@@ -172,12 +190,13 @@ func (s *Session) retainScriptImage(node *dom.Node, rawSrc string, pixels any) {
 		s.pendingScriptImgs = make(map[dom.NodeID]scriptImagePixels)
 	}
 	s.pendingScriptImgs[node.ID] = scriptImagePixels{
-		node:   node,
-		nodeID: node.ID,
-		rawSrc: rawSrc,
-		image:  img,
-		w:      b.Dx(),
-		h:      b.Dy(),
+		node:    node,
+		nodeID:  node.ID,
+		rawSrc:  rawSrc,
+		image:   img,
+		w:       b.Dx(),
+		h:       b.Dy(),
+		noRatio: noRatio,
 	}
 	s.scriptImgsLayoutPending = true
 	s.imgMu.Unlock()
@@ -210,7 +229,7 @@ func (s *Session) drainScriptImages() (layoutPending bool) {
 			s.scriptImgs = make(map[dom.NodeID]scriptImagePixels)
 		}
 		s.images[id] = e.image
-		s.decodedNatural[id] = layout.NaturalSize{W: float32(e.w), H: float32(e.h)}
+		s.decodedNatural[id] = layout.NaturalSize{W: float32(e.w), H: float32(e.h), NoRatio: e.noRatio}
 		s.syncNaturalSizeLocked(id)
 		s.scriptImgs[id] = e
 		changed = true

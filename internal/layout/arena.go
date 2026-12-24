@@ -231,6 +231,7 @@ type NaturalSize struct {
 	W, H       float32
 	FromSource bool
 	Fallback   bool
+	NoRatio    bool
 }
 
 func NewArena() *Arena {

@@ -76,6 +76,7 @@ type Session struct {
 	bgNoRatio               map[string]bool
 	imageCache              map[string]stdimage.Image
 	svgFallback             map[string]bool
+	svgNoRatio              map[string]bool
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
@@ -1275,7 +1276,7 @@ func decodeFontDataURL(u string) ([]byte, error) {
 		if len(payload) > maxFontBytes*3 {
 			return nil, fmt.Errorf("engine: data URI payload exceeds font byte limit")
 		}
-		s, decErr := url.PathUnescape(payload)
+		s, decErr := lenientPathUnescape(payload)
 		if decErr != nil {
 			return nil, fmt.Errorf("engine: data URI escape: %w", decErr)
 		}
@@ -1438,6 +1439,7 @@ func (s *Session) initImageMaps() {
 	s.bgNoRatio = make(map[string]bool)
 	s.imageCache = make(map[string]stdimage.Image)
 	s.svgFallback = make(map[string]bool)
+	s.svgNoRatio = make(map[string]bool)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -1641,15 +1643,23 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 				return
 			}
 			fallback := false
+			noRatio := false
 			if imgdec.IsSVG(data) {
 				hasDims, hasRatio := imgdec.SVGIntrinsicKind(data)
 				fallback = !hasDims && !hasRatio
+				noRatio = !hasDims && !hasRatio
 			}
 			mu.Lock()
 			loaded++
 			byURL[u] = img
 			if fallback {
 				s.svgFallback[u] = true
+			}
+			if noRatio {
+				if s.svgNoRatio == nil {
+					s.svgNoRatio = make(map[string]bool)
+				}
+				s.svgNoRatio[u] = true
 			}
 			mu.Unlock()
 		}()
@@ -1736,7 +1746,8 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			continue
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
-			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy()), Fallback: s.svgFallback[r.abs]}
+			noRatio := s.svgNoRatio[r.abs]
+			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy()), NoRatio: noRatio}
 			s.syncNaturalSizeLocked(r.id)
 			s.images[r.id] = img
 		}
@@ -3331,7 +3342,7 @@ func decodeDataScriptURL(raw string) (string, bool) {
 	default:
 		return "", false
 	}
-	decodedPayload, err := url.PathUnescape(payload)
+	decodedPayload, err := lenientPathUnescape(payload)
 	if err != nil {
 		return "", false
 	}

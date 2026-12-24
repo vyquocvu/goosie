@@ -9,6 +9,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
+	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
@@ -112,7 +113,80 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		info.ScrollWidth, info.ScrollHeight = width, height
 		info.ScrollContainer = true
 	}
+	if r, ok := s.transformedBorderRect(n, arena, styles, bx0, by0, bx1, by1); ok {
+		info.HasTransformedRect = true
+		info.TransformedRect = r
+	}
 	return info, true
+}
+
+func (s *Session) transformedBorderRect(n *dom.Node, arena *layout.Arena, styles map[dom.NodeID]*style.ComputedStyle, bx0, by0, bx1, by1 float32) ([4]float64, bool) {
+	if n == nil || arena == nil {
+		return [4]float64{}, false
+	}
+	has := false
+	for cur := n; cur != nil; cur = cur.Parent {
+		cs := styles[cur.ID]
+		if cs != nil && len(cs.Transform) > 0 {
+			has = true
+			break
+		}
+		if cur.Data == "html" || cur.Data == "body" {
+		}
+	}
+	if !has {
+		return [4]float64{}, false
+	}
+	type tstep struct {
+		mat frame.Matrix3x2
+	}
+	chain := make([]frame.Matrix3x2, 0, 4)
+	for cur := n; cur != nil; cur = cur.Parent {
+		cs := styles[cur.ID]
+		if cs == nil || len(cs.Transform) == 0 {
+			if cur.Type == dom.NodeDocument {
+				break
+			}
+			continue
+		}
+		id, ok := arena.ForNode(cur.ID)
+		if !ok {
+			if cur.Type == dom.NodeDocument {
+				break
+			}
+			continue
+		}
+		obj := arena.Get(id)
+		if obj == nil {
+			if cur.Type == dom.NodeDocument {
+				break
+			}
+			continue
+		}
+		ox0, oy0, ox1, oy1 := obj.BorderRect()
+		w := ox1 - ox0
+		h := oy1 - oy0
+		if w <= 0 || h <= 0 {
+			w = bx1 - bx0
+			h = by1 - by0
+		}
+		mat := paint.ResolveTransformAt(cs.Transform, cs.TransformOrigin, ox0, oy0, w, h)
+		if !mat.IsIdentity() {
+			chain = append(chain, mat)
+		}
+		if cur.Type == dom.NodeDocument {
+			break
+		}
+	}
+	if len(chain) == 0 {
+		return [4]float64{}, false
+	}
+	mat := frame.MatrixIdentity
+	for _, m := range chain {
+		mat = m.Multiply(mat)
+	}
+	r := mat.TransformRect(frame.RectF4(bx0, by0, bx1, by1))
+	return [4]float64{float64(r.X0), float64(r.Y0), float64(r.X1 - r.X0), float64(r.Y1 - r.Y0)}, true
 }
 
 func (s *Session) textControlScrollExtents(n *dom.Node, obj *layout.Object) (float64, float64, bool) {
@@ -341,6 +415,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 		return
 	}
 	s.clearDetachedFocus()
+	scriptImgsPending := s.drainScriptImages()
 	_ = s.flushCSSOMStyles(false)
 	s.opMu.Lock()
 	if s.jsRT != nil && s.Arena != nil && s.Arena.HasViewportDependentPos {
@@ -348,14 +423,14 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 			s.layoutDirty.Store(true)
 		}
 	}
-	pending := s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || s.Doc != nil && s.Doc.FullStyleDirty
+	pending := scriptImgsPending || s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || (s.Doc != nil && s.Doc.FullStyleDirty)
 	s.opMu.Unlock()
 	if !pending {
 		return
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.Doc == nil || (!s.layoutDirty.Load() && !s.styleDirty.Load() && !s.focusStylePending && !s.Doc.FullStyleDirty) {
+	if s.Doc == nil || (!scriptImgsPending && !s.layoutDirty.Load() && !s.styleDirty.Load() && !s.focusStylePending && !s.Doc.FullStyleDirty) {
 		return
 	}
 	if s.focusStylePending {
@@ -394,8 +469,12 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 			s.workCounts.styleNodeVisits.Add(uint64(len(styles)))
 		}
 	}
+	if scriptImgsPending {
+		layoutStyleChanged = true
+	}
 	if !layoutStyleChanged {
 		s.layoutDirty.Store(false)
+		s.clearScriptImgsLayoutPending()
 		return
 	}
 	candidate := s.buildLayoutWithGeneratedImages(s.animatedLayoutStyles())
@@ -410,6 +489,7 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	s.arenaTreeSeq = treeSeq
 	s.workCounts.layoutBuilds.Add(1)
 	s.layoutDirty.Store(false)
+	s.clearScriptImgsLayoutPending()
 }
 
 func (s *Session) offsetParentNode(n *dom.Node) *dom.Node {

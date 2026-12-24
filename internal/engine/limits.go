@@ -1100,6 +1100,41 @@ func AddressBlocked(ip stdnet.IP) bool {
 	return false
 }
 
+func lenientPathUnescape(s string) (string, error) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+2 < len(s) {
+			hi, ok1 := fromHex(s[i+1])
+			lo, ok2 := fromHex(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte('%')
+	}
+	return b.String(), nil
+}
+
+func fromHex(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
 func decodeDataImageURL(u string) ([]byte, error) {
 	rest := strings.TrimPrefix(u, "data:")
 	comma := strings.IndexByte(rest, ',')
@@ -1134,7 +1169,7 @@ func decodeDataImageURL(u string) ([]byte, error) {
 		if len(payload) > imgdec.MaxEncodedImageBytes*3 {
 			return nil, fmt.Errorf("engine: data URI payload exceeds image byte limit")
 		}
-		s, err := url.PathUnescape(payload)
+		s, err := lenientPathUnescape(payload)
 		if err != nil {
 			return nil, fmt.Errorf("engine: data URI percent-decoding: %w", err)
 		}

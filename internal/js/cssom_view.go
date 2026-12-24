@@ -22,6 +22,8 @@ type LayoutBoxInfo struct {
 	FixedPosition                                        bool
 	PaintOrder                                           int
 	Fragments                                            [][4]float64
+	TransformedRect                                      [4]float64
+	HasTransformedRect                                   bool
 }
 
 type LayoutGeometryProvider func(node *dom.Node) (info LayoutBoxInfo, ok bool)
@@ -201,6 +203,10 @@ func (r *Runtime) clientRectFromInfo(info LayoutBoxInfo) [4]float64 {
 	r.scrollMu.Lock()
 	x, y := r.windowScrollX, r.windowScrollY
 	r.scrollMu.Unlock()
+	if info.HasTransformedRect {
+		tr := info.TransformedRect
+		return [4]float64{tr[0] - x, tr[1] - y, tr[2], tr[3]}
+	}
 	return [4]float64{info.X - x, info.Y - y, info.Width, info.Height}
 }
 
