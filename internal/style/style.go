@@ -3938,11 +3938,168 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 		case "left", "right", "center", "justify":
 			out = append(out, css.Declaration{Property: "text-align", Value: v, Parsed: css.ParseValue(v)})
 		}
+	case "table":
+		borderAttr := n.GetAttribute("border")
+		hasBorder := n.HasAttribute("border")
+		frameAttr := strings.ToLower(strings.TrimSpace(n.GetAttribute("frame")))
+		rulesAttr := strings.ToLower(strings.TrimSpace(n.GetAttribute("rules")))
+		if hasBorder {
+			bw := 1
+			borderStr := strings.TrimSpace(borderAttr)
+			if borderStr == "" {
+				bw = 1
+			} else if parsedBW, err := strconv.Atoi(borderStr); err == nil {
+				if parsedBW < 0 {
+					bw = 1
+				} else if parsedBW > 1000 {
+					bw = 1000
+				} else {
+					bw = parsedBW
+				}
+			} else {
+				bw = 1
+			}
+			borderColor := "rgb(128, 128, 128)"
+			borderStyle := "outset"
+			if rulesAttr == "groups" && bw == 0 && frameAttr != "box" && frameAttr != "border" {
+				borderStyle = "hidden"
+			}
+			if frameAttr == "box" || frameAttr == "border" {
+				borderStyle = "outset"
+				if bw == 0 {
+					bw = 1
+				}
+				if rulesAttr == "groups" && strings.TrimSpace(borderAttr) == "0" {
+					borderColor = "rgb(0, 0, 0)"
+				}
+			}
+			add("border-top-color", borderColor)
+			add("border-right-color", borderColor)
+			add("border-bottom-color", borderColor)
+			add("border-left-color", borderColor)
+			addDecl := func(prop, v string) {
+				out = append(out, css.Declaration{Property: prop, Value: v, Parsed: css.ParseValue(v)})
+			}
+			addDecl("border-top-style", borderStyle)
+			addDecl("border-right-style", borderStyle)
+			addDecl("border-bottom-style", borderStyle)
+			addDecl("border-left-style", borderStyle)
+			bwStr := strconv.Itoa(bw) + "px"
+			addDecl("border-top-width", bwStr)
+			addDecl("border-right-width", bwStr)
+			addDecl("border-bottom-width", bwStr)
+			addDecl("border-left-width", bwStr)
+			switch frameAttr {
+			case "hsides":
+				addDecl("border-left-style", "hidden")
+				addDecl("border-right-style", "hidden")
+				addDecl("border-top-style", "outset")
+				addDecl("border-bottom-style", "outset")
+			case "vsides":
+				addDecl("border-top-style", "hidden")
+				addDecl("border-bottom-style", "hidden")
+				addDecl("border-left-style", "outset")
+				addDecl("border-right-style", "outset")
+			case "void":
+				addDecl("border-top-style", "hidden")
+				addDecl("border-right-style", "hidden")
+				addDecl("border-bottom-style", "hidden")
+				addDecl("border-left-style", "hidden")
+			case "above":
+				addDecl("border-left-style", "hidden")
+				addDecl("border-right-style", "hidden")
+				addDecl("border-bottom-style", "hidden")
+				addDecl("border-top-style", "outset")
+			case "below":
+				addDecl("border-left-style", "hidden")
+				addDecl("border-right-style", "hidden")
+				addDecl("border-top-style", "hidden")
+				addDecl("border-bottom-style", "outset")
+			case "lhs":
+				addDecl("border-top-style", "hidden")
+				addDecl("border-right-style", "hidden")
+				addDecl("border-bottom-style", "hidden")
+				addDecl("border-left-style", "outset")
+			case "rhs":
+				addDecl("border-top-style", "hidden")
+				addDecl("border-left-style", "hidden")
+				addDecl("border-bottom-style", "hidden")
+				addDecl("border-right-style", "outset")
+			}
+		} else if rulesAttr != "" && rulesAttr != "none" {
+			addDecl := func(prop, v string) {
+				out = append(out, css.Declaration{Property: prop, Value: v, Parsed: css.ParseValue(v)})
+			}
+			addDecl("border-top-style", "hidden")
+			addDecl("border-right-style", "hidden")
+			addDecl("border-bottom-style", "hidden")
+			addDecl("border-left-style", "hidden")
+			add("border-top-color", "rgb(0, 0, 0)")
+			add("border-right-color", "rgb(0, 0, 0)")
+			add("border-bottom-color", "rgb(0, 0, 0)")
+			add("border-left-color", "rgb(0, 0, 0)")
+		}
 	case "td", "th":
+		var tableNode *dom.Node
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Data == "table" {
+				tableNode = p
 				addLen("padding", p.GetAttribute("cellpadding"))
 				break
+			}
+		}
+		if tableNode != nil {
+			hasBorder := tableNode.HasAttribute("border")
+			rulesAttr := strings.ToLower(strings.TrimSpace(tableNode.GetAttribute("rules")))
+			addDecl := func(prop, v string) {
+				out = append(out, css.Declaration{Property: prop, Value: v, Parsed: css.ParseValue(v)})
+			}
+			if hasBorder {
+				add("border-top-color", "rgb(128, 128, 128)")
+				add("border-right-color", "rgb(128, 128, 128)")
+				add("border-bottom-color", "rgb(128, 128, 128)")
+				add("border-left-color", "rgb(128, 128, 128)")
+				addDecl("border-top-width", "1px")
+				addDecl("border-right-width", "1px")
+				addDecl("border-bottom-width", "1px")
+				addDecl("border-left-width", "1px")
+				addDecl("border-top-style", "inset")
+				addDecl("border-right-style", "inset")
+				addDecl("border-bottom-style", "inset")
+				addDecl("border-left-style", "inset")
+			}
+			switch rulesAttr {
+			case "all":
+				add("border-top-color", "rgb(128, 128, 128)")
+				add("border-right-color", "rgb(128, 128, 128)")
+				add("border-bottom-color", "rgb(128, 128, 128)")
+				add("border-left-color", "rgb(128, 128, 128)")
+				addDecl("border-top-width", "1px")
+				addDecl("border-right-width", "1px")
+				addDecl("border-bottom-width", "1px")
+				addDecl("border-left-width", "1px")
+				addDecl("border-top-style", "solid")
+				addDecl("border-right-style", "solid")
+				addDecl("border-bottom-style", "solid")
+				addDecl("border-left-style", "solid")
+			case "rows":
+				add("border-top-color", "rgb(128, 128, 128)")
+				add("border-bottom-color", "rgb(128, 128, 128)")
+				addDecl("border-top-width", "1px")
+				addDecl("border-bottom-width", "1px")
+				addDecl("border-top-style", "solid")
+				addDecl("border-bottom-style", "solid")
+			case "cols":
+				add("border-left-color", "rgb(128, 128, 128)")
+				add("border-right-color", "rgb(128, 128, 128)")
+				addDecl("border-left-width", "1px")
+				addDecl("border-right-width", "1px")
+				addDecl("border-left-style", "solid")
+				addDecl("border-right-style", "solid")
+			case "groups":
+				// group borders handled at row-group/col-group level; leave cells alone
+			case "none":
+				// no cell borders
 			}
 		}
 		switch v := strings.ToLower(strings.TrimSpace(n.GetAttribute("align"))); v {

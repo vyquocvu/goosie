@@ -401,6 +401,31 @@ func drawBorder(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame
 			}
 			continue
 		}
+		if s.spec.Style == paint.BorderStyleDouble && widths[s.idx] >= 3 {
+			w := widths[s.idx]
+			band := w / 3
+			if band < 1 {
+				band = 1
+			}
+			colour := borderEdgeColor(s.spec, s.idx, c.Opacity)
+			if colour.A() != 0 {
+				switch s.idx {
+				case 0:
+					out.FillRect(frame.Rect4(box.X0, box.Y0, box.X1, box.Y0+band), colour, nil)
+					out.FillRect(frame.Rect4(box.X0, box.Y0+w-band, box.X1, box.Y0+w), colour, nil)
+				case 2:
+					out.FillRect(frame.Rect4(box.X0, box.Y1-w, box.X1, box.Y1-w+band), colour, nil)
+					out.FillRect(frame.Rect4(box.X0, box.Y1-band, box.X1, box.Y1), colour, nil)
+				case 3:
+					out.FillRect(frame.Rect4(box.X0, box.Y0, box.X0+band, box.Y1), colour, nil)
+					out.FillRect(frame.Rect4(box.X0+w-band, box.Y0, box.X0+w, box.Y1), colour, nil)
+				case 1:
+					out.FillRect(frame.Rect4(box.X1-w, box.Y0, box.X1-w+band, box.Y1), colour, nil)
+					out.FillRect(frame.Rect4(box.X1-band, box.Y0, box.X1, box.Y1), colour, nil)
+				}
+			}
+			continue
+		}
 		colour := borderEdgeColor(s.spec, s.idx, c.Opacity)
 		if colour.A() != 0 {
 			out.FillRect(box, colour, nil)
