@@ -765,6 +765,10 @@ func defaultStyleInit() ComputedStyle {
 		WillChange:             "auto",
 		CaptionSide:            "top",
 		EmptyCells:             "show",
+		BorderTopWidth:         3,
+		BorderRightWidth:       3,
+		BorderBottomWidth:      3,
+		BorderLeftWidth:        3,
 		Overlay:                "none",
 		ContainerType:          "normal",
 		ContainerName:          "",
@@ -1258,7 +1262,8 @@ func getContainingBlockWidth(n *dom.Node, result map[dom.NodeID]*ComputedStyle, 
 		if cs == nil {
 			continue
 		}
-		padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
+		ubw := cs.UsedBorderWidths()
+		padBorder := cs.PaddingLeft + cs.PaddingRight + ubw[1] + ubw[3]
 		if cs.Width >= 0 {
 			w := cs.Width
 			if cs.BoxSizing == BoxSizingBorderBox {
@@ -1336,7 +1341,8 @@ func definiteContainingHeight(n *dom.Node, result map[dom.NodeID]*ComputedStyle,
 		if cs == nil {
 			continue
 		}
-		padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
+		ubw := cs.UsedBorderWidths()
+		padBorder := cs.PaddingTop + cs.PaddingBottom + ubw[0] + ubw[2]
 		if cs.Height >= 0 {
 			h := cs.Height
 			if cs.BoxSizing == BoxSizingBorderBox {
@@ -1380,7 +1386,8 @@ func getContainerDimensions(n *dom.Node, cs *ComputedStyle, result map[dom.NodeI
 }
 
 func containerContentWidth(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
-	padBorder := cs.PaddingLeft + cs.PaddingRight + cs.BorderLeftWidth + cs.BorderRightWidth
+	ubw := cs.UsedBorderWidths()
+	padBorder := cs.PaddingLeft + cs.PaddingRight + ubw[1] + ubw[3]
 	borderBox := cs.BoxSizing == BoxSizingBorderBox
 	avail := getContainingBlockWidth(n, result, vp)
 	var w float32
@@ -1406,7 +1413,8 @@ func containerContentWidth(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID
 }
 
 func containerContentHeight(n *dom.Node, cs *ComputedStyle, result map[dom.NodeID]*ComputedStyle, vp Viewport) float32 {
-	padBorder := cs.PaddingTop + cs.PaddingBottom + cs.BorderTopWidth + cs.BorderBottomWidth
+	ubw := cs.UsedBorderWidths()
+	padBorder := cs.PaddingTop + cs.PaddingBottom + ubw[0] + ubw[2]
 	borderBox := cs.BoxSizing == BoxSizingBorderBox
 	var h float32
 	switch {

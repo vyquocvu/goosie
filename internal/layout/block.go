@@ -718,9 +718,11 @@ func vertCollapsesThroughSide(a *Arena, obj *Object, sideRight bool) bool {
 	}
 	s := obj.Style
 	if sideRight {
-		return !edgeDeclared(s.BorderRightWidth) && !edgeDeclared(s.PaddingRight)
+		ubw := s.UsedBorderWidths()
+		return !edgeDeclared(ubw[1]) && !edgeDeclared(s.PaddingRight)
 	}
-	return !edgeDeclared(s.BorderLeftWidth) && !edgeDeclared(s.PaddingLeft)
+	ubw := s.UsedBorderWidths()
+	return !edgeDeclared(ubw[3]) && !edgeDeclared(s.PaddingLeft)
 }
 
 func vertAdjoiningBlockChild(a *Arena, obj *Object, sideRight bool) ObjectID {
@@ -5090,7 +5092,7 @@ func collapsesThroughTop(a *Arena, obj *Object) bool {
 	if startsNewFC(a, obj) && !blockifiedInline {
 		return false
 	}
-	return !edgeDeclared(obj.Style.BorderTopWidth) && !edgeDeclared(obj.Style.PaddingTop)
+	return !edgeDeclared(obj.Style.UsedBorderWidths()[0]) && !edgeDeclared(obj.Style.PaddingTop)
 }
 
 func collapsesThroughBottom(a *Arena, obj *Object) bool {
@@ -5105,7 +5107,7 @@ func collapsesThroughBottom(a *Arena, obj *Object) bool {
 		return false
 	}
 	return obj.Style.Height < 0 &&
-		!edgeDeclared(obj.Style.BorderBottomWidth) && !edgeDeclared(obj.Style.PaddingBottom)
+		!edgeDeclared(obj.Style.UsedBorderWidths()[2]) && !edgeDeclared(obj.Style.PaddingBottom)
 }
 
 func selfCollapsingBox(a *Arena, id ObjectID) bool {

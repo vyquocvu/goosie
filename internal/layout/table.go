@@ -1598,7 +1598,8 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 					w = rw
 				}
 			}
-			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
+			kubw := k.Style.UsedBorderWidths()
+			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
 			if w+chrome > minW {
 				minW = w + chrome
@@ -1615,7 +1616,8 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			subMin, subMax = measureInlineContent(a, kid)
 		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
-			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + k.Style.BorderLeftWidth + k.Style.BorderRightWidth +
+			kubw := k.Style.UsedBorderWidths()
+			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
 			if own := declaredOuterW(k.Style); own >= 0 {
 				if k.Style.Width > 0 || k.Style.WidthCalc.Set {
@@ -1674,7 +1676,8 @@ func declaredOuterW(s *style.ComputedStyle) float32 {
 		return -1
 	}
 	if s.BoxSizing == style.BoxSizingBorderBox {
-		w -= s.PaddingLeft + s.PaddingRight + s.BorderLeftWidth + s.BorderRightWidth
+		ubw := s.UsedBorderWidths()
+		w -= s.PaddingLeft + s.PaddingRight + ubw[3] + ubw[1]
 		if w < 0 {
 			w = 0
 		}
