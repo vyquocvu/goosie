@@ -1926,6 +1926,19 @@ func boxOfAtomic(a *Arena, id ObjectID, sm strutMetrics) atomicBox {
 	resolveScript(a, k, &b, sm)
 	if (b.align != atomicOnBaseline && b.align != atomicToLength) || k.Style == nil ||
 		(!isFormControl(k) && (isReplacedElement(k) || !hasInFlowLineBoxes(a, id))) {
+		if k.Style != nil && (k.Style.Display == style.DisplayInlineFlex || k.Style.Display == style.DisplayInlineGrid) &&
+			b.align == atomicOnBaseline {
+			if base, ok := objectBaseline(a, id, false); ok {
+				below := b.extent - (k.MarginTop + base)
+				if below < 0 {
+					below = 0
+				}
+				if below > b.extent {
+					below = b.extent
+				}
+				b.below = below
+			}
+		}
 		return b
 	}
 	if isAppearanceWidget(k) {
