@@ -89,6 +89,9 @@ func definiteH(a *Arena, id ObjectID) float32 {
 	if obj == nil {
 		return -1
 	}
+	if flexContentBasisIndefiniteH(a, obj) {
+		return -1
+	}
 	if obj.DefiniteH >= 0 {
 		return obj.DefiniteH
 	}
@@ -2062,6 +2065,29 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	return maxBottom
 }
 
+func flexContentBasisIndefiniteH(a *Arena, obj *Object) bool {
+	if obj == nil || obj.Style == nil || obj.Parent == 0 {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(obj.Style.FlexBasisRaw), "content") {
+		return false
+	}
+	parent := a.Get(obj.Parent)
+	if parent == nil || parent.Style == nil {
+		return false
+	}
+	if parent.Style.Display != style.DisplayFlex && parent.Style.Display != style.DisplayInlineFlex {
+		return false
+	}
+	if !flexMainIsColumn(parent.Style) {
+		return false
+	}
+	if parent.DefiniteH >= 0 {
+		return false
+	}
+	return resolveBoxHeight(a, parent.Style, definiteH(a, parent.Parent)) < 0
+}
+
 func flexRatio(a *Arena, it *Object) float32 {
 	if it == nil || it.Style == nil {
 		return 0
@@ -2742,6 +2768,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			order:      s.Order,
 		}
 		var declared float32 = -1
+		basisContent := strings.EqualFold(strings.TrimSpace(s.FlexBasisRaw), "content")
 		switch {
 		case s.FlexBasis >= 0:
 			if !(!mainDefinite && strings.HasSuffix(strings.TrimSpace(s.FlexBasisRaw), "%")) {
@@ -2751,6 +2778,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			if mainDefinite {
 				declared = pctLenV(a, s.FlexBasis, containerH)
 			}
+		case basisContent:
 		case s.Height >= 0:
 			declared = s.Height
 		case isPctLength(s.Height):
