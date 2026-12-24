@@ -462,6 +462,16 @@ func currentParent(node *dom.Node) *dom.Node {
 	return node.Parent
 }
 
+func nodeFirstChild(node *dom.Node, sr *dom.ShadowRoot) *dom.Node {
+	if sr != nil {
+		return sr.FirstChild
+	}
+	if node == nil {
+		return nil
+	}
+	return node.FirstChild
+}
+
 func (r *Runtime) shadowRootFromValue(value goja.Value) (*dom.Node, *dom.ShadowRoot) {
 	obj, ok := value.(*goja.Object)
 	if !ok {

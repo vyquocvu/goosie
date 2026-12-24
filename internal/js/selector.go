@@ -168,6 +168,9 @@ func (r *Runtime) queryRoot(v goja.Value) *dom.Node {
 	if n := r.getNode(v); n != nil {
 		return n
 	}
+	if _, sr := r.shadowRootFromValue(v); sr != nil {
+		return nil
+	}
 	if r.domDoc == nil {
 		return nil
 	}
@@ -324,6 +327,23 @@ func (r *Runtime) runSelectorInOwner(owner *Runtime, node *dom.Node, invoke func
 }
 
 func (r *Runtime) jsQuerySelector(call goja.FunctionCall) goja.Value {
+	if _, sr := r.shadowRootFromValue(call.This); sr != nil {
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'querySelector' on 'DocumentFragment': 1 argument required, but only 0 present."))
+		}
+		raw := call.Arguments[0].String()
+		p := r.selectorPlanFor(raw)
+		if p.syntaxErr != "" {
+			panic(r.domError("SyntaxError", "Failed to execute 'querySelector' on 'DocumentFragment': "+p.syntaxErr))
+		}
+		ix := css.NewSiblingIndex()
+		for c := sr.FirstChild; c != nil; c = c.NextSibling {
+			if found := firstSelectorMatch(c, p.selectors, ix); found != nil {
+				return r.wrapNode(found)
+			}
+		}
+		return goja.Null()
+	}
 	root := r.queryRoot(call.This)
 	if owner := r.selectorOwner(root); owner != nil {
 		return r.runSelectorInOwner(owner, root, (*Runtime).jsQuerySelector, call.Arguments)
@@ -343,6 +363,22 @@ func (r *Runtime) jsQuerySelector(call goja.FunctionCall) goja.Value {
 }
 
 func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
+	if _, sr := r.shadowRootFromValue(call.This); sr != nil {
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'querySelectorAll' on 'DocumentFragment': 1 argument required, but only 0 present."))
+		}
+		raw := call.Arguments[0].String()
+		p := r.selectorPlanFor(raw)
+		if p.syntaxErr != "" {
+			panic(r.domError("SyntaxError", "Failed to execute 'querySelectorAll' on 'DocumentFragment': "+p.syntaxErr))
+		}
+		ix := css.NewSiblingIndex()
+		var out []*dom.Node
+		for c := sr.FirstChild; c != nil; c = c.NextSibling {
+			collectSelectorMatches(c, p.selectors, ix, &out)
+		}
+		return r.newStaticNodeList(out)
+	}
 	root := r.queryRoot(call.This)
 	if owner := r.selectorOwner(root); owner != nil {
 		return r.runSelectorInOwner(owner, root, (*Runtime).jsQuerySelectorAll, call.Arguments)

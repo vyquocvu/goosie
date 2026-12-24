@@ -419,6 +419,27 @@ func (r *Runtime) setupProtoChain() {
 		}
 		return r.vm.ToValue(node.Data)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.processingInstructionProto.DefineAccessorProperty("sheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction {
+			return goja.Undefined()
+		}
+		if !strings.EqualFold(node.Data, "xml-stylesheet") {
+			return goja.Null()
+		}
+		attrs := parseProcessingInstructionDataAttributes(node.DataContent)
+		href := attrs["href"]
+		if href == "" {
+			return goja.Null()
+		}
+		typ := attrs["type"]
+		if typ != "" && !strings.EqualFold(typ, "text/css") {
+			return goja.Null()
+		}
+		obj := r.vm.NewObject()
+		_ = obj.Set("href", href)
+		return obj
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 	r.defineEventTargetConstructor()
 	nodeConstructor := r.defineConstructor("Node", r.nodeProto)
@@ -3016,6 +3037,126 @@ func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domIn
 	}
 }
 
+func parseProcessingInstructionDataAttributes(data string) map[string]string {
+	out := map[string]string{}
+	for i := 0; i < len(data); {
+		for i < len(data) && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r' || data[i] == '\f') {
+			i++
+		}
+		if i >= len(data) {
+			break
+		}
+		start := i
+		for i < len(data) && data[i] != '=' && data[i] != ' ' && data[i] != '\t' && data[i] != '\n' && data[i] != '\r' && data[i] != '\f' {
+			i++
+		}
+		name := strings.ToLower(data[start:i])
+		for i < len(data) && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r' || data[i] == '\f') {
+			i++
+		}
+		if i >= len(data) || data[i] != '=' {
+			continue
+		}
+		i++
+		for i < len(data) && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r' || data[i] == '\f') {
+			i++
+		}
+		if i >= len(data) || (data[i] != '"' && data[i] != '\'') {
+			continue
+		}
+		quote := data[i]
+		i++
+		valStart := i
+		for i < len(data) && data[i] != quote {
+			i++
+		}
+		value := decodeXMLBasicEntities(data[valStart:i])
+		if i < len(data) {
+			i++
+		}
+		if name != "" {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+func decodeXMLBasicEntities(s string) string {
+	if !strings.ContainsRune(s, '&') {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '&' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(s) && j-i < 32 && s[j] != ';' {
+			j++
+		}
+		if j >= len(s) || s[j] != ';' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		ent := s[i+1 : j]
+		switch ent {
+		case "amp":
+			b.WriteByte('&')
+		case "lt":
+			b.WriteByte('<')
+		case "gt":
+			b.WriteByte('>')
+		case "quot":
+			b.WriteByte('"')
+		case "apos":
+			b.WriteByte('\'')
+		default:
+			if len(ent) > 1 && ent[0] == '#' {
+				n := 0
+				ok := true
+				if ent[1] == 'x' || ent[1] == 'X' {
+					if len(ent) == 2 {
+						ok = false
+					}
+					for k := 2; k < len(ent) && ok; k++ {
+						c := ent[k]
+						switch {
+						case c >= '0' && c <= '9':
+							n = n*16 + int(c-'0')
+						case c >= 'a' && c <= 'f':
+							n = n*16 + int(c-'a'+10)
+						case c >= 'A' && c <= 'F':
+							n = n*16 + int(c-'A'+10)
+						default:
+							ok = false
+						}
+					}
+				} else {
+					for k := 1; k < len(ent) && ok; k++ {
+						c := ent[k]
+						if c < '0' || c > '9' {
+							ok = false
+							break
+						}
+						n = n*10 + int(c-'0')
+					}
+				}
+				if ok && n >= 0 {
+					b.WriteRune(rune(n))
+					i = j + 1
+					continue
+				}
+			}
+			b.WriteString(s[i : j+1])
+		}
+		i = j + 1
+	}
+	return b.String()
+}
+
 func (r *Runtime) installParentNodeAccessors() {
 	prototypes := []*goja.Object{r.elementProto, r.documentProto, r.documentFragmentProto}
 	for _, proto := range prototypes {
@@ -3024,12 +3165,17 @@ func (r *Runtime) installParentNodeAccessors() {
 		}))
 		_ = proto.DefineAccessorProperty("children", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			node := r.getNode(call.This)
+			var sr *dom.ShadowRoot
 			if node == nil {
-				return r.newLiveHTMLCollectionMatching(func() []*dom.Node { return nil })
+				_, sr = r.shadowRootFromValue(call.This)
+				if sr == nil {
+					return r.newLiveHTMLCollectionMatching(func() []*dom.Node { return nil })
+				}
 			}
 			return r.newLiveHTMLCollectionMatching(func() []*dom.Node {
 				var result []*dom.Node
-				for child := node.FirstChild; child != nil; child = child.NextSibling {
+				first := nodeFirstChild(node, sr)
+				for child := first; child != nil; child = child.NextSibling {
 					if child.Element() {
 						result = append(result, child)
 					}
@@ -3042,11 +3188,15 @@ func (r *Runtime) installParentNodeAccessors() {
 			name := name
 			_ = proto.DefineAccessorProperty(name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 				node := r.getNode(call.This)
+				var sr *dom.ShadowRoot
 				if node == nil {
-					return goja.Null()
+					_, sr = r.shadowRootFromValue(call.This)
+					if sr == nil {
+						return goja.Null()
+					}
 				}
 				var found *dom.Node
-				for child := node.FirstChild; child != nil; child = child.NextSibling {
+				for child := nodeFirstChild(node, sr); child != nil; child = child.NextSibling {
 					if !child.Element() {
 						continue
 					}
@@ -3061,11 +3211,15 @@ func (r *Runtime) installParentNodeAccessors() {
 
 		_ = proto.DefineAccessorProperty("childElementCount", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			node := r.getNode(call.This)
+			var sr *dom.ShadowRoot
 			if node == nil {
-				return r.vm.ToValue(0)
+				_, sr = r.shadowRootFromValue(call.This)
+				if sr == nil {
+					return r.vm.ToValue(0)
+				}
 			}
 			count := 0
-			for child := node.FirstChild; child != nil; child = child.NextSibling {
+			for child := nodeFirstChild(node, sr); child != nil; child = child.NextSibling {
 				if child.Element() {
 					count++
 				}

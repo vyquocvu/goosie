@@ -122,6 +122,21 @@ func IsHovered(n *dom.Node) bool {
 	return ok && v.(bool)
 }
 
+func ClearHoverSubtree(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	SetHover(n, false)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		ClearHoverSubtree(c)
+	}
+	if n.ShadowRoot != nil {
+		for c := n.ShadowRoot.FirstChild; c != nil; c = c.NextSibling {
+			ClearHoverSubtree(c)
+		}
+	}
+}
+
 func SetFocus(n *dom.Node, focused bool) {
 	if n != nil && n.Doc != nil {
 		n.Doc.FullStyleDirty = true

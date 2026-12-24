@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 )
 
@@ -686,6 +687,7 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 		}
 		walk(moved)
 	}
+	css.ClearHoverSubtree(moved)
 	return goja.Undefined()
 }
 
