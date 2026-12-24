@@ -3178,11 +3178,41 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					items[i].basis = w
 				}
 			}
+		} else if free > 0 {
+			frozen := make([]bool, len(items))
+			for pass := 0; pass < 4 && free > 0.001; pass++ {
+				var weight float32
+				for _, i := range line {
+					if items[i].grow > 0 && !frozen[i] {
+						weight += items[i].grow
+					}
+				}
+				if weight <= 0 {
+					break
+				}
+				var leftover float32
+				for _, i := range line {
+					if items[i].grow <= 0 || frozen[i] {
+						continue
+					}
+					want := items[i].basis + free*items[i].grow/weight
+					clamped := clampFlexMainH(a, a.Get(items[i].id), want, containerH)
+					if clamped < want-0.001 {
+						leftover += want - clamped
+						items[i].basis = clamped
+						frozen[i] = true
+					} else {
+						items[i].basis = clamped
+					}
+				}
+				free = leftover
+			}
+			for _, i := range line {
+				items[i].basis = max(items[i].basis, items[i].minAutoMain)
+				items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
+			}
 		} else {
 			for _, i := range line {
-				if items[i].grow > 0 && lineGrow > 0 {
-					items[i].basis += free * items[i].grow / lineGrow
-				}
 				items[i].basis = max(items[i].basis, items[i].minAutoMain)
 				items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
 			}
