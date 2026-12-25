@@ -1314,7 +1314,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if !hasSizeContainment(it.Style) {
 			var right float32
 			var ok bool
-			srcX, right, ok = inlineExtent(a, items[i].id)
+			srcX, right, ok = inlineExtentTrimSpace(a, items[i].id)
 			if ok {
 				contentWidth = right - srcX
 			}
@@ -3859,6 +3859,14 @@ func blockMaxContentW(a *Arena, id ObjectID) float32 {
 const maxFlexMeasureWidth = 10000
 
 func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
+	return inlineExtentWalk(a, id, false)
+}
+
+func inlineExtentTrimSpace(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
+	return inlineExtentWalk(a, id, true)
+}
+
+func inlineExtentWalk(a *Arena, id ObjectID, trimEmptySpace bool) (minX, maxX float32, ok bool) {
 	obj := a.Get(id)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -3866,6 +3874,9 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 			continue
 		}
 		text := k.Node != nil && k.Node.Text()
+		if trimEmptySpace && text && k.W <= 0 && k.BorderW() <= 0 && strings.TrimSpace(k.Node.DataContent) == "" {
+			continue
+		}
 		if !text && (isOutOfFlow(k.Style) || (isBlock(k) && !atomicInlineLevel(k.Style))) {
 			continue
 		}
@@ -3885,7 +3896,7 @@ func inlineExtent(a *Arena, id ObjectID) (minX, maxX float32, ok bool) {
 		if atomic {
 			continue
 		}
-		if cmin, cmax, cok := inlineExtent(a, kid); cok {
+		if cmin, cmax, cok := inlineExtentWalk(a, kid, trimEmptySpace); cok {
 			if !ok || cmin < minX {
 				minX = cmin
 			}
@@ -3950,7 +3961,8 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 				if vertical {
 					extent = k.H
 				}
-				if isReplacedElement(k) && k.Style.Width < 0 {
+				hasPctHeight := isPctLength(k.Style.Height) || k.Style.HeightCalc.FuncHasPercent()
+				if isReplacedElement(k) && k.Style.Width < 0 && !(hasPctHeight && k.W > 0 && hasIntrinsicRatio(k)) {
 					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
 						extent = intrinsicW
 					}
@@ -5157,10 +5169,52 @@ func quirksPctHeightContainingBlock(a *Arena, obj *Object) (float32, bool) {
 	return a.ViewportH, true
 }
 
+func stretchedFlexItemParentH(a *Arena, obj *Object) (float32, bool) {
+	if obj == nil || obj.Parent == 0 {
+		return 0, false
+	}
+	item := a.Get(obj.Parent)
+	if item == nil || item.Style == nil || item.Parent == 0 {
+		return 0, false
+	}
+	container := a.Get(item.Parent)
+	if container == nil || container.Style == nil {
+		return 0, false
+	}
+	cs := container.Style
+	if (cs.Display != style.DisplayFlex && cs.Display != style.DisplayInlineFlex) ||
+		flexMainIsColumn(cs) || cs.FlexWrap != style.FlexNowrap {
+		return 0, false
+	}
+	is := item.Style
+	if is.Height >= 0 || is.HeightCalc.Set || isPctLength(is.Height) || is.HeightStretch {
+		return 0, false
+	}
+	if !flexIsStretch(is, cs.AlignItems) {
+		return 0, false
+	}
+	contentH := definiteH(a, item.Parent)
+	if contentH < 0 {
+		return 0, false
+	}
+	mTop := flexMarginTop(a, is, container.W)
+	mBottom := flexMarginBottom(a, is, container.W)
+	h := contentH - mTop - mBottom - item.PaddingTop - item.PaddingBottom - item.BorderTop - item.BorderBottom
+	if h < 0 {
+		h = 0
+	}
+	return flexClampContentH(a, item, h, contentH), true
+}
+
 func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 	s := obj.Style
 	if s == nil {
 		return
+	}
+	if containingH < 0 && (isPctLength(s.Height) || s.HeightCalc.FuncHasPercent()) {
+		if h, ok := stretchedFlexItemParentH(a, obj); ok {
+			containingH = h
+		}
 	}
 	if a.QuirksMode && quirksPctHeightEligible(s) {
 		if h, ok := quirksPctHeightContainingBlock(a, obj); ok {
