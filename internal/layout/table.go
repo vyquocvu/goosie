@@ -47,6 +47,78 @@ func cellHasNonReplacedPctHeight(a *Arena, id ObjectID) bool {
 	return false
 }
 
+func fixVerticalCaptionBox(a *Arena, id ObjectID, inlineBase, containingW float32) {
+	k := a.Get(id)
+	if k == nil || k.Style == nil {
+		return
+	}
+	s := k.Style
+	if inlineBase >= 0 {
+		oldPadL, oldPadR := k.PaddingLeft, k.PaddingRight
+		oldPadT, oldPadB := k.PaddingTop, k.PaddingBottom
+		oldExtra := k.MarginLeft + k.MarginRight + oldPadL + oldPadR
+		if s.MarginLeftAuto {
+			k.MarginLeft = 0
+		} else {
+			k.MarginLeft = marginPctLen(a, s.MarginLeft, inlineBase)
+		}
+		if s.MarginRightAuto {
+			k.MarginRight = 0
+		} else {
+			k.MarginRight = marginPctLen(a, s.MarginRight, inlineBase)
+		}
+		k.MarginTop = flexMarginTop(a, s, inlineBase)
+		k.MarginBottom = flexMarginBottom(a, s, inlineBase)
+		k.PaddingLeft = pctLen(a, s.PaddingLeft, inlineBase)
+		k.PaddingRight = pctLen(a, s.PaddingRight, inlineBase)
+		k.PaddingTop = pctLen(a, s.PaddingTop, inlineBase)
+		k.PaddingBottom = pctLen(a, s.PaddingBottom, inlineBase)
+		if resolveBoxWidth(a, s, containingW) < 0 && s.Display != style.DisplayInline && k.flags&flagFlexSized == 0 {
+			k.W -= (k.MarginLeft + k.MarginRight + k.PaddingLeft + k.PaddingRight) - oldExtra
+			if k.W < 0 {
+				k.W = 0
+			}
+			k = a.Get(id)
+			clampWidth(a, k, containingW)
+		} else if s.BoxSizing == style.BoxSizingBorderBox && resolveBoxWidth(a, s, containingW) >= 0 {
+			k.W -= (k.PaddingLeft + k.PaddingRight) - (oldPadL + oldPadR)
+			if k.W < 0 {
+				k.W = 0
+			}
+		}
+		if s.BoxSizing == style.BoxSizingBorderBox && k.DefiniteH >= 0 {
+			k.H -= (k.PaddingTop + k.PaddingBottom) - (oldPadT + oldPadB)
+			if k.H < 0 {
+				k.H = 0
+			}
+			k.DefiniteH = k.H
+		}
+		k = a.Get(id)
+		if s.MarginTopAuto || s.MarginBottomAuto {
+			free := inlineBase - k.BorderH() - k.MarginTop - k.MarginBottom
+			if free < 0 {
+				free = 0
+			}
+			switch {
+			case s.MarginTopAuto && s.MarginBottomAuto:
+				k.MarginTop = free / 2
+				k.MarginBottom = free / 2
+			case s.MarginTopAuto:
+				k.MarginTop = free
+			default:
+				k.MarginBottom = free
+			}
+		}
+		k = a.Get(id)
+	}
+	if s.MarginLeftAuto {
+		k.MarginLeft = 0
+	}
+	if s.MarginRightAuto {
+		k.MarginRight = 0
+	}
+}
+
 func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	obj := a.Get(id)
 	s := obj.Style
@@ -84,6 +156,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		obj = a.Get(id)
 		obj.W = contentW
 	}
+	captionInlineBase := float32(-1)
+	if verticalTable {
+		captionInlineBase = a.Get(id).DefiniteH
+	}
 	captionH := float32(0)
 	captionMaxW := float32(0)
 	var bottomCaptions []ObjectID
@@ -96,6 +172,21 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		k.Y = contentY + captionH
 		blockInto(a, kid, contentW)
 		inlineInto(a, kid)
+		if verticalTable {
+			fixVerticalCaptionBox(a, kid, captionInlineBase, contentW)
+			k = a.Get(kid)
+			desiredY := contentY + captionH + k.MarginTop
+			desiredX := contentX + k.MarginLeft
+			if !verticalBlockReverse(s) {
+				if dx := desiredX - k.X; dx != 0 {
+					shiftSubtree(a, kid, dx, 0)
+				}
+			}
+			if dy := desiredY - k.Y; dy != 0 {
+				shiftSubtree(a, kid, 0, dy)
+			}
+			k = a.Get(kid)
+		}
 		if k = a.Get(kid); k.BorderW() > captionMaxW {
 			captionMaxW = k.BorderW()
 		}
@@ -363,6 +454,15 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
+	if verticalTable && autoWidth {
+		for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
+				continue
+			}
+			available += k.MarginLeft + k.MarginRight
+		}
+	}
 	captionW := available + gaps + obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft
 	if !s.BorderCollapse {
 		captionW += obj.BorderRight
@@ -381,7 +481,22 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		clearInlineLaidOut(a, kid)
 		blockInto(a, kid, captionW)
 		inlineInto(a, kid)
-		k = a.Get(kid)
+		if verticalTable {
+			fixVerticalCaptionBox(a, kid, captionInlineBase, captionW)
+			k = a.Get(kid)
+			desiredY := contentY + captionH + k.MarginTop
+			desiredX := contentX + k.MarginLeft
+			if verticalBlockReverse(s) {
+				desiredX = contentX + available + gaps - k.MarginRight - k.BorderW()
+			}
+			if dx := desiredX - k.X; dx != 0 {
+				shiftSubtree(a, kid, dx, 0)
+			}
+			if dy := desiredY - k.Y; dy != 0 {
+				shiftSubtree(a, kid, 0, dy)
+			}
+			k = a.Get(kid)
+		}
 		captionH += k.BorderH()
 	}
 
@@ -829,7 +944,22 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		clearInlineLaidOut(a, cid)
 		blockInto(a, cid, captionW)
 		inlineInto(a, cid)
-		k = a.Get(cid)
+		if verticalTable {
+			fixVerticalCaptionBox(a, cid, captionInlineBase, captionW)
+			k = a.Get(cid)
+			desiredY := cursor + k.MarginTop
+			desiredX := contentX + k.MarginLeft
+			if verticalBlockReverse(s) {
+				desiredX = contentX + available + gaps - k.MarginRight - k.BorderW()
+			}
+			if dx := desiredX - k.X; dx != 0 {
+				shiftSubtree(a, cid, dx, 0)
+			}
+			if dy := desiredY - k.Y; dy != 0 {
+				shiftSubtree(a, cid, 0, dy)
+			}
+			k = a.Get(cid)
+		}
 		cursor += k.BorderH()
 	}
 	height := cursor - contentY

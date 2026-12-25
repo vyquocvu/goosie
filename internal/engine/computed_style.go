@@ -101,12 +101,67 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		s.opMu.Unlock()
 		values["width"] = px((-10000 - cs.Width) * base / 100)
 	}
-	if hasBox && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed) {
+	captionInVerticalTable := false
+	var captionTableHeight float32 = -1
+	if cs.Display == style.DisplayTableCaption && n.Parent != nil {
+		s.opMu.Lock()
+		ps := s.Styles[n.Parent.ID]
+		if ps != nil {
+			switch ps.WritingMode {
+			case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+				captionInVerticalTable = true
+			}
+		}
+		if captionInVerticalTable && ps != nil && ps.Height >= 0 {
+			captionTableHeight = ps.Height
+		}
+		s.opMu.Unlock()
+	}
+	if hasBox && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed || captionInVerticalTable) {
 		for i, prop := range []string{"margin-top", "margin-right", "margin-bottom", "margin-left"} {
-			if values[prop] == "auto" {
+			if values[prop] == "auto" || (captionInVerticalTable && strings.HasSuffix(values[prop], "%")) {
 				values[prop] = px(usedMargins[i])
 			}
 		}
+	}
+	if !hasBox && captionInVerticalTable && captionTableHeight >= 0 {
+		decode := func(v float32) float32 {
+			if v < -9000 {
+				return (-10000 - v) * captionTableHeight / 100
+			}
+			if v == style.MarginAuto {
+				return 0
+			}
+			return v
+		}
+		ubw := cs.UsedBorderWidths()
+		captionH := decode(cs.Height) + decode(cs.PaddingTop) + decode(cs.PaddingBottom) + ubw[0] + ubw[2]
+		mTop, mRight, mBottom, mLeft := decode(cs.MarginTop), decode(cs.MarginRight), decode(cs.MarginBottom), decode(cs.MarginLeft)
+		if cs.MarginLeftAuto {
+			mLeft = 0
+		}
+		if cs.MarginRightAuto {
+			mRight = 0
+		}
+		if cs.MarginTopAuto || cs.MarginBottomAuto {
+			free := captionTableHeight - captionH - mTop - mBottom
+			if free < 0 {
+				free = 0
+			}
+			switch {
+			case cs.MarginTopAuto && cs.MarginBottomAuto:
+				mTop = free / 2
+				mBottom = free / 2
+			case cs.MarginTopAuto:
+				mTop = free
+			default:
+				mBottom = free
+			}
+		}
+		values["margin-top"] = px(mTop)
+		values["margin-right"] = px(mRight)
+		values["margin-bottom"] = px(mBottom)
+		values["margin-left"] = px(mLeft)
 	}
 	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
 		fs := ""
