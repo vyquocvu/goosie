@@ -1171,7 +1171,7 @@ func (r *Runtime) ensureHTMLInterfaceConstructor(name string) {
 func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
 	if node.CreationDoc != nil && node.Type != dom.NodeDocument {
 		owner := r.runtimeForCreationDocument(node.CreationDoc)
-		if node.Doc != nil && node.CreationDoc != node.Doc && (owner == nil || owner == r && node.CreationDoc != r.domDoc) {
+		if node.Doc != nil && node.CreationDoc != node.Doc && owner == nil {
 			if docOwner := r.runtimeForCreationDocument(node.Doc); docOwner != nil && docOwner != r {
 				owner = docOwner
 			}
