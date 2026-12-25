@@ -161,7 +161,13 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 				return nil
 			}
 		}
-		if c.Mask != nil {
+		if c.Ring != nil {
+			clip := cmdClip
+			if clip.Empty() {
+				clip = dst.Bounds()
+			}
+			dst.FillRing(c.Ring.Translate(dx, dy), clip, applyOpacity(c.Color, c.Opacity), nil)
+		} else if c.Mask != nil {
 			drawMaskedFill(dst, c.Rect.Translate(dx, dy), applyOpacity(c.Color, c.Opacity), c.Mask, cmdClip)
 		} else if c.Radius.Empty() {
 			dst.FillRect(rect, applyOpacity(c.Color, c.Opacity), nil)
@@ -175,13 +181,25 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	case paint.CmdImage:
 		drawImage(dst, &c, dx, dy, cmdClip)
 	case paint.CmdGradient:
-		if c.Mask != nil {
+		if c.Ring != nil {
+			clip := cmdClip
+			if clip.Empty() {
+				clip = dst.Bounds()
+			}
+			dst.FillLinearGradientRing(c.Rect.Translate(dx, dy), clip, c.Gradient, nil, c.Ring.Translate(dx, dy))
+		} else if c.Mask != nil {
 			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, &c.Gradient, nil, c.Mask, cmdClip)
 		} else {
 			dst.FillLinearGradient(c.Rect.Translate(dx, dy), c.Radius, c.Gradient, nil)
 		}
 	case paint.CmdRadialGradient:
-		if c.Mask != nil {
+		if c.Ring != nil {
+			clip := cmdClip
+			if clip.Empty() {
+				clip = dst.Bounds()
+			}
+			dst.FillRadialGradientRing(c.Rect.Translate(dx, dy), clip, c.RadialGradient, nil, c.Ring.Translate(dx, dy))
+		} else if c.Mask != nil {
 			drawMaskedGradient(dst, c.Rect.Translate(dx, dy), c.Radius, nil, &c.RadialGradient, c.Mask, cmdClip)
 		} else {
 			dst.FillRadialGradient(c.Rect.Translate(dx, dy), c.Radius, c.RadialGradient, nil)
@@ -790,6 +808,15 @@ func drawImage(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.
 		return
 	}
 	dst := c.Rect.Translate(dx, dy)
+	if c.Ring != nil {
+		ring := c.Ring.Translate(dx, dy)
+		if c.Image.Nearest {
+			out.ScaleOverNearestRing(src, rectOf(box), dst, clip, opacityCoverage(c.Opacity), nil, ring)
+			return
+		}
+		out.ScaleOverRing(src, rectOf(box), dst, clip, opacityCoverage(c.Opacity), nil, ring)
+		return
+	}
 	if c.Image.Nearest {
 		out.ScaleOverNearest(src, rectOf(box), dst, clip, opacityCoverage(c.Opacity), nil)
 		return
@@ -904,7 +931,9 @@ func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterS
 	var err error
 	switch c.Kind {
 	case paint.CmdFill:
-		if c.Mask != nil {
+		if c.Ring != nil {
+			tmp.FillRing(c.Ring.Translate(ldx, ldy), localClip, applyOpacity(c.Color, c.Opacity), nil)
+		} else if c.Mask != nil {
 			drawMaskedFill(tmp, c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), c.Mask, localClip)
 		} else if c.Radius.Empty() {
 			tmp.FillRect(c.Rect.Translate(ldx, ldy), applyOpacity(c.Color, c.Opacity), nil)
@@ -918,13 +947,17 @@ func drawFilteredCommand(dst *frame.Bitmap, c *paint.DisplayCmd, funcs []filterS
 	case paint.CmdImage:
 		drawImage(tmp, c, ldx, ldy, localClip)
 	case paint.CmdGradient:
-		if c.Mask != nil {
+		if c.Ring != nil {
+			tmp.FillLinearGradientRing(c.Rect.Translate(ldx, ldy), localClip, c.Gradient, nil, c.Ring.Translate(ldx, ldy))
+		} else if c.Mask != nil {
 			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, &c.Gradient, nil, c.Mask, localClip)
 		} else {
 			tmp.FillLinearGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.Gradient, nil)
 		}
 	case paint.CmdRadialGradient:
-		if c.Mask != nil {
+		if c.Ring != nil {
+			tmp.FillRadialGradientRing(c.Rect.Translate(ldx, ldy), localClip, c.RadialGradient, nil, c.Ring.Translate(ldx, ldy))
+		} else if c.Mask != nil {
 			drawMaskedGradient(tmp, c.Rect.Translate(ldx, ldy), c.Radius, nil, &c.RadialGradient, c.Mask, localClip)
 		} else {
 			tmp.FillRadialGradient(c.Rect.Translate(ldx, ldy), c.Radius, c.RadialGradient, nil)

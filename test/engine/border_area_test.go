@@ -16,22 +16,23 @@ func TestBorderAreaClipPaintsRingOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fills []string
+	var fills []paint.DisplayCmd
 	for _, cmd := range dl.All() {
 		if cmd.Kind == paint.CmdFill {
-			fills = append(fills, cmd.Rect.String())
+			fills = append(fills, cmd)
 		}
 	}
-	want := map[string]bool{
-		"Rect(0,0 160x20)": true, "Rect(0,90 160x20)": true,
-		"Rect(0,20 20x70)": true, "Rect(140,20 20x70)": true,
+	if len(fills) != 1 {
+		t.Fatalf("fills = %v, want one ring-clipped fill", fills)
 	}
-	if len(fills) != len(want) {
-		t.Fatalf("fills = %v, want 4 ring strips", fills)
+	ring := fills[0].Ring
+	if ring == nil {
+		t.Fatal("fill has no ring clip (paints inside the ring)")
 	}
-	for _, f := range fills {
-		if !want[f] {
-			t.Errorf("unexpected fill %s (paints inside the ring)", f)
-		}
+	if got := ring.Outer.String(); got != "Rect(0,0 160x110)" {
+		t.Errorf("ring outer = %s, want border box Rect(0,0 160x110)", got)
+	}
+	if got := ring.Inner.String(); got != "Rect(20,20 120x70)" {
+		t.Errorf("ring inner = %s, want padding box Rect(20,20 120x70)", got)
 	}
 }

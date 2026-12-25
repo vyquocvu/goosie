@@ -122,6 +122,7 @@ type DisplayCmd struct {
 	Color          frame.Color
 	Border         BorderSpec
 	Radius         frame.Corners
+	Ring           *frame.RingClip
 	Opacity        float32
 	Mask           image.Image
 	Text           TextRun

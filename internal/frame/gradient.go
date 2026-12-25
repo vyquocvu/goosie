@@ -25,10 +25,21 @@ func (g LinearGradient) Empty() bool { return len(g.Stops) < 2 }
 func (g RadialGradient) Empty() bool { return len(g.Stops) < 2 }
 
 func (b *Bitmap) FillLinearGradient(r Rect, rad Corners, g LinearGradient, writes *int64) {
+	b.fillLinearGradient(r, rad, g, writes, nil, Rect{})
+}
+
+func (b *Bitmap) FillLinearGradientRing(r Rect, clip Rect, g LinearGradient, writes *int64, ring RingClip) {
+	b.fillLinearGradient(r, Corners{}, g, writes, &ring, clip)
+}
+
+func (b *Bitmap) fillLinearGradient(r Rect, rad Corners, g LinearGradient, writes *int64, ring *RingClip, clip Rect) {
 	if g.Empty() {
 		return
 	}
 	cl := r.Intersection(b.Bounds())
+	if ring != nil {
+		cl = cl.Intersection(ring.Outer).Intersection(clip)
+	}
 	if cl.Empty() {
 		return
 	}
@@ -45,41 +56,52 @@ func (b *Bitmap) FillLinearGradient(r Rect, rad Corners, g LinearGradient, write
 	}
 	sorted := stopsSorted(g.Stops)
 	for y := int(cl.Y0); y < int(cl.Y1); y++ {
-		x0, x1 := float64(cl.X0), float64(cl.X1)
-		if !rad.Empty() {
-			l, rr := rad.spanAt(r, y)
-			x0, x1 = math.Max(x0, float64(l)), math.Min(x1, float64(rr))
+		var segs [][2]float64
+		if ring != nil {
+			for _, s := range ring.RowSegments(y) {
+				segs = append(segs, [2]float64{math.Max(float64(cl.X0), float64(s[0])), math.Min(float64(cl.X1), float64(s[1]))})
+			}
+		} else {
+			x0, x1 := float64(cl.X0), float64(cl.X1)
+			if !rad.Empty() {
+				l, rr := rad.spanAt(r, y)
+				x0, x1 = math.Max(x0, float64(l)), math.Min(x1, float64(rr))
+			}
+			segs = [][2]float64{{x0, x1}}
 		}
 		py := float64(y) + 0.5
 		base := (py-cy)*dirY + length/2
-		xi0, xi1 := int(math.Floor(x0)), int(math.Ceil(x1))
-		if xi1 <= xi0 {
-			continue
-		}
-		rowBase := y*b.Stride + xi0*4
-		row := b.RGBA[rowBase : rowBase+(xi1-xi0)*4]
-		for x := xi0; x < xi1; x++ {
-			cov := math.Min(x1, float64(x+1)) - math.Max(x0, float64(x))
-			if cov <= 0 {
+		for _, seg := range segs {
+			x0, x1 := seg[0], seg[1]
+			xi0, xi1 := int(math.Floor(x0)), int(math.Ceil(x1))
+			if xi1 <= xi0 {
 				continue
 			}
-			t := (base + (float64(x)+0.5-cx)*dirX) / length
-			var c Color
-			if sorted {
-				c = sampleGradientSorted(g.Stops, t)
-			} else {
-				c = sampleGradient(g.Stops, t)
+			rowBase := y*b.Stride + xi0*4
+			row := b.RGBA[rowBase : rowBase+(xi1-xi0)*4]
+			for x := xi0; x < xi1; x++ {
+				cov := math.Min(x1, float64(x+1)) - math.Max(x0, float64(x))
+				if cov <= 0 {
+					continue
+				}
+				t := (base + (float64(x)+0.5-cx)*dirX) / length
+				var c Color
+				if sorted {
+					c = sampleGradientSorted(g.Stops, t)
+				} else {
+					c = sampleGradient(g.Stops, t)
+				}
+				if cov < 0.999 {
+					c = ScaleColor(c, float32(cov))
+				}
+				p := row[(x-xi0)*4 : (x-xi0)*4+4 : (x-xi0)*4+4]
+				dst := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
+				out := BlendOver(dst, c)
+				p[0] = byte(out >> 24)
+				p[1] = byte(out >> 16)
+				p[2] = byte(out >> 8)
+				p[3] = byte(out)
 			}
-			if cov < 0.999 {
-				c = ScaleColor(c, float32(cov))
-			}
-			p := row[(x-xi0)*4 : (x-xi0)*4+4 : (x-xi0)*4+4]
-			dst := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
-			out := BlendOver(dst, c)
-			p[0] = byte(out >> 24)
-			p[1] = byte(out >> 16)
-			p[2] = byte(out >> 8)
-			p[3] = byte(out)
 		}
 	}
 }
@@ -141,10 +163,21 @@ func sampleGradient(stops []GradientStop, t float64) Color {
 }
 
 func (b *Bitmap) FillRadialGradient(r Rect, rad Corners, g RadialGradient, writes *int64) {
+	b.fillRadialGradient(r, rad, g, writes, nil, Rect{})
+}
+
+func (b *Bitmap) FillRadialGradientRing(r Rect, clip Rect, g RadialGradient, writes *int64, ring RingClip) {
+	b.fillRadialGradient(r, Corners{}, g, writes, &ring, clip)
+}
+
+func (b *Bitmap) fillRadialGradient(r Rect, rad Corners, g RadialGradient, writes *int64, ring *RingClip, clip Rect) {
 	if g.Empty() || g.Rx <= 0 || g.Ry <= 0 {
 		return
 	}
 	cl := r.Intersection(b.Bounds())
+	if ring != nil {
+		cl = cl.Intersection(ring.Outer).Intersection(clip)
+	}
 	if cl.Empty() {
 		return
 	}
@@ -156,47 +189,58 @@ func (b *Bitmap) FillRadialGradient(r Rect, rad Corners, g RadialGradient, write
 	rx, ry := float64(g.Rx), float64(g.Ry)
 	sorted := stopsSorted(g.Stops)
 	for y := int(cl.Y0); y < int(cl.Y1); y++ {
-		x0, x1 := float64(cl.X0), float64(cl.X1)
-		if !rad.Empty() {
-			l, rr := rad.spanAt(r, y)
-			x0, x1 = math.Max(x0, float64(l)), math.Min(x1, float64(rr))
+		var segs [][2]float64
+		if ring != nil {
+			for _, s := range ring.RowSegments(y) {
+				segs = append(segs, [2]float64{math.Max(float64(cl.X0), float64(s[0])), math.Min(float64(cl.X1), float64(s[1]))})
+			}
+		} else {
+			x0, x1 := float64(cl.X0), float64(cl.X1)
+			if !rad.Empty() {
+				l, rr := rad.spanAt(r, y)
+				x0, x1 = math.Max(x0, float64(l)), math.Min(x1, float64(rr))
+			}
+			segs = [][2]float64{{x0, x1}}
 		}
 		py := float64(y) + 0.5
-		xi0, xi1 := int(math.Floor(x0)), int(math.Ceil(x1))
-		if xi1 <= xi0 {
-			continue
-		}
-		rowBase := y*b.Stride + xi0*4
-		row := b.RGBA[rowBase : rowBase+(xi1-xi0)*4]
 		dy := py - cy
-		for x := xi0; x < xi1; x++ {
-			cov := math.Min(x1, float64(x+1)) - math.Max(x0, float64(x))
-			if cov <= 0 {
+		for _, seg := range segs {
+			x0, x1 := seg[0], seg[1]
+			xi0, xi1 := int(math.Floor(x0)), int(math.Ceil(x1))
+			if xi1 <= xi0 {
 				continue
 			}
-			px := float64(x) + 0.5
-			dx := px - cx
-			ux, uy := dx/rx, dy/ry
-			t := math.Sqrt(ux*ux + uy*uy)
-			if t > 1 {
-				t = 1
+			rowBase := y*b.Stride + xi0*4
+			row := b.RGBA[rowBase : rowBase+(xi1-xi0)*4]
+			for x := xi0; x < xi1; x++ {
+				cov := math.Min(x1, float64(x+1)) - math.Max(x0, float64(x))
+				if cov <= 0 {
+					continue
+				}
+				px := float64(x) + 0.5
+				dx := px - cx
+				ux, uy := dx/rx, dy/ry
+				t := math.Sqrt(ux*ux + uy*uy)
+				if t > 1 {
+					t = 1
+				}
+				var c Color
+				if sorted {
+					c = sampleGradientSorted(g.Stops, t)
+				} else {
+					c = sampleGradient(g.Stops, t)
+				}
+				if cov < 0.999 {
+					c = ScaleColor(c, float32(cov))
+				}
+				p := row[(x-xi0)*4 : (x-xi0)*4+4 : (x-xi0)*4+4]
+				dst := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
+				out := BlendOver(dst, c)
+				p[0] = byte(out >> 24)
+				p[1] = byte(out >> 16)
+				p[2] = byte(out >> 8)
+				p[3] = byte(out)
 			}
-			var c Color
-			if sorted {
-				c = sampleGradientSorted(g.Stops, t)
-			} else {
-				c = sampleGradient(g.Stops, t)
-			}
-			if cov < 0.999 {
-				c = ScaleColor(c, float32(cov))
-			}
-			p := row[(x-xi0)*4 : (x-xi0)*4+4 : (x-xi0)*4+4]
-			dst := Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
-			out := BlendOver(dst, c)
-			p[0] = byte(out >> 24)
-			p[1] = byte(out >> 16)
-			p[2] = byte(out >> 8)
-			p[3] = byte(out)
 		}
 	}
 }

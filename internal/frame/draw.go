@@ -70,14 +70,22 @@ func (b *Bitmap) BlitMask(mask *image.Alpha, origin Point, c Color, clip Rect, w
 }
 
 func (b *Bitmap) ScaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64) {
-	b.scaleOver(src, srcRect, dst, clip, cov, writes, false)
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, false, nil)
 }
 
 func (b *Bitmap) ScaleOverNearest(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64) {
-	b.scaleOver(src, srcRect, dst, clip, cov, writes, true)
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, true, nil)
 }
 
-func (b *Bitmap) scaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64, nearest bool) {
+func (b *Bitmap) ScaleOverRing(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64, ring RingClip) {
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, false, &ring)
+}
+
+func (b *Bitmap) ScaleOverNearestRing(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64, ring RingClip) {
+	b.scaleOver(src, srcRect, dst, clip, cov, writes, true, &ring)
+}
+
+func (b *Bitmap) scaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, writes *int64, nearest bool, ring *RingClip) {
 	if src == nil || cov == 0 {
 		return
 	}
@@ -136,6 +144,9 @@ func (b *Bitmap) scaleOver(src image.Image, srcRect, dst, clip Rect, cov uint8, 
 	for dy := int32(0); dy < dr.H(); dy++ {
 		fy := (dy+offY)*syStep + syStep/2
 		for dx := int32(0); dx < dr.W(); dx++ {
+			if ring != nil && !ring.Contains(float32(dr.X0+dx)+0.5, float32(dr.Y0+dy)+0.5) {
+				continue
+			}
 			fx := (dx+offX)*sxStep + sxStep/2
 			c := samplePixel(fx, fy)
 			if cov != 255 {

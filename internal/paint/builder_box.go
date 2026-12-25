@@ -286,7 +286,7 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {
-			if !solidTextClip(computed) {
+			if !solidTextClip(computed) || borderAreaTextClip(computed) {
 				b.paintOwnBackground(obj, paint, id)
 			}
 			b.paintInsetBoxShadow(obj, paint)
@@ -324,8 +324,28 @@ func uniformStopsColor(stops []style.GradientStop) (css.Color, bool) {
 	return c, true
 }
 
+func borderAreaClip(s *style.ComputedStyle) bool {
+	return s != nil && s.BackgroundClip == style.BgBoxBorderArea
+}
+
+func borderAreaTextClip(s *style.ComputedStyle) bool {
+	if !borderAreaClip(s) || s.Rare == nil {
+		return false
+	}
+	hasText, hasBorderArea := false, false
+	for _, f := range strings.Fields(strings.ToLower(s.Rare.BackgroundClipRaw)) {
+		if f == "text" {
+			hasText = true
+		}
+		if f == "border-area" {
+			hasBorderArea = true
+		}
+	}
+	return hasText && hasBorderArea
+}
+
 func textClipColor(s *style.ComputedStyle) (css.Color, bool) {
-	if s == nil || s.BackgroundClip != style.BgBoxText {
+	if s == nil || (s.BackgroundClip != style.BgBoxText && !borderAreaTextClip(s)) {
 		return css.Color{}, false
 	}
 	raw := strings.TrimSpace(s.BackgroundImageRaw)

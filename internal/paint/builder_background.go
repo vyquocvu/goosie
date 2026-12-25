@@ -175,16 +175,12 @@ func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
 		return
 	}
 	tiles := b.tilesFor(s, obj, natW, natH, obj.BgNoRatio)
-	var ring *[4]float32
-	if s.BackgroundClip == style.BgBoxBorderArea {
-		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
-		ring = &[4]float32{px0, py0, px1, py1}
+	var ringF *frame.RingClip
+	if borderAreaClip(s) {
+		ringF = b.borderAreaRing(obj)
 	}
 	for _, t := range tiles {
 		pieces := [][4]float64{{t.vx0, t.vy0, t.vx1, t.vy1}}
-		if ring != nil {
-			pieces = splitSlice([4]float64{t.vx0, t.vy0, t.vx1, t.vy1}, ring)
-		}
 		for _, pc := range pieces {
 			vx0, vy0, vx1, vy1 := pc[0], pc[1], pc[2], pc[3]
 			sx0 := int32(float64(sb.Min.X) + (vx0-float64(t.cx))/float64(t.tw)*float64(sb.Dx()))
@@ -204,6 +200,7 @@ func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
 			b.list.Append(DisplayCmd{
 				Kind:    CmdImage,
 				Rect:    dst,
+				Ring:    ringF,
 				Image:   ImageSpec{Src: src, SrcBox: image.Rect(int(sx0), int(sy0), int(sx1), int(sy1)), Nearest: nearestImage(s)},
 				Opacity: opacity,
 			})
@@ -225,9 +222,14 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 		return
 	}
 	var ring *[4]float32
-	if s.BackgroundClip == style.BgBoxBorderArea && radius.Empty() {
-		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
-		ring = &[4]float32{px0, py0, px1, py1}
+	var ringF *frame.RingClip
+	if borderAreaClip(s) {
+		if mask := b.resolveMaskImage(obj, frame.RectF4(obj.BorderRect()).ToDevice(b.scale)); mask == nil {
+			ringF = b.borderAreaRing(obj)
+		} else if radius.Empty() {
+			px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
+			ring = &[4]float32{px0, py0, px1, py1}
+		}
 	}
 	for _, t := range b.tilesFor(s, obj, areaW, areaH, true) {
 		pieces := [][4]float64{{t.vx0, t.vy0, t.vx1, t.vy1}}
@@ -250,13 +252,19 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 					rg.Cx = (cx*t.tw - offX) / w
 					rg.Cy = (cy*t.th - offY) / h
 				}
-				b.list.Append(DisplayCmd{
+				cmd := DisplayCmd{
 					Kind:           CmdRadialGradient,
 					Rect:           dst,
 					RadialGradient: rg,
 					Radius:         radius,
+					Ring:           ringF,
 					Mask:           b.resolveMaskImage(obj, dst),
-				})
+				}
+				if ringF != nil {
+					cmd.Radius = frame.Corners{}
+					cmd.Mask = nil
+				}
+				b.list.Append(cmd)
 			} else {
 				fullLen := gradientLineLength(sg.Angle, t.tw, t.th)
 				g := gradient(*sg, fullLen, opacity)
@@ -277,13 +285,19 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 						g.Stops[i].At = (at*fullLen - shift) / pieceLen
 					}
 				}
-				b.list.Append(DisplayCmd{
+				cmd := DisplayCmd{
 					Kind:     CmdGradient,
 					Rect:     dst,
 					Gradient: g,
 					Radius:   radius,
+					Ring:     ringF,
 					Mask:     b.resolveMaskImage(obj, dst),
-				})
+				}
+				if ringF != nil {
+					cmd.Radius = frame.Corners{}
+					cmd.Mask = nil
+				}
+				b.list.Append(cmd)
 			}
 		}
 	}
@@ -565,8 +579,31 @@ func bgAxisSpans(mode style.BgRepeat, origin, size, lo, hi, areaLen float32) []f
 	}
 }
 
+func (b *Builder) borderAreaRing(obj *layout.Object) *frame.RingClip {
+	if obj == nil || obj.Style == nil {
+		return nil
+	}
+	outer := frame.RectF4(obj.BorderRect()).ToDevice(b.scale)
+	ix0, iy0, ix1, iy1 := obj.BgAreaRect(style.BgBoxPadding)
+	inner := frame.RectF4(ix0, iy0, ix1, iy1).ToDevice(b.scale)
+	outerRad := corners(obj.Style, outer, b.scale)
+	innerRad := outerRad.Shrunk(inner.Y0-outer.Y0, outer.X1-inner.X1, outer.Y1-inner.Y1, inner.X0-outer.X0).
+		Normalized(float32(inner.W()), float32(inner.H()))
+	return &frame.RingClip{Outer: outer, OuterRad: outerRad, Inner: inner, InnerRad: innerRad}
+}
+
 func (b *Builder) appendBgFill(obj *layout.Object, clipRect frame.Rect, radius frame.Corners, color frame.Color, opacity float32) {
 	mask := b.resolveMaskImage(obj, clipRect)
+	if borderAreaClip(obj.Style) && mask == nil {
+		b.list.Append(DisplayCmd{
+			Kind:    CmdFill,
+			Rect:    clipRect,
+			Color:   color,
+			Ring:    b.borderAreaRing(obj),
+			Opacity: opacity,
+		})
+		return
+	}
 	if obj.Style.BackgroundClip == style.BgBoxBorderArea && radius.Empty() {
 		px0, py0, px1, py1 := obj.BgAreaRect(style.BgBoxPadding)
 		inner := frame.RectF4(px0, py0, px1, py1).ToDevice(b.scale)

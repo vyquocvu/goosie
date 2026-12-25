@@ -8883,6 +8883,19 @@ func parseBackgroundRepeat(v string) (BgRepeat, BgRepeat) {
 }
 
 func parseBackgroundBox(v string, allowText bool) BgBox {
+	fields := strings.Fields(strings.ToLower(v))
+	hasText, hasBorderArea := false, false
+	for _, f := range fields {
+		if f == "text" {
+			hasText = true
+		}
+		if f == "border-area" {
+			hasBorderArea = true
+		}
+	}
+	if hasText && hasBorderArea && allowText {
+		return BgBoxBorderArea
+	}
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "padding-box":
 		return BgBoxPadding

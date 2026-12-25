@@ -106,6 +106,69 @@ func (c Corners) Contains(x0, y0, x1, y1, px, py float32) bool {
 	return true
 }
 
+type RingClip struct {
+	Outer    Rect
+	OuterRad Corners
+	Inner    Rect
+	InnerRad Corners
+}
+
+func (r RingClip) Translate(dx, dy int32) RingClip {
+	return RingClip{
+		Outer:    r.Outer.Translate(dx, dy),
+		OuterRad: r.OuterRad,
+		Inner:    r.Inner.Translate(dx, dy),
+		InnerRad: r.InnerRad,
+	}
+}
+
+func (r RingClip) Contains(px, py float32) bool {
+	if !r.OuterRad.Contains(float32(r.Outer.X0), float32(r.Outer.Y0), float32(r.Outer.X1), float32(r.Outer.Y1), px, py) {
+		return false
+	}
+	if r.InnerRad.Contains(float32(r.Inner.X0), float32(r.Inner.Y0), float32(r.Inner.X1), float32(r.Inner.Y1), px, py) {
+		return false
+	}
+	return true
+}
+
+func (r RingClip) RowSegments(y int) [][2]float32 {
+	ox0, ox1 := r.OuterRad.spanAt(r.Outer, y)
+	if y < int(r.Inner.Y0) || y >= int(r.Inner.Y1) {
+		return [][2]float32{{ox0, ox1}}
+	}
+	ix0, ix1 := r.InnerRad.spanAt(r.Inner, y)
+	if ix0 <= ox0 {
+		return [][2]float32{{ix1, ox1}}
+	}
+	if ix1 >= ox1 {
+		return [][2]float32{{ox0, ix0}}
+	}
+	return [][2]float32{{ox0, ix0}, {ix1, ox1}}
+}
+
+func (b *Bitmap) FillRing(ring RingClip, clip Rect, c Color, writes *int64) {
+	cl := ring.Outer.Intersection(b.Bounds()).Intersection(clip)
+	if cl.Empty() {
+		return
+	}
+	if writes != nil {
+		*writes += int64(cl.W()) * int64(cl.H())
+	}
+	for y := int(cl.Y0); y < int(cl.Y1); y++ {
+		for _, seg := range ring.RowSegments(y) {
+			x0, x1 := seg[0], seg[1]
+			if x0 < float32(cl.X0) {
+				x0 = float32(cl.X0)
+			}
+			if x1 > float32(cl.X1) {
+				x1 = float32(cl.X1)
+			}
+			b.fillRowCover(y, x0, x1, c)
+		}
+	}
+}
+
 func (b *Bitmap) FillRounded(r Rect, rad Corners, c Color, writes *int64) {
 	if rad.Empty() {
 		b.FillRect(r, c, writes)
