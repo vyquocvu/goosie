@@ -144,6 +144,11 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		s.serveContentTypeSetter(w, r)
 		return
 	}
+	if strings.HasSuffix(cleanPath, "/echo-referrer-text.py") && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, r.Header.Get("Referer"))
+		return
+	}
 	if r.Method == http.MethodPost && (strings.HasSuffix(cleanPath, "/echo-content.py") || strings.HasSuffix(cleanPath, "/echo-content-escaped.py")) {
 		s.serveEchoContent(w, r, strings.HasSuffix(cleanPath, "/echo-content-escaped.py"))
 		return

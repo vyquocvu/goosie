@@ -170,7 +170,7 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 				hasDynamicText = false
 			}
 			sheet.Disabled = owner.HasAttribute("disabled")
-			sheet.Apply = !sheet.Disabled && !alternateStyleSheet(owner) && r.allowsStyleSheetURL(sheet.BaseURL)
+			sheet.Apply = !sheet.Disabled && linkedStyleSheetApplies(owner) && r.allowsStyleSheetURL(sheet.BaseURL)
 		} else {
 			sheet.Apply = r.allowsInlineStyleSheet(owner)
 		}
@@ -210,6 +210,16 @@ func alternateStyleSheet(owner *dom.Node) bool {
 		}
 	}
 	return false
+}
+
+func linkedStyleSheetApplies(owner *dom.Node) bool {
+	if owner == nil {
+		return false
+	}
+	if owner.Doc != nil {
+		return owner.Doc.StyleSheetApplies(owner)
+	}
+	return !alternateStyleSheet(owner)
 }
 
 func (r *Runtime) allowsStyleSheetURL(raw string) bool {

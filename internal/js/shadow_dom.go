@@ -119,9 +119,7 @@ func (r *Runtime) setupShadowDOM() {
 		r.notifyMutation()
 		r.notifyDisconnected(nodes, wasConnected)
 		r.notifyAdopted(nodes, oldDocuments)
-		for _, node := range nodes {
-			r.activateDOMInsertedSubtree(node)
-		}
+		r.activateDOMInsertedSubtrees(nodes)
 		return call.Arguments[0]
 	})
 	_ = r.shadowRootProto.Set("insertBefore", func(call goja.FunctionCall) goja.Value {
@@ -153,9 +151,7 @@ func (r *Runtime) setupShadowDOM() {
 		r.notifyMutation()
 		r.notifyDisconnected(nodes, wasConnected)
 		r.notifyAdopted(nodes, oldDocuments)
-		for _, node := range nodes {
-			r.activateDOMInsertedSubtree(node)
-		}
+		r.activateDOMInsertedSubtrees(nodes)
 		return call.Arguments[0]
 	})
 	_ = r.shadowRootProto.Set("insertBefore", func(call goja.FunctionCall) goja.Value {
@@ -207,9 +203,7 @@ func (r *Runtime) setupShadowDOM() {
 		r.notifyMutation()
 		r.notifyDisconnected(inserted, wasConnected)
 		r.notifyAdopted(inserted, oldDocuments)
-		for _, insertedNode := range inserted {
-			r.activateDOMInsertedSubtree(insertedNode)
-		}
+		r.activateDOMInsertedSubtrees(inserted)
 		return call.Arguments[0]
 	})
 	_ = r.shadowRootProto.Set("removeChild", func(call goja.FunctionCall) goja.Value {
@@ -250,9 +244,7 @@ func (r *Runtime) setupShadowDOM() {
 		r.notifyMutation()
 		r.notifyDisconnected(inserted, wasConnected)
 		r.notifyAdopted(inserted, oldDocuments)
-		for _, child := range inserted {
-			r.activateDOMInsertedSubtree(child)
-		}
+		r.activateDOMInsertedSubtrees(inserted)
 		return goja.Undefined()
 	})
 

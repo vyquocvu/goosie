@@ -633,6 +633,11 @@ func (r *Runtime) sheetCSSText(owner *dom.Node) string {
 		if !ok {
 			return ""
 		}
+		if strings.HasPrefix(strings.ToLower(url), "data:") {
+			if text, ok := decodeDataStylesheet(url); ok && len(text) <= MaxScriptBytes {
+				return text
+			}
+		}
 		if fn := r.linkedCSSProvider(); fn != nil {
 			if text, ok := fn(url); ok {
 				return text

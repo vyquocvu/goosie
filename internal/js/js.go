@@ -471,6 +471,8 @@ type Runtime struct {
 	framelessDocumentRealms            map[*dom.Document]*Runtime
 	domImplDocuments                   map[*goja.Object]*dom.Document
 	iframeConnectedContexts            map[*dom.Node]bool
+	frameConnectedContexts             map[*dom.Node]bool
+	mediaNetworkStates                 map[*dom.Node]int64
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
 	iframeParent                       *Runtime
 	iframeParentFrame                  *dom.Node
@@ -4008,9 +4010,7 @@ func (r *Runtime) jsPrepend(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(kids, wasConnected)
 	r.notifyAdopted(kids, oldDocuments)
-	for _, kid := range kids {
-		r.activateDOMInsertedSubtree(kid)
-	}
+	r.activateDOMInsertedSubtrees(kids)
 	return goja.Undefined()
 }
 
@@ -4048,9 +4048,7 @@ func (r *Runtime) jsAppend(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(kids, wasConnected)
 	r.notifyAdopted(kids, oldDocuments)
-	for _, kid := range kids {
-		r.activateDOMInsertedSubtree(kid)
-	}
+	r.activateDOMInsertedSubtrees(kids)
 	return goja.Undefined()
 }
 
@@ -4158,9 +4156,7 @@ func (r *Runtime) jsAppendChild(call goja.FunctionCall) goja.Value {
 		r.notifyMutation()
 		r.notifyDisconnected(children, wasConnected)
 		r.notifyAdopted(children, oldDocuments)
-		for _, child := range children {
-			r.activateDOMInsertedSubtree(child)
-		}
+		r.activateDOMInsertedSubtrees(children)
 		return call.Arguments[0]
 	}
 	insertedNodes := insertCharge(childNode)
@@ -4207,9 +4203,7 @@ func (r *Runtime) jsAppendChild(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(connectedNodes, wasConnected)
 	r.notifyMovedSubtrees(connectedNodes, oldDocuments)
-	for _, inserted := range connectedNodes {
-		r.activateDOMInsertedSubtree(inserted)
-	}
+	r.activateDOMInsertedSubtrees(connectedNodes)
 	if childNode.Element() && childNode.Data == "iframe" {
 		r.queueIFrameLoad(childNode)
 	}

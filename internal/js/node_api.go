@@ -840,9 +840,7 @@ func (r *Runtime) jsReplaceChildren(call goja.FunctionCall) goja.Value {
 		}
 	}
 	r.notifyMutation()
-	for _, child := range children {
-		r.activateDOMInsertedSubtree(child)
-	}
+	r.activateDOMInsertedSubtrees(children)
 	return goja.Undefined()
 }
 
@@ -994,9 +992,7 @@ func (r *Runtime) jsInsertBefore(call goja.FunctionCall) goja.Value {
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
 	clearNonceAttributes(inserted)
-	for _, insertedNode := range inserted {
-		r.activateDOMInsertedSubtree(insertedNode)
-	}
+	r.activateDOMInsertedSubtrees(inserted)
 	return call.Arguments[0]
 }
 
@@ -1078,9 +1074,7 @@ func (r *Runtime) jsAfter(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
-	for _, node := range inserted {
-		r.activateDOMInsertedSubtree(node)
-	}
+	r.activateDOMInsertedSubtrees(inserted)
 	return goja.Undefined()
 }
 
@@ -1154,9 +1148,7 @@ func (r *Runtime) jsBefore(call goja.FunctionCall) goja.Value {
 	r.notifyMutation()
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
-	for _, node := range inserted {
-		r.activateDOMInsertedSubtree(node)
-	}
+	r.activateDOMInsertedSubtrees(inserted)
 	return goja.Undefined()
 }
 
@@ -1226,9 +1218,7 @@ func (r *Runtime) jsReplaceWith(call goja.FunctionCall) goja.Value {
 	}
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
-	for _, node := range inserted {
-		r.activateDOMInsertedSubtree(node)
-	}
+	r.activateDOMInsertedSubtrees(inserted)
 	return goja.Undefined()
 }
 
@@ -1308,9 +1298,7 @@ func (r *Runtime) jsReplaceChild(call goja.FunctionCall) goja.Value {
 	}
 	r.notifyDisconnected(inserted, wasConnected)
 	r.notifyAdopted(inserted, oldDocuments)
-	for _, insertedNode := range inserted {
-		r.activateDOMInsertedSubtree(insertedNode)
-	}
+	r.activateDOMInsertedSubtrees(inserted)
 	return call.Arguments[1]
 }
 
@@ -1531,6 +1519,50 @@ func nodeStaticName(node *dom.Node) string {
 	return ""
 }
 
+func (r *Runtime) processMetaPostConnection(node *dom.Node) {
+	doc := node.Doc
+	if doc == nil {
+		for current := node.Parent; current != nil; current = current.Parent {
+			if current.Type == dom.NodeDocument {
+				doc = current.Doc
+				break
+			}
+		}
+	}
+	if doc == nil {
+		return
+	}
+	beforeName := doc.PreferredStyleSheetSet
+	beforeDefined := doc.PreferredStyleSheetSetDefined
+	doc.ProcessMetaPostConnection(node)
+	if doc.PreferredStyleSheetSet != beforeName || doc.PreferredStyleSheetSetDefined != beforeDefined {
+		r.markCSSOMDirty()
+		r.notifyMutation()
+	}
+}
+
+func (r *Runtime) markFramePostConnection(node *dom.Node) {
+	if node == nil || !node.IsConnected() {
+		return
+	}
+	if !r.ownerDocumentHasBrowsingContext(node.Doc) {
+		return
+	}
+	if r.frameConnectedContexts == nil {
+		r.frameConnectedContexts = make(map[*dom.Node]bool)
+	}
+	r.frameConnectedContexts[node] = true
+	node.BrowsingContextCreated = true
+	r.installWindowFrameProperties()
+	if owner := r.runtimeForDocument(node.Doc); owner != nil && owner != r {
+		if owner.frameConnectedContexts == nil {
+			owner.frameConnectedContexts = make(map[*dom.Node]bool)
+		}
+		owner.frameConnectedContexts[node] = true
+		owner.installWindowFrameProperties()
+	}
+}
+
 func (r *Runtime) prepareConnectedScript(node *dom.Node) {
 	if node == nil || !node.Element() || node.Data != "script" || node.Namespace != dom.NSHTML || node.ScriptAlreadyStarted {
 		return
@@ -1556,7 +1588,22 @@ func (r *Runtime) prepareConnectedScript(node *dom.Node) {
 	hasType := node.HasAttribute("type")
 	classic := !hasType || typeName == "" || typeName == "text/javascript" || typeName == "application/javascript"
 	if !hasSrc && classic {
-		_ = r.Run(scriptChildText(node), "")
+		runIn := r
+		var frame *dom.Node
+		if doc != nil && doc != r.domDoc {
+			if candidate := r.iframeForDocument(doc); candidate != nil {
+				frame = candidate
+				if child := r.ensureIFrameInitialRuntime(frame, r.iframeLocations[frame]); child != nil {
+					runIn = child
+				}
+			} else if owner := r.runtimeForDocument(doc); owner != nil {
+				runIn = owner
+			}
+		}
+		_ = runIn.Run(scriptChildText(node), "")
+		if runIn != r && frame != nil {
+			r.syncIFrameGlobals(frame, runIn, r.iframeGlobalBaseline[frame])
+		}
 	}
 }
 
@@ -1597,8 +1644,16 @@ func (r *Runtime) notifyConnected(newChild *dom.Node, domInsertion bool) {
 		if connected && node.Element() && node.Namespace == dom.NSHTML {
 			if domInsertion && node.Data == "iframe" {
 				r.queueIFrameLoad(node)
+			} else if node.Data == "iframe" && node.IsConnected() && r.ownerDocumentHasBrowsingContext(node.Doc) {
+				node.BrowsingContextCreated = true
 			}
 			r.maybeLoadImageInput(node, false)
+			if node.Data == "meta" {
+				r.processMetaPostConnection(node)
+			}
+			if node.Data == "frame" {
+				r.markFramePostConnection(node)
+			}
 			r.prepareConnectedScript(node)
 			r.mu.Lock()
 			def := r.customElementInstances[node]

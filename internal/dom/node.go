@@ -76,6 +76,7 @@ type Node struct {
 	Namespace                     Namespace
 	SVGScriptReady                bool
 	ScriptAlreadyStarted          bool
+	BrowsingContextCreated        bool
 	IsModal                       bool
 	IsPopoverOpen                 bool
 	PickerOpen                    bool
@@ -1969,52 +1970,130 @@ func (n *Node) Walk(fn func(*Node) bool) bool {
 }
 
 type Document struct {
-	Node                     Node
-	nextID                   NodeID
-	removalCallbacksMu       sync.RWMutex
-	beforeNodeRemoval        map[uint64]func(parent, child *Node)
-	nextRemovalCallbackID    uint64
-	templateContentsDocument *Document
-	templateContentsOwner    bool
-	ContentLanguage          string
-	CharacterSet             string
-	ContentType              string
-	FinalURL                 string
-	ParserInput              string
-	HTML                     *Node
-	Head                     *Node
-	Body                     *Node
-	DocType                  *Node
-	QuirksMode               bool
-	LimitedQuirksMode        bool
-	TargetID                 string
-	DesignMode               bool
-	IsXML                    bool
-	IsDOMParserDocument      bool
-	FullscreenElement        *Node
-	idIdx                    map[string]*Node
-	tagIdx                   map[Atom][]*Node
-	tagStrIdx                map[string][]*Node
-	classIdx                 map[string][]*Node
-	qValid                   bool
-	propertiesMu             sync.RWMutex
-	properties               map[string]PropertyDefinition
-	pointerCaptureMu         sync.Mutex
-	pointerPressActive       bool
-	pendingPointerCapture    *Node
-	activePointerCapture     *Node
-	releasedPointerCapture   *Node
-	baseSeq                  atomic.Uint64
-	sheetSeq                 atomic.Uint64
-	atomicMoveSeq            atomic.Int32
-	sheetCandidatesInit      bool
-	sheetCandidatesSorted    bool
-	sheetCandidates          []*Node
-	sheetCandidateSet        map[*Node]struct{}
-	treeSeq                  atomic.Uint64
-	FullStyleDirty           bool
-	nodeSlab                 []Node
-	nodeSlabIdx              int
+	Node                          Node
+	nextID                        NodeID
+	removalCallbacksMu            sync.RWMutex
+	beforeNodeRemoval             map[uint64]func(parent, child *Node)
+	nextRemovalCallbackID         uint64
+	templateContentsDocument      *Document
+	templateContentsOwner         bool
+	ContentLanguage               string
+	CharacterSet                  string
+	ContentType                   string
+	FinalURL                      string
+	ParserInput                   string
+	HTML                          *Node
+	Head                          *Node
+	Body                          *Node
+	DocType                       *Node
+	QuirksMode                    bool
+	LimitedQuirksMode             bool
+	TargetID                      string
+	DesignMode                    bool
+	IsXML                         bool
+	IsDOMParserDocument           bool
+	FullscreenElement             *Node
+	idIdx                         map[string]*Node
+	tagIdx                        map[Atom][]*Node
+	tagStrIdx                     map[string][]*Node
+	classIdx                      map[string][]*Node
+	qValid                        bool
+	propertiesMu                  sync.RWMutex
+	properties                    map[string]PropertyDefinition
+	pointerCaptureMu              sync.Mutex
+	pointerPressActive            bool
+	pendingPointerCapture         *Node
+	activePointerCapture          *Node
+	releasedPointerCapture        *Node
+	baseSeq                       atomic.Uint64
+	sheetSeq                      atomic.Uint64
+	atomicMoveSeq                 atomic.Int32
+	sheetCandidatesInit           bool
+	sheetCandidatesSorted         bool
+	sheetCandidates               []*Node
+	sheetCandidateSet             map[*Node]struct{}
+	treeSeq                       atomic.Uint64
+	FullStyleDirty                bool
+	nodeSlab                      []Node
+	nodeSlabIdx                   int
+	PreferredStyleSheetSet        string
+	PreferredStyleSheetSetDefined bool
+	ReferrerPolicy                string
+}
+
+func (d *Document) ProcessMetaPostConnection(n *Node) {
+	if d == nil || n == nil || !n.Element() || n.Data != "meta" {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(n.GetAttribute("name")), "referrer") {
+		for _, token := range strings.Split(n.GetAttribute("content"), ",") {
+			token = strings.ToLower(strings.TrimSpace(token))
+			switch token {
+			case "no-referrer", "no-referrer-when-downgrade", "origin", "origin-when-cross-origin", "same-origin", "strict-origin", "strict-origin-when-cross-origin", "unsafe-url":
+				d.ReferrerPolicy = token
+				return
+			}
+		}
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(n.GetAttribute("http-equiv")), "default-style") && !d.PreferredStyleSheetSetDefined {
+		d.PreferredStyleSheetSet = strings.TrimSpace(n.GetAttribute("content"))
+		d.PreferredStyleSheetSetDefined = true
+	}
+}
+
+func (d *Document) PreferredStyleSheetName() string {
+	if d != nil {
+		if d.PreferredStyleSheetSetDefined {
+			return d.PreferredStyleSheetSet
+		}
+		for _, owner := range d.StyleSheetElements() {
+			if owner.Data == "link" && linkedStyleSheetTokens(owner) && !hasAlternateToken(owner) {
+				if title := owner.GetAttribute("title"); title != "" {
+					return title
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (d *Document) StyleSheetApplies(owner *Node) bool {
+	if owner == nil || owner.Data != "link" {
+		return false
+	}
+	if !linkedStyleSheetTokens(owner) {
+		return false
+	}
+	title := owner.GetAttribute("title")
+	if d != nil && d.PreferredStyleSheetSetDefined {
+		if title == "" {
+			return !hasAlternateToken(owner)
+		}
+		return title == d.PreferredStyleSheetSet
+	}
+	if hasAlternateToken(owner) {
+		return title != "" && title == d.PreferredStyleSheetName()
+	}
+	return true
+}
+
+func linkedStyleSheetTokens(owner *Node) bool {
+	for _, token := range strings.Fields(owner.GetAttribute("rel")) {
+		if strings.EqualFold(token, "stylesheet") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAlternateToken(owner *Node) bool {
+	for _, token := range strings.Fields(owner.GetAttribute("rel")) {
+		if strings.EqualFold(token, "alternate") {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Document) BaseSeq() uint64 {

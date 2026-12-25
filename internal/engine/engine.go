@@ -751,6 +751,19 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	}
 	s.Doc = doc
 	doc.ContentLanguage = s.contentLanguage
+	var processMetas func(*dom.Node)
+	processMetas = func(current *dom.Node) {
+		if current == nil {
+			return
+		}
+		if current.Element() && current.Data == "meta" {
+			doc.ProcessMetaPostConnection(current)
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			processMetas(child)
+		}
+	}
+	processMetas(&doc.Node)
 	s.bindJSRuntime(doc)
 	s.initImageMaps()
 	preScriptSheets, err := s.collectSheets(doc, authorCSS)
@@ -858,6 +871,12 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 				h = fnv64aWriteString(h, cur.GetAttribute("rel"))
 				h = fnv64aWriteString(h, cur.GetAttribute("href"))
 				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				h = fnv64aWriteString(h, cur.GetAttribute("title"))
+			case "meta":
+				if strings.EqualFold(strings.TrimSpace(cur.GetAttribute("http-equiv")), "default-style") {
+					h = fnv64aWriteString(h, "default-style")
+					h = fnv64aWriteString(h, cur.GetAttribute("content"))
+				}
 				if cur.HasAttribute("disabled") {
 					h = fnv64aWriteString(h, "disabled")
 				} else {

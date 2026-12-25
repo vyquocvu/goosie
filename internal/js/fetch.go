@@ -288,6 +288,24 @@ func (r *Runtime) invalidFetchSignalError() goja.Value {
 	return r.vm.ToValue(fetchSignalInvalidMessage)
 }
 
+func (r *Runtime) fetchReferrerValue() string {
+	if r == nil || r.opts.URL == "" {
+		return ""
+	}
+	policy := ""
+	if r.domDoc != nil {
+		policy = r.domDoc.ReferrerPolicy
+	}
+	switch policy {
+	case "no-referrer":
+		return ""
+	case "origin", "strict-origin":
+		return getOrigin(r.opts.URL)
+	default:
+		return r.opts.URL
+	}
+}
+
 func (r *Runtime) doFetch(call goja.FunctionCall) goja.Value {
 	fs := fetchOf(r)
 	if fs == nil || fs.client == nil {
@@ -385,6 +403,22 @@ func (r *Runtime) doFetch(call goja.FunctionCall) goja.Value {
 	}
 
 	budget := r.subresourceBudget()
+
+	if referrerValue := r.fetchReferrerValue(); referrerValue != "" {
+		if opts.Headers == nil {
+			opts.Headers = make(map[string]string)
+		}
+		hasReferer := false
+		for name := range opts.Headers {
+			if strings.EqualFold(name, "Referer") {
+				hasReferer = true
+				break
+			}
+		}
+		if !hasReferer {
+			opts.Headers["Referer"] = referrerValue
+		}
+	}
 
 	t := r.newThenable()
 

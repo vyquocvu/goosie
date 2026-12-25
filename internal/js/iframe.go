@@ -99,7 +99,7 @@ func (r *Runtime) installIFrameInterface(p *goja.Object) {
 			}
 			return goja.Null()
 		}
-		if !r.iframeConnectedContexts[frame] {
+		if !r.iframeConnectedContexts[frame] && !frame.BrowsingContextCreated {
 			return goja.Null()
 		}
 		return r.iframeWindow(frame)
@@ -143,6 +143,84 @@ func (r *Runtime) installIFrameInterface(p *goja.Object) {
 	_ = p.DefineAccessorProperty("srcdoc", srcdocGetter, srcdocSetter, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	r.installEventHandler(p, "load")
 	r.installEventHandler(p, "error")
+}
+
+func (r *Runtime) childFrameNodes(frame *dom.Node) []*dom.Node {
+	doc := r.iframeDocument(frame)
+	if doc == nil {
+		return nil
+	}
+	var frames []*dom.Node
+	var walk func(*dom.Node)
+	walk = func(node *dom.Node) {
+		if node == nil {
+			return
+		}
+		if node.Element() && node.Namespace == dom.NSHTML && (node.Data == "iframe" || node.Data == "frame") && node.BrowsingContextCreated {
+			frames = append(frames, node)
+		}
+		if node.Element() && node.ShadowRoot != nil {
+			for child := node.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(&doc.Node)
+	return frames
+}
+
+func numericWindowIndex(property string) (int, bool) {
+	if property == "" {
+		return 0, false
+	}
+	for _, ch := range property {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+	}
+	if len(property) > 1 && property[0] == '0' {
+		return 0, false
+	}
+	index, err := strconv.Atoi(property)
+	if err != nil {
+		return 0, false
+	}
+	return index, true
+}
+
+func (r *Runtime) installFrameContentAccessors(p *goja.Object) {
+	_ = p.DefineAccessorProperty("contentWindow", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		frame := r.getNode(call.This)
+		if frame == nil || frame.Data != "frame" {
+			return goja.Null()
+		}
+		if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
+			return goja.Null()
+		}
+		if !frame.IsConnected() || !frame.BrowsingContextCreated {
+			return goja.Null()
+		}
+		return r.iframeWindow(frame)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = p.DefineAccessorProperty("contentDocument", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		frame := r.getNode(call.This)
+		if frame == nil || frame.Data != "frame" {
+			return goja.Null()
+		}
+		if !r.ownerDocumentHasBrowsingContext(frame.Doc) {
+			return goja.Null()
+		}
+		if !frame.IsConnected() || !frame.BrowsingContextCreated {
+			return goja.Null()
+		}
+		if !r.iframeIsSameOrigin(frame) {
+			return goja.Null()
+		}
+		return r.wrapIFrameDocument(frame)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) iframeIsSameOrigin(frame *dom.Node) bool {
@@ -503,6 +581,16 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 				}
 				panic(r.domError("SecurityError", "Blocked a cross-origin Window property access"))
 			}
+			if property == "length" {
+				return r.vm.ToValue(len(r.childFrameNodes(frame)))
+			}
+			if index, isIndex := numericWindowIndex(property); isIndex {
+				frames := r.childFrameNodes(frame)
+				if index < len(frames) {
+					return r.iframeWindow(frames[index])
+				}
+				return goja.Undefined()
+			}
 			child := r.iframeChildRuntimes[frame]
 			if child == nil && property == "Node" {
 				child = r.ensureIFrameInitialRuntime(frame, locationHref())
@@ -622,6 +710,9 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 					return true
 				}
 				panic(r.domError("SecurityError", "Blocked a cross-origin Window property check"))
+			}
+			if index, isIndex := numericWindowIndex(property); isIndex {
+				return index < len(r.childFrameNodes(frame))
 			}
 			if value := target.Get(property); value != nil && !goja.IsUndefined(value) {
 				return true
@@ -1449,6 +1540,9 @@ func (r *Runtime) windowFrameNodes() []*dom.Node {
 			return
 		}
 		if node.Element() && node.Data == "iframe" {
+			frames = append(frames, node)
+		}
+		if node.Element() && node.Data == "frame" && node.BrowsingContextCreated {
 			frames = append(frames, node)
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -3273,11 +3367,15 @@ func (r *Runtime) queueIFrameLoad(frame *dom.Node) {
 		return
 	}
 	r.installWindowFrameProperties()
+	if owner := r.runtimeForDocument(frame.Doc); owner != nil && owner != r {
+		owner.installWindowFrameProperties()
+	}
 	if frame.IsConnected() {
 		if r.iframeConnectedContexts == nil {
 			r.iframeConnectedContexts = make(map[*dom.Node]bool)
 		}
 		r.iframeConnectedContexts[frame] = true
+		frame.BrowsingContextCreated = true
 	}
 	source := iframeSourceKey(frame)
 	if r.iframeLoadedSources[frame] == source {

@@ -2098,6 +2098,22 @@ func (r *Runtime) notifyDisconnected(nodes []*dom.Node, previouslyConnected map[
 			return
 		}
 		if node.Element() {
+			if (node.Data == "frame" || node.Data == "iframe") && !node.IsConnected() {
+				hadContext := node.BrowsingContextCreated || (r.frameConnectedContexts != nil && r.frameConnectedContexts[node]) || (r.iframeConnectedContexts != nil && r.iframeConnectedContexts[node])
+				node.BrowsingContextCreated = false
+				if r.frameConnectedContexts != nil {
+					delete(r.frameConnectedContexts, node)
+				}
+				if r.iframeConnectedContexts != nil {
+					delete(r.iframeConnectedContexts, node)
+				}
+				if hadContext {
+					r.installWindowFrameProperties()
+					if owner := r.runtimeForDocument(node.Doc); owner != nil && owner != r {
+						owner.installWindowFrameProperties()
+					}
+				}
+			}
 			r.mu.Lock()
 			connected := r.customElementConnected[node]
 			def := r.customElementInstances[node]

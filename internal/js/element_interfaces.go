@@ -1325,6 +1325,8 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installIFrameInterface(p)
 	case "HTMLFrameElement":
 		r.installStringReflection(p, "name", "name")
+		r.installURLReflection(p, "src", "src")
+		r.installFrameContentAccessors(p)
 	case "HTMLSlotElement":
 		r.installSlotInterface(p)
 	case "HTMLTemplateElement":
@@ -1554,6 +1556,42 @@ func (r *Runtime) installMediaElementInterface(p *goja.Object) {
 	r.installBoolReflection(p, "loop", "loop")
 	r.installBoolReflection(p, "controls", "controls")
 	r.installBoolReflection(p, "defaultMuted", "muted")
+	r.installMediaElementConstructor(p)
+}
+
+func (r *Runtime) installMediaElementConstructor(p *goja.Object) {
+	if r.ifaceCtors["HTMLMediaElement"] == nil {
+		mediaProto := r.vm.NewObject()
+		_ = mediaProto.SetPrototype(r.htmlElementProto)
+		r.installMediaNetworkState(mediaProto)
+		ctor := r.defineConstructor("HTMLMediaElement", mediaProto)
+		_ = ctor.Set("NETWORK_EMPTY", r.vm.ToValue(0))
+		_ = ctor.Set("NETWORK_IDLE", r.vm.ToValue(1))
+		_ = ctor.Set("NETWORK_LOADING", r.vm.ToValue(2))
+		_ = ctor.Set("NETWORK_NO_SOURCE", r.vm.ToValue(3))
+		_ = ctor.Set("HAVE_NOTHING", r.vm.ToValue(0))
+		_ = ctor.Set("HAVE_METADATA", r.vm.ToValue(1))
+		_ = ctor.Set("HAVE_CURRENT_DATA", r.vm.ToValue(2))
+		_ = ctor.Set("HAVE_FUTURE_DATA", r.vm.ToValue(3))
+		_ = ctor.Set("HAVE_ENOUGH_DATA", r.vm.ToValue(4))
+	}
+	_ = p.DefineAccessorProperty("networkState", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() || (node.Data != "audio" && node.Data != "video") {
+			return r.vm.ToValue(0)
+		}
+		return r.vm.ToValue(r.mediaNetworkState(node))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) installMediaNetworkState(p *goja.Object) {
+	_ = p.DefineAccessorProperty("networkState", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || !node.Element() || (node.Data != "audio" && node.Data != "video") {
+			return r.vm.ToValue(0)
+		}
+		return r.vm.ToValue(r.mediaNetworkState(node))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) installButtonInterface(p *goja.Object) {
@@ -3037,7 +3075,66 @@ func (r *Runtime) activateInsertedSubtree(node *dom.Node) {
 }
 
 func (r *Runtime) activateDOMInsertedSubtree(node *dom.Node) {
-	r.activateInsertedSubtreeWithDetailsPolicy(node, true)
+	r.activateDOMInsertedSubtrees([]*dom.Node{node})
+}
+
+func (r *Runtime) activateDOMInsertedSubtrees(nodes []*dom.Node) {
+	for _, node := range nodes {
+		r.runInsertionSteps(node)
+	}
+	for _, node := range nodes {
+		r.activateInsertedSubtreeWithDetailsPolicy(node, true)
+	}
+}
+
+func (r *Runtime) runInsertionSteps(node *dom.Node) {
+	if node == nil {
+		return
+	}
+	if node.Element() && node.Namespace == dom.NSHTML && node.Data == "source" {
+		parent := node.Parent
+		if parent != nil && parent.Element() && (parent.Data == "audio" || parent.Data == "video") {
+			r.runMediaLoadAlgorithm(parent)
+		}
+	}
+	if node.Element() && node.ShadowRoot != nil {
+		for child := node.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
+			r.runInsertionSteps(child)
+		}
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		r.runInsertionSteps(child)
+	}
+}
+
+func (r *Runtime) runMediaLoadAlgorithm(media *dom.Node) {
+	if media == nil {
+		return
+	}
+	if r.mediaNetworkStates == nil {
+		r.mediaNetworkStates = make(map[*dom.Node]int64)
+	}
+	if strings.TrimSpace(media.GetAttribute("src")) != "" {
+		r.mediaNetworkStates[media] = 2
+		return
+	}
+	for child := media.FirstChild; child != nil; child = child.NextSibling {
+		if child.Element() && child.Data == "source" && strings.TrimSpace(child.GetAttribute("src")) != "" {
+			r.mediaNetworkStates[media] = 2
+			return
+		}
+	}
+	r.mediaNetworkStates[media] = 3
+}
+
+func (r *Runtime) mediaNetworkState(node *dom.Node) int64 {
+	if r == nil || node == nil {
+		return 0
+	}
+	if r.mediaNetworkStates != nil {
+		return r.mediaNetworkStates[node]
+	}
+	return 0
 }
 
 func (r *Runtime) activateInsertedSubtreeWithDetailsPolicy(node *dom.Node, domInsertion bool) {
