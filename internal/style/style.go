@@ -3195,6 +3195,10 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 		cs.firstLineSpecified |= parent.firstLineSpecified
 	}
 
+	resolveCurrentColor(cs, matched, inlineDecls, hintDecls)
+	resolveBorderColors(cs, parent, normal, important, vars)
+	resolveShadowColors(cs, parent, normal, important)
+	resolveCustomFont(cs, fonts)
 	if cs.MathFontSize {
 		parentDepth := 0
 		if parent != nil && parent.Rare != nil {
@@ -3204,7 +3208,8 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 		if cs.Rare != nil {
 			depth = cs.Rare.MathDepth
 		}
-		cs.FontSize = clampFontSize(cs.FontSize * float32(math.Pow(0.71, float64(depth-parentDepth))))
+		scales, hasScales := fonts.MathScriptScalesFor(cs.CustomFontIdx)
+		cs.FontSize = clampFontSize(cs.FontSize * float32(mathScriptLevelScale(depth, scales, hasScales)/mathScriptLevelScale(parentDepth, scales, hasScales)))
 	}
 	if cs.LineHeightRatio > 0 {
 		cs.LineHeight = cs.LineHeightRatio * cs.FontSize
@@ -3212,11 +3217,6 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	if cs.LineHeightEm > 0 {
 		cs.LineHeight = cs.LineHeightEm * cs.FontSize
 	}
-
-	resolveCurrentColor(cs, matched, inlineDecls, hintDecls)
-	resolveBorderColors(cs, parent, normal, important, vars)
-	resolveShadowColors(cs, parent, normal, important)
-	resolveCustomFont(cs, fonts)
 	resolveFontPaletteUsed(cs, index)
 	if cs.CustomFontIdx != 0 && fonts != nil {
 		if ranges := fonts.UnicodeRangeFor(cs.CustomFontIdx); len(ranges) > 0 {
@@ -4641,10 +4641,29 @@ func clampFontSize(f float32) float32 {
 	if !(f >= 0) {
 		return 0
 	}
-	if f > 512 {
-		return 512
+	if f > 4096 {
+		return 4096
 	}
 	return f
+}
+
+func mathScriptLevelScale(level int, scales MathScriptScales, hasScales bool) float64 {
+	switch {
+	case level <= 0:
+		return math.Pow(0.71, float64(level))
+	case level == 1:
+		if hasScales && scales.Script > 0 {
+			return float64(scales.Script)
+		}
+		return 0.71
+	case level == 2:
+		if hasScales && scales.ScriptScript > 0 {
+			return float64(scales.ScriptScript)
+		}
+		return 0.71 * 0.71
+	default:
+		return mathScriptLevelScale(2, scales, hasScales) * math.Pow(0.71, float64(level-2))
+	}
 }
 
 func clampOpacity(f float64) float32 {
@@ -7612,13 +7631,41 @@ type FontSizeAdjustMetrics struct {
 	IcHeight  float32
 }
 
+type MathScriptScales struct {
+	Script       float32
+	ScriptScript float32
+}
+
 type CustomFonts struct {
 	mu         sync.RWMutex
 	families   map[string]uint16
 	variants   map[CustomFontKey]uint16
 	ranges     map[uint16][]RuneRange
 	sizeAdjust map[uint16]FontSizeAdjustMetrics
+	mathScales map[uint16]MathScriptScales
 	entries    []customFontEntry
+}
+
+func (f *CustomFonts) SetMathScriptScales(idx uint16, scales MathScriptScales) {
+	if f == nil || idx == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mathScales == nil {
+		f.mathScales = map[uint16]MathScriptScales{}
+	}
+	f.mathScales[idx] = scales
+}
+
+func (f *CustomFonts) MathScriptScalesFor(idx uint16) (MathScriptScales, bool) {
+	if f == nil || idx == 0 {
+		return MathScriptScales{}, false
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	scales, ok := f.mathScales[idx]
+	return scales, ok
 }
 
 func (f *CustomFonts) SetSizeAdjustMetrics(idx uint16, m FontSizeAdjustMetrics) {

@@ -218,6 +218,7 @@ type Fonts struct {
 	fbCache               map[faceKey][]*faceEntry
 	custom                []*opentype.Font
 	customColor           []colorFontData
+	customMath            []mathScriptScales
 	fallbacks             []*opentype.Font
 	fbEntries             map[fallbackKey]*faceEntry
 	candidateCoverage     map[string]runeCoverage
@@ -236,6 +237,56 @@ type Fonts struct {
 	pairCache             map[pairAdvanceKey]int32
 	langSystemFonts       map[string]*opentype.Font
 	langEntries           map[langFaceKey]*faceEntry
+}
+
+type mathScriptScales struct {
+	script       float32
+	scriptScript float32
+	ok           bool
+}
+
+func parseMathScriptScales(data []byte) mathScriptScales {
+	if len(data) < 12 {
+		return mathScriptScales{}
+	}
+	numTables := int(binary.BigEndian.Uint16(data[4:6]))
+	if numTables <= 0 || numTables > maxFontTables || len(data) < 12+numTables*16 {
+		return mathScriptScales{}
+	}
+	for i := 0; i < numTables; i++ {
+		rec := data[12+i*16:]
+		if string(rec[:4]) != "MATH" {
+			continue
+		}
+		offset := int(binary.BigEndian.Uint32(rec[8:12]))
+		length := int(binary.BigEndian.Uint32(rec[12:16]))
+		if offset < 0 || length < 6 || offset+length > len(data) {
+			return mathScriptScales{}
+		}
+		constantsAt := offset + int(binary.BigEndian.Uint16(data[offset+4:offset+6]))
+		if constantsAt < offset || constantsAt+4 > offset+length {
+			return mathScriptScales{}
+		}
+		return mathScriptScales{
+			script:       float32(int16(binary.BigEndian.Uint16(data[constantsAt:]))) / 100,
+			scriptScript: float32(int16(binary.BigEndian.Uint16(data[constantsAt+2:]))) / 100,
+			ok:           true,
+		}
+	}
+	return mathScriptScales{}
+}
+
+func (f *Fonts) MathScriptScales(idx uint16) (float32, float32, bool) {
+	if idx == 0 {
+		return 0, 0, false
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if int(idx-1) >= len(f.customMath) {
+		return 0, 0, false
+	}
+	scales := f.customMath[idx-1]
+	return scales.script, scales.scriptScript, scales.ok
 }
 
 type scannedLocalFont struct {
@@ -418,6 +469,7 @@ func (f *Fonts) customIdxByNameLocked(name string) uint16 {
 	decoded, _ := decodeFontData(data)
 	f.custom = append(f.custom, parsed)
 	f.customColor = append(f.customColor, parseColorFontData(decoded))
+	f.customMath = append(f.customMath, parseMathScriptScales(decoded))
 	idx := uint16(len(f.custom))
 	if f.localByName == nil {
 		f.localByName = map[string]uint16{}
@@ -961,10 +1013,12 @@ func (f *Fonts) Register(data []byte) (uint16, error) {
 	}
 	kern := parseKernData(decoded)
 	colorData := parseColorFontData(decoded)
+	mathScales := parseMathScriptScales(decoded)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.custom = append(f.custom, parsed)
 	f.customColor = append(f.customColor, colorData)
+	f.customMath = append(f.customMath, mathScales)
 	f.runeFaces = nil
 	idx := uint16(len(f.custom))
 	if !kern.empty() {

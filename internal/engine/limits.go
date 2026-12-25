@@ -36,7 +36,7 @@ const (
 	MaxSelectorConditions = 64
 	MaxSelectorSearches   = 16
 	MaxStyleWork          = 1 << 28
-	MaxFontSize           = 512
+	MaxFontSize           = 4096
 	MaxGeometry           = 2 << 20
 	MaxLayoutObjects      = 4 << 20
 	MaxTextRunes          = 8 << 20
