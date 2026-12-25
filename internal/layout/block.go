@@ -1230,8 +1230,23 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 	return false
 }
 
+func isPctFixedTable(s *style.ComputedStyle) bool {
+	return s != nil && (s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable) && s.TableLayout == "fixed" && isPctLength(s.Width)
+}
+
 func flexPctFixedTableW(a *Arena, id ObjectID, containerW float32) float32 {
 	best := float32(-1)
+	if obj := a.Get(id); isPctFixedTable(obj.Style) {
+		if w := resolvePct(obj.Style.Width, containerW); w >= 0 {
+			outer := w
+			if obj.Style.BoxSizing != style.BoxSizingBorderBox {
+				outer += obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
+			}
+			if outer > best {
+				best = outer
+			}
+		}
+	}
 	var walk func(cid ObjectID, trail float32)
 	walk = func(cid ObjectID, trail float32) {
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -1239,7 +1254,7 @@ func flexPctFixedTableW(a *Arena, id ObjectID, containerW float32) float32 {
 			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || k.Style.Float != style.FloatNone {
 				continue
 			}
-			if (k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable) && k.Style.TableLayout == "fixed" && isPctLength(k.Style.Width) {
+			if isPctFixedTable(k.Style) {
 				w := resolvePct(k.Style.Width, containerW)
 				if w < 0 {
 					continue
@@ -4709,6 +4724,9 @@ func definiteWidth(s *style.ComputedStyle) bool {
 }
 
 func rowFlexContentMaxInner(a *Arena, containerID, kid ObjectID, k *Object, inner float32) float32 {
+	if isPctFixedTable(k.Style) && inner < maxFlexMeasureWidth {
+		inner = maxFlexMeasureWidth
+	}
 	if own := declaredOuterW(k.Style); own > inner {
 		inner = own
 	}
@@ -5238,7 +5256,11 @@ func rowFlexIntrinsic(a *Arena, id ObjectID, useMin bool) float32 {
 				inner = it.base
 			}
 		default:
-			inner = it.base
+			if useMin && it.desired < 0 && it.shrink > 0 {
+				inner = it.minContrib
+			} else {
+				inner = it.base
+			}
 		}
 		inner = clampFlexIntrinsicInner(inner, it.minMain, it.maxMain)
 		run += it.gapBefore + it.lead + inner + it.trail

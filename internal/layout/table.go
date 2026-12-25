@@ -3108,6 +3108,9 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		} else {
 			subMin, subMax = measureInlineContentQuirk(a, kid, noWrapImgs)
 		}
+		if ps := a.Get(id).Style; ps != nil && (ps.Display == style.DisplayFlex || ps.Display == style.DisplayInlineFlex) && !flexMainIsColumn(ps) && isPctFixedTable(k.Style) && subMax < maxFlexMeasureWidth {
+			subMax = maxFlexMeasureWidth
+		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
