@@ -123,6 +123,100 @@ func fixVerticalCaptionBox(a *Arena, id ObjectID, inlineBase, containingW float3
 	}
 }
 
+func layoutCaptionBox(a *Arena, id ObjectID, containingW float32) {
+	k := a.Get(id)
+	s := k.Style
+	strip := s != nil && (isPctLength(s.Height) || s.HeightCalc.FuncHasPercent())
+	var savedH float32
+	var savedCalcSet bool
+	if strip {
+		savedH = s.Height
+		savedCalcSet = s.HeightCalc.Set
+		s.Height = -1
+		s.HeightCalc.Set = false
+	}
+	blockInto(a, id, containingW)
+	inlineInto(a, id)
+	if strip {
+		s.Height = savedH
+		s.HeightCalc.Set = savedCalcSet
+	}
+	k = a.Get(id)
+	if k.Style != nil && k.Style.HeightContentSized && k.Style.Height < 0 && !k.Style.HeightCalc.Set && flexWritingVertical(k.Style) {
+		if minInline := captionVerticalMinInlineH(a, id); minInline > 0 && minInline < k.H {
+			k.H = minInline
+			k.DefiniteH = minInline
+		}
+	}
+}
+
+func captionVerticalMinInlineH(a *Arena, id ObjectID) float32 {
+	best := float32(0)
+	var walk func(ObjectID)
+	walk = func(cid ObjectID) {
+		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
+				continue
+			}
+			if k.Node != nil && k.Node.Text() {
+				text := k.Node.DataContent
+				if shouldCollapseWhitespace(k) {
+					text = collapseWhitespace(text)
+				}
+				for _, word := range splitWords(text) {
+					if word == " " || word == "\n" {
+						continue
+					}
+					if w := measureWord(word, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing); w > best {
+						best = w
+					}
+				}
+				continue
+			}
+			if isBlock(k) || atomicInlineLevel(k.Style) {
+				if h := k.MarginTop + k.BorderH() + k.MarginBottom; h > best {
+					best = h
+				}
+				continue
+			}
+			walk(kid)
+		}
+	}
+	walk(id)
+	return best
+}
+
+func captionMinOuterW(a *Arena, id ObjectID, containingW float32) float32 {
+	k := a.Get(id)
+	s := k.Style
+	if s == nil || flexWritingVertical(s) {
+		return 0
+	}
+	lead, trail := intrinsicHorizontalEdges(a, k)
+	content := float32(-1)
+	if !isPctLength(s.Width) && !(s.WidthCalc.Set && s.WidthCalc.FuncHasPercent()) {
+		if specified := resolveBoxWidth(a, s, containingW); specified >= 0 {
+			content = specified
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				content -= pctLen(a, s.PaddingLeft, containingW) + pctLen(a, s.PaddingRight, containingW) + s.UsedBorderWidths()[3] + s.UsedBorderWidths()[1]
+			}
+		}
+	}
+	if content < 0 {
+		minW, _ := measureInlineContentQuirk(a, id, false)
+		content = minW
+		if im := inlineMinWidth(a, id, containingW); im > content {
+			content = im
+		}
+	}
+	content = clampIntrinsicContentWidth(a, k, content)
+	if content < 0 {
+		content = 0
+	}
+	return lead + content + trail
+}
+
 type rowDistInfo struct {
 	constrained bool
 	pctExact    bool
@@ -312,6 +406,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 
 	contentExtra := obj.BorderLeft + obj.BorderRight + obj.PaddingLeft + obj.PaddingRight
 	captionContent := float32(0)
+	captionMinW := float32(0)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display != style.DisplayTableCaption {
@@ -319,6 +414,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if w := blockMaxContentW(a, kid); w > captionContent {
 			captionContent = w
+		}
+		if w := captionMinOuterW(a, kid, contentW); w > captionMinW {
+			captionMinW = w
 		}
 	}
 	if captionContent > contentW+contentExtra {
@@ -352,8 +450,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		k.X = contentX
 		k.Y = contentY + captionH
-		blockInto(a, kid, contentW)
-		inlineInto(a, kid)
+		layoutCaptionBox(a, kid, contentW)
 		if verticalTable {
 			fixVerticalCaptionBox(a, kid, captionInlineBase, contentW)
 			k = a.Get(kid)
@@ -717,6 +814,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	} else if min := sumOf(colMin); min > available {
 		available = min
 	}
+	if autoWidth && !verticalTable && captionMinW > 0 {
+		if floor := captionMinW - gaps; floor > available {
+			available = floor
+		}
+	}
 	if available < 0 {
 		available = 0
 	}
@@ -832,8 +934,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		k.X = contentX
 		k.Y = contentY + captionH
 		clearInlineLaidOut(a, kid)
-		blockInto(a, kid, captionW)
-		inlineInto(a, kid)
+		layoutCaptionBox(a, kid, captionW)
 		if verticalTable {
 			fixVerticalCaptionBox(a, kid, captionInlineBase, captionW)
 			k = a.Get(kid)
@@ -851,6 +952,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			k = a.Get(kid)
 		} else {
 			k = a.Get(kid)
+			if dx := contentX + k.MarginLeft - k.X; dx != 0 {
+				shiftSubtree(a, kid, dx, 0)
+				k = a.Get(kid)
+			}
 			if dy := contentY + captionH + k.MarginTop - k.Y; dy != 0 {
 				shiftSubtree(a, kid, 0, dy)
 			}
@@ -1368,8 +1473,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		k.X = contentX
 		k.Y = cursor
 		clearInlineLaidOut(a, cid)
-		blockInto(a, cid, captionW)
-		inlineInto(a, cid)
+		layoutCaptionBox(a, cid, captionW)
 		if verticalTable {
 			fixVerticalCaptionBox(a, cid, captionInlineBase, captionW)
 			k = a.Get(cid)
@@ -1387,6 +1491,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			k = a.Get(cid)
 		} else {
 			k = a.Get(cid)
+			if dx := contentX + k.MarginLeft - k.X; dx != 0 {
+				shiftSubtree(a, cid, dx, 0)
+				k = a.Get(cid)
+			}
 			if dy := cursor + k.MarginTop - k.Y; dy != 0 {
 				shiftSubtree(a, cid, 0, dy)
 			}
