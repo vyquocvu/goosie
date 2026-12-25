@@ -509,8 +509,14 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				shiftSubtree(a, kid, 0, dy)
 			}
 			k = a.Get(kid)
+		} else {
+			k = a.Get(kid)
+			if dy := contentY + captionH + k.MarginTop - k.Y; dy != 0 {
+				shiftSubtree(a, kid, 0, dy)
+			}
+			k = a.Get(kid)
 		}
-		captionH += k.BorderH()
+		captionH += k.MarginTop + k.BorderH() + k.MarginBottom
 	}
 
 	type rowBox struct{ y, h float32 }
@@ -594,6 +600,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			blockIntoSized(a, cid, cellW)
 			inlineInto(a, cid)
 			cell = a.Get(cid)
+			if cell.DefiniteH < 0 {
+				if cb := cellContentBottom(a, cid); cb > cell.H {
+					cell.H = cb
+				}
+			}
 			if verticalTable {
 				if cb := cellContentBottom(a, cid); cb > maxContentBottom {
 					maxContentBottom = cb
@@ -972,8 +983,14 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				shiftSubtree(a, cid, 0, dy)
 			}
 			k = a.Get(cid)
+		} else {
+			k = a.Get(cid)
+			if dy := cursor + k.MarginTop - k.Y; dy != 0 {
+				shiftSubtree(a, cid, 0, dy)
+			}
+			k = a.Get(cid)
 		}
-		cursor += k.BorderH()
+		cursor += k.MarginTop + k.BorderH() + k.MarginBottom
 	}
 	height := cursor - contentY
 	if verticalTable {

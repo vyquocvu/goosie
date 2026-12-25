@@ -91,6 +91,11 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 	if !last && k.flags&flagHasBaseline != 0 {
 		return clamp(k.Baseline), true
 	}
+	if k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable {
+		if v, ok := tableBaselineOffset(a, id, last); ok {
+			return clamp(v), true
+		}
+	}
 	if k.Node != nil && k.Node.Text() {
 		if strings.TrimSpace(k.Node.DataContent) == "" {
 			return 0, false
@@ -163,6 +168,172 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		return k.BorderH(), true
 	}
 	return clamp(off), found
+}
+
+func tableCellEmpty(a *Arena, id ObjectID) bool {
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		c := a.Get(kid)
+		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
+			continue
+		}
+		if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.Node.DataContent) == "" {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func tableCellBaselineAligned(a *Arena, cellID ObjectID, rowID ObjectID) bool {
+	for _, id := range []ObjectID{cellID, rowID} {
+		s := a.Get(id).Style
+		if s != nil && strings.EqualFold(strings.TrimSpace(s.VerticalAlign), "baseline") {
+			return true
+		}
+	}
+	return false
+}
+
+func tableCellFirstBaseline(a *Arena, id ObjectID) (float32, bool) {
+	o := a.Get(id)
+	if tableCellEmpty(a, id) {
+		return o.BorderH() - o.BorderBottom - o.PaddingBottom, true
+	}
+	return objectBaseline(a, id, false)
+}
+
+func tableBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
+	k := a.Get(id)
+	var rows []tableRow
+	collectRows(a, id, &rows)
+	if len(rows) == 0 {
+		if last {
+			return k.BorderTop + k.PaddingTop, true
+		}
+		return k.BorderTop + k.PaddingTop + k.H, true
+	}
+	row := rows[0]
+	if last {
+		row = rows[len(rows)-1]
+	}
+	rowObj := a.Get(row.id)
+	aligned := make([]ObjectID, 0, len(row.cells))
+	for _, cid := range row.cells {
+		if tableCellBaselineAligned(a, cid, row.id) {
+			aligned = append(aligned, cid)
+		}
+	}
+	best := float32(0)
+	found := false
+	if len(aligned) > 0 {
+		for _, cid := range aligned {
+			base, ok := tableCellFirstBaseline(a, cid)
+			if !ok {
+				continue
+			}
+			off := a.Get(cid).Y - rowObj.Y + base
+			if !found || off > best {
+				best, found = off, true
+			}
+		}
+	} else {
+		for _, cid := range row.cells {
+			c := a.Get(cid)
+			off := c.Y - rowObj.Y + c.BorderH() - c.BorderBottom - c.PaddingBottom
+			if !found || off > best {
+				best, found = off, true
+			}
+		}
+	}
+	if !found {
+		best = rowObj.H
+	}
+	return rowObj.Y - k.Y + best, true
+}
+
+func tableBlockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
+	k := a.Get(id)
+	side := writingSide(k.Style)
+	var rows []tableRow
+	collectRows(a, id, &rows)
+	if len(rows) == 0 {
+		return synthesizedBlockBaseline(k.Style, k.BorderW(), last), true
+	}
+	colCount := 0
+	cells := buildTableGrid(a, rows, &colCount)
+	if colCount == 0 {
+		return synthesizedBlockBaseline(k.Style, k.BorderW(), last), true
+	}
+	targetCol := 0
+	if side == 2 {
+		targetCol = colCount - 1
+		if last {
+			targetCol = 0
+		}
+	} else if last {
+		targetCol = colCount - 1
+	}
+	var colCells []tableCell
+	for _, c := range cells {
+		if c.col == targetCol && c.row >= 0 && c.row < len(rows) {
+			colCells = append(colCells, c)
+		}
+	}
+	if len(colCells) == 0 {
+		return synthesizedBlockBaseline(k.Style, k.BorderW(), last), true
+	}
+	anyAligned := false
+	for _, c := range colCells {
+		if tableCellBaselineAligned(a, c.id, rows[c.row].id) {
+			anyAligned = true
+			break
+		}
+	}
+	captionExtent := float32(0)
+	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		capObj := a.Get(kid)
+		if capObj.Style == nil || capObj.Style.Display != style.DisplayTableCaption {
+			continue
+		}
+		if strings.EqualFold(capObj.Style.CaptionSide, "bottom") {
+			continue
+		}
+		captionExtent += capObj.MarginLeft + capObj.BorderW() + capObj.MarginRight
+	}
+	best := float32(0)
+	found := false
+	for _, c := range colCells {
+		cell := a.Get(c.id)
+		if anyAligned && !tableCellBaselineAligned(a, c.id, rows[c.row].id) {
+			continue
+		}
+		var off float32
+		if anyAligned && !tableCellEmpty(a, c.id) {
+			base, ok := blockBaselineOffset(a, c.id, false)
+			if !ok {
+				continue
+			}
+			if side == 2 {
+				off = k.X + k.BorderW() - (cell.X + cell.BorderW()) + base
+			} else {
+				off = cell.X - k.X + base
+			}
+		} else if side == 2 {
+			off = k.X + k.BorderW() - (cell.X + cell.BorderLeft + cell.PaddingLeft)
+		} else {
+			off = cell.X - k.X + cell.BorderW() - cell.BorderRight - cell.PaddingRight
+		}
+		if !found || off > best {
+			best, found = off, true
+		}
+	}
+	if !found {
+		return synthesizedBlockBaseline(k.Style, k.BorderW(), last), true
+	}
+	if side == 2 {
+		return best - captionExtent, true
+	}
+	return best + captionExtent, true
 }
 
 func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []ObjectID {
@@ -309,6 +480,11 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 			return 0, true
 		}
 		return k.BorderW(), true
+	}
+	if side != 0 && (k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable) {
+		if v, ok := tableBlockBaselineOffset(a, id, last); ok {
+			return v, true
+		}
 	}
 	if side != 0 {
 		edge := k.BorderLeft + k.PaddingLeft

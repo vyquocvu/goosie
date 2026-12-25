@@ -6208,7 +6208,7 @@ func clampHeight(a *Arena, obj *Object, containingH float32) {
 	obj.flags &^= flagMinHeightClamped
 	minH := resolveBoxMinHeight(a, s, containingH)
 	maxH := resolveBoxMaxHeight(a, s, containingH)
-	if borderBoxHeight(a, s) {
+	if borderBoxHeight(a, s) || s.Display == style.DisplayTableCell {
 		extra := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
 		if minH >= 0 {
 			minH -= extra
