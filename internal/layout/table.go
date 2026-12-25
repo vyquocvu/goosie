@@ -526,7 +526,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	colRightBorder := float32(0)
 	var colRightStyle *style.ComputedStyle
 	if s.BorderCollapse && colCount > 0 {
-		lines, lineStyles := collapsedColBorderLines(a, id, colCount)
+		lines, lineStyles := collapsedColBorderLines(a, id, rows, cells, colCount, autoWidth)
 		cellLeft := make([]float32, colCount)
 		for i := range cells {
 			c := &cells[i]
@@ -540,8 +540,14 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		for i := 0; i < colCount; i++ {
-			if lines[i] > cellLeft[i] {
-				d := lines[i] - cellLeft[i]
+			counted := cellLeft[i]
+			if i == 0 {
+				if w := s.UsedBorderWidths()[3]; w > counted {
+					counted = w
+				}
+			}
+			if lines[i] > counted {
+				d := lines[i] - counted
 				colMin[i] += d
 				colMax[i] += d
 			}
@@ -1247,6 +1253,36 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	rowHeights := make([]float32, len(rows))
 	for i := range rows {
 		rowHeights[i] = placed[i].h
+	}
+	if s.BorderCollapse && len(rows) > 0 && resolveBoxHeight(a, s, definiteH(a, obj.Parent)) < 0 {
+		lines := collapsedRowBorderLines(a, id, rows, cells)
+		cellTop := make([]float32, len(rows))
+		for i := range cells {
+			c := &cells[i]
+			if c.row < 0 || c.row >= len(rows) || c.id == 0 {
+				continue
+			}
+			if cs := a.Get(c.id).Style; cs != nil {
+				if w := cs.UsedBorderWidths()[0]; w > cellTop[c.row] {
+					cellTop[c.row] = w
+				}
+			}
+		}
+		for i := range rows {
+			counted := cellTop[i]
+			if i == 0 {
+				if w := s.UsedBorderWidths()[0]; w > counted {
+					counted = w
+				}
+			}
+			if lines[i] > counted {
+				rowHeights[i] += lines[i] - counted
+			}
+		}
+		bottomCounted, _ := lastRowBorder(a, id, cells, len(rows))
+		if lines[len(rows)] > bottomCounted {
+			rowHeights[len(rows)-1] += lines[len(rows)] - bottomCounted
+		}
 	}
 	baseHeights := make([]float32, len(rowHeights))
 	copy(baseHeights, rowHeights)
@@ -2728,7 +2764,7 @@ func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
 	return collapsed[:index]
 }
 
-func collapsedColBorderLines(a *Arena, id ObjectID, colCount int) ([]float32, []*style.ComputedStyle) {
+func collapsedColBorderLines(a *Arena, id ObjectID, rows []tableRow, cells []tableCell, colCount int, includeEdges bool) ([]float32, []*style.ComputedStyle) {
 	lines := make([]float32, colCount+1)
 	lineStyles := make([]*style.ComputedStyle, colCount+1)
 	index := 0
@@ -2739,6 +2775,44 @@ func collapsedColBorderLines(a *Arena, id ObjectID, colCount int) ([]float32, []
 		if w > lines[line] {
 			lines[line] = w
 			lineStyles[line] = s
+		}
+	}
+	if includeEdges {
+		if ts := a.Get(id).Style; ts != nil {
+			ubw := ts.UsedBorderWidths()
+			apply(0, ubw[3], ts)
+			apply(colCount, ubw[1], ts)
+		}
+		seenGroup := make(map[ObjectID]bool)
+		for i := range rows {
+			r := &rows[i]
+			if rs := a.Get(r.id).Style; rs != nil {
+				ubw := rs.UsedBorderWidths()
+				apply(0, ubw[3], rs)
+				apply(colCount, ubw[1], rs)
+			}
+			if pid := a.Get(r.id).Parent; pid != 0 && !seenGroup[pid] {
+				seenGroup[pid] = true
+				if gs := a.Get(pid).Style; gs != nil {
+					switch gs.Display {
+					case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+						ubw := gs.UsedBorderWidths()
+						apply(0, ubw[3], gs)
+						apply(colCount, ubw[1], gs)
+					}
+				}
+			}
+		}
+		for i := range cells {
+			c := &cells[i]
+			if c.id == 0 || c.col < 0 {
+				continue
+			}
+			if cs := a.Get(c.id).Style; cs != nil {
+				ubw := cs.UsedBorderWidths()
+				apply(c.col, ubw[3], cs)
+				apply(c.col+c.colSpan, ubw[1], cs)
+			}
 		}
 	}
 	var walk func(pid ObjectID)
@@ -2791,6 +2865,60 @@ func collapsedColBorderLines(a *Arena, id ObjectID, colCount int) ([]float32, []
 	}
 	walk(id)
 	return lines, lineStyles
+}
+
+func collapsedRowBorderLines(a *Arena, id ObjectID, rows []tableRow, cells []tableCell) []float32 {
+	lines := make([]float32, len(rows)+1)
+	apply := func(line int, w float32) {
+		if line < 0 || line > len(rows) {
+			return
+		}
+		if w > lines[line] {
+			lines[line] = w
+		}
+	}
+	if ts := a.Get(id).Style; ts != nil {
+		ubw := ts.UsedBorderWidths()
+		apply(0, ubw[0])
+		apply(len(rows), ubw[2])
+	}
+	groupStart := make(map[ObjectID]int)
+	groupEnd := make(map[ObjectID]int)
+	for i := range rows {
+		if rs := a.Get(rows[i].id).Style; rs != nil {
+			ubw := rs.UsedBorderWidths()
+			apply(i, ubw[0])
+			apply(i+1, ubw[2])
+		}
+		if pid := a.Get(rows[i].id).Parent; pid != 0 {
+			if gs := a.Get(pid).Style; gs != nil {
+				switch gs.Display {
+				case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+					if _, ok := groupStart[pid]; !ok {
+						groupStart[pid] = i
+					}
+					groupEnd[pid] = i
+				}
+			}
+		}
+	}
+	for gid, start := range groupStart {
+		ubw := a.Get(gid).Style.UsedBorderWidths()
+		apply(start, ubw[0])
+		apply(groupEnd[gid]+1, ubw[2])
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.id == 0 || c.row < 0 {
+			continue
+		}
+		if cs := a.Get(c.id).Style; cs != nil {
+			ubw := cs.UsedBorderWidths()
+			apply(c.row, ubw[0])
+			apply(c.row+c.rowSpan, ubw[2])
+		}
+	}
+	return lines
 }
 
 func tableColumnElementSpecs(a *Arena, id ObjectID, containingW float32) (spec []float32, pct []float32) {
