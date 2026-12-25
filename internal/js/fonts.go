@@ -59,6 +59,9 @@ func (r *Runtime) setupFonts() {
 			return p.obj
 		}
 		family := fontShorthandFamily(spec)
+		if r.fontFamilyLoader != nil {
+			r.fontFamilyLoader(fontShorthandFamilies(spec))
+		}
 		matches := r.fontFacesForFamily(family)
 		values := make([]interface{}, len(matches))
 		for i, face := range matches {
@@ -72,7 +75,62 @@ func (r *Runtime) setupFonts() {
 		if len(call.Arguments) == 0 || !isStringValue(call.Arguments[0]) {
 			return r.vm.ToValue(false)
 		}
-		return r.vm.ToValue(hasFontSizeToken(strings.TrimSpace(call.Arguments[0].String())))
+		spec := strings.TrimSpace(call.Arguments[0].String())
+		if !hasFontSizeToken(spec) {
+			return r.vm.ToValue(false)
+		}
+		if r.loadedFontFamilies == nil {
+			return r.vm.ToValue(true)
+		}
+		loaded := map[string]bool{}
+		for _, name := range r.loadedFontFamilies() {
+			loaded[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+		declared := map[string]bool{}
+		for _, face := range r.fontFacesForFamily("") {
+			if v := face.Get("family"); v != nil {
+				declared[strings.ToLower(strings.TrimSpace(v.String()))] = true
+			}
+		}
+		for _, family := range fontShorthandFamilies(spec) {
+			name := strings.ToLower(strings.Trim(strings.TrimSpace(family), "\"'"))
+			if name == "" || isGenericFontFamilyName(name) {
+				continue
+			}
+			for _, face := range faces {
+				faceObj, _ := face.(*goja.Object)
+				st := r.fontFaceStates[faceObj]
+				if st == nil || strings.ToLower(strings.TrimSpace(st.family)) != name {
+					continue
+				}
+				if st.status != "loaded" {
+					return r.vm.ToValue(false)
+				}
+			}
+			if loaded[name] {
+				continue
+			}
+			if declared[name] {
+				return r.vm.ToValue(false)
+			}
+			for _, st := range r.fontFaceStates {
+				if strings.ToLower(strings.TrimSpace(st.family)) == name && st.status == "loaded" {
+					loaded[name] = true
+				}
+			}
+			if !loaded[name] {
+				hasJSFace := false
+				for _, st := range r.fontFaceStates {
+					if strings.ToLower(strings.TrimSpace(st.family)) == name {
+						hasJSFace = true
+					}
+				}
+				if hasJSFace {
+					return r.vm.ToValue(false)
+				}
+			}
+		}
+		return r.vm.ToValue(true)
 	})
 
 	ready := r.newPromiseObj()
@@ -82,7 +140,19 @@ func (r *Runtime) setupFonts() {
 	r.fontsReadyResolved = true
 	r.fontsMu.Unlock()
 	r.resolvePromise(ready, fonts)
-	_ = fonts.Set("ready", ready.obj)
+	_ = fonts.DefineAccessorProperty("ready", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		if r.fontFamilyLoader != nil {
+			r.fontFamilyLoader(nil)
+		}
+		r.ResolveFontsReady()
+		r.fontsMu.Lock()
+		current := r.fontsReady
+		r.fontsMu.Unlock()
+		if current == nil {
+			return ready.obj
+		}
+		return current.obj
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	_ = fonts.Set("add", func(call goja.FunctionCall) goja.Value {
 		v := call.Argument(0)
@@ -233,6 +303,69 @@ func fontFaceSourceFormatSupported(source string) bool {
 		source = rest[end+1:]
 		lower = strings.ToLower(source)
 	}
+}
+
+func (r *Runtime) BoundDocument() *dom.Document {
+	if r == nil {
+		return nil
+	}
+	return r.domDoc
+}
+
+func (r *Runtime) SetFontFamilyLoader(loader func(families []string) int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.fontFamilyLoader = loader
+	r.mu.Unlock()
+}
+
+func (r *Runtime) SetLoadedFontFamilies(provider func() []string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.loadedFontFamilies = provider
+	r.mu.Unlock()
+}
+
+func (r *Runtime) SetPendingFontCount(provider func() int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.pendingFontCount = provider
+	r.mu.Unlock()
+}
+
+func isGenericFontFamilyName(name string) bool {
+	switch name {
+	case "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "math", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded":
+		return true
+	}
+	return strings.HasPrefix(name, "generic(")
+}
+
+func fontShorthandFamilies(spec string) []string {
+	fields := strings.Fields(spec)
+	for i := 0; i < len(fields); i++ {
+		if hasFontSizeToken(fields[i]) {
+			rest := strings.TrimSpace(strings.Join(fields[i+1:], " "))
+			if rest == "" {
+				return nil
+			}
+			var out []string
+			for _, part := range strings.Split(rest, ",") {
+				name := strings.TrimSpace(part)
+				if name != "" {
+					out = append(out, name)
+				}
+			}
+			return out
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) SetFontFaceLoader(loader func(family, source string, data []byte, descriptors map[string]string) error) {
@@ -397,12 +530,14 @@ func (r *Runtime) DeferFontsReady() {
 	r.fontsMu.Unlock()
 	if fonts != nil {
 		_ = fonts.Set("status", "loading")
-		_ = fonts.Set("ready", ready.obj)
 	}
 }
 
 func (r *Runtime) ResolveFontsReady() {
 	if r == nil {
+		return
+	}
+	if r.pendingFontCount != nil && r.pendingFontCount() > 0 {
 		return
 	}
 	r.fontsMu.Lock()

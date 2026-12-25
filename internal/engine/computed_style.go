@@ -5764,6 +5764,9 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	previousFonts := s.customFonts
 	s.opMu.Unlock()
 	s.loadFonts(sheets)
+	if s.deferFonts && s.loadSheetsInstalled && len(s.pendingFonts) > 0 {
+		s.LoadDeferredFonts(nil)
+	}
 	s.opMu.Lock()
 	if s.customFonts != previousFonts {
 		styles := resolver.ResolveViewport(s.Doc, s.styleViewport(), s.customFonts)

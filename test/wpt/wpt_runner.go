@@ -54,6 +54,12 @@ func (r *Runner) Run() (*SuiteResult, error) {
 	}
 	defer r.server.Stop()
 
+	if r.fonts != nil {
+		if data, readErr := os.ReadFile(filepath.Join(wptDir, "fonts", "Ahem.ttf")); readErr == nil {
+			_, _ = r.fonts.Register(data)
+		}
+	}
+
 	curation, err := selectedWPTDirectories(r.cfg.Directories, r.support)
 	if err != nil {
 		return nil, err

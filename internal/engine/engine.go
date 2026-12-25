@@ -115,9 +115,12 @@ type Session struct {
 	deferFonts   bool
 	pendingFonts []fontJob
 
-	customFonts *style.CustomFonts
-	jsFontFaces []jsFontFace
-	fontDoc     *dom.Document
+	customFonts    *style.CustomFonts
+	jsFontFaces    []fontFaceReg
+	cssFontFaces   []fontFaceReg
+	loadedFontJobs map[string]bool
+	fontsCollected bool
+	fontDoc        *dom.Document
 
 	focus                  *dom.Node
 	focusState             atomic.Pointer[dom.Node]
@@ -509,7 +512,21 @@ func WithUserScripts(scripts []*userscript.Script) Option {
 
 type fontJob struct {
 	family, srcURL, weightStr, styleStr string
+	localName                           string
+	ranges                              []style.RuneRange
 	base                                string
+}
+
+type localFontResolver interface {
+	LocalFont(name string) (uint16, bool)
+}
+
+func (s *Session) localFontIndex(name string) (uint16, bool) {
+	resolver, ok := s.fontReg.(localFontResolver)
+	if !ok || name == "" {
+		return 0, false
+	}
+	return resolver.LocalFont(name)
 }
 
 func NewSession(html string, authorCSS []string, viewportW float32, opts ...Option) (*Session, error) {
@@ -523,6 +540,9 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.viewportW = viewportW
 	if s.jsRT != nil {
 		s.jsRT.SetFontFaceLoader(s.LoadJSFontFace)
+		s.jsRT.SetFontFamilyLoader(s.LoadDeferredFontsForFamilies)
+		s.jsRT.SetLoadedFontFamilies(s.LoadedFontFamilies)
+		s.jsRT.SetPendingFontCount(s.PendingFontFamilyCount)
 	}
 	s.authorCSS = append([]string(nil), authorCSS...)
 	if s.dpr <= 0 {
@@ -624,6 +644,12 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	s.loadImages()
 	if err := s.Reflow(viewportW); err != nil {
 		return nil, err
+	}
+	if s.deferFonts {
+		s.LoadDeferredFonts(nil)
+		if err := s.Reflow(viewportW); err != nil {
+			return nil, err
+		}
 	}
 	if s.jsRT != nil {
 		s.jsRT.ResolveFontsReady()
@@ -1079,11 +1105,99 @@ func (s *Session) loadFonts(sheets []*css.Stylesheet) {
 	if len(jobs) == 0 {
 		return
 	}
+	s.fontsCollected = true
 	if s.deferFonts {
-		s.pendingFonts = jobs
+		var immediate, pending []fontJob
+		for _, job := range jobs {
+			if s.loadedFontJobs[fontJobKey(job)] {
+				continue
+			}
+			if job.srcURL == "" && job.localName != "" {
+				immediate = append(immediate, job)
+			} else {
+				pending = append(pending, job)
+			}
+		}
+		s.pendingFonts = pending
+		if len(immediate) > 0 {
+			s.applyFontJobs(immediate)
+		}
 		return
 	}
 	s.applyFontJobs(jobs)
+}
+
+func (s *Session) EnsureFontsCollected() {
+	if s.fontsCollected || s.fontFetch == nil || s.fontReg == nil {
+		return
+	}
+	sheets := s.sheets
+	if len(sheets) == 0 {
+		doc := s.Doc
+		if doc == nil && s.jsRT != nil {
+			doc = s.jsRT.BoundDocument()
+		}
+		if doc == nil {
+			return
+		}
+		collected, err := s.collectSheets(doc, s.authorCSS)
+		if err != nil {
+			return
+		}
+		sheets = collected
+	}
+	if len(sheets) > 0 {
+		s.loadFonts(sheets)
+	}
+}
+
+func (s *Session) LoadedFontFamilies() []string {
+	s.EnsureFontsCollected()
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.customFonts == nil {
+		return nil
+	}
+	return s.customFonts.Families()
+}
+
+func (s *Session) PendingFontFamilyCount() int {
+	return len(s.pendingFonts)
+}
+
+func (s *Session) LoadDeferredFontsForFamilies(families []string) int {
+	if s.Doc != nil && s.jsRT != nil {
+		_ = s.flushCSSOMStyles(true)
+	}
+	s.EnsureFontsCollected()
+	if len(families) == 0 {
+		s.LoadDeferredFonts(nil)
+		return 1
+	}
+	want := map[string]bool{}
+	for _, family := range families {
+		name := strings.ToLower(strings.Trim(strings.TrimSpace(family), "\"'"))
+		if name != "" {
+			want[name] = true
+		}
+	}
+	var selected, remaining []fontJob
+	for _, job := range s.pendingFonts {
+		if want[strings.ToLower(strings.TrimSpace(job.family))] {
+			selected = append(selected, job)
+		} else {
+			remaining = append(remaining, job)
+		}
+	}
+	if len(selected) == 0 {
+		return 0
+	}
+	s.pendingFonts = remaining
+	atomic.AddInt32(&s.deferredActive, 1)
+	defer atomic.AddInt32(&s.deferredActive, -1)
+	s.applyFontJobs(selected)
+	s.RefreshAfterFonts()
+	return len(selected)
 }
 
 func (s *Session) DeferredFontsPending() int {
@@ -1102,6 +1216,7 @@ func (s *Session) LoadDeferredFonts(onReady func(loaded int)) {
 	atomic.AddInt32(&s.deferredActive, 1)
 	defer atomic.AddInt32(&s.deferredActive, -1)
 	s.applyFontJobs(jobs)
+	s.RefreshAfterFonts()
 	if onReady != nil {
 		onReady(1)
 	}
@@ -1142,6 +1257,9 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if jobs[i].srcURL == "" {
+				return
+			}
 			fetched, err := s.fontFetch(s.fontBase, jobs[i].srcURL)
 			if err != nil {
 				return
@@ -1154,9 +1272,25 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 	}
 	wg.Wait()
 
-	fonts := &style.CustomFonts{}
 	var fetchedBytes int64
+	var regs []fontFaceReg
+	var regKeys []string
 	for i, j := range jobs {
+		bold := j.weightStr == "bold" || j.weightStr == "700" || j.weightStr == "800" || j.weightStr == "900"
+		light := j.weightStr == "300" || j.weightStr == "200" || j.weightStr == "100"
+		italic := j.styleStr == "italic" || j.styleStr == "oblique"
+		if j.srcURL == "" {
+			if j.localName == "" {
+				continue
+			}
+			idx, ok := s.localFontIndex(j.localName)
+			if !ok {
+				continue
+			}
+			regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges})
+			regKeys = append(regKeys, fontJobKey(j))
+			continue
+		}
 		if len(data[i].Data) == 0 {
 			continue
 		}
@@ -1171,31 +1305,54 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		if err != nil {
 			continue
 		}
-		bold := j.weightStr == "bold" || j.weightStr == "700" || j.weightStr == "800" || j.weightStr == "900"
-		light := j.weightStr == "300" || j.weightStr == "200" || j.weightStr == "100"
-		italic := j.styleStr == "italic" || j.styleStr == "oblique"
-		fonts.Register(j.family, idx, bold, italic, light)
+		regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges})
+		regKeys = append(regKeys, fontJobKey(j))
 	}
 	s.opMu.Lock()
+	if s.loadedFontJobs == nil {
+		s.loadedFontJobs = map[string]bool{}
+	}
+	for _, key := range regKeys {
+		s.loadedFontJobs[key] = true
+	}
+	s.cssFontFaces = append(s.cssFontFaces, regs...)
+	fonts := &style.CustomFonts{}
+	for _, reg := range s.cssFontFaces {
+		fonts.Register(reg.family, reg.idx, reg.bold, reg.italic, reg.light)
+		fonts.SetUnicodeRange(reg.idx, reg.ranges)
+	}
 	for _, jf := range s.jsFontFaces {
 		fonts.Register(jf.family, jf.idx, jf.bold, jf.italic, jf.light)
+		fonts.SetUnicodeRange(jf.idx, jf.ranges)
 	}
 	s.customFonts = fonts
 	s.opMu.Unlock()
 }
 
-type jsFontFace struct {
+type fontFaceReg struct {
 	family string
 	idx    uint16
 	bold   bool
 	italic bool
 	light  bool
+	ranges []style.RuneRange
 }
 
 func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors map[string]string) error {
 	family = strings.TrimSpace(family)
 	if family == "" {
 		return fmt.Errorf("engine: font face family is empty")
+	}
+	localIdx := uint16(0)
+	if len(data) == 0 {
+		if localName, isLocal := parseLocalFontName(source); isLocal {
+			idx, ok := s.localFontIndex(localName)
+			if !ok {
+				return fmt.Errorf("engine: local font %q is not available", localName)
+			}
+			localIdx = idx
+			data = []byte{0}
+		}
 	}
 	if len(data) == 0 {
 		ref := ""
@@ -1235,21 +1392,27 @@ func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors
 	if s.fontReg == nil {
 		return fmt.Errorf("engine: no font registry is configured")
 	}
-	idx, err := s.fontReg.Register(data)
-	if err != nil {
-		return err
+	idx := localIdx
+	if idx == 0 {
+		registered, err := s.fontReg.Register(data)
+		if err != nil {
+			return err
+		}
+		idx = registered
 	}
 	weight := strings.ToLower(strings.TrimSpace(descriptors["weight"]))
 	fontStyle := strings.ToLower(strings.TrimSpace(descriptors["style"]))
 	bold := weight == "bold" || weight == "700" || weight == "800" || weight == "900"
 	light := weight == "300" || weight == "200" || weight == "100"
 	italic := fontStyle == "italic" || fontStyle == "oblique"
+	ranges := style.ParseUnicodeRange(descriptors["unicodeRange"])
 	s.opMu.Lock()
-	s.jsFontFaces = append(s.jsFontFaces, jsFontFace{family: family, idx: idx, bold: bold, italic: italic, light: light})
+	s.jsFontFaces = append(s.jsFontFaces, fontFaceReg{family: family, idx: idx, bold: bold, italic: italic, light: light, ranges: ranges})
 	if s.customFonts == nil {
 		s.customFonts = &style.CustomFonts{}
 	}
 	s.customFonts.Register(family, idx, bold, italic, light)
+	s.customFonts.SetUnicodeRange(idx, ranges)
 	s.opMu.Unlock()
 	s.RefreshAfterFonts()
 	return nil
@@ -1303,41 +1466,101 @@ func decodeFontDataURL(u string) ([]byte, error) {
 
 func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 	var jobs []fontJob
-	seen := map[fontJob]bool{}
+	seen := map[string]bool{}
 	for _, sheet := range sheets {
 		for _, ff := range sheet.FontFaces {
 			if len(jobs) >= maxFontRequests {
 				break
 			}
-			var family, srcURL, weightStr, styleStr string
+			var family, srcURL, weightStr, styleStr, localName string
+			var ranges []style.RuneRange
 			for _, d := range ff.Declarations {
 				switch d.Property {
 				case "font-family":
 					family = strings.Trim(d.Value, "\"'")
 				case "src":
 					srcURL = extractFontURL(d.Value)
+					if srcURL == "" {
+						localName, _ = parseLocalFontName(d.Value)
+					}
 				case "font-weight":
 					weightStr = strings.TrimSpace(d.Value)
 				case "font-style":
 					styleStr = strings.TrimSpace(d.Value)
+				case "unicode-range":
+					ranges = style.ParseUnicodeRange(d.Value)
 				}
 			}
-			if family == "" || srcURL == "" {
+			if family == "" || (srcURL == "" && localName == "") {
 				continue
 			}
-			abs, ok := resolveSubresourceURL(fontBase, srcURL)
-			if !ok {
+			abs := ""
+			if srcURL != "" {
+				resolved, ok := resolveSubresourceURL(fontBase, srcURL)
+				if !ok {
+					continue
+				}
+				abs = resolved
+			}
+			job := fontJob{family: family, srcURL: abs, localName: localName, ranges: ranges, weightStr: weightStr, styleStr: styleStr, base: fontBase}
+			key := fontJobKey(job)
+			if seen[key] {
 				continue
 			}
-			job := fontJob{family: family, srcURL: abs, weightStr: weightStr, styleStr: styleStr, base: fontBase}
-			if seen[job] {
-				continue
-			}
-			seen[job] = true
+			seen[key] = true
 			jobs = append(jobs, job)
 		}
 	}
 	return jobs
+}
+
+func fontJobKey(job fontJob) string {
+	return job.family + "\x00" + job.srcURL + "\x00" + job.localName + "\x00" + job.weightStr + "\x00" + job.styleStr
+}
+
+func parseLocalFontName(v string) (string, bool) {
+	lower := strings.ToLower(v)
+	at := strings.Index(lower, "local(")
+	if at < 0 {
+		return "", false
+	}
+	rest := v[at+len("local("):]
+	depth := 1
+	var quote byte
+	end := -1
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				end = i
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return "", false
+	}
+	name := strings.TrimSpace(rest[:end])
+	name = strings.Trim(name, "\"'")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	return name, true
 }
 
 func extractFontURL(v string) string {

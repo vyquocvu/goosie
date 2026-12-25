@@ -213,6 +213,117 @@ type Fonts struct {
 	fallbackFilesRead     atomic.Int64
 	fallbackHook          func(path string)
 	missingCount          atomic.Int64
+	localByName           map[string]uint16
+	localData             map[string][]byte
+}
+
+func fontNameKeys(data []byte) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, name := range sfntNameStrings(data) {
+		add(name)
+	}
+	return out
+}
+
+func sfntNameStrings(data []byte) []string {
+	if len(data) < 12 {
+		return nil
+	}
+	var offsets []int
+	if string(data[:4]) == "ttcf" {
+		count := binary.BigEndian.Uint32(data[8:12])
+		if count == 0 || count > 64 || uint64(12)+uint64(count)*4 > uint64(len(data)) {
+			return nil
+		}
+		for i := uint32(0); i < count; i++ {
+			offsets = append(offsets, int(binary.BigEndian.Uint32(data[12+i*4:16+i*4])))
+		}
+	} else {
+		offsets = []int{0}
+	}
+	var out []string
+	for _, base := range offsets {
+		if base < 0 || base+12 > len(data) {
+			continue
+		}
+		numTables := int(binary.BigEndian.Uint16(data[base+4 : base+6]))
+		for t := 0; t < numTables; t++ {
+			rec := base + 12 + t*16
+			if rec+16 > len(data) {
+				break
+			}
+			if string(data[rec:rec+4]) != "name" {
+				continue
+			}
+			tableOff := int(binary.BigEndian.Uint32(data[rec+8 : rec+12]))
+			tableLen := int(binary.BigEndian.Uint32(data[rec+12 : rec+16]))
+			if tableOff < 0 || tableOff+6 > len(data) || tableLen < 6 {
+				continue
+			}
+			count := int(binary.BigEndian.Uint16(data[tableOff+2 : tableOff+4]))
+			storage := tableOff + int(binary.BigEndian.Uint16(data[tableOff+4:tableOff+6]))
+			for i := 0; i < count; i++ {
+				r := tableOff + 6 + i*12
+				if r+12 > len(data) {
+					break
+				}
+				nameID := binary.BigEndian.Uint16(data[r+6 : r+8])
+				if nameID != 1 && nameID != 4 && nameID != 6 && nameID != 16 {
+					continue
+				}
+				length := int(binary.BigEndian.Uint16(data[r+8 : r+10]))
+				off := storage + int(binary.BigEndian.Uint16(data[r+10:r+12]))
+				if off < 0 || off+length > len(data) {
+					continue
+				}
+				raw := data[off : off+length]
+				platform := binary.BigEndian.Uint16(data[r : r+2])
+				if platform == 3 || platform == 0 {
+					runes := make([]rune, 0, len(raw)/2)
+					for j := 0; j+2 <= len(raw); j += 2 {
+						runes = append(runes, rune(binary.BigEndian.Uint16(raw[j:j+2])))
+					}
+					out = append(out, string(runes))
+				} else {
+					out = append(out, string(raw))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (f *Fonts) LocalFont(name string) (uint16, bool) {
+	if f == nil {
+		return 0, false
+	}
+	key := strings.ToLower(strings.Trim(strings.TrimSpace(name), "\"'"))
+	if key == "" {
+		return 0, false
+	}
+	f.mu.RLock()
+	idx, ok := f.localByName[key]
+	data := f.localData[key]
+	f.mu.RUnlock()
+	if ok {
+		return idx, true
+	}
+	if len(data) == 0 {
+		return 0, false
+	}
+	newIdx, err := f.Register(data)
+	if err != nil {
+		return 0, false
+	}
+	return newIdx, true
 }
 
 type faceEntry struct {
@@ -330,6 +441,12 @@ func NewFonts() (*Fonts, error) {
 			continue
 		}
 		f.sources[sf.slot] = parsed
+		if f.localData == nil {
+			f.localData = map[string][]byte{}
+		}
+		for _, key := range fontNameKeys(data) {
+			f.localData[key] = data
+		}
 	}
 	collections := map[string]*opentype.Collection{}
 	for _, sc := range systemFontCollections {
@@ -627,7 +744,14 @@ func (f *Fonts) Register(data []byte) (uint16, error) {
 	defer f.mu.Unlock()
 	f.custom = append(f.custom, parsed)
 	f.runeFaces = nil
-	return uint16(len(f.custom)), nil
+	idx := uint16(len(f.custom))
+	if f.localByName == nil {
+		f.localByName = map[string]uint16{}
+	}
+	for _, key := range fontNameKeys(data) {
+		f.localByName[key] = idx
+	}
+	return idx, nil
 }
 
 func systemFontsDisabled() bool {

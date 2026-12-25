@@ -3133,6 +3133,25 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	resolveBorderColors(cs, parent, normal, important, vars)
 	resolveShadowColors(cs, parent, normal, important)
 	resolveCustomFont(cs, fonts)
+	if cs.CustomFontIdx != 0 && fonts != nil {
+		if ranges := fonts.UnicodeRangeFor(cs.CustomFontIdx); len(ranges) > 0 {
+			covered := false
+			for _, ch := range n.TextContent() {
+				for _, r := range ranges {
+					if r.Contains(ch) {
+						covered = true
+						break
+					}
+				}
+				if covered {
+					break
+				}
+			}
+			if !covered && n.TextContent() != "" {
+				cs.CustomFontIdx = 0
+			}
+		}
+	}
 	if parent == nil {
 		cs.rootFontSize = cs.FontSize
 	}
@@ -7435,10 +7454,58 @@ var fontFamilies = map[string]frame.FontFamily{
 	"go regular":             frame.FontGo,
 }
 
+type RuneRange struct {
+	Lo rune
+	Hi rune
+}
+
+func ParseUnicodeRange(value string) []RuneRange {
+	var ranges []RuneRange
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if len(part) < 3 || (part[0] != 'U' && part[0] != 'u') || part[1] != '+' {
+			continue
+		}
+		body := part[2:]
+		if dash := strings.IndexByte(body, '-'); dash >= 0 {
+			lo, errLo := strconv.ParseInt(strings.TrimSpace(body[:dash]), 16, 32)
+			hi, errHi := strconv.ParseInt(strings.TrimSpace(body[dash+1:]), 16, 32)
+			if errLo != nil || errHi != nil || hi < lo {
+				continue
+			}
+			ranges = append(ranges, RuneRange{Lo: rune(lo), Hi: rune(hi)})
+			continue
+		}
+		wildcards := 0
+		for wildcards < len(body) && body[len(body)-1-wildcards] == '?' {
+			wildcards++
+		}
+		digits := body[:len(body)-wildcards]
+		if digits == "" {
+			continue
+		}
+		base, err := strconv.ParseInt(digits, 16, 32)
+		if err != nil {
+			continue
+		}
+		span := int64(1)
+		for i := 0; i < wildcards; i++ {
+			span *= 16
+		}
+		ranges = append(ranges, RuneRange{Lo: rune(base * span), Hi: rune(base*span + span - 1)})
+	}
+	return ranges
+}
+
+func (r RuneRange) Contains(ch rune) bool {
+	return ch >= r.Lo && ch <= r.Hi
+}
+
 type CustomFonts struct {
 	mu       sync.RWMutex
 	families map[string]uint16
 	variants map[CustomFontKey]uint16
+	ranges   map[uint16][]RuneRange
 }
 
 func (f *CustomFonts) Register(family string, idx uint16, bold, italic, light bool) {
@@ -7456,6 +7523,40 @@ func (f *CustomFonts) Register(family string, idx uint16, bold, italic, light bo
 	}
 	f.families[name] = idx
 	f.variants[CustomFontKey{Family: name, Bold: bold, Italic: italic, Light: light}] = idx
+}
+
+func (f *CustomFonts) SetUnicodeRange(idx uint16, ranges []RuneRange) {
+	if f == nil || idx == 0 || len(ranges) == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ranges == nil {
+		f.ranges = map[uint16][]RuneRange{}
+	}
+	f.ranges[idx] = append([]RuneRange(nil), ranges...)
+}
+
+func (f *CustomFonts) UnicodeRangeFor(idx uint16) []RuneRange {
+	if f == nil || idx == 0 {
+		return nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.ranges[idx]
+}
+
+func (f *CustomFonts) Families() []string {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	out := make([]string, 0, len(f.families))
+	for name := range f.families {
+		out = append(out, name)
+	}
+	return out
 }
 
 func (f *CustomFonts) has(name string) bool {

@@ -194,6 +194,22 @@ func (r *Runtime) perfMarkByName(name string) (perfEntry, bool) {
 func (r *Runtime) setupPerfEntries(perfObj *goja.Object) {
 	r.perfEntries = nil
 	r.perfObservers = nil
+	resourceTimingProto := r.vm.NewObject()
+	r.defineInterfaceToStringTag("PerformanceResourceTiming", resourceTimingProto)
+	resourceTimingCtor := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		obj := r.vm.NewObject()
+		_ = obj.SetPrototype(resourceTimingProto)
+		return obj
+	})
+	resourceTimingCtorObj := resourceTimingCtor.(*goja.Object)
+	_ = resourceTimingCtorObj.DefineDataProperty("prototype", resourceTimingProto, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	_ = resourceTimingProto.DefineDataProperty("constructor", resourceTimingCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.vm.Set("PerformanceResourceTiming", resourceTimingCtor)
+	if win := r.vm.Get("window"); win != nil {
+		if winObj, ok := win.(*goja.Object); ok {
+			_ = winObj.Set("PerformanceResourceTiming", resourceTimingCtor)
+		}
+	}
 	now := func() float64 { return r.performanceNow() }
 
 	_ = perfObj.Set("mark", func(call goja.FunctionCall) goja.Value {

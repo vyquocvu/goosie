@@ -269,6 +269,9 @@ type Runtime struct {
 	fontsFaceSet       *goja.Object
 	fontsReadyResolved bool
 	fontFaceStates     map[*goja.Object]*fontFaceState
+	fontFamilyLoader   func(families []string) int
+	loadedFontFamilies func() []string
+	pendingFontCount   func() int
 
 	perfEntries   []perfEntry
 	perfObservers []*perfObserver

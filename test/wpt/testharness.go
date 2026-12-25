@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,23 @@ import (
 )
 
 const maxReportedWPTFailures = 20
+
+func wptTrickleDelay(pipe string) time.Duration {
+	at := strings.Index(pipe, "trickle(d")
+	if at < 0 {
+		return 0
+	}
+	rest := pipe[at+len("trickle(d"):]
+	end := strings.IndexByte(rest, ')')
+	if end < 0 {
+		return 0
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(rest[:end]), 64)
+	if err != nil || seconds <= 0 || seconds > 30 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
 
 const wptTestDriverAccessibilityShim = `(function () {
   const install = internal => {
@@ -488,6 +506,14 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		if err != nil {
 			return engine.FontResult{}, err
 		}
+		if delay := wptTrickleDelay(parsed.Query().Get("pipe")); delay > 0 {
+			select {
+			case <-ctx.Done():
+				return engine.FontResult{}, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+		startedAt := runtime.PerformanceNow()
 		transportURL, ok := wptLocalTransportURL(parsed, baseURL)
 		if !ok {
 			return engine.FontResult{}, fmt.Errorf("WPT font URL is outside the local WPT server aliases")
@@ -518,6 +544,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 				headers[name] = value
 			}
 		}
+		runtime.RecordResourceTiming("css", resourceURL, startedAt, len(data), true)
 		return engine.FontResult{Data: data, Headers: headers}, nil
 	}
 	loadIFrame := func(base, source string) (*dom.Document, error) {
@@ -716,7 +743,7 @@ func (r *Runner) runTestHarnessVariant(dt DiscoveredTest, query string) TestResu
 		engine.WithScripts(testURL, fetchScript),
 		engine.WithLinkedCSS(testURL, fetchCSS),
 		engine.WithImages(testURL, fetchImage),
-		engine.WithCustomFontLoading(testURL, fetchFont, r.fonts),
+		engine.WithDeferredCustomFontLoading(testURL, fetchFont, r.fonts),
 		engine.WithIFrameDocumentLoader(loadIFrame),
 		engine.WithIFrameFormSubmitter(submitIFrame),
 	}
