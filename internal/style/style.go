@@ -563,6 +563,7 @@ type ComputedStyle struct {
 	FlexGrow                 float32
 	FlexShrink               float32
 	FlexBasis                float32
+	FlexBasisIntrinsic       IntrinsicSize
 	FlexLineCount            int
 	RowGap                   float32
 	ColumnGap                float32
@@ -717,6 +718,7 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 
 func resetAnonymousItemStyle(s *ComputedStyle) {
 	s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 1, -1
+	s.FlexBasisIntrinsic = IntrinsicSizeNone
 	s.FlexBasisRaw = ""
 	s.FlexLineCount = 1
 	s.Order = 0
@@ -797,6 +799,7 @@ func defaultStyleInit() ComputedStyle {
 		Visibility:             "visible",
 		WhiteSpace:             WhiteSpaceNormal,
 		FlexBasis:              -1,
+		FlexBasisIntrinsic:     IntrinsicSizeNone,
 		FlexLineCount:          1,
 		Content:                "normal",
 		ContentRaw:             "normal",
@@ -6511,7 +6514,13 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.FlexShrink = f
 		}
 	case "flex-basis":
-		cs.FlexBasis = resolveLength(parsed, -1)
+		if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
+			cs.FlexBasisIntrinsic = kw
+			cs.FlexBasis = -1
+		} else {
+			cs.FlexBasisIntrinsic = IntrinsicSizeNone
+			cs.FlexBasis = resolveLength(parsed, -1)
+		}
 		cs.FlexBasisRaw = strings.TrimSpace(value)
 	case "flex-line-count":
 		if n, ok := ParseFlexLineCount(value); ok {
@@ -9257,20 +9266,24 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 			cs.FlexGrow = 0
 			cs.FlexShrink = 0
 			cs.FlexBasis = -1
+			cs.FlexBasisIntrinsic = IntrinsicSizeNone
 			cs.FlexBasisRaw = "auto"
 		} else if parts[0] == "auto" {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
 			cs.FlexBasis = -1
+			cs.FlexBasisIntrinsic = IntrinsicSizeNone
 			cs.FlexBasisRaw = "auto"
 		} else if f, ok := flexFactor(parts[0]); ok {
 			cs.FlexGrow = f
 			cs.FlexShrink = 1
 			cs.FlexBasis = 0
+			cs.FlexBasisIntrinsic = IntrinsicSizeNone
 			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexGrow = 1
 			cs.FlexShrink = 1
+			cs.FlexBasisIntrinsic = parseIntrinsicSizeKeyword(parts[0])
 			cs.FlexBasis = resolveLength(css.ParseValue(parts[0]), -1)
 			cs.FlexBasisRaw = strings.TrimSpace(parts[0])
 		}
@@ -9281,9 +9294,11 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if second := css.ParseValue(parts[1]); second.Type == css.ValueNumber {
 			cs.FlexShrink = clampFloat32(second.Num, 0, maxFlexFactor)
 			cs.FlexBasis = 0
+			cs.FlexBasisIntrinsic = IntrinsicSizeNone
 			cs.FlexBasisRaw = "0%"
 		} else {
 			cs.FlexShrink = 1
+			cs.FlexBasisIntrinsic = parseIntrinsicSizeKeyword(parts[1])
 			cs.FlexBasis = resolveLength(second, -1)
 			cs.FlexBasisRaw = strings.TrimSpace(parts[1])
 		}
@@ -9300,6 +9315,7 @@ func parseFlexShorthand(cs *ComputedStyle, v string) {
 		if secondOK {
 			cs.FlexShrink = second
 		}
+		cs.FlexBasisIntrinsic = parseIntrinsicSizeKeyword(parts[2])
 		if basis.Type != css.ValueList {
 			cs.FlexBasis = resolveLength(basis, -1)
 		}
@@ -9867,11 +9883,11 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "flex-shrink":
 		cs.FlexShrink = src.FlexShrink
 	case "flex-basis":
-		cs.FlexBasis, cs.FlexBasisRaw = src.FlexBasis, src.FlexBasisRaw
+		cs.FlexBasis, cs.FlexBasisIntrinsic, cs.FlexBasisRaw = src.FlexBasis, src.FlexBasisIntrinsic, src.FlexBasisRaw
 	case "flex-line-count":
 		cs.FlexLineCount = src.FlexLineCount
 	case "flex":
-		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisRaw
+		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisIntrinsic, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisIntrinsic, src.FlexBasisRaw
 	case "order":
 		cs.Order = src.Order
 	case "row-gap", "gap":

@@ -1225,6 +1225,8 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		s := items[i].obj.Style
 		basis := float32(-1)
 		switch {
+		case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
+			basis = flexBasisIntrinsicW(a, items[i].id, s.FlexBasisIntrinsic, contentW)
 		case s.FlexBasis >= 0:
 			basis = s.FlexBasis
 			if isPctLength(s.Width) {
@@ -2552,6 +2554,17 @@ func flexStretchTransferW(a *Arena, it *Object, containingW, contentW, defH floa
 	return w, true
 }
 
+func flexBasisIntrinsicW(a *Arena, id ObjectID, kind style.IntrinsicSize, containingW float32) float32 {
+	obj := a.Get(id)
+	if obj == nil {
+		return 0
+	}
+	if obj.Style != nil && flexWritingVertical(obj.Style) {
+		return clampIntrinsicContentWidth(a, obj, verticalMaxContentBlock(a, id))
+	}
+	return intrinsicSizeWidth(a, obj, kind, containingW)
+}
+
 func clampFlexBasis(a *Arena, obj *Object, basis, containingW float32) float32 {
 	s := obj.Style
 	if s == nil {
@@ -2865,6 +2878,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		var declared float32 = -1
 		basisContent := strings.EqualFold(strings.TrimSpace(s.FlexBasisRaw), "content")
 		switch {
+		case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
 		case s.FlexBasis >= 0:
 			if !(!mainDefinite && strings.HasSuffix(strings.TrimSpace(s.FlexBasisRaw), "%")) {
 				declared = s.FlexBasis
@@ -2972,6 +2986,43 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 			if desired := verticalMaxContentBlock(a, items[i].id); desired > 0 && desired+extra < items[i].crossW {
 				items[i].crossW = desired + extra
+			}
+		}
+		if !items[i].declared {
+			if s := it.Style; s != nil && s.FlexBasisIntrinsic != style.IntrinsicSizeNone {
+				content := it.H
+				if flexWritingVertical(s) {
+					minSize := inlineMinWidth(a, items[i].id, contentW)
+					maxSize := verticalMaxContentBlock(a, items[i].id)
+					if maxSize < minSize {
+						maxSize = minSize
+					}
+					switch s.FlexBasisIntrinsic {
+					case style.IntrinsicSizeMinContent:
+						content = minSize
+					case style.IntrinsicSizeMaxContent:
+						content = maxSize
+					case style.IntrinsicSizeFitContent:
+						avail := containerH
+						if avail < 0 {
+							avail = contentH
+						}
+						switch {
+						case avail < 0 || avail > maxSize:
+							content = maxSize
+						case avail < minSize:
+							content = minSize
+						default:
+							content = avail
+						}
+					}
+				}
+				basisH := content
+				if s.BoxSizing != style.BoxSizingBorderBox {
+					basisH += it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+				}
+				items[i].basis = clampFlexMainH(a, it, basisH, containerH)
+				items[i].declared = true
 			}
 		}
 		heightDeclared := false
