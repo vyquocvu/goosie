@@ -400,6 +400,21 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							w = mw
 							hasExtent = true
 						}
+						if hasExtent && k.Style != nil && !flexWritingVertical(k.Style) &&
+							k.Style.WidthIntrinsic == style.IntrinsicSizeNone &&
+							(k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex) &&
+							!flexMainIsColumn(k.Style) {
+							avail := contentW - k.MarginLeft - k.MarginRight - extra
+							if avail < 0 {
+								avail = 0
+							}
+							if w > avail {
+								w = avail
+								if minW := inlineMinWidth(a, kid, contentW); w < minW {
+									w = minW
+								}
+							}
+						}
 						clearInlineLaidOut(a, kid)
 						if hasExtent {
 							k.W = w
@@ -4045,6 +4060,11 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 			return w
 		}
 	}
+	if obj := a.Get(id); obj != nil && obj.Style != nil && !vertical &&
+		(obj.Style.Display == style.DisplayFlex || obj.Style.Display == style.DisplayInlineFlex) &&
+		!flexMainIsColumn(obj.Style) {
+		return rowFlexMinContent(a, id)
+	}
 	var walk func(ObjectID, bool) (float32, float32)
 	walk = func(cid ObjectID, nowrap bool) (float32, float32) {
 		wrapItems := false
@@ -4903,6 +4923,14 @@ func columnFlexMaxContentW(a *Arena, id ObjectID) float32 {
 }
 
 func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
+	return rowFlexIntrinsic(a, id, false)
+}
+
+func rowFlexMinContent(a *Arena, id ObjectID) float32 {
+	return rowFlexIntrinsic(a, id, true)
+}
+
+func rowFlexIntrinsic(a *Arena, id ObjectID, useMin bool) float32 {
 	obj := a.Get(id)
 	type flexIntrinsicItem struct {
 		lead, trail float32
@@ -4910,6 +4938,7 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 		base        float32
 		maxContrib  float32
 		minContrib  float32
+		contrib     float32
 		minMain     float32
 		maxMain     float32
 		grow        float32
@@ -4942,6 +4971,7 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 				base:       inner,
 				maxContrib: inner,
 				minContrib: inner,
+				contrib:    inner,
 				minMain:    0,
 				maxMain:    -1,
 				grow:       k.Style.FlexGrow,
@@ -4956,12 +4986,17 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 				minContent = pref
 			}
 			lead, trail := intrinsicHorizontalEdges(a, k)
+			contrib := maxInner
+			if useMin {
+				contrib = minContent
+			}
 			it = flexIntrinsicItem{
 				lead:       lead,
 				trail:      trail,
 				base:       base,
 				maxContrib: maxInner,
 				minContrib: minContent,
+				contrib:    contrib,
 				minMain:    flexIntrinsicMinInner(a, kid, k),
 				maxMain:    flexIntrinsicMaxInner(a, k),
 				grow:       k.Style.FlexGrow,
@@ -4972,7 +5007,7 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 			it.gapBefore = gap
 		}
 		hasPrev = true
-		diff := it.maxContrib - it.base
+		diff := it.contrib - it.base
 		switch {
 		case diff > 0:
 			if it.grow >= 1 {
@@ -4996,6 +5031,24 @@ func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
 	}
 	if len(info) == 0 {
 		return 0
+	}
+	if useMin && obj.Style.FlexWrap != style.FlexNowrap {
+		best := float32(0)
+		for i := range info {
+			it := &info[i]
+			adjusted := it.contrib
+			if it.grow == 0 && adjusted > it.base {
+				adjusted = it.base
+			}
+			if it.shrink == 0 && adjusted < it.base {
+				adjusted = it.base
+			}
+			adjusted = clampFlexIntrinsicInner(adjusted, it.minMain, it.maxMain)
+			if outer := it.lead + adjusted + it.trail; outer > best {
+				best = outer
+			}
+		}
+		return best
 	}
 	chosen := info[0].desired
 	for i := 1; i < len(info); i++ {
