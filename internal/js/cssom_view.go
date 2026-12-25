@@ -1803,6 +1803,24 @@ func (r *Runtime) scrollElementIntoView(node *dom.Node, call goja.FunctionCall) 
 	r.scrollViewportToReveal(node, provider, block, inline, behavior)
 }
 
+func (r *Runtime) revealNodeNearest(node *dom.Node) {
+	if r == nil || node == nil {
+		return
+	}
+	provider := r.layoutGeometryProvider()
+	if provider == nil {
+		return
+	}
+	for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
+		info, ok := provider(ancestor)
+		if !ok || !info.ScrollContainer {
+			continue
+		}
+		r.scrollAncestorToReveal(ancestor, node, provider, "nearest", "nearest", "")
+	}
+	r.scrollViewportToReveal(node, provider, "nearest", "nearest", "")
+}
+
 func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider LayoutGeometryProvider, block, inline, behavior string) {
 	aInfo, ok := provider(ancestor)
 	if !ok {

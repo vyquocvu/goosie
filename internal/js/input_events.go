@@ -199,7 +199,11 @@ func (r *Runtime) DispatchTrustedInput(target *dom.Node, data *string, inputType
 	}
 	r.RefreshInputPatternMismatch(target)
 	event := dom.NewTrustedInputEvent("input", true, false, data, inputType, isComposing)
-	return r.dispatchWithWindowStep(target, &event.Event)
+	dispatched := r.dispatchWithWindowStep(target, &event.Event)
+	if dispatched && target.Element() && (target.DataAtom == dom.AtomInput || target.DataAtom == dom.AtomTextarea) {
+		r.revealNodeNearest(target)
+	}
+	return dispatched
 }
 
 func (r *Runtime) DispatchTrustedClipboardEvent(target *dom.Node, typ string, data *dom.DataTransfer) bool {
