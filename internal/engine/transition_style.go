@@ -30,6 +30,16 @@ func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedS
 		if !ok || oldCS == newCS || oldCS == nil || newCS == nil {
 			continue
 		}
+		if oldCS.Display != style.DisplayNone && newCS.Display == style.DisplayNone {
+			if s.Transitions != nil {
+				s.Transitions.CancelNode(id)
+			}
+			if s.Animations != nil {
+				s.Animations.CancelNode(id)
+			}
+			continue
+		}
+		s.syncNodeAnimations(id, newCS, now)
 		for _, property := range transitionableProperties {
 			if !transitionValueChanged(oldCS, newCS, property) {
 				continue
@@ -51,6 +61,15 @@ func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedS
 			s.Transitions.Add(at)
 		}
 		s.syncDiscreteTransitions(id, oldCS, newCS, now)
+	}
+	for id, newCS := range next {
+		if prev, existed := previous[id]; existed && prev != nil {
+			continue
+		}
+		if newCS == nil {
+			continue
+		}
+		s.syncNodeAnimations(id, newCS, now)
 	}
 }
 
@@ -249,6 +268,10 @@ func (s *Session) tickCSSTransitions(now time.Time) bool {
 		return false
 	}
 	changed := s.Transitions.Update(now)
+	if events := s.Transitions.TakeLifecycleEvents(); len(events) > 0 {
+		s.pendingTransitionEvts = append(s.pendingTransitionEvts, events...)
+		changed = true
+	}
 	if done := s.Transitions.TakeCompleted(now); len(done) > 0 {
 		s.pendingTransitionEnds = append(s.pendingTransitionEnds, done...)
 		changed = true
@@ -256,7 +279,27 @@ func (s *Session) tickCSSTransitions(now time.Time) bool {
 	return changed
 }
 
+func dispatchCSSAnimationEvent(node *dom.Node, typ string) {
+	dom.DispatchEvent(node, dom.NewTrustedEvent(typ, true, false))
+}
+
 func (s *Session) flushTransitionEndEvents() {
+	if s.Transitions != nil {
+		if events := s.Transitions.TakeLifecycleEvents(); len(events) > 0 {
+			s.pendingTransitionEvts = append(s.pendingTransitionEvts, events...)
+		}
+	}
+	if len(s.pendingTransitionEvts) > 0 {
+		pending := s.pendingTransitionEvts
+		s.pendingTransitionEvts = nil
+		for _, ev := range pending {
+			node := s.nodeByID(ev.NodeID)
+			if node == nil {
+				continue
+			}
+			dispatchCSSAnimationEvent(node, ev.Type)
+		}
+	}
 	if len(s.pendingTransitionEnds) > 0 {
 		pending := s.pendingTransitionEnds
 		s.pendingTransitionEnds = nil
@@ -265,7 +308,7 @@ func (s *Session) flushTransitionEndEvents() {
 			if node == nil {
 				continue
 			}
-			dom.DispatchEvent(node, dom.NewTrustedEvent("transitionend", true, false))
+			dispatchCSSAnimationEvent(node, "transitionend")
 		}
 	}
 	if len(s.pendingAnimationEnds) > 0 {
@@ -276,7 +319,11 @@ func (s *Session) flushTransitionEndEvents() {
 			if node == nil {
 				continue
 			}
-			dom.DispatchEvent(node, dom.NewTrustedEvent("animationend", true, false))
+			typ := at.Type
+			if typ == "" {
+				typ = "animationend"
+			}
+			dispatchCSSAnimationEvent(node, typ)
 		}
 	}
 }

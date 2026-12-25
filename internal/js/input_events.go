@@ -450,6 +450,26 @@ func (r *Runtime) installInputEventConstructors() {
 					location = init.Get("location").ToInteger()
 				}
 				_ = obj.Set("location", location)
+			} else if name == "AnimationEvent" || name == "TransitionEvent" {
+				_ = obj.Set("__goosieEventInterface", name)
+				fields := map[string]goja.Value{}
+				if name == "AnimationEvent" {
+					fields["animationName"] = r.vm.ToValue("")
+				} else {
+					fields["propertyName"] = r.vm.ToValue("")
+				}
+				fields["elapsedTime"] = r.vm.ToValue(float64(0))
+				fields["pseudoElement"] = r.vm.ToValue("")
+				if init != nil {
+					for field := range fields {
+						if v := init.Get(field); v != nil && !goja.IsUndefined(v) {
+							fields[field] = v
+						}
+					}
+				}
+				for field, v := range fields {
+					_ = obj.Set(field, v)
+				}
 			}
 			_ = obj.Set("preventDefault", func() {
 				if cancelable && !obj.Get("__passiveListener").ToBoolean() {
@@ -514,7 +534,7 @@ func (r *Runtime) installInputEventConstructors() {
 		return wrapped
 	}
 	_ = r.vm.Set("Event", constructor("Event", false))
-	for _, name := range []string{"BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent", "DragEvent", "HashChangeEvent", "StorageEvent", "TextEvent"} {
+	for _, name := range []string{"AnimationEvent", "BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent", "DragEvent", "HashChangeEvent", "StorageEvent", "TextEvent", "TransitionEvent"} {
 		if existing := r.vm.Get(name); existing == nil || goja.IsUndefined(existing) {
 			_ = r.vm.Set(name, constructor(name, false))
 		}

@@ -142,7 +142,20 @@ func (s *Session) animationKeyframes(name string) []css.KeyframeStop {
 }
 
 func (s *Session) syncNodeAnimations(id dom.NodeID, cs *style.ComputedStyle, now time.Time) {
-	if s == nil || cs == nil || cs.Animations.Count() == 0 {
+	if s == nil || cs == nil {
+		return
+	}
+	if s.Animations != nil {
+		keep := make(map[string]bool, cs.Animations.Count())
+		for i := 0; i < cs.Animations.Count(); i++ {
+			name := cs.Animations.At(i).Name
+			if name != "" && !strings.EqualFold(name, "none") {
+				keep[name] = true
+			}
+		}
+		s.Animations.CancelExcept(id, keep)
+	}
+	if cs.Animations.Count() == 0 {
 		return
 	}
 	for i := 0; i < cs.Animations.Count(); i++ {
@@ -150,8 +163,12 @@ func (s *Session) syncNodeAnimations(id dom.NodeID, cs *style.ComputedStyle, now
 		if a.Name == "" || strings.EqualFold(a.Name, "none") {
 			continue
 		}
-		if s.Animations != nil && s.Animations.Has(id, a.Name) {
-			continue
+		if s.Animations != nil {
+			if existing, ok := s.Animations.Get(id, a.Name); ok {
+				if existing.Delay == a.Delay && existing.Duration == a.Duration && existing.IterCount == a.IterCount && existing.Direction == a.Direction {
+					continue
+				}
+			}
 		}
 		stops := s.animationKeyframes(a.Name)
 		if len(stops) == 0 {

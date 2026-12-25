@@ -1389,23 +1389,9 @@ func DispatchEventWithPathWhile(target *Node, event *Event, path []*Node, should
 	if !event.stopped && dispatchShouldContinue(shouldContinue) {
 		event.phase = AtTarget
 		event.currentTarget = target
-		for _, l := range GetNodeListeners(target) {
-			if event.immediateStopped || !dispatchShouldContinue(shouldContinue) {
-				break
-			}
-			if !l.removed && l.Type == event.Type && l.Capture {
-				invokeEventListener(l, event)
-			}
-		}
+		fireListenersWhile(target, event, true, shouldContinue)
 		if !event.stopped {
-			for _, l := range GetNodeListeners(target) {
-				if event.immediateStopped || !dispatchShouldContinue(shouldContinue) {
-					break
-				}
-				if !l.removed && l.Type == event.Type && !l.Capture {
-					invokeEventListener(l, event)
-				}
-			}
+			fireListenersWhile(target, event, false, shouldContinue)
 		}
 	}
 
@@ -1443,13 +1429,51 @@ func fireListeners(node *Node, event *Event, capture bool) {
 	fireListenersWhile(node, event, capture, nil)
 }
 
+func legacyPrefixedType(standard string) string {
+	switch standard {
+	case "animationend":
+		return "webkitAnimationEnd"
+	case "animationiteration":
+		return "webkitAnimationIteration"
+	case "animationstart":
+		return "webkitAnimationStart"
+	case "transitionend":
+		return "webkitTransitionEnd"
+	}
+	return ""
+}
+
 func fireListenersWhile(node *Node, event *Event, capture bool, shouldContinue func() bool) {
-	for _, l := range GetNodeListeners(node) {
+	listeners := GetNodeListeners(node)
+	prefixed := ""
+	if event.isTrusted {
+		prefixed = legacyPrefixedType(event.Type)
+	}
+	hasStandard := false
+	if prefixed != "" {
+		for _, l := range listeners {
+			if !l.removed && l.Type == event.Type && l.Capture == capture {
+				hasStandard = true
+				break
+			}
+		}
+	}
+	for _, l := range listeners {
 		if event.immediateStopped || !dispatchShouldContinue(shouldContinue) {
 			break
 		}
-		if !l.removed && l.Type == event.Type && l.Capture == capture {
+		if l.removed || l.Capture != capture {
+			continue
+		}
+		if l.Type == event.Type {
 			invokeEventListener(l, event)
+			continue
+		}
+		if prefixed != "" && !hasStandard && l.Type == prefixed {
+			standard := event.Type
+			event.Type = prefixed
+			invokeEventListener(l, event)
+			event.Type = standard
 		}
 	}
 }

@@ -675,6 +675,7 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	r.installWindowNamedProperties([]*dom.Node{moved})
 	r.markRadioGroupsDirtyForNodes([]*dom.Node{moved})
 	r.notifyMutation()
+	r.refreshImagesAfterMove(moved, oldParent, parent)
 	if wasConnected {
 		var walk func(*dom.Node)
 		walk = func(node *dom.Node) {
@@ -1654,6 +1655,12 @@ func (r *Runtime) notifyConnected(newChild *dom.Node, domInsertion bool) {
 				node.BrowsingContextCreated = true
 			}
 			r.maybeLoadImageInput(node, false)
+			if node.Data == "img" {
+				r.refreshImageLoad(node)
+			}
+			if node.Data == "source" && node.Parent != nil && node.Parent.Data == "picture" {
+				r.refreshPictureImages(node.Parent)
+			}
 			if node.Data == "meta" {
 				r.processMetaPostConnection(node)
 			}

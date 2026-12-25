@@ -112,6 +112,7 @@ func (r *Runtime) setupShadowDOM() {
 		nodes := insertCharge(child)
 		oldDocuments := captureOwnerDocuments(nodes)
 		wasConnected := captureConnectedState(nodes)
+		r.markSlotRootDirty(sr)
 		for _, node := range nodes {
 			sr.AppendChild(node)
 		}
@@ -144,6 +145,7 @@ func (r *Runtime) setupShadowDOM() {
 		nodes := insertCharge(child)
 		oldDocuments := captureOwnerDocuments(nodes)
 		wasConnected := captureConnectedState(nodes)
+		r.markSlotRootDirty(sr)
 		for _, node := range nodes {
 			sr.InsertBefore(node, ref)
 		}
@@ -194,6 +196,7 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		oldDocuments := captureOwnerDocuments(inserted)
 		wasConnected := captureConnectedState(inserted)
+		r.markSlotRootDirty(sr)
 		r.admitInsert("insertBefore", host, inserted, func() {
 			for _, node := range inserted {
 				sr.InsertBefore(node, ref)
@@ -214,6 +217,7 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		wasConnected := child.IsConnected()
 		r.preserveCustomElementRegistryForDetachedNode(child)
+		r.markSlotRootDirty(sr)
 		unlinkShadowRootChild(sr, child)
 		r.markRadioGroupsDirtyForNodes([]*dom.Node{child})
 		if wasConnected {
@@ -237,6 +241,7 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		oldDocuments := captureOwnerDocuments(inserted)
 		wasConnected := captureConnectedState(inserted)
+		r.markSlotRootDirty(sr)
 		for _, child := range inserted {
 			sr.AppendChild(child)
 		}
@@ -839,6 +844,7 @@ func (r *Runtime) setShadowRootInnerHTML(sr *dom.ShadowRoot, host *dom.Node, htm
 	for _, child := range newChildren {
 		r.associateParsedSubtreeWithRegistry(child, registry, true)
 	}
+	r.markSlotRootDirty(sr)
 	r.admitInsert("innerHTML", host, newChildren, func() {
 		for _, c := range old {
 			sr.RemoveChild(c)

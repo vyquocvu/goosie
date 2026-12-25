@@ -505,6 +505,10 @@ type Runtime struct {
 	slotSignals                        []*dom.Node
 	slotSignalSet                      map[*dom.Node]bool
 	slotSignalQueued                   bool
+	slotScannedRoots                   int
+	slotDirtyRoots                     map[*dom.ShadowRoot]bool
+	slotFullRescanPending              bool
+	slotLastFullScanMutations          int64
 	wrapCache                          map[*dom.Node]int
 	styleObjects                       map[*dom.Node]*goja.Object
 	cssStyleSheetObjects               map[*dom.Node]*goja.Object
@@ -4413,6 +4417,11 @@ func (r *Runtime) Tick() bool {
 	r.DrainMessagePortEvents()
 	if err := r.drainMicrotasks(); err != nil {
 		return false
+	}
+	if r.mutations != r.slotLastFullScanMutations {
+		r.slotFullRescanPending = true
+		r.reconcileSlotChanges()
+		_ = r.drainMicrotasks()
 	}
 	r.flushIFrameLoads()
 	r.tickAsyncModules()

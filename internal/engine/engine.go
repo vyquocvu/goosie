@@ -227,6 +227,7 @@ type Session struct {
 
 	pendingTransitionEnds []*ActiveTransition
 	pendingAnimationEnds  []AnimationEvent
+	pendingTransitionEvts []TransitionLifecycleEvent
 
 	workCounts  pipelineWorkCounts
 	styleDirty  atomic.Bool
@@ -4333,7 +4334,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		}
 		return canvasChanged
 	}
-	if animChanged && !mutated && !layoutPending {
+	if animChanged && !mutated && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() {
 		if !s.refreshPaintOnlyAnimationStyles(now) {
 			if err := s.Reflow(viewportW); err != nil {
 				return false
@@ -4575,9 +4576,6 @@ func (s *Session) TickAnimations(now time.Time) bool {
 		return false
 	}
 	active := s.Animations.Update(now)
-	if !active {
-		s.Animations.RemoveCompleted()
-	}
 	return active
 }
 

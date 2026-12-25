@@ -51,6 +51,7 @@ type ActiveAnimation struct {
 	paused    bool
 	hasHold   bool
 	hold      time.Duration
+	started   bool
 }
 
 type AnimationController struct {
@@ -62,6 +63,7 @@ type AnimationController struct {
 type AnimationEvent struct {
 	NodeID dom.NodeID
 	Name   string
+	Type   string
 }
 
 func (ac *AnimationController) TakeEndEvents() []AnimationEvent {
@@ -93,6 +95,8 @@ func (ac *AnimationController) Add(nodeID dom.NodeID, name string, keyframes []c
 
 	for i, existing := range ac.active {
 		if existing.NodeID == nodeID && existing.Name == name {
+			anim.started = existing.started
+			anim.iteration = existing.iteration
 			ac.active[i] = anim
 			return
 		}
@@ -114,6 +118,43 @@ func (ac *AnimationController) Has(nodeID dom.NodeID, name string) bool {
 		}
 	}
 	return false
+}
+
+func (ac *AnimationController) Get(nodeID dom.NodeID, name string) (ActiveAnimation, bool) {
+	for i := range ac.active {
+		if ac.active[i].NodeID == nodeID && ac.active[i].Name == name {
+			return ac.active[i], true
+		}
+	}
+	return ActiveAnimation{}, false
+}
+
+func (ac *AnimationController) CancelNode(nodeID dom.NodeID) {
+	kept := ac.active[:0]
+	for _, a := range ac.active {
+		if a.NodeID == nodeID {
+			if !a.finished {
+				ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name, Type: "animationcancel"})
+			}
+			continue
+		}
+		kept = append(kept, a)
+	}
+	ac.active = kept
+}
+
+func (ac *AnimationController) CancelExcept(nodeID dom.NodeID, keep map[string]bool) {
+	kept := ac.active[:0]
+	for _, a := range ac.active {
+		if a.NodeID == nodeID && !keep[a.Name] {
+			if !a.finished {
+				ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name, Type: "animationcancel"})
+			}
+			continue
+		}
+		kept = append(kept, a)
+	}
+	ac.active = kept
 }
 
 func (ac *AnimationController) SetPlayState(nodeID dom.NodeID, name, state string) {
@@ -157,6 +198,10 @@ func (ac *AnimationController) Update(now time.Time) bool {
 			anyActive = true
 			continue
 		}
+		if !a.started {
+			a.started = true
+			ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name, Type: "animationstart"})
+		}
 
 		activeDuration := elapsed - a.Delay
 		if a.Duration <= 0 {
@@ -180,6 +225,9 @@ func (ac *AnimationController) Update(now time.Time) bool {
 		}
 
 		a.iteration = int(totalProgress)
+		if a.iteration > previousIteration {
+			ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name, Type: "animationiteration"})
+		}
 		iterProgress := totalProgress - float64(a.iteration)
 
 		a.offset = applyDirection(iterProgress, a.iteration, a.Direction)
@@ -195,7 +243,7 @@ func (ac *AnimationController) Update(now time.Time) bool {
 
 func (ac *AnimationController) noteEnd(previousFinished bool, a *ActiveAnimation) {
 	if !previousFinished {
-		ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name})
+		ac.pendingEnds = append(ac.pendingEnds, AnimationEvent{NodeID: a.NodeID, Name: a.Name, Type: "animationend"})
 	}
 }
 

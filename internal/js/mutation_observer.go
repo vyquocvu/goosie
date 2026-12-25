@@ -352,6 +352,9 @@ func (r *Runtime) queueChildRemoval(parent, node *dom.Node, previous, next *dom.
 }
 
 func (r *Runtime) queueInsertionMutation(parent *dom.Node, inserted []*dom.Node, removals []childRemovalSnapshot) {
+	if len(r.slotRoots) > 0 && r.shadowRootForNode(parent) != nil {
+		r.slotFullRescanPending = true
+	}
 	for i := 0; i < len(removals); {
 		first := removals[i]
 		removed := []*dom.Node{first.node}

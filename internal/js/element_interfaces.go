@@ -10,6 +10,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/dop251/goja"
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/idna"
@@ -114,6 +115,8 @@ var globalEventHandlerTypes = []string{
 	"timeupdate", "toggle", "touchcancel", "touchend", "touchmove", "touchstart",
 	"volumechange", "waiting", "webkitanimationend",
 	"webkitanimationiteration", "webkitanimationstart", "webkittransitionend", "wheel",
+	"animationcancel", "animationend", "animationiteration", "animationstart",
+	"transitioncancel", "transitionend", "transitionrun", "transitionstart",
 }
 
 var windowEventHandlerTypes = []string{
@@ -4911,6 +4914,150 @@ func (r *Runtime) startImageLoad(node *dom.Node, raw string) {
 	})
 }
 
+func (r *Runtime) selectedImageURL(node *dom.Node) string {
+	if node == nil || node.Data != "img" {
+		return ""
+	}
+	if parent := node.Parent; parent != nil && parent.Element() && parent.Data == "picture" {
+		for c := parent.FirstChild; c != nil && c != node; c = c.NextSibling {
+			if !c.Element() || c.Data != "source" || !c.HasAttribute("srcset") {
+				continue
+			}
+			if typ := strings.TrimSpace(c.GetAttribute("type")); typ != "" && !supportedImageMIMEType(typ) {
+				continue
+			}
+			if media := strings.TrimSpace(c.GetAttribute("media")); media != "" && !css.MatchMedia(media, r.viewportWidth) {
+				continue
+			}
+			if url := pickSrcsetCandidate(c.GetAttribute("srcset"), float32(r.devicePixelRatioValue())); url != "" {
+				return url
+			}
+		}
+	}
+	if srcset := node.GetAttribute("srcset"); strings.TrimSpace(srcset) != "" {
+		if url := pickSrcsetCandidate(srcset, float32(r.devicePixelRatioValue())); url != "" {
+			return url
+		}
+	}
+	return node.GetAttribute("src")
+}
+
+func supportedImageMIMEType(typ string) bool {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if i := strings.IndexByte(typ, ';'); i >= 0 {
+		typ = strings.TrimSpace(typ[:i])
+	}
+	switch typ {
+	case "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/svg+xml", "image/bmp":
+		return true
+	}
+	return false
+}
+
+type srcsetCandidate struct {
+	url     string
+	density float64
+	hasDesc bool
+	isWidth bool
+}
+
+func pickSrcsetCandidate(srcset string, dpr float32) string {
+	var candidates []srcsetCandidate
+	i, n := 0, len(srcset)
+	for i < n {
+		for i < n && (srcset[i] == ' ' || srcset[i] == '\t' || srcset[i] == '\n' || srcset[i] == '\r' || srcset[i] == '\f' || srcset[i] == ',') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && srcset[i] != ' ' && srcset[i] != '\t' && srcset[i] != '\n' && srcset[i] != '\r' && srcset[i] != '\f' {
+			i++
+		}
+		url := srcset[start:i]
+		cand := srcsetCandidate{url: url, density: 1}
+		for i < n && srcset[i] != ',' {
+			for i < n && (srcset[i] == ' ' || srcset[i] == '\t' || srcset[i] == '\n' || srcset[i] == '\r' || srcset[i] == '\f') {
+				i++
+			}
+			if i >= n || srcset[i] == ',' {
+				break
+			}
+			tokStart := i
+			for i < n && srcset[i] != ' ' && srcset[i] != '\t' && srcset[i] != '\n' && srcset[i] != '\r' && srcset[i] != '\f' && srcset[i] != ',' {
+				i++
+			}
+			tok := srcset[tokStart:i]
+			cand.hasDesc = true
+			if strings.HasSuffix(tok, "x") {
+				if v, err := strconv.ParseFloat(strings.TrimSuffix(tok, "x"), 64); err == nil && v > 0 {
+					cand.density = v
+				}
+			} else if strings.HasSuffix(tok, "w") {
+				cand.isWidth = true
+			}
+		}
+		if url != "" {
+			candidates = append(candidates, cand)
+		}
+		for i < n && srcset[i] != ',' {
+			i++
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	best := candidates[0]
+	for _, cand := range candidates[1:] {
+		if cand.isWidth || best.isWidth {
+			continue
+		}
+		if float64(dpr) >= best.density && cand.density >= float64(dpr) && cand.density < best.density {
+			best = cand
+		} else if best.density < float64(dpr) && cand.density > best.density {
+			best = cand
+		}
+	}
+	return best.url
+}
+
+func (r *Runtime) refreshImageLoad(node *dom.Node) {
+	if node == nil || node.Data != "img" || !node.IsConnected() {
+		return
+	}
+	selected := r.selectedImageURL(node)
+	if selected == "" {
+		return
+	}
+	if st := r.imageStates[node]; st != nil && st.status != imageIdle && st.src == selected {
+		return
+	}
+	r.startImageLoad(node, selected)
+}
+
+func (r *Runtime) refreshPictureImages(picture *dom.Node) {
+	if picture == nil || picture.Data != "picture" {
+		return
+	}
+	for c := picture.FirstChild; c != nil; c = c.NextSibling {
+		if c.Element() && c.Data == "img" {
+			r.refreshImageLoad(c)
+		}
+	}
+}
+
+func (r *Runtime) refreshImagesAfterMove(moved, oldParent, newParent *dom.Node) {
+	if moved == nil {
+		return
+	}
+	if moved.Element() && moved.Data == "img" {
+		r.refreshImageLoad(moved)
+	}
+	r.refreshPictureImages(oldParent)
+	r.refreshPictureImages(newParent)
+}
+
 var (
 	errImageEmpty       = errors.New("js: empty image source")
 	errImageUnparseable = errors.New("js: image source is not a valid URL")
@@ -4960,6 +5107,20 @@ func (r *Runtime) encodingError(msg string) goja.Value {
 	e := r.vm.NewGoError(errors.New(msg))
 	_ = e.Set("name", "EncodingError")
 	return e
+}
+
+func eventHandlerListenerType(typ string) string {
+	switch typ {
+	case "webkitanimationend":
+		return "webkitAnimationEnd"
+	case "webkitanimationiteration":
+		return "webkitAnimationIteration"
+	case "webkitanimationstart":
+		return "webkitAnimationStart"
+	case "webkittransitionend":
+		return "webkitTransitionEnd"
+	}
+	return typ
 }
 
 func (r *Runtime) installEventHandler(p *goja.Object, typ string) {
@@ -5015,7 +5176,7 @@ func (r *Runtime) installEventHandler(p *goja.Object, typ string) {
 			h.hasContent = false
 			h.compiled = true
 			if h.registered {
-				dom.RemoveEventListenerByKey(node, typ, h.key, false)
+				dom.RemoveEventListenerByKey(node, eventHandlerListenerType(typ), h.key, false)
 				h.registered = false
 			}
 			return goja.Undefined()
@@ -5056,7 +5217,7 @@ func (r *Runtime) activateEventHandler(node *dom.Node, typ string, h *jsEventHan
 	}
 	h.registered = true
 	key := h.key
-	dom.AddEventListenerWithKey(node, typ, func(e *dom.Event) {
+	dom.AddEventListenerWithKey(node, eventHandlerListenerType(typ), func(e *dom.Event) {
 		state := r.onHandlers[key]
 		if state == nil {
 			return
