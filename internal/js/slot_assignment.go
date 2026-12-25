@@ -25,9 +25,14 @@ func (r *Runtime) discoverSlotRoots(root *dom.Node) {
 	if r == nil || root == nil {
 		return
 	}
+	seen := make(map[*dom.Node]bool)
 	var visit func(*dom.Node)
 	visit = func(n *dom.Node) {
 		for ; n != nil; n = n.NextSibling {
+			if seen[n] {
+				break
+			}
+			seen[n] = true
 			if n.ShadowRoot != nil {
 				r.registerSlotRoot(n.ShadowRoot)
 				visit(n.ShadowRoot.FirstChild)
@@ -65,7 +70,7 @@ func (r *Runtime) collectSlotOrder() []*dom.Node {
 	visit = func(n *dom.Node) {
 		for ; n != nil; n = n.NextSibling {
 			if seen[n] {
-				continue
+				break
 			}
 			seen[n] = true
 			if n.Element() && n.Data == "slot" {

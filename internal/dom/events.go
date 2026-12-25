@@ -1416,6 +1416,10 @@ func DispatchEventWithPathWhile(target *Node, event *Event, path []*Node, should
 				break
 			}
 			node := path[i]
+			if event.Type == "submit" && node != target && node.Element() && node.Data == "form" {
+				event.stopped = true
+				break
+			}
 			event.currentTarget = node
 			fireListenersWhile(node, event, false, shouldContinue)
 		}
