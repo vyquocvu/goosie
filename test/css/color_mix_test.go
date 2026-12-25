@@ -139,11 +139,9 @@ func TestColorMix_InvalidInputs(t *testing.T) {
 	invalids := []string{
 		"color-mix()",
 		"color-mix(in srgb)",
-		"color-mix(in srgb, red)",
 		"color-mix(srgb, red, blue)",
 		"color-mix(in unknownSpace, red, blue)",
 		"color-mix(in srgb, invalidColor, blue)",
-		"color-mix(in srgb, red 0%, blue 0%)",
 	}
 
 	for _, inv := range invalids {

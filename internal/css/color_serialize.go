@@ -18,14 +18,21 @@ func formatColorNumber(v float64) string {
 	}
 	if r := math.Round(v); math.Abs(v-r) < 5e-6 {
 		v = r
-	} else if v6 := math.Round(v*1e6) / 1e6; math.Abs(v-v6) < 1e-6 {
-		v = v6
 	} else {
 		v = math.Round(v*1e8) / 1e8
 	}
 	s := strconv.FormatFloat(float64(float32(v)), 'f', -1, 32)
 	if s == "-0" {
 		return "0"
+	}
+	if parsed, err := strconv.ParseFloat(s, 64); err == nil {
+		if v6 := math.Round(parsed*1e6) / 1e6; math.Abs(parsed-v6) <= 5e-8*(1+math.Abs(parsed)) {
+			s6 := strconv.FormatFloat(float64(float32(v6)), 'f', -1, 32)
+			if s6 != "-0" {
+				return s6
+			}
+			return "0"
+		}
 	}
 	return s
 }
@@ -851,6 +858,9 @@ func colorMixToSRGBA(value string) (float64, float64, float64, float64, bool) {
 }
 
 func ComputedColorMixString(value string) (string, bool) {
+	if fc, ok := evalColorMixFloat(value); ok {
+		return serializeComputedFloatColor(fc), true
+	}
 	trimmed := strings.TrimSpace(value)
 	openIdx := strings.IndexByte(trimmed, '(')
 	if openIdx < 1 || !strings.HasSuffix(trimmed, ")") {
@@ -1036,7 +1046,16 @@ func CanonicalComputedColor(value string) (string, bool) {
 	}
 	name := strings.ToLower(trimmed[:open])
 	body := trimmed[open+1 : len(trimmed)-1]
+	if name == "color-mix" {
+		if fc, ok := evalColorMixFloat(trimmed); ok {
+			return serializeComputedFloatColor(fc), true
+		}
+		return "", false
+	}
 	if name != "alpha" && strings.Contains(strings.ToLower(body), "from ") {
+		if s, ok := ComputedRelativeColorString(trimmed); ok {
+			return s, true
+		}
 		return "", false
 	}
 	main, alpha, hasAlpha := splitColorAlpha(body)
@@ -1094,6 +1113,18 @@ func CanonicalComputedColor(value string) (string, bool) {
 		}
 		return formatColorNumber(v), true
 	}
+	compMissing := false
+	for _, f := range fields {
+		if isNone(f) {
+			compMissing = true
+		}
+	}
+	chanOrClamped := func(token string, scale float64, keep bool) (string, bool) {
+		if keep && compMissing {
+			return channel(token, scale)
+		}
+		return clamped(token, 0, 100, scale)
+	}
 	hue := func(token string) (string, bool) {
 		if isNone(token) {
 			return "none", true
@@ -1110,6 +1141,9 @@ func CanonicalComputedColor(value string) (string, bool) {
 	}
 	switch name {
 	case "alpha":
+		if fc, ok := parseFloatColor(trimmed); ok {
+			return serializeAlphaFloatColor(fc), true
+		}
 		main, alphaToken, hasAlpha := splitColorAlpha(body)
 		if !hasAlpha {
 			return "", false
@@ -1194,8 +1228,8 @@ func CanonicalComputedColor(value string) (string, bool) {
 			return "", false
 		}
 		h, ok1 := hue(fields[0])
-		w, ok2 := clamped(fields[1], 0, 100, 100)
-		b, ok3 := clamped(fields[2], 0, 100, 100)
+		w, ok2 := chanOrClamped(fields[1], 100, anyNone)
+		b, ok3 := chanOrClamped(fields[2], 100, anyNone)
 		if !ok1 || !ok2 || !ok3 {
 			return "", false
 		}
@@ -1242,8 +1276,8 @@ func CanonicalComputedColor(value string) (string, bool) {
 			return "", false
 		}
 		h, ok1 := hue(fields[0])
-		s, ok2 := clamped(fields[1], 0, 100, 100)
-		l, ok3 := clamped(fields[2], 0, 100, 100)
+		s, ok2 := chanOrClamped(fields[1], 100, anyNone)
+		l, ok3 := chanOrClamped(fields[2], 100, anyNone)
 		if !ok1 || !ok2 || !ok3 {
 			return "", false
 		}

@@ -67,7 +67,17 @@ func colorArgMissingAlpha(arg string) bool {
 
 func parseColorMix(body string) (Color, bool) {
 	parts := splitArgs(body)
-	if len(parts) != 3 {
+	singleArg := false
+	if len(parts) == 2 {
+		first := strings.TrimSpace(parts[0])
+		lowerFirst := strings.ToLower(first)
+		if !strings.HasPrefix(lowerFirst, "in ") && !strings.HasPrefix(lowerFirst, "in\t") {
+			parts = []string{"in srgb", parts[0], parts[1]}
+		} else {
+			singleArg = true
+		}
+	}
+	if len(parts) != 3 && !singleArg {
 		return Color{}, false
 	}
 
@@ -99,6 +109,18 @@ func parseColorMix(body string) (Color, bool) {
 		default:
 			return Color{}, false
 		}
+	}
+
+	if singleArg {
+		c1, p1, hasP1, ok1 := parseColorPercentage(parts[1])
+		if !ok1 || (hasP1 && (p1 < 0 || p1 > 100)) {
+			return Color{}, false
+		}
+		alphaScale := 1.0
+		if hasP1 {
+			alphaScale = p1 / 100
+		}
+		return mixInColorSpace(space, hueMethod, c1, c1, 1, 0, alphaScale)
 	}
 
 	c1, p1, hasP1, ok1 := parseColorPercentage(parts[1])
@@ -244,7 +266,7 @@ func normalizePercentages(p1, p2 float64, has1, has2 bool) (float64, float64, fl
 
 	sum := p1 + p2
 	if sum <= 0 {
-		return 0, 0, 0, false
+		return 0.5, 0.5, 0, true
 	}
 	norm1 := p1 / sum
 	norm2 := p2 / sum
@@ -375,7 +397,22 @@ func mixInColorSpace(space, hueMethod string, c1, c2 Color, p1, p2, alphaScale f
 		return Color{R: clampByte(r * 255.0), G: clampByte(g * 255.0), B: clampByte(bl * 255.0), A: finalAlpha}, true
 
 	default:
-		return Color{}, false
+		fc1 := floatColor{space: "srgb", v: [3]float64{float64(c1.R) / 255, float64(c1.G) / 255, float64(c1.B) / 255}, a: a1}
+		fc2 := floatColor{space: "srgb", v: [3]float64{float64(c2.R) / 255, float64(c2.G) / 255, float64(c2.B) / 255}, a: a2}
+		conv1, ok1 := convertFloatColor(fc1, space)
+		conv2, ok2 := convertFloatColor(fc2, space)
+		if !ok1 || !ok2 {
+			return Color{}, false
+		}
+		mixed := floatColor{space: space}
+		for i := 0; i < 3; i++ {
+			mixed.v[i] = mixPremul(conv1.v[i], a1, conv2.v[i], a2, p1, p2, outA)
+		}
+		srgb, ok3 := floatColorToSRGB(mixed)
+		if !ok3 {
+			return Color{}, false
+		}
+		return Color{R: clampByte(srgb[0] * 255), G: clampByte(srgb[1] * 255), B: clampByte(srgb[2] * 255), A: finalAlpha}, true
 	}
 }
 
@@ -390,11 +427,14 @@ func mixPremul(v1, a1, v2, a2, p1, p2, outA float64) float64 {
 }
 
 func interpolateHue(h1, h2, p1, p2 float64, method string) float64 {
+	if math.IsNaN(h1) && math.IsNaN(h2) {
+		return math.NaN()
+	}
 	if math.IsNaN(h1) {
-		return h2
+		h1 = h2
 	}
 	if math.IsNaN(h2) {
-		return h1
+		h2 = h1
 	}
 	h1 = math.Mod(h1, 360)
 	if h1 < 0 {
@@ -791,6 +831,35 @@ func (p *relativeKindParser) parseFactor() (relativeTokenKind, bool) {
 	if p.keywords[lower] {
 		return relativeNumber, true
 	}
+	if (lower == "clamp" || lower == "min" || lower == "max") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		for {
+			if _, ok := p.parseExpr(); !ok {
+				return relativeNumber, false
+			}
+			if p.pos < len(p.tokens) && p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return relativeNumber, false
+		}
+		p.pos++
+		return relativeNumber, true
+	}
+	if (lower == "sin" || lower == "cos" || lower == "tan" || lower == "asin" || lower == "acos" || lower == "atan" || lower == "sign" || lower == "abs" || lower == "sinh" || lower == "cosh" || lower == "tanh") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		if _, ok := p.parseExpr(); !ok {
+			return relativeNumber, false
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return relativeNumber, false
+		}
+		p.pos++
+		return relativeNumber, true
+	}
 	if lower == "sibling-index" || lower == "sibling-count" {
 		if p.pos+1 < len(p.tokens) && p.tokens[p.pos] == "(" && p.tokens[p.pos+1] == ")" {
 			p.pos += 2
@@ -1147,12 +1216,26 @@ func evalChannelExpr(expr string, vars map[string]float64) (float64, bool) {
 	return 0, false
 }
 
+func evalChannelExprScaled(expr string, vars map[string]float64, pctScale float64) (float64, bool) {
+	trimmed := strings.TrimSpace(expr)
+	lowerExpr := strings.ToLower(trimmed)
+	if strings.HasPrefix(lowerExpr, "calc(") && strings.HasSuffix(trimmed, ")") {
+		inner := strings.TrimSpace(trimmed[5 : len(trimmed)-1])
+		return evalCalcExprScaled(inner, vars, pctScale)
+	}
+	return evalChannelExpr(expr, vars)
+}
+
 func evalCalcExpr(s string, vars map[string]float64) (float64, bool) {
+	return evalCalcExprScaled(s, vars, 1)
+}
+
+func evalCalcExprScaled(s string, vars map[string]float64, pctScale float64) (float64, bool) {
 	tokens := tokenizeCalc(s)
 	if len(tokens) == 0 {
 		return 0, false
 	}
-	p := &calcParser{tokens: tokens, pos: 0, vars: vars}
+	p := &calcParser{tokens: tokens, pos: 0, vars: vars, pctScale: pctScale}
 	val, ok := p.parseExpr()
 	if !ok || p.pos < len(tokens) {
 		return 0, false
@@ -1169,7 +1252,7 @@ func tokenizeCalc(s string) []string {
 			i++
 			continue
 		}
-		if ch == '(' || ch == ')' || ch == '+' || ch == '-' || ch == '*' || ch == '/' {
+		if ch == '(' || ch == ')' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == ',' {
 			tokens = append(tokens, string(ch))
 			i++
 			continue
@@ -1177,7 +1260,7 @@ func tokenizeCalc(s string) []string {
 		start := i
 		for i < len(s) {
 			c := s[i]
-			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' {
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' || c == ',' {
 				break
 			}
 			i++
@@ -1188,9 +1271,10 @@ func tokenizeCalc(s string) []string {
 }
 
 type calcParser struct {
-	tokens []string
-	pos    int
-	vars   map[string]float64
+	tokens   []string
+	pos      int
+	vars     map[string]float64
+	pctScale float64
 }
 
 func (p *calcParser) parseExpr() (float64, bool) {
@@ -1274,6 +1358,88 @@ func (p *calcParser) parseFactor() (float64, bool) {
 	if v, ok := p.vars[lower]; ok {
 		return v, true
 	}
+	if lower == "pi" {
+		return math.Pi, true
+	}
+	if lower == "e" {
+		return math.E, true
+	}
+	if (lower == "clamp" || lower == "min" || lower == "max") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		var vals []float64
+		for {
+			v, ok := p.parseExpr()
+			if !ok {
+				return 0, false
+			}
+			vals = append(vals, v)
+			if p.pos < len(p.tokens) && p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		switch lower {
+		case "clamp":
+			if len(vals) != 3 {
+				return 0, false
+			}
+			return math.Max(vals[0], math.Min(vals[1], vals[2])), true
+		case "min":
+			m := vals[0]
+			for _, v := range vals[1:] {
+				m = math.Min(m, v)
+			}
+			return m, true
+		default:
+			m := vals[0]
+			for _, v := range vals[1:] {
+				m = math.Max(m, v)
+			}
+			return m, true
+		}
+	}
+	if (lower == "sin" || lower == "cos" || lower == "tan" || lower == "asin" || lower == "acos" || lower == "atan") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		switch lower {
+		case "sin":
+			return math.Sin(v), true
+		case "cos":
+			return math.Cos(v), true
+		case "tan":
+			return math.Tan(v), true
+		case "asin":
+			return math.Asin(v), true
+		case "acos":
+			return math.Acos(v), true
+		default:
+			return math.Atan(v), true
+		}
+	}
+	if lower == "sign" && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		if v > 0 {
+			return 1, true
+		}
+		if v < 0 {
+			return -1, true
+		}
+		return 0, true
+	}
 	if lower == "sibling-index" || lower == "sibling-count" {
 		if p.pos+1 < len(p.tokens) && p.tokens[p.pos] == "(" && p.tokens[p.pos+1] == ")" {
 			p.pos += 2
@@ -1283,8 +1449,17 @@ func (p *calcParser) parseFactor() (float64, bool) {
 	}
 
 	clean := tok
+	pctScale := 1.0
+	if p.pctScale != 0 {
+		pctScale = p.pctScale
+	}
 	if strings.HasSuffix(clean, "%") {
 		clean = strings.TrimSuffix(clean, "%")
+		f, err := strconv.ParseFloat(clean, 64)
+		if err == nil {
+			return f * pctScale, true
+		}
+		return 0, false
 	}
 	if strings.HasSuffix(clean, "deg") {
 		clean = strings.TrimSuffix(clean, "deg")
@@ -1292,6 +1467,20 @@ func (p *calcParser) parseFactor() (float64, bool) {
 	f, err := strconv.ParseFloat(clean, 64)
 	if err == nil {
 		return f, true
+	}
+	end := len(clean)
+	for end > 0 {
+		c := clean[end-1]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			end--
+			continue
+		}
+		break
+	}
+	if end < len(clean) && end > 0 {
+		if f, err := strconv.ParseFloat(clean[:end], 64); err == nil {
+			return f, true
+		}
 	}
 	return 0, false
 }

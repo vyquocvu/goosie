@@ -4387,6 +4387,13 @@ func computedColorFunction(raw string, current css.Color) string {
 		raw = resolved
 	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "light-dark(") && strings.HasSuffix(lower, ")") {
+		inner := strings.TrimSpace(raw)[len("light-dark(") : len(strings.TrimSpace(raw))-1]
+		args := splitTopLevelComma(inner)
+		if len(args) == 2 {
+			return computedColorFunction(strings.TrimSpace(args[0]), current)
+		}
+	}
 	if canon, canonOK := css.CanonicalComputedColor(strings.TrimSpace(raw)); canonOK {
 		return canon
 	}
@@ -5052,7 +5059,16 @@ func canonicalOpaqueColor(value string) string {
 	if strings.Contains(lower, "var(") {
 		return value
 	}
+	if strings.HasPrefix(lower, "color-mix(") && !strings.Contains(lower, "var(") {
+		if s, ok := css.SpecifiedColorMixString(trimmed); ok {
+			return s
+		}
+		return value
+	}
 	if strings.Contains(lower, "from ") {
+		if s, ok := css.SpecifiedRelativeColorString(trimmed); ok {
+			return s
+		}
 		return value
 	}
 	if strings.HasPrefix(lower, "hwb(") {
@@ -6404,7 +6420,7 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		if strings.Contains(normalized, "contrast-color(") {
 			return true
 		}
-		if strings.HasPrefix(normalized, "hwb(") && strings.Contains(normalized, ",") {
+		if strings.HasPrefix(normalized, "hwb(") && strings.Contains(normalized, ",") && !strings.Contains(normalized, "from ") {
 			return false
 		}
 		if invalidLegacyColorSyntax(normalized) {
