@@ -1044,10 +1044,20 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 }
 
 func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
+	block, _ := verticalContentExtents(a, id)
+	return block
+}
+
+func verticalMaxContentInline(a *Arena, id ObjectID) float32 {
+	_, inline := verticalContentExtents(a, id)
+	return inline
+}
+
+func verticalContentExtents(a *Arena, id ObjectID) (float32, float32) {
 	obj := a.Get(id)
 	if inlineVerticalEligible(a, id) {
 		if srcX, right, ok := inlineExtent(a, id); ok && right > srcX {
-			return right - srcX
+			return right - srcX, obj.H
 		}
 	}
 	s := obj.Style
@@ -1077,9 +1087,13 @@ func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
 	curLen := float32(0)
 	curH := float32(0)
 	curHas := false
+	maxLine := float32(0)
 	flush := func(frame float32) {
 		if curHas {
 			lines = append(lines, curH+frame)
+			if curLen > maxLine {
+				maxLine = curLen
+			}
 		}
 		curLen, curH, curHas = 0, 0, false
 	}
@@ -1208,7 +1222,7 @@ func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
 	for _, h := range lines {
 		total += h
 	}
-	return total
+	return total, maxLine
 }
 
 func clearInlineFragLinesSubtree(a *Arena, id ObjectID) {

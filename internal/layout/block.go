@@ -3192,6 +3192,14 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if !transferredMain {
 			items[i].basis = it.BorderH()
+			if flexWritingVertical(it.Style) && !heightDeclared {
+				if inline := verticalMaxContentInline(a, items[i].id); inline > 0 {
+					basis := inline + it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+					if clamped := clampFlexMainH(a, it, basis, containerH); clamped > items[i].basis {
+						items[i].basis = clamped
+					}
+				}
+			}
 		}
 	}
 	for i := range items {
