@@ -5018,10 +5018,91 @@ func attrPx(v string) float32 {
 	return float32(f)
 }
 
+func quirksPctHeightEligible(s *style.ComputedStyle) bool {
+	if s == nil || !isPctLength(s.Height) {
+		return false
+	}
+	if s.Position == style.PositionAbsolute || s.Position == style.PositionFixed {
+		return false
+	}
+	switch s.Display {
+	case style.DisplayTableRow, style.DisplayTableCell, style.DisplayTableRowGroup,
+		style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup, style.DisplayTableCaption:
+		return false
+	}
+	return true
+}
+
+func quirksBlockContainer(po *Object) bool {
+	if po == nil || po.Style == nil {
+		return false
+	}
+	switch po.Style.Display {
+	case style.DisplayBlock, style.DisplayListItem, style.DisplayInlineBlock:
+		return true
+	}
+	return false
+}
+
+func quirksGridOrFlexItem(a *Arena, id ObjectID) (*Object, bool) {
+	po := a.Get(id)
+	if po == nil || po.Parent == 0 {
+		return nil, false
+	}
+	parent := a.Get(po.Parent)
+	if parent == nil || parent.Style == nil {
+		return nil, false
+	}
+	switch parent.Style.Display {
+	case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid:
+		return po, true
+	}
+	return nil, false
+}
+
+func quirksPctHeightContainingBlock(a *Arena, obj *Object) (float32, bool) {
+	p := obj.Parent
+	for p != 0 && p != rootID {
+		po := a.Get(p)
+		if po == nil || po.Style == nil {
+			return 0, false
+		}
+		ps := po.Style
+		if ps.Display == style.DisplayTableCell {
+			return 0, false
+		}
+		if item, ok := quirksGridOrFlexItem(a, p); ok {
+			if item.DefiniteH >= 0 {
+				return item.DefiniteH, true
+			}
+			return item.H, true
+		}
+		if ps.Height >= 0 || isPctLength(ps.Height) || ps.HeightCalc.Set || ps.HeightStretch || ps.HeightContentSized {
+			if h := definiteH(a, p); h >= 0 {
+				return h, true
+			}
+			return 0, false
+		}
+		if ps.Position == style.PositionAbsolute || ps.Position == style.PositionFixed {
+			return 0, false
+		}
+		if !quirksBlockContainer(po) {
+			return 0, false
+		}
+		p = po.Parent
+	}
+	return a.ViewportH, true
+}
+
 func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 	s := obj.Style
 	if s == nil {
 		return
+	}
+	if a.QuirksMode && quirksPctHeightEligible(s) {
+		if h, ok := quirksPctHeightContainingBlock(a, obj); ok {
+			containingH = h
+		}
 	}
 	obj.PaddingTop = pctLen(a, s.PaddingTop, containingW)
 	obj.PaddingRight = pctLen(a, s.PaddingRight, containingW)
