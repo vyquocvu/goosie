@@ -1555,31 +1555,41 @@ func inlineInto(a *Arena, id ObjectID) {
 		}
 	}()
 	demandBuf := (*demandPoolPtr)[:0]
+	colTop, colH, colStep, colSign := multicolLineContext(a, id)
 	for li, line := range lines {
 		if vertical {
 			break
 		}
-		lastLineTop = y
+		ly := y
+		colShift := float32(0)
+		if colH > 0 {
+			if rel := ly - colTop; rel >= colH {
+				n := float32(int(rel / colH))
+				ly -= n * colH
+				colShift = colSign * n * colStep
+			}
+		}
+		lastLineTop = ly
 		demandBuf = runDemandsInto(a, line.runs, sm, demandBuf)
 		*demandPoolPtr = demandBuf
 		demands := demandBuf
 		fr := lineExtent(sm, demands, a.lineUsesStrut(demands))
 		line.h = fr.height
 		if li == 0 {
-			obj.Baseline = y + fr.base - obj.Y
+			obj.Baseline = ly + fr.base - obj.Y
 			obj.flags |= flagHasBaseline
 		}
-		obj.LastBaseline = y + fr.base - obj.Y
+		obj.LastBaseline = ly + fr.base - obj.Y
 		obj.flags |= flagHasLastBaseline
 		if len(line.runs) == 0 && line.emptyH > line.h {
 			line.h = line.emptyH
 		}
 		justifyExtra = 0
-		lxoff, lavail := bc.spanAt(y, line.h)
+		lxoff, lavail := bc.spanAt(ly, line.h)
 		if lavail <= 0 {
 			lxoff, lavail = 0, contentW
 		}
-		baseX := obj.X + obj.PaddingLeft + obj.BorderLeft + lxoff
+		baseX := obj.X + obj.PaddingLeft + obj.BorderLeft + lxoff + colShift
 		alignW := line.w
 		if obj.Style != nil && alignW < lavail {
 			switch obj.Style.TextAlign {
@@ -1608,7 +1618,7 @@ func inlineInto(a *Arena, id ObjectID) {
 				k := a.Get(run.obj)
 				dx := (x + k.MarginLeft) - run.srcX
 				d := demandForRun(demands, line.runs, run.obj)
-				dy := (y + fr.atomicTop(d.box) + k.MarginTop) - run.srcY
+				dy := (ly + fr.atomicTop(d.box) + k.MarginTop) - run.srcY
 				if isRubyAnnotation(k, a) {
 					dy -= line.h * 0.4
 				}
@@ -1630,7 +1640,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			if runObj.X == 0 && runObj.Y == 0 {
 				runObj.X = x + run.lead
 				d := demandForRun(demands, line.runs, run.obj)
-				baseY := y + fr.atomicTop(d.box) + d.half
+				baseY := ly + fr.atomicTop(d.box) + d.half
 				if isRubyAnnotation(runObj, a) {
 					baseY -= run.contentH * 0.5
 				}

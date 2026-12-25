@@ -29,6 +29,32 @@ func multicolCards(a *Arena, parent *Object, h float32) []ObjectID {
 	return ids
 }
 
+func multicolLineContext(a *Arena, id ObjectID) (float32, float32, float32, float32) {
+	for p := id; p != 0; p = a.Get(p).Parent {
+		o := a.Get(p)
+		if o == nil || o.Style == nil {
+			continue
+		}
+		s := o.Style
+		if s.ColumnCount < 2 || s.ColumnCount > 32 || flexWritingVertical(s) {
+			continue
+		}
+		if definiteH(a, p) < 0 || o.H <= 0 || o.W <= 0 {
+			continue
+		}
+		step := multicolColumnWidth(a, s, o.W) + multicolGap(a, s, o.W)
+		if step <= 0 {
+			continue
+		}
+		sign := float32(1)
+		if s.Direction == "rtl" {
+			sign = -1
+		}
+		return o.Y + o.BorderTop + o.PaddingTop, o.H, step, sign
+	}
+	return 0, 0, 0, 1
+}
+
 func multicolGap(a *Arena, st *style.ComputedStyle, w float32) float32 {
 	if st.ColumnGapNormal {
 		return st.FontSize

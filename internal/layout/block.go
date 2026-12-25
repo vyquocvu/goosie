@@ -738,6 +738,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					inlineInto(a, kid)
 				}
 				k = a.Get(kid)
+				if obj.Style != nil && obj.Style.Display == style.DisplayInline && !flexWritingVertical(obj.Style) {
+					shareIBSplitFirstChunk(a, obj, kid, topMargin.value())
+					k = a.Get(kid)
+				}
 				if k.flags&flagAnonymous != 0 {
 					if k.lineBandHas {
 						anonTop := k.Y + k.BorderTop + k.PaddingTop - contentY
@@ -811,6 +815,84 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	return obj.BorderH() + obj.MarginTop + obj.MarginBottom
 }
 
+func shareIBSplitFirstChunk(a *Arena, parent *Object, kid ObjectID, topMargin float32) {
+	if parent.PrevSibling == 0 || parent.FirstKid != kid {
+		return
+	}
+	prev := a.Get(parent.PrevSibling)
+	chunk := a.Get(kid)
+	if prev == nil || chunk == nil || prev.flags&flagAnonymous == 0 || chunk.flags&flagAnonymous == 0 {
+		return
+	}
+	ph := prev.BorderH()
+	if ph <= 0 || chunk.BorderH() <= 0 {
+		return
+	}
+	if d := chunk.BorderH() - ph; d > 0.5 || d < -0.5 {
+		return
+	}
+	if d := (chunk.Y - topMargin) - (prev.Y + ph); d > 0.5 || d < -0.5 {
+		return
+	}
+	px0, _, px1, _, pok := inlineFragmentBounds(a, parent.PrevSibling)
+	cx0, _, cx1, _, cok := inlineFragmentBounds(a, kid)
+	if !pok || !cok {
+		return
+	}
+	spaceW := ibSplitSpaceW(a, parent.PrevSibling, kid)
+	dx := float32(0)
+	if parent.Style != nil && parent.Style.Direction == "rtl" {
+		dx = (px0 - spaceW) - cx1
+	} else {
+		dx = (px1 + spaceW) - cx0
+	}
+	shiftSubtree(a, kid, dx, prev.Y-chunk.Y)
+}
+
+func ibSplitSpaceW(a *Arena, prevID, kidID ObjectID) float32 {
+	if !edgeTextSpace(a, prevID, true) && !edgeTextSpace(a, kidID, false) {
+		return 0
+	}
+	st := a.Get(prevID).Style
+	if st == nil {
+		st = a.Get(kidID).Style
+	}
+	if st == nil {
+		return 0
+	}
+	return measureWord(" ", st.FontSize, a.Metrics, st.FontSlot(), st.LetterSpacing)
+}
+
+func edgeTextSpace(a *Arena, id ObjectID, last bool) bool {
+	var found *Object
+	var walk func(ObjectID)
+	walk = func(pid ObjectID) {
+		for c := a.Get(pid).FirstKid; c != 0; c = a.Get(c).NextSibling {
+			co := a.Get(c)
+			if co.Node != nil && co.Node.Text() {
+				if last || found == nil {
+					found = co
+				}
+				continue
+			}
+			walk(c)
+		}
+	}
+	walk(id)
+	if found == nil || found.Node == nil {
+		return false
+	}
+	s := found.Node.DataContent
+	if s == "" {
+		return false
+	}
+	b := s[0]
+	if last {
+		b = s[len(s)-1]
+	}
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
 func verticalBlockEligible(a *Arena, id ObjectID, obj *Object) bool {
 	if obj == nil || obj.Style == nil || !flexWritingVertical(obj.Style) {
 		return false
@@ -834,7 +916,10 @@ func verticalBlockEligible(a *Arena, id ObjectID, obj *Object) bool {
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
 			continue
 		}
-		if isOutOfFlow(k.Style) || k.Style.Float != style.FloatNone {
+		if k.Style.Float != style.FloatNone {
+			return false
+		}
+		if isOutOfFlow(k.Style) && obj.Style.Display != style.DisplayInline {
 			return false
 		}
 		if k.Style.Display == style.DisplayInlineBlock {
