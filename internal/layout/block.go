@@ -2567,6 +2567,13 @@ func flexColumnCrossContentW(a *Arena, it *Object, contentW float32, alignItems 
 			w = 0
 		}
 		ok = true
+		if it.Parent != 0 && hasIntrinsicRatio(it) && flexRatio(a, it) > 0 {
+			if ps := a.Get(it.Parent).Style; ps != nil && flexWritingVertical(ps) && ps.Width < 0 && !isPctLength(ps.Width) && !ps.WidthCalc.Set {
+				if rw, _, rok := replacedSize(a, it, contentW); rok && rw > 0 {
+					w = rw
+				}
+			}
+		}
 	}
 	if !ok {
 		return 0, false
