@@ -364,19 +364,25 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		if p.align == "" && it.Style.Height < 0 {
 			inner := rowRect - p.mTop - p.mBottom -
 				(it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom)
+			if inner < 0 {
+				inner = 0
+			}
+			changed := it.H != inner || it.DefiniteH != inner
+			it.DefiniteH = inner
 			if inner > it.H {
 				it.H = inner
-				it.DefiniteH = inner
-				if imposedHeightAffectsContent(a, p.id) {
-					clearInlineLaidOut(a, p.id)
-					blockIntoSized(a, p.id, it.W)
-					inlineInto(a, p.id)
-					it = a.Get(p.id)
-					it.H = inner
-					it.DefiniteH = inner
-				}
-				p.borderH = it.BorderH()
 			}
+			if changed && (imposedHeightAffectsContent(a, p.id) || hasStretchHeightDependency(a, p.id)) {
+				clearInlineLaidOut(a, p.id)
+				blockIntoSized(a, p.id, it.W)
+				if !blockifiesChildren(a.Get(p.id).Style) {
+					inlineInto(a, p.id)
+				}
+				it = a.Get(p.id)
+				it.H = inner
+				it.DefiniteH = inner
+			}
+			p.borderH = it.BorderH()
 		}
 		rowFree := rowRect - p.borderH - p.mTop - p.mBottom
 		finalY := ys[p.row] + p.mTop

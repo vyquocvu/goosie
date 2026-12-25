@@ -1791,6 +1791,11 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					it.flags |= flagFlexSized
 				}
 			}
+			if s := it.Style; s != nil && (s.Height >= 0 || s.HeightCalc.Set || isPctLength(s.Height)) {
+				if h, ok := rowCrossExplicitHeight(a, it, s, contentH, definiteCross); ok {
+					it.H = h
+				}
+			}
 			it.X = finalX
 			it.Y = lineY[l] + mTop
 			if items[i].measured {
@@ -1950,7 +1955,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			if align == "" {
 				align = "stretch"
 			}
-			if align == "stretch" && it.Style.Height < 0 {
+			if align == "stretch" && it.Style.Height < 0 && !it.Style.HeightCalc.Set && !isPctLength(it.Style.Height) {
 				pb := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom + mTop + mBottom
 				stretchedH := float32(0)
 				if cross > pb {
@@ -2351,6 +2356,40 @@ func flexIsStretch(s *style.ComputedStyle, alignItems string) bool {
 	}
 	n := normalizeAxis(flexAlignName(s, alignItems))
 	return n == "" || n == "stretch"
+}
+
+func rowCrossExplicitHeight(a *Arena, it *Object, s *style.ComputedStyle, contentH float32, definiteCross bool) (float32, bool) {
+	if s == nil {
+		return 0, false
+	}
+	var h float32
+	ok := false
+	switch {
+	case s.HeightCalc.Set:
+		if !definiteCross || contentH < 0 {
+			return 0, false
+		}
+		if v, resolved := s.HeightCalc.Resolve(contentH, a.ViewportW, a.ViewportH); resolved {
+			h, ok = v, true
+		}
+	case s.Height >= 0:
+		h, ok = s.Height, true
+	case isPctLength(s.Height):
+		if !definiteCross || contentH < 0 {
+			return 0, false
+		}
+		h, ok = resolvePct(s.Height, contentH), true
+	}
+	if !ok {
+		return 0, false
+	}
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		h -= it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+	}
+	if h < 0 {
+		h = 0
+	}
+	return flexClampContentH(a, it, h, contentH), true
 }
 
 func flexRowCrossContentH(a *Arena, it *Object, contentH float32, definiteCross bool, alignItems string, containingH float32) (float32, bool) {
