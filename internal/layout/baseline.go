@@ -72,24 +72,31 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
 		return 0, false
 	}
-	if k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible {
-		if last {
-			return 0, true
+	overflow := k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible
+	clamp := func(v float32) float32 {
+		if !overflow {
+			return v
 		}
-		return k.BorderH(), true
+		if v < 0 {
+			return 0
+		}
+		if v > k.BorderH() {
+			return k.BorderH()
+		}
+		return v
 	}
 	if last && k.flags&flagHasLastBaseline != 0 {
-		return k.LastBaseline, true
+		return clamp(k.LastBaseline), true
 	}
 	if !last && k.flags&flagHasBaseline != 0 {
-		return k.Baseline, true
+		return clamp(k.Baseline), true
 	}
 	if k.Node != nil && k.Node.Text() {
 		if strings.TrimSpace(k.Node.DataContent) == "" {
 			return 0, false
 		}
 		asc, _, _ := fontHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
-		return asc, true
+		return clamp(asc), true
 	}
 	kids := make([]ObjectID, 0, 4)
 	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -120,7 +127,7 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 						continue
 					}
 					if o, ok := objectBaseline(a, kid, kind == flexBaselineLast); ok {
-						return c.Y - k.Y + o, true
+						return clamp(c.Y - k.Y + o), true
 					}
 				}
 			}
@@ -140,13 +147,19 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			break
 		}
 	}
+	if !found && overflow {
+		if last {
+			return 0, true
+		}
+		return k.BorderH(), true
+	}
 	if !found && !hasKids {
 		if k.W == 0 && k.H == 0 {
 			return 0, false
 		}
 		return k.BorderH(), true
 	}
-	return off, found
+	return clamp(off), found
 }
 
 func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []ObjectID {

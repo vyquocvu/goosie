@@ -1931,6 +1931,10 @@ func boxOfAtomic(a *Arena, id ObjectID, sm strutMetrics) atomicBox {
 		(!isFormControl(k) && (isReplacedElement(k) || !hasInFlowLineBoxes(a, id))) {
 		if k.Style != nil && (k.Style.Display == style.DisplayInlineFlex || k.Style.Display == style.DisplayInlineGrid) &&
 			b.align == atomicOnBaseline {
+			if k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible {
+				b.below = 0
+				return b
+			}
 			if base, ok := objectBaseline(a, id, false); ok {
 				below := b.extent - (k.MarginTop + base)
 				if below < 0 {
