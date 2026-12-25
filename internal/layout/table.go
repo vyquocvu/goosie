@@ -1753,6 +1753,325 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		height = maxH
 	}
 
+	if verticalTable && len(rows) > 0 && colCount > 0 && captionH == 0 && len(bottomCaptions) == 0 {
+		rowBlock := make([]float32, len(rows))
+		for j := range rows {
+			if collapsedRows[j] {
+				continue
+			}
+			if rs := a.Get(rows[j].id).Style; rs != nil {
+				if w := resolveBoxWidth(a, rs, containingW); w >= 0 {
+					rowBlock[j] = w
+					continue
+				}
+			}
+			for i := range cells {
+				c := &cells[i]
+				if c.id == 0 || c.row != j || c.rowSpan != 1 || c.colSpan != 1 {
+					continue
+				}
+				if w := a.Get(c.id).BorderW(); w > rowBlock[j] {
+					rowBlock[j] = w
+				}
+			}
+		}
+		colInline := make([]float32, colCount)
+		colSpecH := make([]float32, colCount)
+		for i := range colSpecH {
+			colSpecH[i] = -1
+		}
+		vtIndex := 0
+		var vtWalk func(pid ObjectID)
+		vtWalk = func(pid ObjectID) {
+			for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+				k := a.Get(kid)
+				if k.Style == nil {
+					continue
+				}
+				colSpecOf := func(st *style.ComputedStyle) float32 {
+					if st.Height >= 0 && !st.HeightCalc.Set {
+						return st.Height
+					}
+					return resolveBoxHeight(a, st, a.Get(id).DefiniteH)
+				}
+				switch k.Style.Display {
+				case style.DisplayTableColumn:
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					spec := colSpecOf(k.Style)
+					for vi := 0; vi < span; vi++ {
+						if vtIndex < colCount && spec > colSpecH[vtIndex] {
+							colSpecH[vtIndex] = spec
+						}
+						vtIndex++
+					}
+				case style.DisplayTableColumnGroup:
+					hasCols := false
+					for c := k.FirstKid; c != 0; c = a.Get(c).NextSibling {
+						if cs := a.Get(c).Style; cs != nil && (cs.Display == style.DisplayTableColumn || cs.Display == style.DisplayTableColumnGroup) {
+							hasCols = true
+							break
+						}
+					}
+					if hasCols {
+						vtWalk(kid)
+						continue
+					}
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					spec := colSpecOf(k.Style)
+					for vi := 0; vi < span; vi++ {
+						if vtIndex < colCount && spec > colSpecH[vtIndex] {
+							colSpecH[vtIndex] = spec
+						}
+						vtIndex++
+					}
+				}
+			}
+		}
+		vtWalk(id)
+		for i := 0; i < colCount; i++ {
+			if i < len(collapsedCols) && collapsedCols[i] {
+				continue
+			}
+			if colSpecH[i] >= 0 {
+				colInline[i] = colSpecH[i]
+				continue
+			}
+			for ci := range cells {
+				c := &cells[ci]
+				if c.id == 0 || c.col != i || c.colSpan != 1 || c.rowSpan != 1 {
+					continue
+				}
+				if h := a.Get(c.id).BorderH(); h > colInline[i] {
+					colInline[i] = h
+				}
+			}
+		}
+		vtGridX := contentX + spacingH
+		vtGridY := rowsTop
+		rowOff := make([]float32, len(rows))
+		vtVisibleRows := 0
+		vtTotalW := float32(0)
+		for j := range rows {
+			if collapsedRows[j] {
+				if j > 0 {
+					rowOff[j] = rowOff[j-1] + rowBlock[j-1]
+				}
+				continue
+			}
+			if j > 0 && vtVisibleRows > 0 {
+				rowOff[j] = rowOff[j-1] + rowBlock[j-1] + spacingH
+				vtTotalW += spacingH
+			} else if j > 0 {
+				rowOff[j] = rowOff[j-1] + rowBlock[j-1]
+			}
+			vtVisibleRows++
+			vtTotalW += rowBlock[j]
+		}
+		colOff := make([]float32, colCount)
+		vtVisibleCols := 0
+		vtTotalH := float32(0)
+		for i := 0; i < colCount; i++ {
+			collapsed := i < len(collapsedCols) && collapsedCols[i]
+			if collapsed {
+				if i > 0 {
+					colOff[i] = colOff[i-1] + colInline[i-1]
+				}
+				continue
+			}
+			if i > 0 && vtVisibleCols > 0 {
+				colOff[i] = colOff[i-1] + colInline[i-1] + spacingV
+				vtTotalH += spacingV
+			} else if i > 0 {
+				colOff[i] = colOff[i-1] + colInline[i-1]
+			}
+			vtVisibleCols++
+			vtTotalH += colInline[i]
+		}
+		rowBandX := make([]float32, len(rows))
+		blockRev := verticalBlockReverse(s)
+		for j := range rows {
+			rowBandX[j] = vtGridX + rowOff[j]
+			if blockRev {
+				rowBandX[j] = vtGridX + vtTotalW - rowOff[j] - rowBlock[j]
+			}
+		}
+		colBandY := make([]float32, colCount)
+		inlineRev := verticalInlineReverse(s)
+		for i := 0; i < colCount; i++ {
+			colBandY[i] = vtGridY + colOff[i]
+			if inlineRev {
+				colBandY[i] = vtGridY + vtTotalH - colOff[i] - colInline[i]
+			}
+		}
+		for i := range cells {
+			c := &cells[i]
+			if c.id == 0 || c.row < 0 || c.col < 0 || c.row >= len(rows) || c.col >= colCount {
+				continue
+			}
+			cell := a.Get(c.id)
+			if cell.Style == nil || cell.Style.Display == style.DisplayNone {
+				continue
+			}
+			vtNW := float32(0)
+			vtVisR := 0
+			for r := c.row; r < c.row+c.rowSpan && r < len(rows); r++ {
+				vtNW += rowBlock[r]
+				if !collapsedRows[r] {
+					vtVisR++
+				}
+			}
+			if vtVisR > 1 {
+				vtNW += spacingH * float32(vtVisR-1)
+			}
+			vtNH := float32(0)
+			vtVisC := 0
+			for ci := c.col; ci < c.col+c.colSpan && ci < colCount; ci++ {
+				vtNH += colInline[ci]
+				if ci >= len(collapsedCols) || !collapsedCols[ci] {
+					vtVisC++
+				}
+			}
+			if vtVisC > 1 {
+				vtNH += spacingV * float32(vtVisC-1)
+			}
+			vtNX := rowBandX[c.row]
+			vtNY := colBandY[c.col]
+			vtDX := vtNX - cell.X
+			vtDY := vtNY - cell.Y
+			cell.X, cell.Y = vtNX, vtNY
+			cell.W = vtNW - cell.PaddingLeft - cell.PaddingRight - cell.BorderLeft - cell.BorderRight
+			if cell.W < 0 {
+				cell.W = 0
+			}
+			cell.H = vtNH - cell.PaddingTop - cell.PaddingBottom - cell.BorderTop - cell.BorderBottom
+			if cell.H < 0 {
+				cell.H = 0
+			}
+			if vtDX != 0 || vtDY != 0 {
+				for kid := cell.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+					shiftSubtree(a, kid, vtDX, vtDY)
+				}
+			}
+		}
+		for j := range rows {
+			row := a.Get(rows[j].id)
+			row.X = rowBandX[j]
+			row.W = rowBlock[j]
+			row.Y = vtGridY
+			row.H = vtTotalH
+		}
+		for gid, start := range groupStart {
+			end := groupEnd[gid]
+			g := a.Get(gid)
+			vtMinX, vtMaxX := rowBandX[start], rowBandX[start]+rowBlock[start]
+			for j := start + 1; j <= end; j++ {
+				if rowBandX[j] < vtMinX {
+					vtMinX = rowBandX[j]
+				}
+				if rowBandX[j]+rowBlock[j] > vtMaxX {
+					vtMaxX = rowBandX[j] + rowBlock[j]
+				}
+			}
+			g.X = vtMinX
+			g.W = vtMaxX - vtMinX
+			g.Y = vtGridY
+			g.H = vtTotalH
+		}
+		vtColIndex := 0
+		var vtPlaceCols func(pid ObjectID)
+		vtPlaceCols = func(pid ObjectID) {
+			for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+				k := a.Get(kid)
+				if k.Style == nil {
+					continue
+				}
+				vtSpanOf := func() (int, int) {
+					st := vtColIndex
+					en := st
+					for c := k.FirstKid; c != 0; c = a.Get(c).NextSibling {
+						cs := a.Get(c).Style
+						if cs != nil && cs.Display == style.DisplayTableColumn {
+							sp := tableSpan(a, c, "span")
+							if sp < 1 {
+								sp = 1
+							}
+							en += sp
+						}
+					}
+					return st, en
+				}
+				switch k.Style.Display {
+				case style.DisplayTableColumn:
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					if vtColIndex < colCount {
+						vtH := float32(0)
+						vtVis := 0
+						for ci := vtColIndex; ci < vtColIndex+span && ci < colCount; ci++ {
+							vtH += colInline[ci]
+							if ci >= len(collapsedCols) || !collapsedCols[ci] {
+								vtVis++
+							}
+						}
+						if vtVis > 1 {
+							vtH += spacingV * float32(vtVis-1)
+						}
+						k.X = vtGridX
+						k.W = vtTotalW
+						k.Y = colBandY[vtColIndex]
+						k.H = vtH
+					}
+					vtColIndex += span
+				case style.DisplayTableColumnGroup:
+					vtStart, vtEnd := vtSpanOf()
+					vtPlaceCols(kid)
+					if vtEnd == vtStart {
+						span := tableSpan(a, kid, "span")
+						if span < 1 {
+							span = 1
+						}
+						vtEnd = vtColIndex + span
+						vtColIndex = vtEnd
+					}
+					if vtStart < colCount && vtEnd > vtStart {
+						vtH := float32(0)
+						vtVis := 0
+						for ci := vtStart; ci < vtEnd && ci < colCount; ci++ {
+							vtH += colInline[ci]
+							if ci >= len(collapsedCols) || !collapsedCols[ci] {
+								vtVis++
+							}
+						}
+						if vtVis > 1 {
+							vtH += spacingV * float32(vtVis-1)
+						}
+						k.X = vtGridX
+						k.W = vtTotalW
+						k.Y = colBandY[vtStart]
+						k.H = vtH
+					}
+				}
+			}
+		}
+		vtPlaceCols(id)
+		height = vtTotalH + 2*spacingV
+		if minH > 0 && height < minH {
+			height = minH
+		}
+		if maxH >= 0 && height > maxH {
+			height = maxH
+		}
+		available = vtTotalW + 2*spacingH - gaps
+	}
+
 	obj = a.Get(id)
 	obj.W = available + gaps
 	obj.H = height
@@ -1936,6 +2255,13 @@ func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacin
 			case style.DisplayTableColumnGroup:
 				groupStart := index
 				walk(kid)
+				if index == groupStart {
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					index += span
+				}
 				groupEnd := index
 				if groupEnd > colCount {
 					groupEnd = colCount
@@ -3784,15 +4110,19 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		}
 		if isReplacedElement(k) && !isBlock(k) {
 			w := k.W
+			pctW := a.ViewportW
+			if k.Style != nil && (isPctLength(k.Style.Width) || (k.Style.WidthCalc.Set && k.Style.WidthCalc.FuncHasPercent())) {
+				pctW = -1
+			}
 			if w <= 0 {
-				if rw, _, ok := replacedSize(a, k, a.ViewportW); ok {
+				if rw, _, ok := replacedSize(a, k, pctW); ok {
 					w = rw
 				}
 			}
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
-			if dw := resolveBoxWidth(a, k.Style, a.ViewportW); dw >= 0 {
+			if dw := resolveBoxWidth(a, k.Style, pctW); dw >= 0 {
 				w = dw
 				if k.Style.BoxSizing == style.BoxSizingBorderBox {
 					w -= k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1]
