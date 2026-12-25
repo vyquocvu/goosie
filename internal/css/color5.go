@@ -497,9 +497,9 @@ func srgbToXYZD50(c Color) (float64, float64, float64) {
 }
 
 func bradfordD65ToD50(x, y, z float64) (float64, float64, float64) {
-	return 1.0478112*x + 0.0228866*y - 0.0501270*z,
-		0.0295424*x + 0.9904844*y - 0.0170491*z,
-		-0.0092345*x + 0.0150436*y + 0.7521316*z
+	return 1.047929792544997*x + 0.02294687060160961*y - 0.05019226628920524*z,
+		0.02962780877005578*x + 0.9904344267538802*y - 0.01707379906341881*z,
+		-0.009243040646204513*x + 0.01505519149029814*y + 0.7518742814281371*z
 }
 
 func srgbToOklab(c Color) (float64, float64, float64) {
@@ -536,7 +536,7 @@ func srgbToOklch(c Color) (float64, float64, float64) {
 
 func srgbToLab(c Color) (float64, float64, float64) {
 	x, y, z := srgbToXYZD50(c)
-	const d50x, d50z = 0.96422, 0.82521
+	const d50x, d50z = 0.9642956764295677, 0.8251046025104602
 	fx := labF(x / d50x)
 	fy := labF(y)
 	fz := labF(z / d50z)

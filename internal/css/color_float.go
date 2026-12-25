@@ -79,7 +79,7 @@ func labToSRGBU(l, a, b float64) (float64, float64, float64) {
 	fy := (l + 16) / 116
 	fx := fy + a/500
 	fz := fy - b/200
-	const d50x, d50z = 0.96422, 0.82521
+	const d50x, d50z = 0.9642956764295677, 0.8251046025104602
 	x := d50x * labFInv(fx)
 	y := labFInv(fy)
 	z := d50z * labFInv(fz)
@@ -122,13 +122,13 @@ func predefinedToSRGBU(space string, c1, c2, c3 float64) (float64, float64, floa
 		return srgbEncodeU(c1), srgbEncodeU(c2), srgbEncodeU(c3), true
 	case "display-p3":
 		r, g, b := srgbDecodeU(c1), srgbDecodeU(c2), srgbDecodeU(c3)
-		x = 0.4865709*r + 0.2656677*g + 0.1982173*b
-		y = 0.2289746*r + 0.6917385*g + 0.0792869*b
-		z = 0.0000000*r + 0.0451134*g + 1.0439444*b
+		x = 0.4865709486482161*r + 0.26566769316909306*g + 0.19821728523436247*b
+		y = 0.22897456406974875*r + 0.6917385218365063*g + 0.07928691409374498*b
+		z = 0.0000000*r + 0.04511338185890263*g + 1.0439443689009757*b
 	case "display-p3-linear":
-		x = 0.4865709*c1 + 0.2656677*c2 + 0.1982173*c3
-		y = 0.2289746*c1 + 0.6917385*c2 + 0.0792869*c3
-		z = 0.0000000*c1 + 0.0451134*c2 + 1.0439444*c3
+		x = 0.4865709486482161*c1 + 0.26566769316909306*c2 + 0.19821728523436247*c3
+		y = 0.22897456406974875*c1 + 0.6917385218365063*c2 + 0.07928691409374498*c3
+		z = 0.0000000*c1 + 0.04511338185890263*c2 + 1.0439443689009757*c3
 	case "a98-rgb":
 		r, g, b := signedPow(c1, 563.0/256.0), signedPow(c2, 563.0/256.0), signedPow(c3, 563.0/256.0)
 		x = 0.5766690*r + 0.1855580*g + 0.1882289*b
@@ -314,7 +314,7 @@ func floatColorToSRGB(fc floatColor) ([3]float64, bool) {
 func srgbFloatToLabU(r, g, b float64) (float64, float64, float64) {
 	x, y, z := srgbToXYZd65U(r, g, b)
 	x, y, z = bradfordD65ToD50(x, y, z)
-	const d50x, d50z = 0.96422, 0.82521
+	const d50x, d50z = 0.9642956764295677, 0.8251046025104602
 	fx := labF(x / d50x)
 	fy := labF(y)
 	fz := labF(z / d50z)
@@ -418,7 +418,7 @@ func convertMissing(src floatColor, target string, vals [3]float64) [3]bool {
 		case "lab", "oklab":
 			out = [3]bool{m[1] && m[2], false, false}
 		case "lch", "oklch":
-			out = [3]bool{m[1] || m[2], false, false}
+			out = [3]bool{m[1] || m[2], m[0] && m[1], m[0] && m[1]}
 		case "hsl":
 			out = [3]bool{m[0] || m[1] || m[2], m[1] && m[2], m[1] && m[2]}
 		}
@@ -461,41 +461,196 @@ func convertMissing(src floatColor, target string, vals [3]float64) [3]bool {
 }
 
 func applyPowerlessMissing(src floatColor, target string, vals [3]float64, out *[3]bool) {
+	hueIdx := hueIndex(target)
+	if hueIdx < 0 {
+		return
+	}
+	srcPowerless := false
+	switch src.space {
+	case "hsl":
+		srcPowerless = !src.missing[1] && src.v[1] <= 1e-5*1.000000001
+	case "hwb":
+		srcPowerless = !src.missing[1] && !src.missing[2] && src.v[1]+src.v[2] >= 0.99999*0.999999999
+	case "lch":
+		srcPowerless = !src.missing[1] && src.v[1] <= 0.0015*1.000000001
+	case "oklch":
+		srcPowerless = !src.missing[1] && src.v[1] <= 0.000004*1.000000001
+	case "lab":
+		srcPowerless = !src.missing[1] && !src.missing[2] && math.Hypot(src.v[1], src.v[2]) <= 0.0015*1.000000001
+	case "oklab":
+		srcPowerless = !src.missing[1] && !src.missing[2] && math.Hypot(src.v[1], src.v[2]) <= 0.000004*1.000000001
+	}
+	targetPowerless := false
 	switch target {
 	case "hsl":
-		switch src.space {
-		case "hwb":
-			if src.v[1]+src.v[2] >= 1 {
-				out[0] = true
-			}
-		case "lch", "oklch":
-			if src.v[1] == 0 {
-				out[0] = true
-			}
-		case "lab", "oklab":
-			if src.v[1] == 0 && src.v[2] == 0 {
-				out[0] = true
-			}
+		targetPowerless = !out[1] && vals[1] <= 1e-5*1.000000001
+	case "hwb":
+		targetPowerless = !out[1] && !out[2] && vals[1]+vals[2] >= 0.99999*0.999999999
+	case "lch":
+		targetPowerless = !out[1] && vals[1] <= 0.0015*1.000000001
+	case "oklch":
+		targetPowerless = !out[1] && vals[1] <= 0.000004*1.000000001
+	}
+	if srcPowerless || targetPowerless {
+		out[hueIdx] = true
+	}
+}
+
+func labToXYZ50U(l, a, b float64) (float64, float64, float64) {
+	fy := (l + 16) / 116
+	fx := fy + a/500
+	fz := fy - b/200
+	const d50x, d50z = 0.9642956764295677, 0.8251046025104602
+	return d50x * labFInv(fx), labFInv(fy), d50z * labFInv(fz)
+}
+
+func xyz50ToLabU(x, y, z float64) (float64, float64, float64) {
+	const d50x, d50z = 0.9642956764295677, 0.8251046025104602
+	fx := labF(x / d50x)
+	fy := labF(y)
+	fz := labF(z / d50z)
+	return 116*fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+}
+
+func oklabToLinearSRGBU(l, a, b float64) (float64, float64, float64) {
+	l_ := l + 0.3963377774*a + 0.2158037573*b
+	m_ := l - 0.1055613458*a - 0.0638541728*b
+	s_ := l - 0.0894841775*a - 1.2914855480*b
+	l, m, s := l_*l_*l_, m_*m_*m_, s_*s_*s_
+	return 4.0767416621*l - 3.3077115913*m + 0.2309699292*s,
+		-1.2684380046*l + 2.6097574011*m - 0.3413193965*s,
+		-0.0041960863*l - 0.7034186147*m + 1.7076147010*s
+}
+
+func linearSRGBToOklabU(lr, lg, lb float64) (float64, float64, float64) {
+	l := 0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb
+	m := 0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb
+	s := 0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb
+	l_ := math.Cbrt(l)
+	m_ := math.Cbrt(m)
+	s_ := math.Cbrt(s)
+	return 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_,
+		1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_,
+		0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
+}
+
+func floatColorToXYZ65(fc floatColor) ([3]float64, bool) {
+	switch fc.space {
+	case "lab":
+		x, y, z := labToXYZ50U(fc.v[0], fc.v[1], fc.v[2])
+		a, b, c := bradfordD50ToD65(x, y, z)
+		return [3]float64{a, b, c}, true
+	case "lch":
+		rad := fc.v[2] * math.Pi / 180
+		x, y, z := labToXYZ50U(fc.v[0], fc.v[1]*math.Cos(rad), fc.v[1]*math.Sin(rad))
+		a, b, c := bradfordD50ToD65(x, y, z)
+		return [3]float64{a, b, c}, true
+	case "oklab":
+		r, g, b := oklabToLinearSRGBU(fc.v[0], fc.v[1], fc.v[2])
+		x, y, z := linearSRGBToXYZD65(r, g, b)
+		return [3]float64{x, y, z}, true
+	case "oklch":
+		rad := fc.v[2] * math.Pi / 180
+		r, g, b := oklabToLinearSRGBU(fc.v[0], fc.v[1]*math.Cos(rad), fc.v[1]*math.Sin(rad))
+		x, y, z := linearSRGBToXYZD65(r, g, b)
+		return [3]float64{x, y, z}, true
+	case "xyz-d65":
+		return fc.v, true
+	case "xyz-d50":
+		a, b, c := bradfordD50ToD65(fc.v[0], fc.v[1], fc.v[2])
+		return [3]float64{a, b, c}, true
+	case "srgb":
+		x, y, z := srgbToXYZd65U(fc.v[0], fc.v[1], fc.v[2])
+		return [3]float64{x, y, z}, true
+	case "srgb-linear":
+		x, y, z := linearSRGBToXYZD65(fc.v[0], fc.v[1], fc.v[2])
+		return [3]float64{x, y, z}, true
+	}
+	var x, y, z float64
+	c1, c2, c3 := fc.v[0], fc.v[1], fc.v[2]
+	switch fc.space {
+	case "display-p3":
+		r, g, b := srgbDecodeU(c1), srgbDecodeU(c2), srgbDecodeU(c3)
+		x = 0.4865709486482161*r + 0.26566769316909306*g + 0.19821728523436247*b
+		y = 0.22897456406974875*r + 0.6917385218365063*g + 0.07928691409374498*b
+		z = 0.04511338185890263*g + 1.0439443689009757*b
+	case "display-p3-linear":
+		x = 0.4865709486482161*c1 + 0.26566769316909306*c2 + 0.19821728523436247*c3
+		y = 0.22897456406974875*c1 + 0.6917385218365063*c2 + 0.07928691409374498*c3
+		z = 0.04511338185890263*c2 + 1.0439443689009757*c3
+	case "a98-rgb":
+		r, g, b := signedPow(c1, 563.0/256.0), signedPow(c2, 563.0/256.0), signedPow(c3, 563.0/256.0)
+		x = 0.5766690*r + 0.1855580*g + 0.1882289*b
+		y = 0.2973450*r + 0.6273636*g + 0.0752913*b
+		z = 0.0270313*r + 0.0706892*g + 0.9911085*b
+	case "prophoto-rgb":
+		r, g, b := prophotoDecodeU(c1), prophotoDecodeU(c2), prophotoDecodeU(c3)
+		x = 0.7976749*r + 0.1351917*g + 0.0313534*b
+		y = 0.2880402*r + 0.7118741*g + 0.0000857*b
+		z = 0.8252100 * b
+		x, y, z = bradfordD50ToD65(x, y, z)
+	case "rec2020":
+		r, g, b := rec2020DecodeU(c1), rec2020DecodeU(c2), rec2020DecodeU(c3)
+		x = 0.6369580*r + 0.1446170*g + 0.1688809*b
+		y = 0.2627000*r + 0.6779980*g + 0.0593020*b
+		z = 0.0280730*g + 1.0609850*b
+	default:
+		return [3]float64{}, false
+	}
+	return [3]float64{x, y, z}, true
+}
+
+func xyz65ToFloatColor(xyz [3]float64, target string) ([3]float64, bool) {
+	switch target {
+	case "xyz-d65":
+		return xyz, true
+	case "xyz-d50":
+		a, b, c := bradfordD65ToD50(xyz[0], xyz[1], xyz[2])
+		return [3]float64{a, b, c}, true
+	case "lab":
+		x, y, z := bradfordD65ToD50(xyz[0], xyz[1], xyz[2])
+		l, a, b := xyz50ToLabU(x, y, z)
+		return [3]float64{l, a, b}, true
+	case "lch":
+		x, y, z := bradfordD65ToD50(xyz[0], xyz[1], xyz[2])
+		l, a, b := xyz50ToLabU(x, y, z)
+		l2, c, h := polarFromRect(l, a, b)
+		return [3]float64{l2, c, h}, true
+	case "oklab":
+		r, g, b := xyzD65ToLinearSRGB(xyz[0], xyz[1], xyz[2])
+		l, a, bv := linearSRGBToOklabU(r, g, b)
+		return [3]float64{l, a, bv}, true
+	case "oklch":
+		r, g, b := xyzD65ToLinearSRGB(xyz[0], xyz[1], xyz[2])
+		l, a, bv := linearSRGBToOklabU(r, g, b)
+		l2, c, h := polarFromRect(l, a, bv)
+		return [3]float64{l2, c, h}, true
+	}
+	a1, a2, a3, ok := xyzd65ToPredefinedU(target, xyz[0], xyz[1], xyz[2])
+	return [3]float64{a1, a2, a3}, ok
+}
+
+func snapTargetValues(vals [3]float64, target string, missing [3]bool) [3]float64 {
+	switch target {
+	case "hsl":
+		if !missing[1] && vals[1] <= 1e-5*1.000000001 {
+			vals[1] = 0
 		}
 	case "hwb":
-		if src.space == "hsl" && !src.missing[1] && math.Abs(src.v[1]) <= 1e-5 {
-			out[0] = true
-		}
-		if (src.space == "lch" || src.space == "oklch") && src.v[1] == 0 {
-			out[0] = true
-		}
-		if (src.space == "lab" || src.space == "oklab") && src.v[1] == 0 && src.v[2] == 0 {
-			out[0] = true
+		if sum := vals[1] + vals[2]; !missing[1] && !missing[2] && sum >= 0.99999*0.999999999 && sum > 0 && sum < 1 {
+			vals[1] /= sum
+			vals[2] /= sum
 		}
 	case "lch":
-		if math.Abs(vals[1]) < 0.02 {
-			out[2] = true
+		if !missing[1] && vals[1] <= 0.0015*1.000000001 {
+			vals[1] = 0
 		}
 	case "oklch":
-		if math.Abs(vals[1]) < 1e-6 {
-			out[2] = true
+		if !missing[1] && vals[1] <= 0.000004*1.000000001 {
+			vals[1] = 0
 		}
 	}
+	return vals
 }
 
 func convertFloatColor(fc floatColor, target string) (floatColor, bool) {
@@ -503,7 +658,66 @@ func convertFloatColor(fc floatColor, target string) (floatColor, bool) {
 	if fc.space == target {
 		return fc, true
 	}
-	srgb, ok := floatColorToSRGB(fc)
+	adj := fc
+	switch fc.space {
+	case "hsl":
+		if !fc.missing[1] && fc.v[1] <= 1e-5*1.000000001 {
+			adj.v[1] = 0
+		}
+	case "hwb":
+		if sum := fc.v[1] + fc.v[2]; !fc.missing[1] && !fc.missing[2] && sum >= 0.99999*0.999999999 && sum < 1 {
+			adj.v[1] /= sum
+			adj.v[2] /= sum
+		}
+	case "lch":
+		if !fc.missing[1] && fc.v[1] <= 0.0015*1.000000001 {
+			adj.v[1] = 0
+		}
+	case "oklch":
+		if !fc.missing[1] && fc.v[1] <= 0.000004*1.000000001 {
+			adj.v[1] = 0
+		}
+	case "lab":
+		if !fc.missing[1] && !fc.missing[2] && math.Hypot(fc.v[1], fc.v[2]) <= 0.0015*1.000000001 {
+			adj.v[1] = 0
+			adj.v[2] = 0
+		}
+	case "oklab":
+		if !fc.missing[1] && !fc.missing[2] && math.Hypot(fc.v[1], fc.v[2]) <= 0.000004*1.000000001 {
+			adj.v[1] = 0
+			adj.v[2] = 0
+		}
+	}
+	if (fc.space == "lab" && target == "lch") || (fc.space == "lch" && target == "lab") || (fc.space == "oklab" && target == "oklch") || (fc.space == "oklch" && target == "oklab") {
+		var vals [3]float64
+		if fc.space == "lab" || fc.space == "oklab" {
+			l, c, h := polarFromRect(adj.v[0], adj.v[1], adj.v[2])
+			vals = [3]float64{l, c, h}
+		} else {
+			rad := adj.v[2] * math.Pi / 180
+			vals = [3]float64{adj.v[0], adj.v[1] * math.Cos(rad), adj.v[1] * math.Sin(rad)}
+		}
+		missing := convertMissing(fc, target, vals)
+		vals = snapTargetValues(vals, target, missing)
+		return floatColor{space: target, v: vals, a: fc.a, missing: missing, aMissing: fc.aMissing}, true
+	}
+	isGammaSpace := func(s string) bool {
+		return s == "srgb" || s == "hsl" || s == "hwb"
+	}
+	if !isGammaSpace(fc.space) && !isGammaSpace(target) {
+		xyz, ok := floatColorToXYZ65(adj)
+		if !ok {
+			return floatColor{}, false
+		}
+		vals, ok := xyz65ToFloatColor(xyz, target)
+		if !ok {
+			return floatColor{}, false
+		}
+		missing := convertMissing(fc, target, vals)
+		vals = snapTargetValues(vals, target, missing)
+		return floatColor{space: target, v: vals, a: fc.a, missing: missing, aMissing: fc.aMissing}, true
+	}
+	srgb, ok := floatColorToSRGB(adj)
 	if !ok {
 		return floatColor{}, false
 	}
@@ -512,6 +726,7 @@ func convertFloatColor(fc floatColor, target string) (floatColor, bool) {
 		return floatColor{}, false
 	}
 	missing := convertMissing(fc, target, vals)
+	vals = snapTargetValues(vals, target, missing)
 	return floatColor{space: target, v: vals, a: fc.a, missing: missing, aMissing: fc.aMissing}, true
 }
 
@@ -1164,11 +1379,11 @@ func normalizeRelativeValues(fc *floatColor, fn, space string, derived []bool) {
 		}
 		modHue()
 	case "lab":
-		if !fc.missing[0] && !derived[0] {
+		if !fc.missing[0] {
 			fc.v[0] = clampRange(fc.v[0], 0, 100)
 		}
 	case "lch":
-		if !fc.missing[0] && !derived[0] {
+		if !fc.missing[0] {
 			fc.v[0] = clampRange(fc.v[0], 0, 100)
 		}
 		if !fc.missing[1] && !derived[1] && fc.v[1] < 0 {
@@ -1178,11 +1393,11 @@ func normalizeRelativeValues(fc *floatColor, fn, space string, derived []bool) {
 			fc.v[2] = 0
 		}
 	case "oklab":
-		if !fc.missing[0] && !derived[0] {
+		if !fc.missing[0] {
 			fc.v[0] = clampRange(fc.v[0], 0, 1)
 		}
 	case "oklch":
-		if !fc.missing[0] && !derived[0] {
+		if !fc.missing[0] {
 			fc.v[0] = clampRange(fc.v[0], 0, 1)
 		}
 		if !fc.missing[1] && !derived[1] && fc.v[1] < 0 {
@@ -1275,11 +1490,6 @@ func serializeComputedFloatColor(fc floatColor) string {
 	switch fc.space {
 	case "hsl", "hwb":
 		if anyMissing(fc.missing) || fc.aMissing {
-			return serializeFloatColor(fc)
-		}
-		if fc.space == "hwb" && fc.v[1]+fc.v[2] >= 1 {
-			fc.missing[0] = true
-			fc.v[0] = 0
 			return serializeFloatColor(fc)
 		}
 		srgb, ok := floatColorToSRGB(fc)
@@ -1439,17 +1649,6 @@ func evalColorMixFloat(value string) (floatColor, bool) {
 	if !ok1 || !ok2 {
 		return floatColor{}, false
 	}
-	if hi := hueIndex(space); hi >= 0 {
-		powerless := fcPowerlessHue
-		p1 := powerless(c1, space) && !c1.missing[hi]
-		p2 := powerless(c2, space) && !c2.missing[hi]
-		if p1 && !p2 {
-			c1.missing[hi] = true
-		}
-		if p2 && !p1 {
-			c2.missing[hi] = true
-		}
-	}
 	for i := 0; i < 3; i++ {
 		if c1.missing[i] && !c2.missing[i] {
 			c1.v[i] = c2.v[i]
@@ -1501,6 +1700,18 @@ func evalColorMixFloat(value string) (floatColor, bool) {
 }
 
 func SpecifiedColorComponent(value string) (string, bool) {
+	return specifiedColorComponentMode(value, false)
+}
+
+func preserveDecimalsForSpace(space string) bool {
+	switch space {
+	case "lab", "lch", "oklab", "oklch":
+		return true
+	}
+	return false
+}
+
+func specifiedColorComponentMode(value string, preserveDecimal bool) (string, bool) {
 	s := strings.TrimSpace(value)
 	if s == "" {
 		return "", false
@@ -1545,12 +1756,39 @@ func SpecifiedColorComponent(value string) (string, bool) {
 		}
 		return serializeFloatColor(fc), true
 	}
-	if fc.a == 1 && ((fc.space == "hsl" && fc.v[1] == 0) || (fc.space == "hwb" && fc.v[1]+fc.v[2] >= 1)) {
+	if fc.a == 1 && ((fc.space == "hsl" && (fc.v[1] == 0 || fc.v[2] == 0 || fc.v[2] == 1)) || (fc.space == "hwb" && fc.v[1]+fc.v[2] >= 1)) {
+		return serializeFloatColor(fc), true
+	}
+	if fc.space == "hsl" && !fc.missing[1] && fc.v[1] <= 0.00011 {
+		return serializeFloatColor(fc), true
+	}
+	if fc.space == "hwb" && !fc.missing[1] && !fc.missing[2] && fc.v[1]+fc.v[2] >= 0.999 {
 		return serializeFloatColor(fc), true
 	}
 	srgb, ok := floatColorToSRGB(fc)
 	if !ok {
 		return lower, true
+	}
+	nonInteger := false
+	for i := 0; i < 3; i++ {
+		v := srgb[i] * 255
+		if math.Abs(v-math.Round(v)) > 0.001 {
+			nonInteger = true
+		}
+	}
+	if nonInteger && preserveDecimal {
+		parts := make([]string, 3)
+		for i := 0; i < 3; i++ {
+			parts[i] = formatColorNumber(srgb[i] * 255)
+		}
+		if fc.a >= 1 && !fc.aMissing {
+			return "rgb(" + strings.Join(parts, ", ") + ")", true
+		}
+		alpha := formatColorNumber(fc.a)
+		if fc.aMissing {
+			alpha = "none"
+		}
+		return "rgba(" + strings.Join(parts, ", ") + ", " + alpha + ")", true
 	}
 	c := Color{R: clampByte(srgb[0] * 255), G: clampByte(srgb[1] * 255), B: clampByte(srgb[2] * 255)}
 	return legacyRGBString(c, fc.a), true
@@ -1643,7 +1881,7 @@ func SpecifiedColorMixString(value string) (string, bool) {
 				pctText = tok
 			}
 		}
-		comp, okC := SpecifiedColorComponent(colorStr)
+		comp, okC := specifiedColorComponentMode(colorStr, preserveDecimalsForSpace(space))
 		if !okC {
 			comp = strings.ToLower(strings.TrimSpace(colorStr))
 		}
@@ -1725,7 +1963,7 @@ func SpecifiedRelativeColorString(value string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	origin, okO := SpecifiedColorComponent(originStr)
+	origin, okO := specifiedColorComponentMode(originStr, preserveDecimalsForSpace(space))
 	if !okO {
 		origin = strings.ToLower(originStr)
 	}

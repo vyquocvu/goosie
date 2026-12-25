@@ -16,7 +16,7 @@ func formatColorNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "calc(-infinity)"
 	}
-	if r := math.Round(v); math.Abs(v-r) < 5e-6 {
+	if r := math.Round(v); math.Abs(v-r) < 5e-6 && (r != 0 || v == 0) {
 		v = r
 	} else {
 		v = math.Round(v*1e8) / 1e8
