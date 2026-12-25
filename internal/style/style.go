@@ -4018,6 +4018,31 @@ func borderInlineEndSide(cs *ComputedStyle) int {
 	return 1
 }
 
+func (cs *ComputedStyle) setMarginSide(side int, v float32, auto bool) {
+	switch side {
+	case 0:
+		cs.MarginTop, cs.MarginTopAuto = v, auto
+	case 1:
+		cs.MarginRight, cs.MarginRightAuto = v, auto
+	case 2:
+		cs.MarginBottom, cs.MarginBottomAuto = v, auto
+	default:
+		cs.MarginLeft, cs.MarginLeftAuto = v, auto
+	}
+}
+
+func logicalMarginAutos(value string) (bool, bool) {
+	var partsBuf [8]string
+	parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
+	if len(parts) == 1 {
+		return strIsAuto(parts[0]), strIsAuto(parts[0])
+	}
+	if len(parts) >= 2 {
+		return strIsAuto(parts[0]), strIsAuto(parts[1])
+	}
+	return false, false
+}
+
 func resolveCustomFont(cs *ComputedStyle, fonts *CustomFonts) {
 	if cs.CustomFamily == "" {
 		cs.CustomFontIdx = 0
@@ -5546,46 +5571,22 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 
 	case "margin-block":
 		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
-		cs.MarginTop, cs.MarginBottom = a, b
-		var partsBuf [8]string
-		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
-		if len(parts) == 1 {
-			cs.MarginTopAuto, cs.MarginBottomAuto = strIsAuto(parts[0]), strIsAuto(parts[0])
-		} else if len(parts) >= 2 {
-			cs.MarginTopAuto, cs.MarginBottomAuto = strIsAuto(parts[0]), strIsAuto(parts[1])
-		}
+		aAuto, bAuto := logicalMarginAutos(value)
+		cs.setMarginSide(borderBlockStartSide(cs), a, aAuto)
+		cs.setMarginSide(borderBlockEndSide(cs), b, bAuto)
 	case "margin-inline":
 		a, b := logicalMarginPair(value, MarginAuto, cs.FontSize, cs.rootFontSize)
-		cs.MarginLeft, cs.MarginRight = a, b
-		var partsBuf [8]string
-		parts := splitTopLevelSpaceBuf(value, partsBuf[:0])
-		if len(parts) == 1 {
-			cs.MarginLeftAuto, cs.MarginRightAuto = strIsAuto(parts[0]), strIsAuto(parts[0])
-		} else if len(parts) >= 2 {
-			cs.MarginLeftAuto, cs.MarginRightAuto = strIsAuto(parts[0]), strIsAuto(parts[1])
-		}
+		aAuto, bAuto := logicalMarginAutos(value)
+		cs.setMarginSide(borderInlineStartSide(cs), a, aAuto)
+		cs.setMarginSide(borderInlineEndSide(cs), b, bAuto)
 	case "margin-block-start":
-		cs.MarginTopAuto = valueIsAuto(parsed)
-		cs.MarginTop = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.setMarginSide(borderBlockStartSide(cs), resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize), valueIsAuto(parsed))
 	case "margin-block-end":
-		cs.MarginBottomAuto = valueIsAuto(parsed)
-		cs.MarginBottom = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
+		cs.setMarginSide(borderBlockEndSide(cs), resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize), valueIsAuto(parsed))
 	case "margin-inline-start":
-		if cs.Direction == "rtl" {
-			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
-		} else {
-			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
-		}
+		cs.setMarginSide(borderInlineStartSide(cs), resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize), valueIsAuto(parsed))
 	case "margin-inline-end":
-		if cs.Direction == "rtl" {
-			cs.MarginLeftAuto = valueIsAuto(parsed)
-			cs.MarginLeft = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
-		} else {
-			cs.MarginRightAuto = valueIsAuto(parsed)
-			cs.MarginRight = resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize)
-		}
+		cs.setMarginSide(borderInlineEndSide(cs), resolveMarginLengthEm(parsed, MarginAuto, cs.FontSize, cs.rootFontSize), valueIsAuto(parsed))
 	case "padding-block":
 		a, b := logicalPair(value, 0, cs.FontSize, cs.rootFontSize)
 		cs.PaddingTop, cs.PaddingBottom = a, b
