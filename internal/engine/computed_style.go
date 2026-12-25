@@ -547,7 +547,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	if cs.FontWeight > 0 && cs.FontWeight != style.WeightNormal {
 		fontParts = append(fontParts, formatCSSNumber(float64(cs.FontWeight)))
 	}
-	if rare.FontStretch != "" && !strings.EqualFold(rare.FontStretch, "normal") {
+	if rare.FontStretch != "" && !strings.EqualFold(rare.FontStretch, "normal") && strings.TrimSpace(rare.FontStretch) != "100%" {
 		fontParts = append(fontParts, rare.FontStretch)
 	}
 	if cs.FontSize >= 0 {

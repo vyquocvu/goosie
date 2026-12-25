@@ -474,6 +474,9 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 		if base == "" {
 			return "", false
 		}
+		if isSystemFontKeyword(base) && inlineFontLonghandPresent(node) {
+			return "", true
+		}
 		for _, prop := range []struct {
 			name     string
 			initials []string
@@ -559,6 +562,49 @@ func inlineShorthandValue(node *dom.Node, name string) (string, bool) {
 		}
 	}
 	return collapseInlineBox(values), true
+}
+
+func inlineFontLonghandPresent(node *dom.Node) bool {
+	for _, decl := range parseInlineStyle(inlineStyleAttributeValue(node)) {
+		if isFontLonghandProperty(decl.name) {
+			return true
+		}
+	}
+	return false
+}
+
+func inlineStylePropertyNames(node *dom.Node) []string {
+	names := make([]string, 0)
+	seen := make(map[string]bool)
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	for _, decl := range parseInlineStyle(inlineStyleAttributeValue(node)) {
+		if decl.name == "font" {
+			for _, longhand := range fontLonghandProperties {
+				add(longhand)
+			}
+			continue
+		}
+		add(decl.name)
+	}
+	return names
+}
+
+func inlineSystemFontLonghandValue(node *dom.Node, name string) (string, bool) {
+	if name != "font-variant" && !isFontLonghandProperty(name) {
+		return "", false
+	}
+	if inlineProperty(node, name).value != "" {
+		return "", false
+	}
+	if isSystemFontKeyword(inlineProperty(node, "font").value) {
+		return "", true
+	}
+	return "", false
 }
 
 func radiusCornerIndex(name string) (int, bool) {
@@ -1817,7 +1863,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	case "cssText":
 		return s.runtime.vm.ToValue(serializeInlineStyle(inlineStyleAttributeValue(s.node)))
 	case "length":
-		return s.runtime.vm.ToValue(len(parseInlineStyle(inlineStyleAttributeValue(s.node))))
+		return s.runtime.vm.ToValue(len(inlineStylePropertyNames(s.node)))
 	case "parentRule":
 		return goja.Null()
 	case "item":
@@ -1826,11 +1872,11 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 				return s.runtime.vm.ToValue("")
 			}
 			i, err := strconv.Atoi(call.Arguments[0].String())
-			decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
-			if err != nil || i < 0 || i >= len(decls) {
+			names := inlineStylePropertyNames(s.node)
+			if err != nil || i < 0 || i >= len(names) {
 				return s.runtime.vm.ToValue("")
 			}
-			return s.runtime.vm.ToValue(decls[i].name)
+			return s.runtime.vm.ToValue(names[i])
 		})
 	case "getPropertyValue":
 		return s.runtime.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1851,6 +1897,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 				return s.runtime.vm.ToValue(value)
 			}
 			if value, ok := inlineBackgroundLonghandFromShorthand(s.node, name); ok {
+				return s.runtime.vm.ToValue(value)
+			}
+			if value, ok := inlineSystemFontLonghandValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
 			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
@@ -1886,9 +1935,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		})
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
-		if i >= 0 && i < len(decls) {
-			return s.runtime.vm.ToValue(decls[i].name)
+		names := inlineStylePropertyNames(s.node)
+		if i >= 0 && i < len(names) {
+			return s.runtime.vm.ToValue(names[i])
 		}
 		return nil
 	}
@@ -1909,6 +1958,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		return s.runtime.vm.ToValue(value)
 	}
 	if value, ok := inlineBackgroundLonghandFromShorthand(s.node, name); ok {
+		return s.runtime.vm.ToValue(value)
+	}
+	if value, ok := inlineSystemFontLonghandValue(s.node, name); ok {
 		return s.runtime.vm.ToValue(value)
 	}
 	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
@@ -1952,7 +2004,7 @@ func (s *inlineStyleDeclaration) Has(key string) bool {
 		return true
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		return i >= 0 && i < len(parseInlineStyle(inlineStyleAttributeValue(s.node)))
+		return i >= 0 && i < len(inlineStylePropertyNames(s.node))
 	}
 	return idlCSSPropertyName(key) != ""
 }
@@ -1962,9 +2014,9 @@ func (s *inlineStyleDeclaration) Delete(key string) bool {
 		return false
 	}
 	if i, err := strconv.Atoi(key); err == nil {
-		decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
-		if i >= 0 && i < len(decls) {
-			s.replaceProperty(decls[i].name, "", "", true)
+		names := inlineStylePropertyNames(s.node)
+		if i >= 0 && i < len(names) {
+			s.replaceProperty(names[i], "", "", true)
 		}
 		return true
 	}
@@ -1976,7 +2028,7 @@ func (s *inlineStyleDeclaration) Delete(key string) bool {
 }
 
 func (s *inlineStyleDeclaration) Keys() []string {
-	decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
+	decls := inlineStylePropertyNames(s.node)
 	keys := make([]string, len(decls))
 	for i := range decls {
 		keys[i] = strconv.Itoa(i)
@@ -2013,6 +2065,13 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 				return
 			}
 		}
+	}
+	if name == "font" && value != "" {
+		for _, longhand := range fontLonghandProperties {
+			s.replaceProperty(longhand, "", "", true)
+		}
+		s.replaceProperty("font-variant", "", "", true)
+		s.replaceProperty("font-width", "", "", true)
 	}
 	if !preserveWholeShorthandValue(value) {
 		if longhands, values, ok := expandInlineShorthand(name, value); ok {
