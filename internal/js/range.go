@@ -312,18 +312,7 @@ func (r *Runtime) setupRange() {
 		_ = r.vm.Set("Range", constructor)
 		_ = rangeProto.Set("cloneContents", func(call goja.FunctionCall) goja.Value {
 			obj, _ := call.This.(*goja.Object)
-			ran := getRange(obj)
-			if ran == nil && obj != nil {
-				if source := r.iframeImportedParentValues[obj]; source != nil {
-					ran = getRange(source)
-				}
-			}
-			if ran == nil && obj != nil {
-				if realm := r.importedObjectRealm(obj); realm != nil && realm != r {
-					ran = getRange(obj)
-				}
-			}
-			return r.jsRangeCloneContents(ran)
+			return r.jsRangeCloneContents(r.rangeFromThis(obj))
 		})
 	}
 
@@ -358,6 +347,31 @@ func (r *Runtime) jsCreateRangeForDocument(doc *dom.Document) *goja.Object {
 	_ = obj.Set("__range__", ran)
 	r.installRangeMethods(obj, ran)
 	return obj
+}
+
+func (r *Runtime) rangeFromThis(obj *goja.Object) *jsRange {
+	if obj == nil {
+		return nil
+	}
+	if ran := getRange(obj); ran != nil {
+		return ran
+	}
+	for _, rt := range r.allRealms() {
+		if source := rt.iframeImportedParentValues[obj]; source != nil {
+			if ran := getRange(source); ran != nil {
+				return ran
+			}
+		}
+		if original, ok := rt.iframeParentObjects[obj].(*goja.Object); ok && original != nil {
+			if ran := getRange(original); ran != nil {
+				return ran
+			}
+		}
+	}
+	if realm := r.importedObjectRealm(obj); realm != nil && realm != r {
+		return getRange(obj)
+	}
+	return nil
 }
 
 func getRange(obj *goja.Object) *jsRange {
