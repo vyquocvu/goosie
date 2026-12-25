@@ -2757,8 +2757,8 @@ func (s *Session) submitForm(form, submitter *dom.Node) {
 		s.opMu.Unlock()
 		return
 	}
-	ev := dom.NewTrustedEvent("submit", false, true)
-	if !dom.DispatchEvent(form, ev) {
+	ev := dom.NewTrustedSubmitEvent("submit", true, true, submitter)
+	if !dom.DispatchEvent(form, &ev.Event) {
 		return
 	}
 	s.opMu.Lock()

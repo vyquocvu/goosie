@@ -315,7 +315,7 @@ func (r *Runtime) requestSubmitWithBeforeNavigation(form, submitter *dom.Node, b
 	if !noValidate && !r.checkFormValidityWithReport(form, true) {
 		return false
 	}
-	event := dom.NewSubmitEvent("submit", false, true, submitter)
+	event := dom.NewTrustedSubmitEvent("submit", true, true, submitter)
 	if !dom.DispatchEvent(form, &event.Event) {
 		return false
 	}

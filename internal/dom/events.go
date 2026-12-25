@@ -396,6 +396,12 @@ func NewSubmitEvent(typ string, bubbles, cancelable bool, submitter *Node) *Subm
 	return e
 }
 
+func NewTrustedSubmitEvent(typ string, bubbles, cancelable bool, submitter *Node) *SubmitEvent {
+	e := NewSubmitEvent(typ, bubbles, cancelable, submitter)
+	e.Event.isTrusted = true
+	return e
+}
+
 func NewToggleEvent(typ string, bubbles, cancelable bool, oldState, newState string) *ToggleEvent {
 	e := &ToggleEvent{
 		Event: Event{
