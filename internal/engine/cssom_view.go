@@ -144,10 +144,7 @@ func (s *Session) transformedBorderRect(n *dom.Node, arena *layout.Arena, styles
 	if !has {
 		return [4]float64{}, false
 	}
-	type tstep struct {
-		mat frame.Matrix3x2
-	}
-	chain := make([]frame.Matrix3x2, 0, 4)
+	chain := make([]frame.Matrix4, 0, 4)
 	for cur := n; cur != nil; cur = cur.Parent {
 		cs := styles[cur.ID]
 		if cs == nil || len(cs.Transform) == 0 {
@@ -177,7 +174,7 @@ func (s *Session) transformedBorderRect(n *dom.Node, arena *layout.Arena, styles
 			w = bx1 - bx0
 			h = by1 - by0
 		}
-		mat := paint.ResolveTransformAt(cs.Transform, cs.TransformOrigin, ox0, oy0, w, h)
+		mat := paint.ResolveTransform4At(cs.Transform, cs.TransformOrigin, ox0, oy0, w, h)
 		if !mat.IsIdentity() {
 			chain = append(chain, mat)
 		}
@@ -188,7 +185,7 @@ func (s *Session) transformedBorderRect(n *dom.Node, arena *layout.Arena, styles
 	if len(chain) == 0 {
 		return [4]float64{}, false
 	}
-	mat := frame.MatrixIdentity
+	mat := frame.Matrix4Identity
 	for _, m := range chain {
 		mat = m.Multiply(mat)
 	}

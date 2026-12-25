@@ -128,6 +128,53 @@ func parseOneTransformFunc(name, argsStr string) TransformFunc {
 			m[i] = float32(parseFloat(strings.TrimSpace(args[i])))
 		}
 		return TransformFunc{Name: "matrix", Args: m}
+	case "translate3d":
+		tx, px := parseTransformLength(args, 0)
+		ty, py := parseTransformLength(args, 1)
+		tz, _ := parseTransformLength(args, 2)
+		return TransformFunc{Name: "translate3d", Args: []float32{tx, ty, tz}, PctX: px, PctY: py}
+	case "translatez":
+		tz, _ := parseTransformLength(args, 0)
+		return TransformFunc{Name: "translatez", Args: []float32{tz}}
+	case "scale3d":
+		sx := parseTransformNumber(args, 0)
+		sy := parseTransformNumber(args, 1)
+		sz := parseTransformNumber(args, 2)
+		if len(args) < 2 {
+			sy = sx
+		}
+		if len(args) < 3 {
+			sz = 1
+		}
+		return TransformFunc{Name: "scale3d", Args: []float32{sx, sy, sz}}
+	case "scalez":
+		return TransformFunc{Name: "scalez", Args: []float32{parseTransformNumber(args, 0)}}
+	case "rotatex":
+		return TransformFunc{Name: "rotatex", Args: []float32{parseTransformAngle(args, 0)}}
+	case "rotatey":
+		return TransformFunc{Name: "rotatey", Args: []float32{parseTransformAngle(args, 0)}}
+	case "rotatez":
+		return TransformFunc{Name: "rotatez", Args: []float32{parseTransformAngle(args, 0)}}
+	case "rotate3d":
+		if len(args) < 4 {
+			return TransformFunc{}
+		}
+		return TransformFunc{Name: "rotate3d", Args: []float32{parseTransformNumber(args, 0), parseTransformNumber(args, 1), parseTransformNumber(args, 2), parseTransformAngle(args, 3)}}
+	case "perspective":
+		d, _ := parseTransformLength(args, 0)
+		if d <= 0 {
+			return TransformFunc{}
+		}
+		return TransformFunc{Name: "perspective", Args: []float32{d}}
+	case "matrix3d":
+		if len(args) < 16 {
+			return TransformFunc{}
+		}
+		m := make([]float32, 16)
+		for i := 0; i < 16; i++ {
+			m[i] = float32(parseFloat(strings.TrimSpace(args[i])))
+		}
+		return TransformFunc{Name: "matrix3d", Args: m}
 	}
 	return TransformFunc{}
 }
@@ -260,7 +307,7 @@ func FormatTransform(funcs []TransformFunc) string {
 			b.WriteString(formatTransformLength(fn.Args, 0, fn.PctX))
 			b.WriteString(", ")
 			b.WriteString(formatTransformLength(fn.Args, 1, fn.PctY))
-		case "rotate", "skew":
+		case "rotate", "skew", "rotatex", "rotatey", "rotatez":
 			for j := range fn.Args {
 				if j > 0 {
 					b.WriteString(", ")
@@ -268,6 +315,26 @@ func FormatTransform(funcs []TransformFunc) string {
 				b.WriteString(formatTransformNumber(fn.Args[j]))
 				b.WriteString("rad")
 			}
+		case "rotate3d":
+			for j := range fn.Args {
+				if j > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(formatTransformNumber(fn.Args[j]))
+				if j == len(fn.Args)-1 {
+					b.WriteString("rad")
+				}
+			}
+		case "translate3d":
+			for j := range fn.Args {
+				if j > 0 {
+					b.WriteString(", ")
+				}
+				pct := (j == 0 && fn.PctX) || (j == 1 && fn.PctY)
+				b.WriteString(formatTransformLength(fn.Args, j, pct))
+			}
+		case "translatez", "perspective":
+			b.WriteString(formatTransformLength(fn.Args, 0, false))
 		default:
 			for j := range fn.Args {
 				if j > 0 {
