@@ -1391,7 +1391,12 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 
 	orderReverse := a.Get(id).Style.FlexDirection == style.FlexRowReverse
 	mainStartRight := orderReverse
-	if !flexWritingVertical(a.Get(id).Style) && a.Get(id).Style.Direction == "rtl" {
+	if flexWritingVertical(a.Get(id).Style) {
+		switch a.Get(id).Style.WritingMode {
+		case "vertical-rl", "sideways-rl":
+			mainStartRight = !mainStartRight
+		}
+	} else if a.Get(id).Style.Direction == "rtl" {
 		mainStartRight = !mainStartRight
 	}
 	reverse := mainStartRight
@@ -1423,6 +1428,31 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		lineOpen = true
 	}
 	lineCount++
+
+	if flexWritingVertical(a.Get(id).Style) && resolveBoxWidth(a, a.Get(id).Style, containingW) < 0 && a.Get(id).flags&flagFlexSized == 0 {
+		lineUsed := make([]float32, lineCount)
+		lineItems := make([]int, lineCount)
+		for i := range items {
+			m := a.Get(items[i].id).Style
+			lineUsed[lineOf[i]] += items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
+			lineItems[lineOf[i]]++
+		}
+		usedMain := float32(0)
+		for l := 0; l < lineCount; l++ {
+			if lineItems[l] > 1 {
+				lineUsed[l] += gap * float32(lineItems[l]-1)
+			}
+			if lineUsed[l] > usedMain {
+				usedMain = lineUsed[l]
+			}
+		}
+		if usedMain > 0 && usedMain < contentW {
+			contentW = usedMain
+			a.Get(id).W = contentW
+			clampWidth(a, a.Get(id), containingW)
+			contentW = a.Get(id).W
+		}
+	}
 
 	for l := 0; l < lineCount; l++ {
 		var lineBasis, lineMargins, growSum, shrinkWeight float32
