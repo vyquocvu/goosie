@@ -246,6 +246,7 @@ type Runtime struct {
 	testKeyboardModality     func(bool)
 	cssomDeclaration         func(prop, value string) bool
 	cssomDeclarationValue    func(prop, value string) (string, bool)
+	specifiedFontVariation   func(node *dom.Node) string
 	keyboardModality         atomic.Bool
 	documentDomains          map[*dom.Document]string
 	mu                       sync.Mutex

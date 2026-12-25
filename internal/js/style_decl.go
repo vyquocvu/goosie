@@ -1902,7 +1902,13 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if value, ok := inlineSystemFontLonghandValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
-			return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
+			if value := inlineProperty(s.node, name).value; value != "" {
+				return s.runtime.vm.ToValue(value)
+			}
+			if name == "font-variation-settings" {
+				return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
+			}
+			return s.runtime.vm.ToValue("")
 		})
 	case "getPropertyPriority":
 		return s.runtime.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1963,7 +1969,13 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	if value, ok := inlineSystemFontLonghandValue(s.node, name); ok {
 		return s.runtime.vm.ToValue(value)
 	}
-	return s.runtime.vm.ToValue(inlineProperty(s.node, name).value)
+	if value := inlineProperty(s.node, name).value; value != "" {
+		return s.runtime.vm.ToValue(value)
+	}
+	if name == "font-variation-settings" {
+		return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
+	}
+	return s.runtime.vm.ToValue("")
 }
 
 func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {

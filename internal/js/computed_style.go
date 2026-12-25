@@ -113,6 +113,28 @@ func (r *Runtime) canonicalCSSOMDeclaration(prop, value string) (string, bool) {
 	return fn(prop, value)
 }
 
+func (r *Runtime) SetSpecifiedFontVariationProvider(fn func(node *dom.Node) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.specifiedFontVariation = fn
+}
+
+func (r *Runtime) specifiedFontVariationFor(node *dom.Node) string {
+	r.mu.Lock()
+	fn := r.specifiedFontVariation
+	r.mu.Unlock()
+	if node == nil {
+		return ""
+	}
+	if fn == nil {
+		if r.iframeParent != nil {
+			return r.iframeParent.specifiedFontVariationFor(node)
+		}
+		return ""
+	}
+	return fn(node)
+}
+
 func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
 	r.mu.Lock()
 	fn := r.cssomDeclaration

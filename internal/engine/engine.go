@@ -977,6 +977,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		s.jsRT.SetCSSOMAdmissionProvider(s.admitCSSOMText)
 		s.jsRT.SetCSSOMDeclarationProvider(s.acceptsCSSOMDeclaration)
 		s.jsRT.SetCSSOMDeclarationValueProvider(s.cssomDeclarationValue)
+		s.jsRT.SetSpecifiedFontVariationProvider(s.specifiedFontVariationSettings)
 		s.installLayoutProviders()
 		s.jsRT.SetFindProvider(s.WindowFind)
 		s.jsRT.SetPrintProvider(func() {
