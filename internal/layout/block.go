@@ -548,6 +548,11 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							k = a.Get(kid)
 						} else if w := blockMaxContentW(a, kid); w > 0 {
 							k = a.Get(kid)
+							if k.Style != nil && k.Style.Display == style.DisplayInlineTable {
+								if avail := contentW - k.MarginLeft - k.MarginRight - extra; avail >= 0 && w > avail {
+									w = avail
+								}
+							}
 							k.W = w
 							clampWidth(a, k, contentW)
 							k = a.Get(kid)
