@@ -514,6 +514,13 @@ func (r *Runtime) scrollOwnerRuntime(node *dom.Node) *Runtime {
 	return owner
 }
 
+func (r *Runtime) scrollLeftIsRTL(node *dom.Node) bool {
+	if r == nil || node == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.computedValues(node)["direction"]), "rtl")
+}
+
 func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value float64) {
 	if owner := r.scrollOwnerRuntime(node); owner != nil {
 		owner.setElementScrollOffset(node, prop, value)
@@ -523,11 +530,20 @@ func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value floa
 	if bounded && !scrollable {
 		return
 	}
-	if value < 0 {
-		value = 0
-	}
-	if bounded && value > max {
-		value = max
+	if prop == "scrollLeft" && r.scrollLeftIsRTL(node) {
+		if value > 0 {
+			value = 0
+		}
+		if bounded && value < -max {
+			value = -max
+		}
+	} else {
+		if value < 0 {
+			value = 0
+		}
+		if bounded && value > max {
+			value = max
+		}
 	}
 	r.scrollMu.Lock()
 	if r.scrollPositions == nil {
@@ -773,6 +789,15 @@ func (r *Runtime) clampedScrollTarget(node *dom.Node, prop string, value float64
 	max, scrollable, bounded := r.elementScrollBounds(node, prop)
 	if bounded && !scrollable {
 		return current
+	}
+	if prop == "scrollLeft" && r.scrollLeftIsRTL(node) {
+		if value > 0 {
+			return 0
+		}
+		if bounded && value < -max {
+			return -max
+		}
+		return value
 	}
 	if value < 0 {
 		value = 0
@@ -1508,6 +1533,10 @@ func (r *Runtime) clampElementScrollOffsets() {
 				r.scrollPositions[key] = max
 				clamped = true
 			}
+			if value, ok := r.scrollPositions[key]; ok && prop == "scrollLeft" && r.scrollLeftIsRTL(node) && value < -max {
+				r.scrollPositions[key] = -max
+				clamped = true
+			}
 			if clamped {
 				r.queueScrollTarget(node)
 				if state := r.cssomState(); state != nil {
@@ -1550,7 +1579,7 @@ func (r *Runtime) installElementScrollMethods() {
 				return goja.Undefined()
 			}
 			v := call.Argument(0).ToFloat()
-			if v < 0 {
+			if v < 0 && !(prop == "scrollLeft" && r.scrollLeftIsRTL(node)) {
 				v = 0
 			}
 			if r.isDocumentScrollingElement(node) {

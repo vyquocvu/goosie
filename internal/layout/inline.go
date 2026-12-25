@@ -863,9 +863,12 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 				ok = false
 				return
 			}
-			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
+			if isReplacedElement(k) {
 				ok = false
 				return
+			}
+			if atomicInlineLevel(k.Style) {
+				continue
 			}
 			walk(kid)
 		}
@@ -979,6 +982,17 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 		oofIdx := 0
 		for _, run := range line.runs {
 			if run.atomic {
+				b := a.Get(run.obj)
+				var targetX, targetY float32
+				targetY = contentY + pen + b.MarginTop
+				if blockReverse {
+					targetX = stripX + line.h - b.BorderW() - b.MarginRight
+				} else {
+					targetX = stripX + b.MarginLeft
+				}
+				if dx, dy := targetX-b.X, targetY-b.Y; dx != 0 || dy != 0 {
+					shiftSubtree(a, run.obj, dx, dy)
+				}
 				pen += run.w
 				continue
 			}
@@ -1320,7 +1334,7 @@ func inlineInto(a *Arena, id ObjectID) {
 		}
 		if isBlock(k) {
 			if atomicInlineLevel(k.Style) && k.Node != nil && k.Node.Element() &&
-				k.flags&flagRowPlaced == 0 {
+				(k.flags&flagRowPlaced == 0 || vertical || k.Style.Direction == "rtl") {
 				atomicInlineBlock(a, kid, &lines, &current, bc)
 				continue
 			}
@@ -1433,7 +1447,7 @@ func inlineInto(a *Arena, id ObjectID) {
 		if obj.Style != nil && (rtlStart || needsBidi(obj.Style, line.runs)) {
 			lineRuns, rtlStart = bidiReorder(obj.Style, a, line.runs)
 		}
-		if rtlStart && obj.Style.TextAlign == style.TextAlignStart && alignW < lavail {
+		if rtlStart && obj.Style.TextAlign == style.TextAlignStart {
 			baseX += lavail - alignW
 		}
 		x := baseX
@@ -1586,7 +1600,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 	if isBlock(k) {
 		if atomicInlineLevel(k.Style) && k.Node != nil &&
 			(k.Node.Element() || k.flags&flagAnonymous != 0) &&
-			k.flags&flagRowPlaced == 0 {
+			(k.flags&flagRowPlaced == 0 || bc.vertical || k.Style.Direction == "rtl") {
 			atomicInlineBlock(a, nodeID, lines, current, bc)
 		}
 		return

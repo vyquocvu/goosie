@@ -46,6 +46,24 @@ func flexMainIsColumn(s *style.ComputedStyle) bool {
 	return column != flexWritingVertical(s)
 }
 
+const flexScrollbarGutter float32 = 15
+
+func flexMainScrollbarGutter(s *style.ComputedStyle, column bool) float32 {
+	if s == nil {
+		return 0
+	}
+	if column {
+		if s.OverflowX == style.OverflowScroll || s.Overflow == style.OverflowScroll {
+			return flexScrollbarGutter
+		}
+		return 0
+	}
+	if s.OverflowY == style.OverflowScroll || s.Overflow == style.OverflowScroll {
+		return flexScrollbarGutter
+	}
+	return 0
+}
+
 func layoutFlex(a *Arena, id ObjectID, containingW float32) float32 {
 	s := a.Get(id).Style
 	column := flexMainIsColumn(s)

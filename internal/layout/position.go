@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -1175,8 +1176,10 @@ func positionAreaOffset(tokens []string, obj, anchor *Object) (float32, float32,
 }
 
 func absposContentW(a *Arena, id ObjectID) (float32, bool) {
-	var minX, maxX float32
-	ok := false
+	type leafBox struct {
+		y0, y1, outerW float32
+	}
+	var leaves []leafBox
 	var walk func(ObjectID)
 	walk = func(cid ObjectID) {
 		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
@@ -1195,24 +1198,45 @@ func absposContentW(a *Arena, id ObjectID) (float32, bool) {
 					}
 					continue
 				}
-				x1 := k.X + k.W
-				if !ok || k.X < minX {
-					minX = k.X
-				}
-				if !ok || x1 > maxX {
-					maxX = x1
-				}
-				ok = true
+				leaves = append(leaves, leafBox{
+					y0:     k.Y - k.MarginTop,
+					y1:     k.Y + k.BorderH() + k.MarginBottom,
+					outerW: k.BorderW() + k.MarginLeft + k.MarginRight,
+				})
 				continue
 			}
 			walk(kid)
 		}
 	}
 	walk(id)
-	if !ok || maxX <= minX {
+	if len(leaves) == 0 {
 		return 0, false
 	}
-	return maxX - minX, true
+	sort.Slice(leaves, func(i, j int) bool { return leaves[i].y0 < leaves[j].y0 })
+	best := float32(0)
+	bandY1 := leaves[0].y1
+	bandW := leaves[0].outerW
+	for _, leaf := range leaves[1:] {
+		if leaf.y0 >= bandY1 {
+			if bandW > best {
+				best = bandW
+			}
+			bandY1 = leaf.y1
+			bandW = leaf.outerW
+			continue
+		}
+		if leaf.y1 > bandY1 {
+			bandY1 = leaf.y1
+		}
+		bandW += leaf.outerW
+	}
+	if bandW > best {
+		best = bandW
+	}
+	if best <= 0 {
+		return 0, false
+	}
+	return best, true
 }
 
 func relativePctHeightDefinite(a *Arena, id ObjectID) bool {

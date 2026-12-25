@@ -1017,7 +1017,7 @@ func layoutVerticalBlockFlow(a *Arena, id ObjectID, containingW, childH float32)
 			k = a.Get(kid)
 		}
 		sizedByPass := blockifiesChildren(k.Style) || isTableStructure(k.Style)
-		if hasDefH && !sizedByPass && flexWritingVertical(k.Style) && k.Style.AspectRatio == 0 && resolveBoxHeight(a, k.Style, childH) < 0 {
+		if hasDefH && (!sizedByPass || k.Style.Display == style.DisplayFlex) && flexWritingVertical(k.Style) && k.Style.AspectRatio == 0 && resolveBoxHeight(a, k.Style, childH) < 0 {
 			h := contentH - k.MarginTop - k.MarginBottom - k.PaddingTop - k.PaddingBottom - k.BorderTop - k.BorderBottom
 			if h < 0 {
 				h = 0
@@ -1184,6 +1184,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	if contentW < 0 {
 		contentW = 0
+	}
+	mainW := contentW - flexMainScrollbarGutter(obj.Style, false)
+	if mainW < 0 {
+		mainW = 0
 	}
 	type item struct {
 		id        ObjectID
@@ -1464,7 +1468,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			outer = 0
 		}
 		if lineOpen {
-			if used+gap+outer > contentW+wrapTolerance && wrap != style.FlexNowrap {
+			if used+gap+outer > mainW+wrapTolerance && wrap != style.FlexNowrap {
 				lineCount++
 				lineOpen = false
 				used = 0
@@ -1520,7 +1524,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if count == 0 {
 			continue
 		}
-		avail := contentW - lineMargins - gap*float32(count-1)
+		avail := mainW - lineMargins - gap*float32(count-1)
 		if avail < 0 {
 			avail = 0
 		}
@@ -3051,7 +3055,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	}
 
-	availForItems := contentH - vMargins - gap*float32(n-1)
+	availForItems := contentH - flexMainScrollbarGutter(obj.Style, true) - vMargins - gap*float32(n-1)
 	if availForItems < 0 {
 		availForItems = 0
 	}
@@ -3291,7 +3295,18 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			effMainH = minH
 		}
 	}
-	if wrap != style.FlexNowrap && effMainH > 0 {
+	breakMainH := effMainH
+	if mainDefinite {
+		breakMainH -= flexMainScrollbarGutter(obj.Style, true)
+	} else if maxH := resolveBoxMaxHeight(a, obj.Style, definiteH(a, obj.Parent)); maxH >= 0 {
+		if limit := maxH - flexMainScrollbarGutter(obj.Style, true); breakMainH > limit {
+			breakMainH = limit
+		}
+	}
+	if breakMainH < 0 {
+		breakMainH = 0
+	}
+	if wrap != style.FlexNowrap && breakMainH > 0 {
 		lineCount = 0
 		used := float32(0)
 		lineOpen := false
@@ -3301,7 +3316,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				outer = 0
 			}
 			if lineOpen {
-				if used+gap+outer > effMainH {
+				if used+gap+outer > breakMainH {
 					lineCount++
 					lineOpen = false
 					used = 0
