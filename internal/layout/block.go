@@ -3182,6 +3182,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		vertBase      bool
 		synthVert     bool
 		synthHorz     bool
+		pctIndefBasis bool
 	}
 	var items []item
 	containerH := definiteH(a, id)
@@ -3227,12 +3228,16 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		switch {
 		case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
 		case s.FlexBasis >= 0:
-			if !(!mainDefinite && strings.HasSuffix(strings.TrimSpace(s.FlexBasisRaw), "%")) {
+			if !mainDefinite && strings.HasSuffix(strings.TrimSpace(s.FlexBasisRaw), "%") {
+				it.pctIndefBasis = true
+			} else {
 				declared = s.FlexBasis
 			}
 		case isPctLength(s.FlexBasis):
 			if mainDefinite {
 				declared = pctLenV(a, s.FlexBasis, containerH)
+			} else {
+				it.pctIndefBasis = true
 			}
 		case basisContent:
 		case s.Height >= 0:
@@ -3303,11 +3308,29 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		it := a.Get(items[i].id)
 		it.X = contentX + items[i].mLeft
 		it.Y = contentY
+		savedHeight := float32(0)
+		savedHeightCalc := false
+		suppressHeight := false
+		if items[i].pctIndefBasis && it.Style != nil {
+			savedHeight = it.Style.Height
+			savedHeightCalc = it.Style.HeightCalc.Set
+			it.Style.Height = -1
+			it.Style.HeightCalc.Set = false
+			it.DefiniteH = -1
+			it.H = 0
+			suppressHeight = true
+		}
 		blockInto(a, items[i].id, avail)
 		it = a.Get(items[i].id)
 		if !blockifiesChildren(a.Get(items[i].id).Style) {
 			inlineInto(a, items[i].id)
 			it = a.Get(items[i].id)
+		}
+		if suppressHeight {
+			it.Style.Height = savedHeight
+			it.Style.HeightCalc.Set = savedHeightCalc
+			items[i].basis = clampFlexMainH(a, it, it.BorderH(), containerH)
+			items[i].declared = true
 		}
 		if flexWritingVertical(it.Style) && it.Style.Width < 0 && !it.Style.WidthCalc.Set && !isPctLength(it.Style.Width) && it.flags&flagFlexSized == 0 {
 			align := flexAlignName(it.Style, alignItems)
@@ -4314,8 +4337,19 @@ func inlineExtentTrimSpace(a *Arena, id ObjectID) (minX, maxX float32, ok bool) 
 	return inlineExtentWalk(a, id, true)
 }
 
+func inlineHasBlockKid(a *Arena, id ObjectID) bool {
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style != nil && k.Style.Display != style.DisplayNone && isBlock(k) && !atomicInlineLevel(k.Style) {
+			return true
+		}
+	}
+	return false
+}
+
 func inlineExtentWalk(a *Arena, id ObjectID, trimEmptySpace bool) (minX, maxX float32, ok bool) {
 	obj := a.Get(id)
+	parentInline := obj.Style != nil && obj.Style.Display == style.DisplayInline
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
@@ -4325,13 +4359,42 @@ func inlineExtentWalk(a *Arena, id ObjectID, trimEmptySpace bool) (minX, maxX fl
 		if text && k.W <= 0 && k.BorderW() <= 0 && strings.TrimSpace(k.Node.DataContent) == "" {
 			continue
 		}
-		if !text && (isOutOfFlow(k.Style) || (isBlock(k) && !atomicInlineLevel(k.Style))) {
+		if !text && isOutOfFlow(k.Style) {
+			continue
+		}
+		if !text && isBlock(k) && !atomicInlineLevel(k.Style) {
+			if parentInline {
+				x0, _, x1, _ := k.BorderRect()
+				x0 -= k.MarginLeft
+				x1 += k.MarginRight
+				if x1 > x0 {
+					if !ok || x0 < minX {
+						minX = x0
+					}
+					if !ok || x1 > maxX {
+						maxX = x1
+					}
+					ok = true
+				}
+			}
 			continue
 		}
 		atomic := atomicInlineLevel(k.Style)
 		x0, _, x1, _ := k.BorderRect()
 		x0 -= k.MarginLeft
 		x1 += k.MarginRight
+		if !(atomic || text) && inlineHasBlockKid(a, kid) {
+			if cmin, cmax, cok := inlineExtentWalk(a, kid, trimEmptySpace); cok {
+				if !ok || cmin < minX {
+					minX = cmin
+				}
+				if !ok || cmax > maxX {
+					maxX = cmax
+				}
+				ok = true
+			}
+			continue
+		}
 		if atomic || text || x1 > x0 {
 			if !ok || x0 < minX {
 				minX = x0
@@ -4583,6 +4646,34 @@ func itemMaxContentW(a *Arena, id ObjectID) float32 {
 	return maxContentW(a, id, true)
 }
 
+func replacedPctHeightTransferredW(a *Arena, id ObjectID) (float32, bool) {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return 0, false
+	}
+	s := obj.Style
+	resolvedH := float32(-1)
+	if isPctLength(s.Height) {
+		if ph := definiteH(a, obj.Parent); ph >= 0 {
+			resolvedH = resolvePct(s.Height, ph)
+		}
+	} else if s.HeightCalc.Set {
+		if ph := definiteH(a, obj.Parent); ph >= 0 {
+			if v, ok := s.HeightCalc.Resolve(ph, a.ViewportW, a.ViewportH); ok {
+				resolvedH = v
+			}
+		}
+	}
+	if resolvedH < 0 {
+		return 0, false
+	}
+	natW, natH, ok := replacedSize(a, obj, a.ViewportW)
+	if !ok || natW <= 0 || natH <= 0 {
+		return 0, false
+	}
+	return resolvedH * natW / natH, true
+}
+
 func intrinsicFitContentWidth(a *Arena, obj *Object) float32 {
 	if obj.Style == nil {
 		return 0
@@ -4764,7 +4855,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 			if inner <= 0 {
 				switch {
 				case isReplacedElement(k) && k.Style.Width == -1:
-					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
+					if w, ok := replacedPctHeightTransferredW(a, kid); ok {
+						inner = w
+					} else if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
 						inner = intrinsicW
 					}
 				case atomicInlineLevel(k.Style) && k.Style.Width == -1:
