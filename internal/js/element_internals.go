@@ -83,6 +83,10 @@ func (r *Runtime) setupElementInternals() {
 		behaviorValues, behaviorStates := r.parseAttachBehaviors(call, node)
 		state := r.newElementInternals(node, prototype)
 		r.elementInternals[node] = state
+		if r.elementInternalsByObject == nil {
+			r.elementInternalsByObject = make(map[*goja.Object]*elementInternalsState)
+		}
+		r.elementInternalsByObject[state.object] = state
 		for _, behaviorState := range behaviorStates {
 			behaviorState.host = node
 			node.CustomSubmitBehavior = true
@@ -201,7 +205,6 @@ func (r *Runtime) setupElementInternals() {
 		for _, name := range []string{"badInput", "customError", "patternMismatch", "rangeOverflow", "rangeUnderflow", "stepMismatch", "tooLong", "tooShort", "typeMismatch", "valid", "valueMissing"} {
 			_ = state.validity.Set(name, name == "valid" && state.valid || flags[name])
 		}
-		_ = state.object.Set("validationAnchor", state.validationAnchor)
 		return goja.Undefined()
 	})
 	r.installElementInternalsARIA(prototype)
@@ -224,6 +227,91 @@ func (r *Runtime) setupElementInternals() {
 			state.behaviors = r.frozenBehaviorArray(nil)
 		}
 		return state.behaviors
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("validity", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		return state.validity
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("validationMessage", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		return r.vm.ToValue(state.validationMessage)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("validationAnchor", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		if state.validationAnchor == nil {
+			return goja.Null()
+		}
+		return state.validationAnchor
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("form", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		return r.wrapNode(r.customFormOwner(state.node))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("labels", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		node := state.node
+		return r.newLiveNodeListMatching(func() []*dom.Node {
+			var labelNodes []*dom.Node
+			if node.Doc != nil {
+				node.Doc.Node.Walk(func(candidate *dom.Node) bool {
+					if candidate.Element() && candidate.Data == "label" && r.labelControl(candidate) == node {
+						labelNodes = append(labelNodes, candidate)
+					}
+					return true
+				})
+			}
+			return labelNodes
+		})
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("willValidate", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if !state.formAssociated {
+			panic(r.domError("NotSupportedError", "The element is not form-associated."))
+		}
+		return r.vm.ToValue(r.formControlWillValidate(state.node))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = prototype.DefineAccessorProperty("shadowRoot", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		state := r.elementInternalsFor(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if state.shadowRoot != nil {
+			return state.shadowRoot
+		}
+		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
@@ -709,54 +797,6 @@ func (r *Runtime) newElementInternals(node *dom.Node, prototype *goja.Object) *e
 		node.FormAssociatedCustomElement = true
 		node.CustomElementValid = true
 	}
-	_ = obj.DefineAccessorProperty("validity", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if !state.formAssociated {
-			panic(r.domError("NotSupportedError", "The element is not form-associated."))
-		}
-		return validity
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.DefineAccessorProperty("validationMessage", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if !state.formAssociated {
-			panic(r.domError("NotSupportedError", "The element is not form-associated."))
-		}
-		return r.vm.ToValue(state.validationMessage)
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.Set("validationAnchor", goja.Null())
-	_ = obj.DefineAccessorProperty("form", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if !state.formAssociated {
-			panic(r.domError("NotSupportedError", "The element is not form-associated."))
-		}
-		return r.wrapNode(r.customFormOwner(node))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.DefineAccessorProperty("labels", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if !state.formAssociated {
-			panic(r.domError("NotSupportedError", "The element is not form-associated."))
-		}
-		return r.newLiveNodeListMatching(func() []*dom.Node {
-			var labelNodes []*dom.Node
-			if node.Doc != nil {
-				node.Doc.Node.Walk(func(candidate *dom.Node) bool {
-					if candidate.Element() && candidate.Data == "label" && r.labelControl(candidate) == node {
-						labelNodes = append(labelNodes, candidate)
-					}
-					return true
-				})
-			}
-			return labelNodes
-		})
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.DefineAccessorProperty("willValidate", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if !state.formAssociated {
-			panic(r.domError("NotSupportedError", "The element is not form-associated."))
-		}
-		return r.vm.ToValue(r.formControlWillValidate(node))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
-	_ = obj.DefineAccessorProperty("shadowRoot", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if state.shadowRoot != nil {
-			return state.shadowRoot
-		}
-		return goja.Null()
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	return state
 }
 
@@ -787,13 +827,11 @@ func containsNodeIncludingShadow(root, target *dom.Node) bool {
 }
 
 func (r *Runtime) elementInternalsFor(value goja.Value) *elementInternalsState {
-	for node, state := range r.elementInternals {
-		if state.object == value {
-			return state
-		}
-		_ = node
+	obj, ok := value.(*goja.Object)
+	if !ok || obj == nil {
+		return nil
 	}
-	return nil
+	return r.elementInternalsByObject[obj]
 }
 
 func (r *Runtime) ElementInternalsARIA(node *dom.Node, property string) string {

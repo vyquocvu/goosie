@@ -1044,7 +1044,35 @@ func isJSObject(value goja.Value) bool {
 	return ok
 }
 
+type htmlConstructorTargetKey struct {
+	target    *goja.Object
+	prototype goja.Value
+}
+
 func (r *Runtime) prepareHTMLConstructorNewTarget(newTarget *goja.Object, prototypeValue goja.Value, definition *customElementDefinition) *goja.Object {
+	key := htmlConstructorTargetKey{target: newTarget, prototype: prototypeValue}
+	if r.htmlConstructorNewTargetCache == nil {
+		r.htmlConstructorNewTargetCache = make(map[htmlConstructorTargetKey]*goja.Object)
+	}
+	if cached, ok := r.htmlConstructorNewTargetCache[key]; ok {
+		if r.htmlConstructorNewTargetDepth == nil {
+			r.htmlConstructorNewTargetDepth = make(map[*goja.Object]int)
+		}
+		r.htmlConstructorNewTargetDepth[cached]++
+		if r.iframeImportedFunctionAliases == nil {
+			r.iframeImportedFunctionAliases = make(map[*goja.Object]*goja.Object)
+		}
+		r.iframeImportedFunctionAliases[cached] = newTarget
+		if r.iframeImportedFunctionRealms == nil {
+			r.iframeImportedFunctionRealms = make(map[*goja.Object]*Runtime)
+		}
+		r.iframeImportedFunctionRealms[cached] = r.functionRealm(newTarget, definition.constructorRealm)
+		if r.htmlConstructorNewTargetPrototypes == nil {
+			r.htmlConstructorNewTargetPrototypes = make(map[*goja.Object]goja.Value)
+		}
+		r.htmlConstructorNewTargetPrototypes[cached] = prototypeValue
+		return cached
+	}
 	allocationTarget := r.vm.ToValue(r.vm.NewProxy(newTarget, &goja.ProxyTrapConfig{
 		Get: func(_ *goja.Object, property string, _ goja.Value) goja.Value {
 			if property == "prototype" {
@@ -1074,10 +1102,20 @@ func (r *Runtime) prepareHTMLConstructorNewTarget(newTarget *goja.Object, protot
 		r.htmlConstructorNewTargetPrototypes = make(map[*goja.Object]goja.Value)
 	}
 	r.htmlConstructorNewTargetPrototypes[allocationTarget] = prototypeValue
+	r.htmlConstructorNewTargetCache[key] = allocationTarget
+	if r.htmlConstructorNewTargetDepth == nil {
+		r.htmlConstructorNewTargetDepth = make(map[*goja.Object]int)
+	}
+	r.htmlConstructorNewTargetDepth[allocationTarget] = 1
 	return allocationTarget
 }
 
 func (r *Runtime) clearHTMLConstructorNewTarget(allocationTarget *goja.Object) {
+	if depth := r.htmlConstructorNewTargetDepth[allocationTarget]; depth > 1 {
+		r.htmlConstructorNewTargetDepth[allocationTarget] = depth - 1
+		return
+	}
+	delete(r.htmlConstructorNewTargetDepth, allocationTarget)
 	delete(r.iframeImportedFunctionAliases, allocationTarget)
 	delete(r.iframeImportedFunctionRealms, allocationTarget)
 	delete(r.htmlConstructorNewTargetPrototypes, allocationTarget)

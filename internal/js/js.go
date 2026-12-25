@@ -447,6 +447,8 @@ type Runtime struct {
 	iframeAccessorFunctions            map[*goja.Object]*Runtime
 	iframeImportedFunctionAliases      map[*goja.Object]*goja.Object
 	htmlConstructorNewTargetPrototypes map[*goja.Object]goja.Value
+	htmlConstructorNewTargetCache      map[htmlConstructorTargetKey]*goja.Object
+	htmlConstructorNewTargetDepth      map[*goja.Object]int
 	iframeRegistries                   map[*dom.Node]*CustomElementRegistry
 	iframeLoader                       func(base, src string) (*dom.Document, error)
 	iframeFormSubmitter                func(base, target, contentType string, body []byte) (*dom.Document, error)
@@ -565,6 +567,7 @@ type Runtime struct {
 	customElementConstructionRegistry          *CustomElementRegistry
 	execCommandTypingStyles                    map[*dom.Document]map[string]execCommandTypingStyle
 	elementInternals                           map[*dom.Node]*elementInternalsState
+	elementInternalsByObject                   map[*goja.Object]*elementInternalsState
 	submitBehaviors                            map[*goja.Object]*submitBehaviorState
 	promiseProto                               *goja.Object
 
@@ -2449,6 +2452,8 @@ func (r *Runtime) setupDOM() {
 	r.installNodeTreeMethods()
 	r.installNodeAccessors()
 	r.installElementAccessors()
+	r.installMicrodataAccessors()
+	r.installPopoverMethods()
 	r.installParentNodeAccessors()
 	r.installCSSOMView()
 
@@ -2903,11 +2908,11 @@ func (r *Runtime) setupDOM() {
 		}
 		if len(call.Arguments) < 2 || goja.IsNull(call.Arguments[1]) || goja.IsUndefined(call.Arguments[1]) {
 			r.preparePopoverAttributeChange(node, "popover", "", false)
-			node.RemoveAttribute("popover")
+			r.setReflectedAttribute(node, "popover", "", false)
 			node.IsPopoverOpen = false
 		} else {
 			r.preparePopoverAttributeChange(node, "popover", call.Arguments[1].String(), true)
-			node.SetAttribute("popover", call.Arguments[1].String())
+			r.setReflectedAttribute(node, "popover", call.Arguments[1].String(), true)
 		}
 		r.notifyMutation()
 		return goja.Undefined()
@@ -3222,8 +3227,7 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 		if node.Data == "dialog" {
 			r.defineDialogElement(obj, node)
 		}
-		r.definePopoverMethods(obj, node)
-		r.defineMicrodataAccessors(obj, node)
+		r.definePopoverTargetAccessor(obj, node)
 	}
 	if node.Element() && node.Namespace == dom.NSHTML && node.Data == "form" {
 		obj = r.newHTMLFormElementProxy(obj, node)
@@ -3553,7 +3557,7 @@ func dialogFocusCandidate(node *dom.Node, allowNegativeTabIndex bool) bool {
 	}
 }
 
-func (r *Runtime) definePopoverMethods(obj *goja.Object, node *dom.Node) {
+func (r *Runtime) definePopoverTargetAccessor(obj *goja.Object, node *dom.Node) {
 	if node.Data == "button" || node.Data == "input" {
 		_ = obj.DefineAccessorProperty("popoverTargetElement", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 			id := node.GetAttribute("popovertarget")
@@ -3586,7 +3590,17 @@ func (r *Runtime) definePopoverMethods(obj *goja.Object, node *dom.Node) {
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
-	_ = obj.Set("showPopover", func(call goja.FunctionCall) goja.Value {
+}
+
+func (r *Runtime) installPopoverMethods() {
+	if r.elementProto == nil {
+		return
+	}
+	_ = r.elementProto.Set("showPopover", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
 		if !node.HasAttribute("popover") {
 			panic(r.domError("NotSupportedError", "The element does not have a valid popover attribute."))
 		}
@@ -3622,7 +3636,11 @@ func (r *Runtime) definePopoverMethods(obj *goja.Object, node *dom.Node) {
 		return goja.Undefined()
 	})
 
-	_ = obj.Set("hidePopover", func(call goja.FunctionCall) goja.Value {
+	_ = r.elementProto.Set("hidePopover", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
 		if !node.HasAttribute("popover") {
 			panic(r.domError("NotSupportedError", "The element does not have a valid popover attribute."))
 		}
@@ -3633,7 +3651,11 @@ func (r *Runtime) definePopoverMethods(obj *goja.Object, node *dom.Node) {
 		return goja.Undefined()
 	})
 
-	_ = obj.Set("togglePopover", func(call goja.FunctionCall) goja.Value {
+	_ = r.elementProto.Set("togglePopover", func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
 		if !node.HasAttribute("popover") {
 			panic(r.domError("NotSupportedError", "The element does not have a valid popover attribute."))
 		}
@@ -3690,7 +3712,7 @@ func (r *Runtime) definePopoverMethods(obj *goja.Object, node *dom.Node) {
 		return r.vm.ToValue(node.IsPopoverOpen)
 	})
 
-	_ = r.vm.Set("__popoverTarget__", obj)
+	_ = r.vm.Set("__popoverTarget__", r.elementProto)
 	_, _ = r.vm.RunString(`
 		Object.defineProperty(__popoverTarget__, 'popover', {
 			get: function() {

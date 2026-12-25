@@ -278,6 +278,7 @@ func (r *Runtime) setupShadowDOM() {
 			})
 		}
 	}
+	r.installShadowRootTreeMethods()
 }
 
 func isValidShadowHost(node *dom.Node) bool {
@@ -395,7 +396,7 @@ func (r *Runtime) jsAttachShadow(call goja.FunctionCall) goja.Value {
 	_ = srObj.Set("host", call.This)
 	_ = srObj.Set("mode", mode)
 
-	r.installShadowRootTreeMethods(srObj, node, sr)
+	r.registerShadowRootInstance(srObj, node)
 
 	r.mu.Lock()
 	nodeID := r.wrapCache[node]
@@ -448,7 +449,7 @@ func (r *Runtime) jsGetShadowRoot(call goja.FunctionCall) goja.Value {
 		}
 		sr := node.ShadowRoot
 		r.registerSlotRoot(sr)
-		r.installShadowRootTreeMethods(srObj, node, sr)
+		r.registerShadowRootInstance(srObj, node)
 		r.shadowRoots[nodeID] = srObj
 		return srObj
 	}
@@ -639,24 +640,45 @@ func unlinkShadowRootChild(sr *dom.ShadowRoot, child *dom.Node) {
 	sr.RemoveChild(child)
 }
 
-func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node, sr *dom.ShadowRoot) {
+func (r *Runtime) registerShadowRootInstance(root *goja.Object, host *dom.Node) {
 	if r.genericEventTargets == nil {
 		r.genericEventTargets = make(map[*goja.Object][]*genericEventListener)
 	}
-	r.genericEventTargets[root] = nil
-	var slotChangeValue goja.Value
-	var slotChangeListener *genericEventListener
-	_ = root.DefineAccessorProperty("onslotchange", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		if slotChangeValue == nil {
+	if nodeID, ok := r.wrapCache[host]; ok {
+		_ = root.Set("__shadowHostNid__", nodeID)
+	}
+}
+
+func (r *Runtime) installShadowRootTreeMethods() {
+	proto := r.shadowRootProto
+	if proto == nil {
+		return
+	}
+	_ = proto.DefineAccessorProperty("onslotchange", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		root, ok := call.This.(*goja.Object)
+		if !ok || root == nil {
 			return goja.Null()
 		}
-		return slotChangeValue
-	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		if slotChangeListener != nil {
-			r.removeGenericListener(root, slotChangeListener)
-			slotChangeListener = nil
+		for _, listener := range r.genericEventTargets[root] {
+			if listener.typ == "slotchange" && listener.value != nil {
+				return listener.value
+			}
 		}
-		slotChangeValue = nil
+		return goja.Null()
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		root, ok := call.This.(*goja.Object)
+		if !ok || root == nil {
+			return goja.Undefined()
+		}
+		var stale []*genericEventListener
+		for _, listener := range r.genericEventTargets[root] {
+			if listener.typ == "slotchange" {
+				stale = append(stale, listener)
+			}
+		}
+		for _, listener := range stale {
+			r.removeGenericListener(root, listener)
+		}
 		value := call.Argument(0)
 		if goja.IsNull(value) || goja.IsUndefined(value) {
 			return goja.Undefined()
@@ -665,26 +687,29 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		if !callable {
 			return goja.Undefined()
 		}
-		slotChangeValue = value
-		slotChangeListener = &genericEventListener{typ: "slotchange", value: value, fn: fn, realm: r}
+		slotChangeListener := &genericEventListener{typ: "slotchange", value: value, fn: fn, realm: r}
+		if r.genericEventTargets == nil {
+			r.genericEventTargets = make(map[*goja.Object][]*genericEventListener)
+		}
 		r.genericEventTargets[root] = append(r.genericEventTargets[root], slotChangeListener)
 		return goja.Undefined()
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
+	_ = proto.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
 		r.addGenericEventListener(call)
 		return goja.Undefined()
 	})
-	_ = root.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
+	_ = proto.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
 		r.jsRemoveGenericEventListener(call)
 		return goja.Undefined()
 	})
-	_ = root.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value {
+	_ = proto.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value {
 		return r.dispatchGenericEvent(call)
 	})
-	if nodeID, ok := r.wrapCache[host]; ok {
-		_ = root.Set("__shadowHostNid__", nodeID)
-	}
-	adoptedGetter := r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	adoptedGetter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return r.vm.NewArray()
+		}
 		values := r.adoptedStyleSheets[sr]
 		arrayValues := make([]interface{}, len(values))
 		for i, value := range values {
@@ -720,6 +745,10 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		return array
 	})
 	adoptedSetter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return goja.Undefined()
+		}
 		var values []goja.Value
 		if len(call.Arguments) > 0 && !goja.IsNull(call.Arguments[0]) && !goja.IsUndefined(call.Arguments[0]) {
 			array, ok := call.Arguments[0].(*goja.Object)
@@ -749,14 +778,26 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		r.notifyMutation()
 		return goja.Undefined()
 	})
-	_ = root.DefineAccessorProperty("adoptedStyleSheets", adoptedGetter, adoptedSetter, goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.DefineAccessorProperty("firstChild", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	_ = proto.DefineAccessorProperty("adoptedStyleSheets", adoptedGetter, adoptedSetter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = proto.DefineAccessorProperty("firstChild", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return goja.Null()
+		}
 		return r.wrapNode(sr.FirstChild)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.DefineAccessorProperty("lastChild", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	_ = proto.DefineAccessorProperty("lastChild", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return goja.Null()
+		}
 		return r.wrapNode(sr.LastChild)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.DefineAccessorProperty("firstElementChild", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	_ = proto.DefineAccessorProperty("firstElementChild", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return goja.Null()
+		}
 		for child := sr.FirstChild; child != nil; child = child.NextSibling {
 			if child.Element() {
 				return r.wrapNode(child)
@@ -764,7 +805,11 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.DefineAccessorProperty("lastElementChild", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	_ = proto.DefineAccessorProperty("lastElementChild", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil {
+			return goja.Null()
+		}
 		for child := sr.LastChild; child != nil; child = child.PrevSibling {
 			if child.Element() {
 				return r.wrapNode(child)
@@ -772,14 +817,18 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
-	queryRoot := func() *dom.Node {
+	queryRoot := func(host *dom.Node, sr *dom.ShadowRoot) *dom.Node {
 		return &dom.Node{Type: dom.NodeDocumentFragment, Doc: host.Doc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
 	}
-	_ = root.Set("querySelector", func(call goja.FunctionCall) goja.Value {
+	_ = proto.Set("querySelector", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Null()
+		}
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("querySelector requires a selector"))
 		}
-		n := queryRoot()
+		n := queryRoot(host, sr)
 		p := r.selectorPlanFor(jsValueWTF8(call.Arguments[0]))
 		if p.syntaxErr != "" {
 			r.throwSelectorSyntaxError("querySelector", n, p)
@@ -789,11 +838,15 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		}
 		return goja.Null()
 	})
-	_ = root.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value {
+	_ = proto.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return newJSArray(r.vm, nil)
+		}
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("querySelectorAll requires a selector"))
 		}
-		n := queryRoot()
+		n := queryRoot(host, sr)
 		p := r.selectorPlanFor(jsValueWTF8(call.Arguments[0]))
 		if p.syntaxErr != "" {
 			r.throwSelectorSyntaxError("querySelectorAll", n, p)
@@ -805,17 +858,11 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		}
 		return newJSArray(r.vm, values)
 	})
-	getter := r.vm.ToValue(func(goja.FunctionCall) goja.Value { return r.vm.ToValue(r.serializeChildren(queryRoot())) })
-	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		html := ""
-		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
-			html = call.Arguments[0].String()
+	_ = proto.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Undefined()
 		}
-		r.setShadowRootInnerHTML(sr, host, html)
-		return goja.Undefined()
-	})
-	_ = root.DefineAccessorProperty("innerHTML", getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
-	_ = root.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("Failed to execute 'setHTMLUnsafe' on 'ShadowRoot': 1 argument required"))
 		}

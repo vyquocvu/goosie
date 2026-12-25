@@ -178,20 +178,29 @@ func (r *Runtime) newPropertiesCollection(item *dom.Node) *goja.Object {
 	return obj
 }
 
-func (r *Runtime) defineMicrodataAccessors(obj *goja.Object, node *dom.Node) {
-	if node == nil || !node.Element() {
+func (r *Runtime) installMicrodataAccessors() {
+	if r.elementProto == nil {
 		return
 	}
+	obj := r.elementProto
 	define := func(names []string, get, set goja.Value) {
 		for _, name := range names {
 			_ = obj.DefineAccessorProperty(name, get, set, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 	}
 
-	isGet := r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	isGet := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(false)
+		}
 		return r.vm.ToValue(node.HasAttribute("itemscope"))
 	})
 	isSet := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
 		want := len(call.Arguments) > 0 && call.Arguments[0] != nil && call.Arguments[0].ToBoolean()
 		if want == node.HasAttribute("itemscope") {
 			return goja.Undefined()
@@ -207,10 +216,18 @@ func (r *Runtime) defineMicrodataAccessors(obj *goja.Object, node *dom.Node) {
 	define([]string{"itemscope", "itemScope"}, isGet, isSet)
 
 	str := func(attr string, names ...string) {
-		get := r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		get := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil {
+				return r.vm.ToValue("")
+			}
 			return r.vm.ToValue(node.GetAttribute(attr))
 		})
 		set := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			node := r.getNode(call.This)
+			if node == nil {
+				return goja.Undefined()
+			}
 			var v string
 			if len(call.Arguments) > 0 && call.Arguments[0] != nil {
 				v = call.Arguments[0].String()
@@ -229,7 +246,11 @@ func (r *Runtime) defineMicrodataAccessors(obj *goja.Object, node *dom.Node) {
 	str("itemprop", "itemprop", "itemProp")
 	str("itemref", "itemref", "itemRef")
 
-	pGet := r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+	pGet := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Null()
+		}
 		return r.newPropertiesCollection(node)
 	})
 	_ = obj.DefineAccessorProperty("properties", pGet, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
