@@ -669,6 +669,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		s.jsRT.SetFontFaceLoader(s.LoadJSFontFace)
 		s.jsRT.SetFontFamilyLoader(s.LoadDeferredFontsForFamilies)
 		s.jsRT.SetLoadedFontFamilies(s.LoadedFontFamilies)
+		s.jsRT.SetCanvasCustomFontFace(s.canvasCustomFontFace)
 		s.jsRT.SetPendingFontCount(s.PendingFontFamilyCount)
 	}
 	s.authorCSS = append([]string(nil), authorCSS...)
@@ -1278,6 +1279,47 @@ func (s *Session) EnsureFontsCollected() {
 	if len(sheets) > 0 {
 		s.loadFonts(sheets)
 	}
+}
+
+func (s *Session) canvasCustomFontFace(family string, bold, italic bool, size float64) (font.Face, bool) {
+	if s == nil || s.fontReg == nil || size <= 0 || size > 16384 || math.IsNaN(size) || math.IsInf(size, 0) {
+		return nil, false
+	}
+	provider, ok := s.fontReg.(interface {
+		Face(int32, frame.FontSlot) font.Face
+	})
+	if !ok {
+		return nil, false
+	}
+	name := strings.ToLower(strings.Trim(strings.TrimSpace(family), "\"'"))
+	if name == "" {
+		return nil, false
+	}
+	s.opMu.Lock()
+	var candidates []fontFaceReg
+	for _, regs := range [][]fontFaceReg{s.localFontFaces, s.cssFontFaces, s.jsFontFaces} {
+		for _, reg := range regs {
+			if reg.idx != 0 && strings.EqualFold(strings.Trim(strings.TrimSpace(reg.family), "\"'"), name) {
+				candidates = append(candidates, reg)
+			}
+		}
+	}
+	s.opMu.Unlock()
+	if len(candidates) == 0 {
+		return nil, false
+	}
+	chosen := candidates[0]
+	for _, reg := range candidates {
+		if reg.bold == bold && reg.italic == italic {
+			chosen = reg
+			break
+		}
+	}
+	face := provider.Face(int32(math.Round(size)), frame.FontSlot{CustomIdx: chosen.idx, Bold: bold, Italic: italic})
+	if face == nil {
+		return nil, false
+	}
+	return face, true
 }
 
 func (s *Session) LoadedFontFamilies() []string {

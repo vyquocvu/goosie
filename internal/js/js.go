@@ -272,6 +272,7 @@ type Runtime struct {
 	fontFamilyLoader   func(families []string) int
 	loadedFontFamilies func() []string
 	pendingFontCount   func() int
+	canvasCustomFont   canvasCustomFontFaceFunc
 
 	perfEntries   []perfEntry
 	perfObservers []*perfObserver

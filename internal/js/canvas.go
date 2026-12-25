@@ -1227,7 +1227,11 @@ func (r *Runtime) setupCanvasContextMethods(obj *goja.Object, ctx *canvasContext
 		width := float64(len([]rune(text))) * (fontSize * 0.6)
 		ascent := fontSize * 0.8
 		descent := fontSize * 0.2
-		if face, ok := canvasFontFace(spec); ok {
+		face, customOK := r.canvasCustomFace(spec)
+		if !customOK {
+			face, _ = canvasFontFace(spec)
+		}
+		if face != nil {
 			width = float64(font.MeasureString(face, text)) / 64
 			metrics := face.Metrics()
 			ascent = float64(metrics.Ascent) / 64
@@ -2270,9 +2274,31 @@ func (r *Runtime) setupPath2D() {
 type canvasFontSpec struct {
 	size   float64
 	family string
+	quoted bool
 	bold   bool
 	italic bool
 	mono   bool
+}
+
+type canvasCustomFontFaceFunc func(family string, bold, italic bool, size float64) (font.Face, bool)
+
+func (r *Runtime) SetCanvasCustomFontFace(provider canvasCustomFontFaceFunc) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.canvasCustomFont = provider
+	r.mu.Unlock()
+}
+
+func (r *Runtime) canvasCustomFace(spec canvasFontSpec) (font.Face, bool) {
+	if r == nil || r.canvasCustomFont == nil || spec.family == "" {
+		return nil, false
+	}
+	if !spec.quoted && isGenericFontFamilyName(spec.family) {
+		return nil, false
+	}
+	return r.canvasCustomFont(spec.family, spec.bold, spec.italic, spec.size)
 }
 
 func parseCanvasFontSizeToken(token string) (float64, bool) {
@@ -2334,11 +2360,11 @@ func parseCanvasFont(fontString string) canvasFontSpec {
 	if spec.size > 4096 {
 		spec.size = 4096
 	}
-	spec.family = parseCanvasFontFamily(fontString)
+	spec.family, spec.quoted = parseCanvasFontFamily(fontString)
 	return spec
 }
 
-func parseCanvasFontFamily(fontString string) string {
+func parseCanvasFontFamily(fontString string) (string, bool) {
 	parts := strings.Split(fontString, ",")
 	fields := strings.Fields(parts[0])
 	for i, field := range fields {
@@ -2346,13 +2372,19 @@ func parseCanvasFontFamily(fontString string) string {
 			continue
 		}
 		family := strings.Join(fields[i+1:], " ")
+		quoted := false
+		if trimmed := strings.TrimSpace(family); strings.HasPrefix(trimmed, "\"") || strings.HasPrefix(trimmed, "'") {
+			quoted = true
+		}
 		family = strings.Trim(strings.TrimSpace(family), "\"'")
 		if family == "" && len(parts) > 1 {
-			family = strings.Trim(strings.TrimSpace(parts[1]), "\"'")
+			next := strings.TrimSpace(parts[1])
+			quoted = strings.HasPrefix(next, "\"") || strings.HasPrefix(next, "'")
+			family = strings.Trim(next, "\"'")
 		}
-		return strings.ToLower(family)
+		return strings.ToLower(family), quoted
 	}
-	return ""
+	return "", false
 }
 
 func canvasSystemFont(spec canvasFontSpec) *opentype.Font {
