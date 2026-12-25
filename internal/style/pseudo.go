@@ -17,7 +17,7 @@ func PseudoStyleApplies(pseudo string, cs *ComputedStyle) bool {
 		return false
 	}
 	switch pseudo {
-	case "first-line", "placeholder", "selection", "marker":
+	case "first-line", "placeholder", "selection", "marker", "backdrop":
 		return true
 	case "first-letter":
 		return cs.Content != "" && cs.Content != "none"
@@ -46,6 +46,7 @@ const (
 	generatedPlaceholder
 	generatedSelection
 	generatedMarker
+	generatedBackdrop
 )
 
 func generatedPseudoBit(pseudo string) uint8 {
@@ -64,6 +65,8 @@ func generatedPseudoBit(pseudo string) uint8 {
 		return generatedSelection
 	case "marker":
 		return generatedMarker
+	case "backdrop":
+		return generatedBackdrop
 	default:
 		return 0
 	}
@@ -98,7 +101,7 @@ func resolveGeneratedPseudoStylesMasked(n *dom.Node, candidates []*indexedSelect
 	if mask == 0 {
 		return
 	}
-	names := [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection", "marker"}
+	names := [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection", "marker", "backdrop"}
 	for i, pseudo := range names {
 		bit := uint8(1 << i)
 		if mask&bit == 0 {
@@ -326,6 +329,35 @@ func computePseudoStyleInternal(n *dom.Node, pseudo string, bit uint8, candidate
 			continue
 		}
 		applyPropertySpecified(&cs, decl.Property, value, parsed, parent.FontSize, fonts, e.origin > 0)
+	}
+	if pseudo == "backdrop" {
+		hasDisplay, hasPosition := false, false
+		for _, e := range entries {
+			switch strings.ToLower(e.decl.Property) {
+			case "display":
+				hasDisplay = true
+			case "position":
+				hasPosition = true
+			}
+		}
+		if !hasDisplay {
+			cs.Display = DisplayBlock
+		}
+		if !hasPosition {
+			cs.Position = PositionFixed
+		}
+		if !cs.HasTop {
+			cs.HasTop, cs.Top = true, 0
+		}
+		if !cs.HasRight {
+			cs.HasRight, cs.Right = true, 0
+		}
+		if !cs.HasBottom {
+			cs.HasBottom, cs.Bottom = true, 0
+		}
+		if !cs.HasLeft {
+			cs.HasLeft, cs.Left = true, 0
+		}
 	}
 	resolveBorderColors(&cs, parent, entries, nil, nil)
 	resolveCustomFont(&cs, fonts)

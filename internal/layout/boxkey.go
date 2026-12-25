@@ -26,6 +26,7 @@ const (
 	BoxKindGeneratedBeforeItem
 	BoxKindGeneratedAfterItem
 	BoxKindPseudoMarker
+	BoxKindPseudoBackdrop
 )
 
 const (

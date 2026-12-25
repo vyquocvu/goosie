@@ -700,11 +700,13 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 				lastIdx = i
 			}
 			frags := make([]frame.RectF, 0, len(segs))
+			middles := make([]bool, 0, len(segs))
 			expanded := make(map[int]frame.RectF, len(segs))
 			for i, s := range segs {
 				line := i
 				if s.middle {
 					frags = append(frags, s.r)
+					middles = append(middles, true)
 					expanded[line] = s.r
 					continue
 				}
@@ -731,9 +733,11 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 				}
 				f := frame.RectF4(x0, y0, x1, y1)
 				frags = append(frags, f)
+				middles = append(middles, false)
 				expanded[line] = f
 			}
 			obj.InlineFragments = frags
+			obj.InlineMiddleFrags = middles
 			if a.inlineFragLines == nil {
 				a.inlineFragLines = make(map[ObjectID]map[int]frame.RectF)
 			}
@@ -805,6 +809,7 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 		expanded[line] = f
 	}
 	obj.InlineFragments = frags
+	obj.InlineMiddleFrags = nil
 	a.inlineFragLines[id] = expanded
 }
 

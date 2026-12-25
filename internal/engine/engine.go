@@ -2571,6 +2571,8 @@ func pseudoStyleKey(k layout.BoxKey) (style.PseudoKey, bool) {
 		pseudo = "after"
 	case layout.BoxKindPseudoFirstLetter:
 		pseudo = "first-letter"
+	case layout.BoxKindPseudoBackdrop:
+		pseudo = "backdrop"
 	default:
 		return style.PseudoKey{}, false
 	}

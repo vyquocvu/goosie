@@ -39,7 +39,8 @@ type Object struct {
 
 	BidiLevels []byte
 
-	InlineFragments []frame.RectF
+	InlineFragments   []frame.RectF
+	InlineMiddleFrags []bool
 
 	GridCols    []float32
 	GridRows    []float32
@@ -834,6 +835,13 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 		}
 	}
 
+	if n.Element() && pseudoStyles != nil && n.IsTopLayerElement() {
+		if backdropStyle, ok := pseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: "backdrop"}]; ok && backdropStyle != nil && backdropStyle.Display != style.DisplayNone {
+			backdropID := buildBackdropPseudoElement(a, n.ID, backdropStyle)
+			a.Link(id, backdropID)
+		}
+	}
+
 	if n.Element() && pseudoStyles != nil {
 		if beforeStyle, ok := pseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: "before"}]; ok {
 			beforeID := buildPseudoElement(a, doc, n.ID, BoxKindPseudoBefore, beforeStyle, scope)
@@ -1084,6 +1092,14 @@ func flexOrGridContainer(s *style.ComputedStyle) bool {
 		return true
 	}
 	return false
+}
+
+func buildBackdropPseudoElement(a *Arena, nodeID dom.NodeID, pseudoStyle *style.ComputedStyle) ObjectID {
+	id, obj := a.Alloc()
+	obj.flags |= flagAnonymous
+	obj.Style = pseudoStyle
+	a.setKey(id, NewBoxKey(uint32(nodeID), BoxKindPseudoBackdrop, 0))
+	return id
 }
 
 func buildFirstLetterPseudoElement(a *Arena, doc *dom.Document, nodeID dom.NodeID, letter string, pseudoStyle *style.ComputedStyle) ObjectID {

@@ -13,6 +13,70 @@ type containingBlock struct {
 	x0, y0, w, h float32
 }
 
+func (o *Object) isMiddleInlineFrag(i int) bool {
+	return i < len(o.InlineMiddleFrags) && o.InlineMiddleFrags[i]
+}
+
+func inlineContainingBlock(a *Arena, id ObjectID, obj *Object) (containingBlock, int, bool) {
+	frags := obj.InlineFragments
+	if len(frags) == 0 && holdsBlockContent(a, id) {
+		cb := containingBlock{
+			x0: obj.X + obj.BorderLeft,
+			y0: obj.Y + obj.BorderTop,
+			w:  obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight,
+			h:  obj.H + obj.PaddingTop + obj.PaddingBottom,
+		}
+		if flexWritingVertical(obj.Style) {
+			cb.h = obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+			cb.w = obj.W + obj.PaddingLeft + obj.PaddingRight
+		}
+		return cb, -1, false
+	}
+	firstIdx, lastIdx := -1, -1
+	midIdx := -1
+	for i := range frags {
+		if obj.isMiddleInlineFrag(i) {
+			if midIdx < 0 {
+				midIdx = i
+			}
+			continue
+		}
+		if firstIdx < 0 {
+			firstIdx = i
+		}
+		lastIdx = i
+	}
+	x0, y0 := frags[0].X0, frags[0].Y0
+	x1, y1 := frags[0].X1, frags[0].Y1
+	for _, f := range frags[1:] {
+		x0, y0 = minF(x0, f.X0), minF(y0, f.Y0)
+		x1, y1 = maxF(x1, f.X1), maxF(y1, f.Y1)
+	}
+	s := obj.Style
+	if firstIdx < 0 {
+		m := frags[midIdx]
+		if flexWritingVertical(s) {
+			y0, y1 = m.Y0, m.Y0
+		} else {
+			x0, x1 = m.X0, m.X0
+		}
+		return containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}, -1, false
+	}
+	first, last := frags[firstIdx], frags[lastIdx]
+	if flexWritingVertical(s) {
+		if verticalInlineReverse(s) {
+			y0, y1 = last.Y0, first.Y1
+		} else {
+			y0, y1 = first.Y0, last.Y1
+		}
+	} else if s.Direction == "rtl" {
+		x0, x1 = last.X0, first.X1
+	} else {
+		x0, x1 = first.X0, last.X1
+	}
+	return containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}, firstIdx, true
+}
+
 func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 	icb := containingBlock{w: viewportW, h: viewportH}
 	anchors := map[string]ObjectID{}
@@ -93,23 +157,11 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 
 	childCB := cb
 	if element && s != nil && s.Position != style.PositionStatic {
-		if s.Display.IsInlineContainer() && len(obj.InlineFragments) > 0 {
-			first := obj.InlineFragments[0]
-			last := obj.InlineFragments[len(obj.InlineFragments)-1]
-			x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
-			x1, y1 := maxF(first.X1, last.X1), maxF(first.Y1, last.Y1)
-			if flexWritingVertical(s) {
-				if verticalInlineReverse(s) {
-					y0, y1 = last.Y0, first.Y1
-				} else {
-					y0, y1 = first.Y0, last.Y1
-				}
-			} else if s.Direction == "rtl" {
-				x0, x1 = last.X0, first.X1
-			} else {
-				x0, x1 = first.X0, last.X1
-			}
-			if !flexWritingVertical(s) {
+		if s.Display.IsInlineContainer() && (len(obj.InlineFragments) > 0 || holdsBlockContent(a, id)) {
+			cb2, firstIdx, hasReal := inlineContainingBlock(a, id, obj)
+			x0, y0, x1, y1 := cb2.x0, cb2.y0, cb2.x0+cb2.w, cb2.y0+cb2.h
+			if hasReal && !flexWritingVertical(s) {
+				first := obj.InlineFragments[firstIdx]
 				if prev := obj.PrevSibling; prev != 0 && hasMulticolAncestor(a, obj) {
 					if po := a.Get(prev); po != nil && po.flags&flagAnonymous != 0 {
 						if px0, py0, px1, py1, ok := inlineFragmentBounds(a, prev); ok && py1 > py0 && py1-py0 <= first.Y1-first.Y0+0.5 {
@@ -210,23 +262,9 @@ func absposContainingBlock(a *Arena, id ObjectID, icb containingBlock) containin
 			break
 		}
 		if p.Style != nil && p.Style.Position != style.PositionStatic {
-			if p.Style.Display.IsInlineContainer() && len(p.InlineFragments) > 0 {
-				first := p.InlineFragments[0]
-				last := p.InlineFragments[len(p.InlineFragments)-1]
-				x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
-				x1, y1 := maxF(first.X1, last.X1), maxF(first.Y1, last.Y1)
-				if flexWritingVertical(p.Style) {
-					if verticalInlineReverse(p.Style) {
-						y0, y1 = last.Y0, first.Y1
-					} else {
-						y0, y1 = first.Y0, last.Y1
-					}
-				} else if p.Style.Direction == "rtl" {
-					x0, x1 = last.X0, first.X1
-				} else {
-					x0, x1 = first.X0, last.X1
-				}
-				return containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
+			if p.Style.Display.IsInlineContainer() && (len(p.InlineFragments) > 0 || holdsBlockContent(a, pid)) {
+				cb, _, _ := inlineContainingBlock(a, pid, p)
+				return cb
 			}
 			return containingBlock{
 				x0: p.X + p.BorderLeft,
