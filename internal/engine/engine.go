@@ -82,6 +82,7 @@ type Session struct {
 	svgFallback             map[string]bool
 	svgNoRatio              map[string]bool
 	svgRatioOnly            map[string]bool
+	svgMetaNatural          map[string]layout.NaturalSize
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
@@ -1960,6 +1961,7 @@ func (s *Session) initImageMaps() {
 	s.svgFallback = make(map[string]bool)
 	s.svgNoRatio = make(map[string]bool)
 	s.svgRatioOnly = make(map[string]bool)
+	s.svgMetaNatural = make(map[string]layout.NaturalSize)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -2194,6 +2196,14 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 			}
 			cfg, err := imgdec.Probe(data)
 			if err != nil {
+				if w, h, ok := imgdec.SVGOversizedIntrinsicSize(data); ok {
+					mu.Lock()
+					if s.svgMetaNatural == nil {
+						s.svgMetaNatural = make(map[string]layout.NaturalSize)
+					}
+					s.svgMetaNatural[u] = layout.NaturalSize{W: float32(w), H: float32(h)}
+					mu.Unlock()
+				}
 				return
 			}
 			pixels := int64(cfg.Width) * int64(cfg.Height)
@@ -2317,6 +2327,13 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 		}
 		img, ok := byURL[r.abs]
 		if !ok {
+			if nat, has := s.svgMetaNatural[r.abs]; has {
+				if s.decodedNatural == nil {
+					s.decodedNatural = make(map[dom.NodeID]layout.NaturalSize)
+				}
+				s.decodedNatural[r.id] = nat
+				s.syncNaturalSizeLocked(r.id)
+			}
 			continue
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {

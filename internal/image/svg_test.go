@@ -109,6 +109,26 @@ func TestSVGElementCap(t *testing.T) {
 	}
 }
 
+func TestSVGOversizedIntrinsicSize(t *testing.T) {
+	data := []byte(`<svg viewBox='0 0 1 1' width='8000' height='8000' xmlns='http://www.w3.org/2000/svg'></svg>`)
+	if _, err := Probe(data); err == nil {
+		t.Fatal("Probe accepted an 8000x8000 SVG past the pixel cap")
+	}
+	if _, err := Decode(data); err == nil {
+		t.Fatal("Decode accepted an 8000x8000 SVG past the pixel cap")
+	}
+	w, h, ok := SVGOversizedIntrinsicSize(data)
+	if !ok || w != 8000 || h != 8000 {
+		t.Fatalf("SVGOversizedIntrinsicSize = %dx%d,%v, want 8000x8000,true", w, h, ok)
+	}
+	if _, _, ok := SVGOversizedIntrinsicSize([]byte(`<svg width="10" height="10"></svg>`)); ok {
+		t.Error("SVGOversizedIntrinsicSize accepted a small SVG")
+	}
+	if _, _, ok := SVGOversizedIntrinsicSize([]byte(`<svg width="9000" height="9000"></svg>`)); ok {
+		t.Error("SVGOversizedIntrinsicSize accepted an over-dimension SVG")
+	}
+}
+
 func TestNonSVGDataUntouched(t *testing.T) {
 	if isSVGData(smallPNG(t)) {
 		t.Error("PNG bytes sniffed as SVG")

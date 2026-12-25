@@ -342,9 +342,6 @@ func svgViewport(el xml.StartElement) (int, int, error) {
 	if wi <= 0 || hi <= 0 || wi > MaxImageDimension || hi > MaxImageDimension {
 		return 0, 0, fmt.Errorf("image: svg dimensions %dx%d exceed admission limit %d", wi, hi, MaxImageDimension)
 	}
-	if int64(wi) > MaxDecodedImagePixels/int64(hi) {
-		return 0, 0, fmt.Errorf("image: svg pixel count %dx%d exceeds limit %d", wi, hi, MaxDecodedImagePixels)
-	}
 	return wi, hi, nil
 }
 
@@ -1257,6 +1254,36 @@ func SVGAbsoluteDims(data []byte) (w, h float64, hasW, hasH bool) {
 				}
 			}
 			return w, h, hasW, hasH
+		}
+	}
+}
+
+func SVGOversizedIntrinsicSize(data []byte) (int, int, bool) {
+	if len(data) > MaxEncodedImageBytes {
+		return 0, 0, false
+	}
+	if err := rejectSVGAttackSurface(data); err != nil {
+		return 0, 0, false
+	}
+	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimSpace(data)))
+	dec.Strict = true
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, 0, false
+		}
+		if start, ok := tok.(xml.StartElement); ok {
+			if start.Name.Local != "svg" {
+				return 0, 0, false
+			}
+			w, h, err := svgViewport(start)
+			if err != nil {
+				return 0, 0, false
+			}
+			if int64(w) <= MaxDecodedImagePixels/int64(h) {
+				return 0, 0, false
+			}
+			return w, h, true
 		}
 	}
 }
