@@ -617,7 +617,24 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						inlineInto(a, kid)
 					}
 					k = a.Get(kid)
-					y = (k.Y - contentY) + k.BorderH() + host.PaddingTop
+					advance := (k.Y - contentY) + k.BorderH() + host.PaddingTop
+					shifted := false
+					for prior := a.Get(id).FirstKid; prior != 0 && prior != kid; prior = a.Get(prior).NextSibling {
+						pk := a.Get(prior)
+						if pk.Style == nil || pk.Style.Display == style.DisplayNone || isOutOfFlow(pk.Style) || pk.Style.Float != style.FloatNone {
+							continue
+						}
+						if !isBlock(pk) && !holdsBlockContent(a, prior) && !atomicInlineLevel(pk.Style) {
+							continue
+						}
+						shiftSubtree(a, prior, 0, advance)
+						shifted = true
+					}
+					if shifted {
+						y += advance
+					} else {
+						y = advance
+					}
 					prevBottomMargin = carryBottom(a, kid)
 					firstChild = false
 					continue
@@ -961,11 +978,45 @@ func layoutVerticalBlockFlow(a *Arena, id ObjectID, containingW, childH float32)
 		contentH = containerH
 	}
 	x := float32(0)
+	var fieldsetLegend ObjectID
+	if obj.Node != nil && obj.Node.Data == "fieldset" {
+		for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			if k.Node != nil && k.Node.Data == "legend" {
+				fieldsetLegend = kid
+				break
+			}
+		}
+	}
+	if fieldsetLegend != 0 {
+		if reverse {
+			x = -(obj.BorderRight + obj.PaddingRight)
+		} else {
+			x = -(obj.BorderLeft + obj.PaddingLeft)
+		}
+	}
 	prevEndMargin := float32(0)
 	firstChild := true
 	maxInline := float32(0)
 	var placed []ObjectID
+	order := make([]ObjectID, 0, 4)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		order = append(order, kid)
+	}
+	if fieldsetLegend != 0 {
+		reordered := make([]ObjectID, 0, len(order))
+		reordered = append(reordered, fieldsetLegend)
+		for _, kid := range order {
+			if kid != fieldsetLegend {
+				reordered = append(reordered, kid)
+			}
+		}
+		order = reordered
+	}
+	for _, kid := range order {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
 			continue

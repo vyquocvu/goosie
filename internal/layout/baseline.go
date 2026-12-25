@@ -104,6 +104,9 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
 			continue
 		}
+		if isFieldsetLegend(k, c) {
+			continue
+		}
 		kids = append(kids, kid)
 	}
 	if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
@@ -233,6 +236,11 @@ func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []O
 	return out
 }
 
+func isFieldsetLegend(host, kid *Object) bool {
+	return host != nil && kid != nil && host.Node != nil && kid.Node != nil &&
+		host.Node.Data == "fieldset" && kid.Node.Data == "legend"
+}
+
 func writingSide(s *style.ComputedStyle) int {
 	if s == nil {
 		return 0
@@ -307,11 +315,13 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		if side == 2 {
 			edge = k.BorderRight + k.PaddingRight
 		}
-		if last && k.flags&flagHasLastBaseline != 0 {
-			return edge + dominantBlockBaseline(a, k, true), true
-		}
-		if !last && k.flags&flagHasBaseline != 0 {
-			return edge + dominantBlockBaseline(a, k, false), true
+		if hasInFlowLineBoxes(a, id) {
+			if last && k.flags&flagHasLastBaseline != 0 {
+				return edge + dominantBlockBaseline(a, k, true), true
+			}
+			if !last && k.flags&flagHasBaseline != 0 {
+				return edge + dominantBlockBaseline(a, k, false), true
+			}
 		}
 	}
 	if k.Node != nil && k.Node.Text() {
@@ -326,6 +336,9 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		c := a.Get(kid)
 		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
+			continue
+		}
+		if isFieldsetLegend(k, c) {
 			continue
 		}
 		hasKids = true
