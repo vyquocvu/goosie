@@ -1470,6 +1470,9 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		fonts.RegisterStyled(reg.family, reg.idx, lo, hi, kind, reg.angleLo, reg.angleHi, slo, shi)
 		fonts.SetUnicodeRange(reg.idx, reg.ranges)
 		fonts.SetSizeAdjustMetrics(reg.idx, reg.metrics)
+		if aliaser, ok := s.fontReg.(interface{ AliasFontName(string, uint16) }); ok {
+			aliaser.AliasFontName(reg.family, reg.idx)
+		}
 	}
 	for _, reg := range s.localFontFaces {
 		registerReg(reg)
@@ -1626,6 +1629,9 @@ func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors
 	s.customFonts.RegisterStyled(family, idx, weightLo, weightHi, styleKind, angleLo, angleHi, stretchLo, stretchHi)
 	s.customFonts.SetUnicodeRange(idx, ranges)
 	s.customFonts.SetSizeAdjustMetrics(idx, metrics)
+	if aliaser, ok := s.fontReg.(interface{ AliasFontName(string, uint16) }); ok {
+		aliaser.AliasFontName(family, idx)
+	}
 	s.opMu.Unlock()
 	s.RefreshAfterFonts()
 	return nil

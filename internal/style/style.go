@@ -438,6 +438,7 @@ type ComputedStyle struct {
 	MaskPosition             string
 	WillChange               string
 	FontFamilyRaw            string
+	Lang                     string
 	CustomFamily             string
 	FontStyleRaw             string
 	Direction                string
@@ -894,8 +895,78 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 		Italic:    cs.FontStyle != FontStyleNormal,
 		Light:     cs.FontWeight > 0 && cs.FontWeight < WeightNormal,
 		CustomIdx: cs.CustomFontIdx,
+		Lang:      cs.Lang,
+		Fallbacks: fontSlotFallbacks(cs.FontFamilyRaw),
 	}
 	return slot
+}
+
+func fontSlotFallbacks(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var out []string
+	var quote byte
+	start := 0
+	flush := func(end int) {
+		name := normalizeFontName(raw[start:end])
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || raw[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ',':
+			flush(i)
+			start = i + 1
+		}
+	}
+	flush(len(raw))
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	joined := strings.Join(out, ",")
+	if len(joined) > 256 {
+		joined = joined[:256]
+	}
+	return joined
+}
+
+func primaryLangTag(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if i := strings.IndexAny(value, "-_"); i > 0 {
+		value = value[:i]
+	}
+	if i := strings.IndexByte(value, ';'); i > 0 {
+		value = value[:i]
+	}
+	return strings.TrimSpace(value)
+}
+
+func elementLangValue(n *dom.Node) (string, bool) {
+	for _, a := range n.Attr {
+		if a.Namespace == dom.NSXML && strings.EqualFold(a.Name, "xml:lang") {
+			return a.Value, true
+		}
+	}
+	if n.HasAttribute("lang") {
+		return n.GetAttribute("lang"), true
+	}
+	return "", false
+}
+
+func hasLangAttribute(n *dom.Node) bool {
+	_, ok := elementLangValue(n)
+	return ok
 }
 
 func UserAgentStylesheet() *css.Stylesheet { return uaSheet }
@@ -2931,7 +3002,7 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 
 	hintDecls := presentationalHints(n, vp.W)
 
-	mpcEligible := index != nil && index.mpc != nil &&
+	mpcEligible := index != nil && index.mpc != nil && !hasLangAttribute(n) &&
 		len(inlineDecls) == 0 && len(hintDecls) == 0 &&
 		len(slotted) == 0 && len(startingMatched) == 0 &&
 		(!hasContainer || !index.hasContainerQuery) && !index.hasScope &&
@@ -2949,6 +3020,9 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	cs := index.allocStyle()
 	if parent != nil {
 		inheritFromParent(cs, parent)
+	}
+	if lang, ok := elementLangValue(n); ok {
+		cs.Lang = primaryLangTag(lang)
 	}
 	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" {
 		resetQuirksTableFont(cs)
@@ -3168,6 +3242,7 @@ func resetQuirksTableFont(cs *ComputedStyle) {
 	cs.FontSize = base.FontSize
 	cs.FontFamily = base.FontFamily
 	cs.FontFamilyRaw = base.FontFamilyRaw
+	cs.Lang = base.Lang
 	cs.CustomFamily = base.CustomFamily
 	cs.FontWeight = base.FontWeight
 	cs.FontStyle = base.FontStyle
@@ -4556,6 +4631,7 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
 	cs.FontFamilyRaw = parent.FontFamilyRaw
+	cs.Lang = parent.Lang
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
 	cs.FontStyle = parent.FontStyle
@@ -10477,6 +10553,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = src.FontFamily, src.CustomFamily
 		cs.FontFamilyRaw = src.FontFamilyRaw
+		cs.Lang = src.Lang
 	case "font-size":
 		cs.FontSize = src.FontSize
 	case "font-weight":

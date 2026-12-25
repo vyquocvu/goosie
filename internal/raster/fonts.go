@@ -219,6 +219,8 @@ type Fonts struct {
 	localFaces            []scannedLocalFont
 	kernByIdx             map[uint16]kernFontData
 	pairCache             map[pairAdvanceKey]int32
+	langSystemFonts       map[string]*opentype.Font
+	langEntries           map[langFaceKey]*faceEntry
 }
 
 type scannedLocalFont struct {
@@ -234,6 +236,11 @@ type pairAdvanceKey struct {
 	idx       uint16
 	size      int32
 	prev, cur rune
+}
+
+type langFaceKey struct {
+	path string
+	size int32
 }
 
 func fontNameKeys(data []byte) []string {
@@ -358,6 +365,71 @@ func (f *Fonts) LocalFont(name string) (uint16, bool) {
 		return 0, false
 	}
 	return newIdx, true
+}
+
+func (f *Fonts) AliasFontName(name string, idx uint16) {
+	if f == nil || idx == 0 {
+		return
+	}
+	key := strings.ToLower(strings.Trim(strings.TrimSpace(name), "\"'"))
+	if key == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.localByName == nil {
+		f.localByName = map[string]uint16{}
+	}
+	f.localByName[key] = idx
+	f.runeFaces = nil
+}
+
+func (f *Fonts) customIdxByNameLocked(name string) uint16 {
+	key := strings.ToLower(strings.Trim(strings.TrimSpace(name), "\"'"))
+	if key == "" {
+		return 0
+	}
+	if idx, ok := f.localByName[key]; ok {
+		return idx
+	}
+	data := f.localData[key]
+	if len(data) == 0 {
+		return 0
+	}
+	parsed, err := parseFontData(data)
+	if err != nil {
+		return 0
+	}
+	f.custom = append(f.custom, parsed)
+	idx := uint16(len(f.custom))
+	if f.localByName == nil {
+		f.localByName = map[string]uint16{}
+	}
+	f.localByName[key] = idx
+	for _, alias := range fontNameKeys(data) {
+		f.localByName[alias] = idx
+	}
+	f.runeFaces = nil
+	f.fbCache = map[faceKey][]*faceEntry{}
+	return idx
+}
+
+func slotPrimaryLang(slot frame.FontSlot) string {
+	lang := strings.ToLower(strings.TrimSpace(slot.Lang))
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i]
+	}
+	return lang
+}
+
+func localizedRune(slot frame.FontSlot, r rune) rune {
+	switch slotPrimaryLang(slot) {
+	case "tr", "az":
+		if r == 'i' || r == 'I' {
+			return 'ı'
+		}
+	}
+	return r
 }
 
 type faceEntry struct {
@@ -942,19 +1014,23 @@ func (f *Fonts) resolveLocked(slot frame.FontSlot) (frame.FontSlot, *opentype.Fo
 	if slot.CustomIdx != 0 && int(slot.CustomIdx-1) < len(f.custom) {
 		src = f.custom[slot.CustomIdx-1]
 	} else {
-		src = f.sources[slot]
-		if src == nil && slot.Italic {
-			slot.Italic = false
-			src = f.sources[slot]
+		lookup := frame.FontSlot{Family: slot.Family, Bold: slot.Bold, Italic: slot.Italic, Light: slot.Light}
+		src = f.sources[lookup]
+		if src == nil && lookup.Italic {
+			lookup.Italic = false
+			src = f.sources[lookup]
 		}
-		if src == nil && slot.Light {
-			slot.Light = false
-			src = f.sources[slot]
+		if src == nil && lookup.Light {
+			lookup.Light = false
+			src = f.sources[lookup]
 		}
 		if src == nil {
-			slot = frame.FontSlot{Bold: slot.Bold}
-			src = f.sources[slot]
+			lookup = frame.FontSlot{Bold: slot.Bold}
+			src = f.sources[lookup]
 		}
+		slot.Family = lookup.Family
+		slot.Italic = lookup.Italic
+		slot.Light = lookup.Light
 	}
 	return slot, src
 }
@@ -1035,6 +1111,212 @@ func (f *Fonts) fallbackLocked(size int32, slot frame.FontSlot) []*faceEntry {
 	return out
 }
 
+func isHanRune(r rune) bool {
+	return (r >= 0x3400 && r <= 0x4DBF) || (r >= 0x4E00 && r <= 0x9FFF) ||
+		(r >= 0xF900 && r <= 0xFAFF) || (r >= 0x20000 && r <= 0x2FA1F)
+}
+
+func isKanaRune(r rune) bool {
+	return (r >= 0x3040 && r <= 0x30FF) || (r >= 0x31F0 && r <= 0x31FF) ||
+		(r >= 0xFF66 && r <= 0xFF9D)
+}
+
+func isArabicScriptRune(r rune) bool {
+	return (r >= 0x0600 && r <= 0x06FF) || (r >= 0x0750 && r <= 0x077F) ||
+		(r >= 0x08A0 && r <= 0x08FF) || (r >= 0xFB50 && r <= 0xFDFF) ||
+		(r >= 0xFE70 && r <= 0xFEFF)
+}
+
+func loadLangSystemFont(path string, size int32, r rune, search bool) (*opentype.Font, string) {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, ""
+	}
+	if len(data) >= 4 && string(data[:4]) == "ttcf" {
+		collection, err := opentype.ParseCollection(data)
+		if err != nil {
+			return nil, ""
+		}
+		if search {
+			for i := 0; i < collection.NumFonts(); i++ {
+				candidate, err := collection.Font(i)
+				if err != nil {
+					continue
+				}
+				face, err := opentype.NewFace(candidate, &opentype.FaceOptions{
+					Size: float64(size), DPI: faceDPI, Hinting: font.HintingNone,
+				})
+				if err == nil && HasGlyph(face, r) {
+					return candidate, path + "#" + string(rune('0'+i))
+				}
+			}
+			return nil, ""
+		}
+		if collection.NumFonts() == 0 {
+			return nil, ""
+		}
+		parsed, err := collection.Font(0)
+		if err != nil {
+			return nil, ""
+		}
+		return parsed, path + "#0"
+	}
+	parsed, err := parseFontData(data)
+	if err != nil {
+		return nil, ""
+	}
+	return parsed, path + "#0"
+}
+
+func (f *Fonts) systemLangFaceLocked(size int32, slot frame.FontSlot, r rune) *faceEntry {
+	if size <= 0 || systemFontsDisabled() {
+		return nil
+	}
+	lang := slotPrimaryLang(slot)
+	path := ""
+	search := false
+	switch {
+	case lang == "ja" && (isHanRune(r) || isKanaRune(r)):
+		path = hiraginoSansW0Path
+		search = true
+	case lang == "zh" && isHanRune(r):
+		path = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+	case isArabicScriptRune(r) && lang == "ur":
+		path = "/System/Library/Fonts/NotoNastaliq.ttc"
+	case isArabicScriptRune(r):
+		switch lang {
+		case "", "ar", "fa", "ps", "sd", "ug", "ku", "ckb", "bal", "ha", "so":
+			path = "/System/Library/Fonts/GeezaPro.ttc"
+		}
+	}
+	if path == "" {
+		return nil
+	}
+	if f.langSystemFonts == nil {
+		f.langSystemFonts = map[string]*opentype.Font{}
+	}
+	if f.langEntries == nil {
+		f.langEntries = map[langFaceKey]*faceEntry{}
+	}
+	cacheKey := path
+	if search {
+		cacheKey = path + "#search"
+	}
+	parsed, ok := f.langSystemFonts[cacheKey]
+	faceKeyPath := cacheKey
+	if !ok {
+		var key string
+		parsed, key = loadLangSystemFont(path, size, r, search)
+		if parsed == nil {
+			return nil
+		}
+		f.langSystemFonts[cacheKey] = parsed
+		faceKeyPath = key
+	}
+	k := langFaceKey{path: faceKeyPath, size: size}
+	if e, ok := f.langEntries[k]; ok {
+		return e
+	}
+	face, err := opentype.NewFace(parsed, &opentype.FaceOptions{
+		Size: float64(size), DPI: faceDPI, Hinting: font.HintingNone,
+	})
+	if err != nil {
+		return nil
+	}
+	e := &faceEntry{
+		face:    face,
+		glyphs:  map[glyphMaskKey]Glyph{},
+		missing: map[rune]struct{}{},
+		adv:     map[rune]int32{},
+		advMiss: map[rune]struct{}{},
+	}
+	f.langEntries[k] = e
+	return e
+}
+
+var namedFamilySlots = map[string]frame.FontFamily{
+	"arial":            frame.FontArial,
+	"helvetica":        frame.FontHelvetica,
+	"helvetica neue":   frame.FontHelvetica,
+	"times":            frame.FontTimes,
+	"times new roman":  frame.FontTimes,
+	"liberation serif": frame.FontTimes,
+	"liberation sans":  frame.FontArial,
+	"dejavu sans":      frame.FontArial,
+	"dejavu serif":     frame.FontTimes,
+	"courier":          frame.FontCourier,
+	"courier new":      frame.FontCourier,
+	"menlo":            frame.FontCourier,
+	"consolas":         frame.FontCourier,
+	"georgia":          frame.FontGeorgia,
+	"verdana":          frame.FontVerdana,
+	"tahoma":           frame.FontVerdana,
+	"segoe ui":         frame.FontArial,
+}
+
+func (f *Fonts) namedFallbackLocked(size int32, slot frame.FontSlot, name string, r rune) *faceEntry {
+	name = strings.ToLower(strings.Trim(strings.TrimSpace(name), "\"'"))
+	if name == "" {
+		return nil
+	}
+	styled := frame.FontSlot{Family: frame.FontArial, Bold: slot.Bold, Italic: slot.Italic, Light: slot.Light}
+	switch name {
+	case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif", "applesystemuisansserif":
+		if e := f.systemLangFaceLocked(size, slot, r); e != nil {
+			return e
+		}
+		return f.faceLocked(size, styled)
+	case "serif":
+		styled.Family = frame.FontTimes
+		return f.faceLocked(size, styled)
+	case "sans-serif":
+		return f.faceLocked(size, styled)
+	case "monospace", "ui-monospace", "applesystemuimonospace":
+		styled.Family = frame.FontCourier
+		return f.faceLocked(size, styled)
+	case "cursive", "fantasy", "ui-rounded", "applesystemuirounded":
+		styled.Family = frame.FontGeorgia
+		return f.faceLocked(size, styled)
+	case "ui-serif", "applesystemuiserif":
+		styled.Family = frame.FontGeorgia
+		return f.faceLocked(size, styled)
+	case "math", "emoji", "fangsong":
+		styled.Family = frame.FontTimes
+		return f.faceLocked(size, styled)
+	}
+	if fam, ok := namedFamilySlots[name]; ok {
+		styled.Family = fam
+		return f.faceLocked(size, styled)
+	}
+	if idx := f.customIdxByNameLocked(name); idx != 0 {
+		if idx == slot.CustomIdx {
+			return nil
+		}
+		return f.faceLocked(size, frame.FontSlot{CustomIdx: idx, Bold: slot.Bold, Italic: slot.Italic, Light: slot.Light})
+	}
+	return nil
+}
+
+func (f *Fonts) fallbackForRuneLocked(size int32, slot frame.FontSlot, r rune) []*faceEntry {
+	var out []*faceEntry
+	seen := map[*faceEntry]bool{}
+	add := func(e *faceEntry) {
+		if e != nil && !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	if slot.Fallbacks != "" {
+		for _, name := range strings.Split(slot.Fallbacks, ",") {
+			add(f.namedFallbackLocked(size, slot, name, r))
+		}
+	}
+	for _, e := range f.fallbackLocked(size, slot) {
+		add(e)
+	}
+	return out
+}
+
 func isDefaultIgnorable(r rune) bool {
 	return (r >= 0xFE00 && r <= 0xFE0F) ||
 		(r >= 0xE0100 && r <= 0xE01EF) ||
@@ -1102,6 +1384,7 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	if f == nil || size <= 0 {
 		return Glyph{}
 	}
+	r = localizedRune(slot, r)
 	if isDefaultIgnorable(r) {
 		return Glyph{Ok: true}
 	}
@@ -1132,7 +1415,7 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	}
 	g := renderGlyph(e.face, r, sub)
 	if !g.Ok {
-		for _, fb := range f.fallbackLocked(size, slot) {
+		for _, fb := range f.fallbackForRuneLocked(size, slot, r) {
 			if g = renderGlyph(fb.face, r, sub); g.Ok {
 				break
 			}
@@ -1208,6 +1491,7 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 	if f == nil || size <= 0 {
 		return 0
 	}
+	r = localizedRune(slot, r)
 	if isDefaultIgnorable(r) {
 		return 0
 	}
@@ -1236,7 +1520,7 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 	}
 	adv, ok := e.face.GlyphAdvance(r)
 	if !ok {
-		for _, fb := range f.fallbackLocked(size, slot) {
+		for _, fb := range f.fallbackForRuneLocked(size, slot, r) {
 			if adv, ok = fb.face.GlyphAdvance(r); ok {
 				break
 			}
@@ -1293,6 +1577,7 @@ func (f *Fonts) FaceForRune(size int32, r rune, slot frame.FontSlot) (font.Face,
 	if f == nil || size <= 0 {
 		return nil, false
 	}
+	r = localizedRune(slot, r)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := runeFaceKey{size: size, slot: slot, r: r}
@@ -1310,7 +1595,7 @@ func (f *Fonts) FaceForRune(size int32, r rune, slot frame.FontSlot) (font.Face,
 		if HasGlyph(e.face, r) {
 			chosen = e
 		} else {
-			for _, fb := range f.fallbackLocked(size, slot) {
+			for _, fb := range f.fallbackForRuneLocked(size, slot, r) {
 				if HasGlyph(fb.face, r) {
 					chosen = fb
 					break

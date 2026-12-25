@@ -36,6 +36,8 @@ type FontSlot struct {
 	Italic    bool
 	Light     bool
 	CustomIdx uint16
+	Lang      string
+	Fallbacks string
 }
 
 type LocalFontFace struct {
