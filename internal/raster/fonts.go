@@ -1482,6 +1482,122 @@ func tofuGlyph(size int32) Glyph {
 	}
 }
 
+func synthShiftPx(size int32, position string) int32 {
+	switch position {
+	case "sub":
+		return size * 20 / 100
+	case "super":
+		return -size * 35 / 100
+	}
+	return 0
+}
+
+func synthScaledSize(size int32) int32 {
+	scaled := size * 65 / 100
+	if scaled < 1 {
+		scaled = 1
+	}
+	return scaled
+}
+
+func (f *Fonts) presentationFaceLocked(size int32, slot frame.FontSlot, r rune) (*faceEntry, uint16, bool) {
+	if !frame.IsEmojiCodepoint(r) {
+		return nil, 0, false
+	}
+	pres := slot.VariantEmoji
+	if pres != "text" && pres != "emoji" {
+		if frame.DefaultEmojiPresentation(r) {
+			pres = "emoji"
+		} else {
+			pres = "text"
+		}
+	}
+	primary := f.faceLocked(size, slot)
+	if primary == nil {
+		return nil, 0, false
+	}
+	customColorFont := func(idx uint16) bool {
+		return idx != 0 && int(idx-1) < len(f.customColor) && int(idx-1) < len(f.custom) && !f.customColor[idx-1].empty()
+	}
+	customFace := func(idx uint16) *faceEntry {
+		return f.faceLocked(size, frame.FontSlot{CustomIdx: idx, Bold: slot.Bold, Italic: slot.Italic, Light: slot.Light})
+	}
+	customByName := func(name string) uint16 {
+		return f.customIdxByNameLocked(strings.ToLower(strings.Trim(strings.TrimSpace(name), "\"'")))
+	}
+	if pres == "emoji" {
+		if customColorFont(slot.CustomIdx) {
+			return nil, 0, false
+		}
+		if slot.CustomIdx != 0 && slot.Fallbacks != "" {
+			for _, name := range strings.Split(slot.Fallbacks, ",") {
+				idx := customByName(name)
+				if idx == 0 || idx == slot.CustomIdx || !customColorFont(idx) {
+					continue
+				}
+				if e := customFace(idx); e != nil && HasGlyph(e.face, r) {
+					return e, idx, true
+				}
+			}
+		}
+		primaryGlyph := renderGlyph(primary.face, r, 0)
+		visible := func(e *faceEntry) bool {
+			if e == nil || e == primary {
+				return false
+			}
+			g := renderGlyph(e.face, r, 0)
+			if !g.Ok || g.Mask == nil || g.Mask.Bounds().Empty() {
+				return false
+			}
+			if primaryGlyph.Ok && primaryGlyph.Mask != nil && !primaryGlyph.Mask.Bounds().Empty() && g.Bounds == primaryGlyph.Bounds {
+				gb := g.Mask.Bounds()
+				pb := primaryGlyph.Mask.Bounds()
+				if gb.Dx() == pb.Dx() && gb.Dy() == pb.Dy() {
+					same := true
+					for y := 0; same && y < gb.Dy(); y++ {
+						gRow := g.Mask.Pix[y*g.Mask.Stride : y*g.Mask.Stride+gb.Dx()]
+						pRow := primaryGlyph.Mask.Pix[y*primaryGlyph.Mask.Stride : y*primaryGlyph.Mask.Stride+pb.Dx()]
+						for x := range gRow {
+							if gRow[x] != pRow[x] {
+								same = false
+								break
+							}
+						}
+					}
+					if same {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		for _, fb := range f.fallbackForRuneLocked(size, slot, r) {
+			if visible(fb) {
+				return fb, 0, false
+			}
+		}
+		if fb := f.lazyFallbackForRuneLocked(r, size); visible(fb) {
+			return fb, 0, false
+		}
+		return nil, 0, false
+	}
+	if !customColorFont(slot.CustomIdx) {
+		return nil, 0, false
+	}
+	if slot.Fallbacks != "" {
+		for _, name := range strings.Split(slot.Fallbacks, ",") {
+			idx := customByName(name)
+			if idx == 0 || idx == slot.CustomIdx || customColorFont(idx) {
+				continue
+			}
+			if e := customFace(idx); e != nil && HasGlyph(e.face, r) {
+				return e, idx, false
+			}
+		}
+	}
+	return primary, slot.CustomIdx, false
+}
+
 func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 	return f.GlyphSubpixel(size, r, slot, 0)
 }
@@ -1493,6 +1609,19 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	r = localizedRune(slot, r)
 	if isDefaultIgnorable(r) {
 		return Glyph{Ok: true}
+	}
+	if slot.SynthPosition != "" {
+		inner := slot
+		inner.SynthPosition = ""
+		g := f.GlyphSubpixel(synthScaledSize(size), r, inner, sub)
+		shift := synthShiftPx(size, slot.SynthPosition)
+		g.Bounds.Y0 += shift
+		g.Bounds.Y1 += shift
+		for i := range g.Layers {
+			g.Layers[i].Bounds.Y0 += shift
+			g.Layers[i].Bounds.Y1 += shift
+		}
+		return g
 	}
 	sub &= 63
 	k := glyphMaskKey{r: r, sub: sub}
@@ -1518,6 +1647,18 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 			f.missingCount.Add(1)
 		}
 		return g
+	}
+	if presEntry, presIdx, useColor := f.presentationFaceLocked(size, slot, r); presEntry != nil {
+		g := renderGlyph(presEntry.face, r, sub)
+		if g.Ok && useColor && presIdx != 0 && int(presIdx-1) < len(f.customColor) && int(presIdx-1) < len(f.custom) {
+			if gid, err := f.custom[presIdx-1].GlyphIndex(nil, r); err == nil && gid <= 0xFFFF {
+				g.Layers = renderColorGlyphLayers(f.custom[presIdx-1], f.customColor[presIdx-1], uint16(gid), slot.Palette, slotScaledSize(size, slot), sub)
+			}
+		}
+		if g.Ok {
+			e.glyphs[k] = g
+			return g
+		}
 	}
 	g := renderGlyph(e.face, r, sub)
 	if g.Ok && slot.CustomIdx != 0 && int(slot.CustomIdx-1) < len(f.customColor) && int(slot.CustomIdx-1) < len(f.custom) {
@@ -1702,6 +1843,11 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 	if isDefaultIgnorable(r) {
 		return 0
 	}
+	if slot.SynthPosition != "" {
+		inner := slot
+		inner.SynthPosition = ""
+		return f.GlyphAdvanceFixed(synthScaledSize(size), r, inner)
+	}
 	f.mu.RLock()
 	if e := f.lookupLocked(size, slot); e != nil {
 		if adv, ok := e.adv[r]; ok {
@@ -1724,6 +1870,13 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 			f.missingCount.Add(1)
 		}
 		return adv
+	}
+	if presEntry, _, _ := f.presentationFaceLocked(size, slot, r); presEntry != nil && presEntry != e {
+		if presAdv, presOk := presEntry.face.GlyphAdvance(r); presOk {
+			v := int32(presAdv)
+			e.adv[r] = v
+			return v
+		}
 	}
 	adv, ok := e.face.GlyphAdvance(r)
 	if !ok {

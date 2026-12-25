@@ -2909,6 +2909,7 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	if m == nil {
 		return float32(n)*fontSize*0.5 + extra
 	}
+	slot = SynthesizePositionFor(m, int32(fontSize), word, slot)
 	if sm, ok := m.(ShapeMetrics); ok {
 		if _, advs, shaped := sm.ShapeTextFixed(int32(fontSize), word, slot); shaped {
 			var shapedSum int64
@@ -2921,8 +2922,15 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	sum := int64(0)
 	var prev rune
 	km, hasKern := m.(KernMetrics)
-	for _, r := range word {
-		sum += int64(m.GlyphAdvanceFixed(int32(fontSize), r, slot))
+	wordRunes := []rune(word)
+	for i, r := range wordRunes {
+		runeSlot := slot
+		if i+1 < len(wordRunes) {
+			runeSlot = slot.WithEmojiPresentation(r, wordRunes[i+1])
+		} else {
+			runeSlot = slot.WithEmojiPresentation(r, 0)
+		}
+		sum += int64(m.GlyphAdvanceFixed(int32(fontSize), r, runeSlot))
 		if hasKern && prev != 0 {
 			sum += int64(km.PairAdvanceFixed(int32(fontSize), prev, r, slot))
 		}

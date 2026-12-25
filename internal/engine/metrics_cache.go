@@ -124,6 +124,13 @@ func (c *cachedMetrics) ShapeTextFixed(sizePx int32, text string, slot frame.Fon
 	return nil, nil, false
 }
 
+func (c *cachedMetrics) SynthesizePosition(sizePx int32, text string, slot frame.FontSlot) bool {
+	if vm, ok := c.base.(layout.PositionSynthMetrics); ok {
+		return vm.SynthesizePosition(sizePx, text, slot)
+	}
+	return false
+}
+
 func (c *cachedMetrics) PairAdvanceFixed(sizePx int32, prev, curr rune, slot frame.FontSlot) int32 {
 	if km, ok := c.base.(layout.KernMetrics); ok {
 		return km.PairAdvanceFixed(sizePx, prev, curr, slot)

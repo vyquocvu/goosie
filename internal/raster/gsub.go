@@ -1,6 +1,8 @@
 package raster
 
 import (
+	"encoding/binary"
+
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
@@ -400,18 +402,39 @@ func parseGSUBData(data []byte) *gsubData {
 				if nSub > 4096 {
 					nSub = 4096
 				}
+				resolvedTyp := typ
 				for s := 0; s < nSub; s++ {
 					sq := loff + 6 + s*2
 					if sq+2 > len(data) {
 						break
 					}
 					soff := loff + int(sfntU16(data, sq))
-					switch typ {
-					case 1:
-						lk.subs = append(lk.subs, parseSingleSubst(data, soff))
-					case 5, 6:
-						lk.subs = append(lk.subs, parseGSUBContextSubtable(data, soff, typ))
+					effTyp := typ
+					effOff := soff
+					if typ == 7 {
+						if soff < 0 || soff+8 > len(data) {
+							continue
+						}
+						effTyp = sfntU16(data, soff+2)
+						effOff = soff + int(binary.BigEndian.Uint32(data[soff+4:soff+8]))
+						if effOff < 0 || effOff+2 > len(data) {
+							continue
+						}
+						if resolvedTyp == 7 {
+							resolvedTyp = effTyp
+						} else if resolvedTyp != effTyp {
+							resolvedTyp = 0
+						}
 					}
+					switch effTyp {
+					case 1:
+						lk.subs = append(lk.subs, parseSingleSubst(data, effOff))
+					case 5, 6:
+						lk.subs = append(lk.subs, parseGSUBContextSubtable(data, effOff, effTyp))
+					}
+				}
+				if typ == 7 && resolvedTyp != 0 && resolvedTyp != 7 {
+					lk.typ = resolvedTyp
 				}
 				g.lookups = append(g.lookups, lk)
 			}
@@ -558,6 +581,86 @@ type shapeCacheKey struct {
 	idx  uint16
 	size int32
 	text string
+	tag  string
+}
+
+func positionFeatureTag(slot frame.FontSlot) string {
+	for _, tag := range []string{"subs", "sups"} {
+		if enabled, found := featureTagEnabled(slot.Features, tag); found {
+			if !enabled {
+				return ""
+			}
+			return tag
+		}
+	}
+	switch slot.VariantPosition {
+	case "sub":
+		return "subs"
+	case "super":
+		return "sups"
+	}
+	return ""
+}
+
+func variantPositionTag(slot frame.FontSlot) string {
+	switch slot.VariantPosition {
+	case "sub":
+		return "subs"
+	case "super":
+		return "sups"
+	}
+	return ""
+}
+
+func (g *gsubData) mapGlyph(tag string, gid uint16) (uint16, bool) {
+	if g == nil {
+		return gid, false
+	}
+	gids := []uint16{gid}
+	for _, idx := range g.features[tag] {
+		g.applyLookup(gids, idx, map[int]bool{0: true}, 0)
+	}
+	if gids[0] != gid {
+		return gids[0], true
+	}
+	return gid, false
+}
+
+func (f *Fonts) SynthesizePosition(sizePx int32, text string, slot frame.FontSlot) bool {
+	tag := variantPositionTag(slot)
+	if tag == "" || slot.NoPositionSynthesis || text == "" {
+		return false
+	}
+	if enabled, found := featureTagEnabled(slot.Features, tag); found && !enabled {
+		return false
+	}
+	if slot.CustomIdx == 0 {
+		return true
+	}
+	f.mu.RLock()
+	gsub := f.gsubByIdx[slot.CustomIdx]
+	var src *opentype.Font
+	if int(slot.CustomIdx-1) < len(f.custom) {
+		src = f.custom[slot.CustomIdx-1]
+	}
+	f.mu.RUnlock()
+	if gsub == nil || src == nil || len(gsub.features[tag]) == 0 {
+		return true
+	}
+	var buf sfnt.Buffer
+	for _, r := range text {
+		if isDefaultIgnorable(r) {
+			continue
+		}
+		gid, err := src.GlyphIndex(&buf, r)
+		if err != nil || gid == 0 {
+			return true
+		}
+		if _, ok := gsub.mapGlyph(tag, uint16(gid)); !ok {
+			return true
+		}
+	}
+	return false
 }
 
 type shapeResult struct {
@@ -569,6 +672,9 @@ func (f *Fonts) ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) (
 	if f == nil || sizePx <= 0 || slot.CustomIdx == 0 || text == "" {
 		return nil, nil, false
 	}
+	if slot.SynthPosition != "" {
+		return nil, nil, false
+	}
 	runes := []rune(text)
 	hasMongolian := false
 	for _, r := range runes {
@@ -577,10 +683,14 @@ func (f *Fonts) ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) (
 			break
 		}
 	}
+	posTag := ""
 	if !hasMongolian {
-		return nil, nil, false
+		posTag = positionFeatureTag(slot)
+		if posTag == "" {
+			return nil, nil, false
+		}
 	}
-	key := shapeCacheKey{idx: slot.CustomIdx, size: sizePx, text: text}
+	key := shapeCacheKey{idx: slot.CustomIdx, size: sizePx, text: text, tag: posTag}
 	f.mu.RLock()
 	if f.shapeCache != nil {
 		if res, ok := f.shapeCache[key]; ok {
@@ -597,7 +707,11 @@ func (f *Fonts) ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) (
 	if gsub == nil || src == nil {
 		return nil, nil, false
 	}
-	if _, ok := gsub.features["isol"]; !ok {
+	if hasMongolian {
+		if _, ok := gsub.features["isol"]; !ok {
+			return nil, nil, false
+		}
+	} else if len(gsub.features[posTag]) == 0 {
 		return nil, nil, false
 	}
 	gids := make([]uint16, len(runes))
@@ -613,7 +727,33 @@ func (f *Fonts) ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) (
 		}
 		gids[i] = uint16(gid)
 	}
-	shapeMongolian(gsub, gids, runes)
+	if hasMongolian {
+		shapeMongolian(gsub, gids, runes)
+	} else {
+		if variantPositionTag(slot) == posTag {
+			for i, r := range runes {
+				if isDefaultIgnorable(r) || gids[i] == 0 {
+					continue
+				}
+				if _, ok := gsub.mapGlyph(posTag, gids[i]); !ok {
+					return nil, nil, false
+				}
+			}
+		}
+		original := make([]uint16, len(gids))
+		copy(original, gids)
+		gsub.applyFeature(gids, posTag)
+		changed := false
+		for i := range gids {
+			if gids[i] != original[i] {
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return nil, nil, false
+		}
+	}
 	ppem := fixed.Int26_6(int64(slotScaledSize(sizePx, slot)) << 6)
 	advs := make([]int32, len(gids))
 	for i, gid := range gids {

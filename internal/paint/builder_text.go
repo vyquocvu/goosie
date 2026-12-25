@@ -2,6 +2,7 @@ package paint
 
 import (
 	"math"
+	"strings"
 	"unicode/utf16"
 
 	"github.com/vyquocvu/goosie/internal/css"
@@ -122,6 +123,14 @@ func (b *Builder) composingTextareaText(obj *layout.Object) bool {
 	return false
 }
 
+func positionVariantActive(slot frame.FontSlot) bool {
+	if slot.VariantPosition == "sub" || slot.VariantPosition == "super" {
+		return true
+	}
+	f := slot.Features
+	return strings.Contains(f, "subs") || strings.Contains(f, "sups")
+}
+
 func (b *Builder) appendRun(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32) {
 	b.appendRunOrdered(text, rect, s, color, opacity, nil, nil)
 }
@@ -145,11 +154,12 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		return
 	}
 	slot := s.FontSlot()
+	slot = layout.SynthesizePositionFor(b.metrics, fontSize, text, slot)
 	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
 	var glyphs []GlyphRun
-	if len(order) == 0 && len(levels) == 0 && (s.WritingMode == "" || s.WritingMode == "horizontal-tb") && isASCIIText(text) {
+	if len(order) == 0 && len(levels) == 0 && (s.WritingMode == "" || s.WritingMode == "horizontal-tb") && isASCIIText(text) && slot.SynthPosition == "" && !positionVariantActive(slot) {
 		n := len(text)
 		glyphs = b.allocGlyphs(n)
 		if b.metrics != nil {
@@ -223,11 +233,16 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 				logical := logicalRune(order, k)
 				r := runes[logical]
 				drawRune := mirrorRune(r, bidiLevel(levels, k))
+				var nextRune rune
+				if logical+1 < len(runes) {
+					nextRune = runes[logical+1]
+				}
+				runeSlot := slot.WithEmojiPresentation(r, nextRune)
 				if !shaped && km != nil && prevRune != 0 {
 					pen += km.PairAdvanceFixed(fontSize, prevRune, r, slot)
 				}
 				x := rect.X0 + pen>>6
-				gr := GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
+				gr := GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: runeSlot}
 				if shaped && logical >= 0 && logical < len(shapedGIDs) {
 					gr.GlyphID = shapedGIDs[logical]
 				}
@@ -235,7 +250,7 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 				if shaped && logical >= 0 && logical < len(shapedAdvs) {
 					pen += shapedAdvs[logical]
 				} else {
-					pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+					pen += b.metrics.GlyphAdvanceFixed(fontSize, r, runeSlot)
 				}
 				prevRune = r
 				if k < len(runes)-1 {

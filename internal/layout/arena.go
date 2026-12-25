@@ -155,6 +155,20 @@ type ShapeMetrics interface {
 	ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) ([]uint16, []int32, bool)
 }
 
+type PositionSynthMetrics interface {
+	SynthesizePosition(sizePx int32, text string, slot frame.FontSlot) bool
+}
+
+func SynthesizePositionFor(m Metrics, sizePx int32, text string, slot frame.FontSlot) frame.FontSlot {
+	if slot.VariantPosition != "sub" && slot.VariantPosition != "super" {
+		return slot
+	}
+	if vm, ok := m.(PositionSynthMetrics); ok && vm.SynthesizePosition(sizePx, text, slot) {
+		slot.SynthPosition = slot.VariantPosition
+	}
+	return slot
+}
+
 type Arena struct {
 	Objects []Object
 	byNode  map[dom.NodeID]ObjectID

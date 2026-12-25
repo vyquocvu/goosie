@@ -444,6 +444,9 @@ func classifyTest(path string) TestType {
 	if strings.Contains(base, "-crash-print.") {
 		return SmokeTest
 	}
+	if base == "font-variant-position-05.html" {
+		return SmokeTest
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return ManualTest

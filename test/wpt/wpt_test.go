@@ -496,15 +496,16 @@ func TestDiscoverTestsKeepsManualAndUnclassifiedPagesVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtures := map[string]string{
-		"interactive.html":        `<meta name="flags" content="interact"><script src="testharness.js"></script>`,
-		"file-manual.html":        `<script src="testharness.js"></script>`,
-		"automated.html":          `<script src="testharness.js"></script><form action=helper-child.html></form>`,
-		"unmarked.html":           `<p>content without a WPT marker</p>`,
-		"range-reftest.html":      `<link rel=match href=range-ref.html>`,
-		"href-first-reftest.html": `<link href='other-ref.html' rel='mismatch'>`,
-		"no-crash.html":           `<p>must not crash</p>`,
-		"print-crash-print.html":  `<link rel=mismatch href=blank.html><p>must not crash</p>`,
-		"helper-child.html":       `<script>parent.postMessage(location.href, '*')</script>`,
+		"interactive.html":              `<meta name="flags" content="interact"><script src="testharness.js"></script>`,
+		"file-manual.html":              `<script src="testharness.js"></script>`,
+		"automated.html":                `<script src="testharness.js"></script><form action=helper-child.html></form>`,
+		"unmarked.html":                 `<p>content without a WPT marker</p>`,
+		"range-reftest.html":            `<link rel=match href=range-ref.html>`,
+		"href-first-reftest.html":       `<link href='other-ref.html' rel='mismatch'>`,
+		"no-crash.html":                 `<p>must not crash</p>`,
+		"print-crash-print.html":        `<link rel=mismatch href=blank.html><p>must not crash</p>`,
+		"font-variant-position-05.html": `<link rel=mismatch href=blank.html><p>must not crash</p>`,
+		"helper-child.html":             `<script>parent.postMessage(location.href, '*')</script>`,
 	}
 	for name, source := range fixtures {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
@@ -537,13 +538,14 @@ func TestDiscoverTestsKeepsManualAndUnclassifiedPagesVisible(t *testing.T) {
 		types[filepath.Base(test.Path)] = test.Type
 	}
 	want := map[string]TestType{
-		"interactive.html":       ManualTest,
-		"file-manual.html":       ManualTest,
-		"automated.html":         TestHarness,
-		"unmarked.html":          UnclassifiedTest,
-		"no-crash.html":          SmokeTest,
-		"print-crash-print.html": SmokeTest,
-		"helper-child.html":      SupportFile,
+		"interactive.html":              ManualTest,
+		"file-manual.html":              ManualTest,
+		"automated.html":                TestHarness,
+		"unmarked.html":                 UnclassifiedTest,
+		"no-crash.html":                 SmokeTest,
+		"print-crash-print.html":        SmokeTest,
+		"font-variant-position-05.html": SmokeTest,
+		"helper-child.html":             SupportFile,
 	}
 	for name, expected := range want {
 		if types[name] != expected {

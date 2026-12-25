@@ -911,6 +911,11 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 	if cs.Rare != nil {
 		slot.Kerning = cs.Rare.FontKerning
 		slot.Features = cs.Rare.FontFeatureSettings
+		slot.VariantPosition = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantPosition))
+		slot.VariantEmoji = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantEmoji))
+		if cs.Rare.FontSynthesisPosition == "none" || cs.Rare.FontSynthesis == "none" {
+			slot.NoPositionSynthesis = true
+		}
 	}
 	if slot.Palette == "" {
 		lower := strings.ToLower(strings.TrimSpace(cs.FontPalette))
