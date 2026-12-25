@@ -222,7 +222,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if autoWidth {
 		intrinsicContainingW = 0
 	}
-	fixedLayout := !autoWidth && s.TableLayout == "fixed"
+	fixedLayout := s.TableLayout == "fixed" && !verticalTable
 	firstFixedRow := -1
 	if fixedLayout {
 		firstFixedRow = 0
@@ -288,7 +288,60 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		available = contentW
 	}
 	percent := tableColumnPercents(a, id, cells, colCount)
-	if autoWidth || verticalTable {
+	var fixedSpec, fixedPct, fixedPctChrome []float32
+	var fixedSpan []bool
+	if fixedLayout {
+		fixedSpec, fixedPct, fixedPctChrome, fixedSpan = fixedColumnSpecs(a, id, cells, colCount, firstFixedRow, spacingH, s.BorderCollapse, intrinsicContainingW)
+		if autoWidth {
+			if s.WidthIntrinsic == style.IntrinsicSizeMinContent {
+				available = 0
+				for i := range fixedSpec {
+					if fixedSpec[i] >= 0 && !fixedSpan[i] {
+						available += fixedSpec[i]
+					}
+				}
+			} else {
+				available = 0
+				pctSum := float32(0)
+				nonPctSum := float32(0)
+				for i := range fixedSpec {
+					v := float32(0)
+					if fixedSpec[i] >= 0 {
+						v = fixedSpec[i]
+					} else if i < len(colMax) {
+						v = colMax[i]
+					}
+					available += v
+					if fixedSpec[i] < 0 && fixedPct[i] > 0 {
+						pctSum += fixedPct[i]
+					} else {
+						nonPctSum += v
+					}
+				}
+				if pctSum > 0 && pctSum < 1 && nonPctSum > 0 {
+					if guess := nonPctSum / (1 - pctSum); guess > available {
+						available = guess
+					}
+				}
+				for i := range fixedSpec {
+					if fixedSpec[i] < 0 && fixedPct[i] > 0 && i < len(colMax) && colMax[i] > 0 {
+						if guess := colMax[i] / fixedPct[i]; guess > available {
+							available = guess
+						}
+					}
+				}
+				if capW := contentW - gaps; !s.BorderCollapse && capW >= 0 && available > capW {
+					available = capW
+				}
+				if s.BorderCollapse && available > contentW {
+					available = contentW
+				}
+			}
+			for i := range fixedPctChrome {
+				fixedPctChrome[i] = 0
+			}
+		}
+	} else if autoWidth || verticalTable {
 		percentSum := float32(0)
 		for _, p := range percent {
 			percentSum += p
@@ -343,71 +396,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		available = 0
 	}
 	var colW []float32
-	fixedAssign := false
-	if !autoWidth && s.TableLayout == "fixed" {
-		for i := range colMin {
-			if percent[i] <= 0 && colMax[i] > 0 {
-				fixedAssign = true
-				break
-			}
-		}
-	}
-	if fixedAssign {
-		colW = make([]float32, colCount)
-		fixedSum := float32(0)
-		flexCount := 0
-		for i := range colW {
-			switch {
-			case percent[i] > 0:
-				colW[i] = percent[i] * available
-				for _, c := range cells {
-					if c.col != i || c.colSpan != 1 || c.row != firstFixedRow {
-						continue
-					}
-					if cs := a.Get(c.id).Style; cs != nil && cs.BoxSizing == style.BoxSizingContentBox {
-						ubw := cs.UsedBorderWidths()
-						chrome := pctLen(a, cs.PaddingLeft, obj.W) + pctLen(a, cs.PaddingRight, obj.W) + ubw[3] + ubw[1]
-						if s.BorderCollapse {
-							chrome = pctLen(a, cs.PaddingLeft, obj.W) + pctLen(a, cs.PaddingRight, obj.W) + ubw[3]
-						}
-						colW[i] += chrome
-					}
-					break
-				}
-				fixedSum += colW[i]
-			case colFixed[i]:
-				colW[i] = colMax[i]
-				fixedSum += colW[i]
-			default:
-				flexCount++
-			}
-		}
-		excess := available - fixedSum
-		if flexCount > 0 {
-			share := excess / float32(flexCount)
-			if share < 0 {
-				share = 0
-			}
-			for i := range colW {
-				if percent[i] <= 0 && !colFixed[i] {
-					colW[i] = share
-				}
-			}
-		} else if excess > 0 {
-			nonPctSum := float32(0)
-			for i := range colW {
-				if percent[i] <= 0 {
-					nonPctSum += colMax[i]
-				}
-			}
-			if nonPctSum > 0 {
-				for i := range colW {
-					if percent[i] <= 0 {
-						colW[i] += excess * colMax[i] / nonPctSum
-					}
-				}
-			}
-		}
+	if fixedLayout {
+		colW = assignFixedColumns(fixedSpec, fixedPct, fixedPctChrome, available)
+		available = sumOf(colW)
 	} else if hasPercentColumns(percent) {
 		colW = assignPercentColumns(colMin, colMax, colFixed, percent, available)
 	} else {
@@ -1459,12 +1450,27 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 	fixed := make([]bool, colCount)
 	for i := range cells {
 		c := &cells[i]
-		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW)
+		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW, firstFixedRow >= 0)
 		if firstFixedRow >= 0 && c.row != firstFixedRow {
 			continue
 		}
 		if c.colSpan == 1 {
 			if c.col < colCount {
+				if firstFixedRow >= 0 {
+					if specW, _, hasSpec, _ := cellFixedSpec(a, c.id, collapse, containingW); hasSpec {
+						if specW > colMin[c.col] {
+							colMin[c.col] = specW
+						}
+						if specW > colMax[c.col] {
+							colMax[c.col] = specW
+						}
+						fixed[c.col] = true
+					}
+					if c.maxW > colMax[c.col] {
+						colMax[c.col] = c.maxW
+					}
+					continue
+				}
 				if c.minW > colMin[c.col] {
 					colMin[c.col] = c.minW
 				}
@@ -1521,7 +1527,9 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 					widths[col] += deficit * widths[col] / sum
 				}
 			}
-			spread(c.minW, colMin)
+			if firstFixedRow < 0 {
+				spread(c.minW, colMin)
+			}
 			spread(c.maxW, colMax)
 		}
 	}
@@ -1627,6 +1635,279 @@ func collapsedColBorderLines(a *Arena, id ObjectID, colCount int) ([]float32, []
 	}
 	walk(id)
 	return lines, lineStyles
+}
+
+func tableColumnElementSpecs(a *Arena, id ObjectID, containingW float32) (spec []float32, pct []float32) {
+	var walk func(pid ObjectID, fallbackSpec float32, fallbackPct float32)
+	ensure := func(n int) {
+		for len(spec) < n {
+			spec = append(spec, -1)
+			pct = append(pct, 0)
+		}
+	}
+	emit := func(span int, w float32, p float32) {
+		start := len(spec)
+		ensure(start + span)
+		for i := start; i < start+span; i++ {
+			spec[i] = w
+			pct[i] = p
+		}
+	}
+	walk = func(pid ObjectID, fallbackSpec float32, fallbackPct float32) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			ownSpec, ownPct := elementFixedSpec(a, k.Style, containingW)
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				w, p := ownSpec, ownPct
+				if w < 0 && p <= 0 {
+					w, p = fallbackSpec, fallbackPct
+				}
+				emit(tableSpan(a, kid, "span"), w, p)
+			case style.DisplayTableColumnGroup:
+				hasColumns := false
+				for c := k.FirstKid; c != 0; c = a.Get(c).NextSibling {
+					if cs := a.Get(c).Style; cs != nil && (cs.Display == style.DisplayTableColumn || cs.Display == style.DisplayTableColumnGroup) {
+						hasColumns = true
+						break
+					}
+				}
+				if hasColumns {
+					w, p := fallbackSpec, fallbackPct
+					if ownSpec >= 0 || ownPct > 0 {
+						w, p = ownSpec, ownPct
+					}
+					walk(kid, w, p)
+					continue
+				}
+				w, p := ownSpec, ownPct
+				if w < 0 && p <= 0 {
+					w, p = fallbackSpec, fallbackPct
+				}
+				emit(tableSpan(a, kid, "span"), w, p)
+			}
+		}
+	}
+	walk(id, -1, 0)
+	return spec, pct
+}
+
+func elementFixedSpec(a *Arena, s *style.ComputedStyle, containingW float32) (float32, float32) {
+	if s == nil {
+		return -1, 0
+	}
+	if s.WidthCalc.Set {
+		if s.WidthCalc.FuncHasPercent() {
+			return -1, 0
+		}
+		w := cellSpecifiedWidth(a, s, containingW)
+		if w < 0 {
+			return -1, 0
+		}
+		return w, 0
+	}
+	if isPctLength(s.Width) {
+		return -1, float32(-10000-s.Width) / 100
+	}
+	if s.Width < 0 {
+		return -1, 0
+	}
+	return s.Width, 0
+}
+
+func fixedColumnSpecs(a *Arena, id ObjectID, cells []tableCell, colCount int, firstFixedRow int, spacingH float32, collapse bool, containingW float32) ([]float32, []float32, []float32, []bool) {
+	spec := make([]float32, colCount)
+	pct := make([]float32, colCount)
+	pctChrome := make([]float32, colCount)
+	spanSpec := make([]bool, colCount)
+	for i := range spec {
+		spec[i] = -1
+	}
+	colSpec, colPct := tableColumnElementSpecs(a, id, containingW)
+	spec1 := make([]float32, colCount)
+	pct1 := make([]float32, colCount)
+	chrome1 := make([]float32, colCount)
+	specSpan := make([]float32, colCount)
+	pctSpan := make([]float32, colCount)
+	chromeSpan := make([]float32, colCount)
+	for i := range spec1 {
+		spec1[i] = -1
+		specSpan[i] = -1
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.row != firstFixedRow || c.col < 0 || c.col >= colCount {
+			continue
+		}
+		specW, pctVal, hasSpec, hasPct := cellFixedSpec(a, c.id, collapse, containingW)
+		cellPctChrome := float32(0)
+		if cs := a.Get(c.id).Style; cs != nil && cs.BoxSizing != style.BoxSizingBorderBox {
+			cellPctChrome = cellChrome(a, c.id, collapse)
+		}
+		if c.colSpan == 1 {
+			if hasSpec && spec1[c.col] < 0 {
+				spec1[c.col] = specW
+			}
+			if hasPct && pctVal > pct1[c.col] {
+				pct1[c.col] = pctVal
+				chrome1[c.col] = cellPctChrome
+			}
+			continue
+		}
+		end := c.col + c.colSpan
+		if end > colCount {
+			end = colCount
+		}
+		covered := end - c.col
+		if covered < 1 {
+			continue
+		}
+		if hasSpec {
+			per := (specW - spacingH*float32(covered-1)) / float32(covered)
+			if per < 0 {
+				per = 0
+			}
+			for col := c.col; col < end; col++ {
+				if specSpan[col] < 0 {
+					specSpan[col] = per
+				}
+			}
+		}
+		if hasPct {
+			per := pctVal / float32(covered)
+			for col := c.col; col < end; col++ {
+				if pctSpan[col] == 0 {
+					pctSpan[col] = per
+					chromeSpan[col] = cellPctChrome / float32(covered)
+				}
+			}
+		}
+	}
+	for i := 0; i < colCount; i++ {
+		switch {
+		case i < len(colSpec) && colSpec[i] >= 0:
+			spec[i] = colSpec[i]
+		case i < len(colPct) && colPct[i] > 0:
+			pct[i] = colPct[i]
+		case spec1[i] >= 0:
+			spec[i] = spec1[i]
+		case pct1[i] > 0:
+			pct[i] = pct1[i]
+			pctChrome[i] = chrome1[i]
+		case specSpan[i] >= 0:
+			spec[i] = specSpan[i]
+			spanSpec[i] = true
+		case pctSpan[i] > 0:
+			pct[i] = pctSpan[i]
+			pctChrome[i] = chromeSpan[i]
+		}
+	}
+	return spec, pct, pctChrome, spanSpec
+}
+
+func assignFixedColumns(spec []float32, percent []float32, pctChrome []float32, available float32) []float32 {
+	widths := make([]float32, len(spec))
+	fixedSum := float32(0)
+	for i := range spec {
+		if spec[i] >= 0 {
+			fixedSum += spec[i]
+		}
+	}
+	if available < fixedSum {
+		for i := range spec {
+			if spec[i] >= 0 {
+				widths[i] = spec[i]
+			}
+		}
+		return widths
+	}
+	pctTentative := make([]float32, len(spec))
+	pctSum := float32(0)
+	for i := range spec {
+		if spec[i] < 0 && percent[i] > 0 {
+			pctTentative[i] = percent[i] * available
+			if i < len(pctChrome) {
+				pctTentative[i] += pctChrome[i]
+			}
+			pctSum += pctTentative[i]
+		}
+	}
+	remaining := available - fixedSum
+	usedPct := pctSum
+	if pctSum > remaining {
+		usedPct = remaining
+		if pctSum > 0 {
+			for i := range spec {
+				if pctTentative[i] > 0 {
+					pctTentative[i] *= remaining / pctSum
+				}
+			}
+		}
+	}
+	for i := range spec {
+		if spec[i] >= 0 {
+			widths[i] = spec[i]
+		} else if percent[i] > 0 {
+			widths[i] = pctTentative[i]
+		}
+	}
+	excess := available - fixedSum - usedPct
+	if excess <= 0 {
+		return widths
+	}
+	autoCount := 0
+	for i := range spec {
+		if spec[i] < 0 && percent[i] <= 0 {
+			autoCount++
+		}
+	}
+	if autoCount > 0 {
+		share := excess / float32(autoCount)
+		for i := range spec {
+			if spec[i] < 0 && percent[i] <= 0 {
+				widths[i] = share
+			}
+		}
+		return widths
+	}
+	nonZeroSpecSum := float32(0)
+	zeroSpecCount := 0
+	pctTotal := float32(0)
+	for i := range spec {
+		if spec[i] > 0 {
+			nonZeroSpecSum += spec[i]
+		} else if spec[i] == 0 {
+			zeroSpecCount++
+		}
+		if spec[i] < 0 && percent[i] > 0 {
+			pctTotal += percent[i]
+		}
+	}
+	switch {
+	case nonZeroSpecSum > 0:
+		for i := range spec {
+			if spec[i] > 0 {
+				widths[i] += excess * spec[i] / nonZeroSpecSum
+			}
+		}
+	case pctTotal > 0:
+		for i := range spec {
+			if spec[i] < 0 && percent[i] > 0 {
+				widths[i] += excess * percent[i] / pctTotal
+			}
+		}
+	case zeroSpecCount > 0:
+		share := excess / float32(zeroSpecCount)
+		for i := range spec {
+			if spec[i] == 0 {
+				widths[i] += share
+			}
+		}
+	}
+	return widths
 }
 
 func hasPercentColumns(percent []float32) bool {
@@ -1749,7 +2030,53 @@ func sumOf(v []float32) float32 {
 	return total
 }
 
-func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32) (float32, float32) {
+func cellChrome(a *Arena, id ObjectID, collapse bool) float32 {
+	obj := a.Get(id)
+	s := obj.Style
+	if s == nil {
+		return 0
+	}
+	ubw := s.UsedBorderWidths()
+	chrome := pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) + ubw[3] + ubw[1]
+	if collapse {
+		chrome = pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) + ubw[3]
+	}
+	return chrome
+}
+
+func cellFixedSpec(a *Arena, id ObjectID, collapse bool, containingW float32) (float32, float32, bool, bool) {
+	obj := a.Get(id)
+	s := obj.Style
+	if s == nil {
+		return 0, 0, false, false
+	}
+	if s.WidthCalc.Set {
+		if s.WidthCalc.FuncHasPercent() {
+			return 0, 0, false, false
+		}
+		w := cellSpecifiedWidth(a, s, containingW)
+		if w < 0 {
+			return 0, 0, false, false
+		}
+		if s.BoxSizing != style.BoxSizingBorderBox {
+			w += cellChrome(a, id, collapse)
+		}
+		return w, 0, true, false
+	}
+	if isPctLength(s.Width) {
+		return 0, float32(-10000-s.Width) / 100, false, true
+	}
+	if s.Width < 0 {
+		return 0, 0, false, false
+	}
+	w := s.Width
+	if s.BoxSizing != style.BoxSizingBorderBox {
+		w += cellChrome(a, id, collapse)
+	}
+	return w, 0, true, false
+}
+
+func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32, ignoreSpecified bool) (float32, float32) {
 	obj := a.Get(id)
 	minW, maxW := measureInlineContent(a, id)
 	if obj.Style != nil && flexWritingVertical(obj.Style) {
@@ -1762,19 +2089,14 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 		return minW, maxW
 	}
 	s := obj.Style
-	ubw := s.UsedBorderWidths()
-	chrome := pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) +
-		ubw[3] + ubw[1]
-	if collapse {
-		chrome = pctLen(a, s.PaddingLeft, obj.W) + pctLen(a, s.PaddingRight, obj.W) + ubw[3]
-	}
+	chrome := cellChrome(a, id, collapse)
 	minW += chrome
 	maxW += chrome
 	widthChrome := chrome
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		widthChrome = 0
 	}
-	if w := cellSpecifiedWidth(a, s, containingW); w >= 0 {
+	if w := cellSpecifiedWidth(a, s, containingW); !ignoreSpecified && w >= 0 {
 		if w += widthChrome; w > maxW {
 			maxW = w
 		}
