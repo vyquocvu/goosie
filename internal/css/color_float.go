@@ -107,10 +107,7 @@ func prophotoDecodeU(v float64) float64 {
 }
 
 func rec2020DecodeU(v float64) float64 {
-	if v < 0.08145 {
-		return v / 4.5
-	}
-	return signedPow((v+0.099296)/1.099296, 1/0.45)
+	return signedPow(v, 2.4)
 }
 
 func predefinedToSRGBU(space string, c1, c2, c3 float64) (float64, float64, float64, bool) {
@@ -203,10 +200,7 @@ func xyzd65ToPredefinedU(space string, x, y, z float64) (float64, float64, float
 		lg := -0.6666844*x + 1.6164812*y + 0.0157686*z
 		lb := 0.0176399*x - 0.0427700*y + 0.9421031*z
 		enc := func(v float64) float64 {
-			if v < 0.08145/4.5 {
-				return v * 4.5
-			}
-			return 1.099296*signedPow(v, 0.45) - 0.099296
+			return signedPow(v, 1.0/2.4)
 		}
 		return enc(lr), enc(lg), enc(lb), true
 	}
@@ -734,7 +728,37 @@ func convertFloatColor(fc floatColor, target string) (floatColor, bool) {
 	}
 	missing := convertMissing(fc, target, vals)
 	vals = snapTargetValues(vals, target, missing)
+	adjustAchromaticOklabWhite(fc, target, srgb, &vals, &missing)
 	return floatColor{space: target, v: vals, a: fc.a, missing: missing, aMissing: fc.aMissing}, true
+}
+
+func adjustAchromaticOklabWhite(src floatColor, target string, srgb [3]float64, vals *[3]float64, missing *[3]bool) {
+	if target != "hsl" && target != "hwb" {
+		return
+	}
+	achromatic := false
+	switch src.space {
+	case "oklab":
+		achromatic = !src.missing[1] && !src.missing[2] && src.v[1] == 0 && src.v[2] == 0
+	case "oklch":
+		achromatic = !src.missing[1] && src.v[1] == 0
+	}
+	if !achromatic {
+		return
+	}
+	max := math.Max(srgb[0], math.Max(srgb[1], srgb[2]))
+	min := math.Min(srgb[0], math.Min(srgb[1], srgb[2]))
+	if (max+min)/2 <= 1-1e-7 {
+		return
+	}
+	vals[0] = 180
+	missing[0] = false
+	if target == "hsl" {
+		vals[1] = 0.5
+	} else {
+		vals[1] = min
+		vals[2] = 0
+	}
 }
 
 func channelTokenValue(token string, percentScale float64) (float64, bool, bool) {
@@ -1954,6 +1978,14 @@ func legacyRGBString(c Color, a float64) string {
 }
 
 func SpecifiedColorMixString(value string) (string, bool) {
+	return specifiedColorMixString(value, false)
+}
+
+func SpecifiedColorMixStringPrecise(value string) (string, bool) {
+	return specifiedColorMixString(value, true)
+}
+
+func specifiedColorMixString(value string, precise bool) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	openIdx := strings.IndexByte(trimmed, '(')
 	if openIdx < 1 || !strings.HasSuffix(trimmed, ")") {
@@ -2023,7 +2055,11 @@ func SpecifiedColorMixString(value string) (string, bool) {
 				pctText = tok
 			}
 		}
-		comp, okC := specifiedColorComponentMode(colorStr, preserveDecimalsForSpace(space))
+		preserve := preserveDecimalsForSpace(space)
+		if precise {
+			preserve = true
+		}
+		comp, okC := specifiedColorComponentMode(colorStr, preserve)
 		if !okC {
 			comp = strings.ToLower(strings.TrimSpace(colorStr))
 		}
@@ -2118,6 +2154,14 @@ func extractPercentageToken(arg, colorStr string) string {
 }
 
 func SpecifiedRelativeColorString(value string) (string, bool) {
+	return specifiedRelativeColorString(value, false)
+}
+
+func SpecifiedRelativeColorStringPrecise(value string) (string, bool) {
+	return specifiedRelativeColorString(value, true)
+}
+
+func specifiedRelativeColorString(value string, precise bool) (string, bool) {
 	s := strings.TrimSpace(value)
 	open := strings.IndexByte(s, '(')
 	if open < 1 || !strings.HasSuffix(s, ")") {
@@ -2135,7 +2179,11 @@ func SpecifiedRelativeColorString(value string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	origin, okO := specifiedColorComponentMode(originStr, preserveDecimalsForSpace(space))
+	preserve := preserveDecimalsForSpace(space)
+	if precise {
+		preserve = true
+	}
+	origin, okO := specifiedColorComponentMode(originStr, preserve)
 	if !okO {
 		origin = strings.ToLower(originStr)
 	}

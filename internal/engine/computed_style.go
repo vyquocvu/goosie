@@ -5077,13 +5077,13 @@ func canonicalOpaqueColor(value string) string {
 		return value
 	}
 	if strings.HasPrefix(lower, "color-mix(") && !strings.Contains(lower, "var(") {
-		if s, ok := css.SpecifiedColorMixString(trimmed); ok {
+		if s, ok := css.SpecifiedColorMixStringPrecise(trimmed); ok {
 			return s
 		}
 		return value
 	}
 	if strings.Contains(lower, "from ") {
-		if s, ok := css.SpecifiedRelativeColorString(trimmed); ok {
+		if s, ok := css.SpecifiedRelativeColorStringPrecise(trimmed); ok {
 			return s
 		}
 		return value

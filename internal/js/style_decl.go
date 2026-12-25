@@ -1861,7 +1861,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	}
 	switch key {
 	case "cssText":
-		return s.runtime.vm.ToValue(serializeInlineStyle(inlineStyleAttributeValue(s.node)))
+		return s.runtime.vm.ToValue(specifiedInlineStyleText(inlineStyleAttributeValue(s.node)))
 	case "length":
 		return s.runtime.vm.ToValue(len(inlineStylePropertyNames(s.node)))
 	case "parentRule":
@@ -1903,7 +1903,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 				return s.runtime.vm.ToValue(value)
 			}
 			if value := inlineProperty(s.node, name).value; value != "" {
-				return s.runtime.vm.ToValue(value)
+				return s.runtime.vm.ToValue(specifiedColorReadback(value))
 			}
 			if name == "font-variation-settings" {
 				return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
@@ -1937,7 +1937,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			name := normalizeInlineProperty(call.Arguments[0].String())
 			previous := inlineProperty(s.node, name).value
 			s.replaceProperty(name, "", "", true)
-			return s.runtime.vm.ToValue(previous)
+			return s.runtime.vm.ToValue(specifiedColorReadback(previous))
 		})
 	}
 	if i, err := strconv.Atoi(key); err == nil {
@@ -1970,7 +1970,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 		return s.runtime.vm.ToValue(value)
 	}
 	if value := inlineProperty(s.node, name).value; value != "" {
-		return s.runtime.vm.ToValue(value)
+		return s.runtime.vm.ToValue(specifiedColorReadback(value))
 	}
 	if name == "font-variation-settings" {
 		return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
@@ -2256,6 +2256,19 @@ func validInlineStyleValue(name, value string) bool {
 	return true
 }
 
+func specifiedInlineStyleText(text string) string {
+	decls := parseInlineStyle(text)
+	parts := make([]string, 0, len(decls))
+	for _, decl := range decls {
+		part := decl.name + ": " + specifiedColorReadback(decl.value)
+		if decl.priority != "" {
+			part += " !important"
+		}
+		parts = append(parts, part+";")
+	}
+	return strings.Join(parts, " ")
+}
+
 func serializeInlineStyle(text string) string {
 	decls := parseInlineStyle(text)
 	parts := make([]string, 0, len(decls))
@@ -2325,6 +2338,20 @@ func topLevelColon(text string) int {
 		}
 	}
 	return -1
+}
+
+func specifiedColorReadback(value string) string {
+	lower := strings.ToLower(value)
+	if !strings.Contains(lower, "color-mix(") && !strings.Contains(lower, "from ") {
+		return value
+	}
+	if strings.Contains(lower, "var(") || strings.Contains(lower, "currentcolor") || strings.Contains(lower, "env(") {
+		return value
+	}
+	if s, ok := css.SpecifiedColorComponent(value); ok {
+		return s
+	}
+	return value
 }
 
 func inlineProperty(node *dom.Node, name string) inlineDeclaration {

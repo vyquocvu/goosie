@@ -302,8 +302,5 @@ func prophotoDecode(v float64) float64 {
 
 func rec2020Decode(v float64) float64 {
 	v = clip01(v)
-	if v < 0.08145 {
-		return v / 4.5
-	}
-	return math.Pow((v+0.099296)/1.099296, 1/0.45)
+	return math.Pow(v, 2.4)
 }
