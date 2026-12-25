@@ -112,6 +112,36 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	colRightBorder := float32(0)
+	var colRightStyle *style.ComputedStyle
+	if s.BorderCollapse && colCount > 0 {
+		lines, lineStyles := collapsedColBorderLines(a, id, colCount)
+		cellLeft := make([]float32, colCount)
+		for i := range cells {
+			c := &cells[i]
+			if c.colSpan != 1 || c.col < 0 || c.col >= colCount {
+				continue
+			}
+			if cs := a.Get(c.id).Style; cs != nil {
+				if w := cs.UsedBorderWidths()[3]; w > cellLeft[c.col] {
+					cellLeft[c.col] = w
+				}
+			}
+		}
+		for i := 0; i < colCount; i++ {
+			if lines[i] > cellLeft[i] {
+				d := lines[i] - cellLeft[i]
+				colMin[i] += d
+				colMax[i] += d
+			}
+		}
+		if lines[colCount] > 0 {
+			colMin[colCount-1] += lines[colCount]
+			colMax[colCount-1] += lines[colCount]
+			colRightBorder = lines[colCount]
+			colRightStyle = lineStyles[colCount]
+		}
+	}
 	if colCount == 0 || len(rows) == 0 {
 		emptyTableSize(a, id, s, containingW, captionH)
 		return a.Get(id).H
@@ -778,6 +808,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	obj.W = available + gaps
 	if s.BorderCollapse {
 		obj.BorderRight, obj.CollapsedBorderRight = outerBorder(a, id, cells, colCount)
+		if colRightBorder > obj.BorderRight {
+			obj.BorderRight = colRightBorder
+			obj.CollapsedBorderRight = colRightStyle
+		}
 		obj.BorderBottom, obj.CollapsedBorderBottom = lastRowBorder(a, id, cells, len(rows))
 		obj.W -= obj.BorderRight
 		if obj.W < 0 {
@@ -1313,6 +1347,71 @@ func collapsedTableColumns(a *Arena, id ObjectID, colCount int) []bool {
 	}
 	walk(id, false)
 	return collapsed[:index]
+}
+
+func collapsedColBorderLines(a *Arena, id ObjectID, colCount int) ([]float32, []*style.ComputedStyle) {
+	lines := make([]float32, colCount+1)
+	lineStyles := make([]*style.ComputedStyle, colCount+1)
+	index := 0
+	apply := func(line int, w float32, s *style.ComputedStyle) {
+		if line < 0 || line > colCount {
+			return
+		}
+		if w > lines[line] {
+			lines[line] = w
+			lineStyles[line] = s
+		}
+	}
+	var walk func(pid ObjectID)
+	walk = func(pid ObjectID) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableColumn:
+				ubw := k.Style.UsedBorderWidths()
+				apply(index, ubw[3], k.Style)
+				span := tableSpan(a, kid, "span")
+				if span < 1 {
+					span = 1
+				}
+				end := index + span
+				if end > colCount {
+					end = colCount
+				}
+				apply(end, ubw[1], k.Style)
+				index += span
+			case style.DisplayTableColumnGroup:
+				start := index
+				walk(kid)
+				ubw := k.Style.UsedBorderWidths()
+				if index == start {
+					apply(start, ubw[3], k.Style)
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					end := start + span
+					if end > colCount {
+						end = colCount
+					}
+					apply(end, ubw[1], k.Style)
+					index += span
+				} else {
+					apply(start, ubw[3], k.Style)
+					end := index
+					if end > colCount {
+						end = colCount
+					}
+					apply(end, ubw[1], k.Style)
+				}
+			}
+		}
+	}
+	walk(id)
+	return lines, lineStyles
 }
 
 func hasPercentColumns(percent []float32) bool {
