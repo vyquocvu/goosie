@@ -189,7 +189,7 @@ func TestCSSOMMutationsReachComputedStyleLayoutAndPaintInOneTask(t *testing.T) {
 			name: "grouped rule style write",
 			script: `(function(){
 				document.getElementById('sheet').textContent = '@media screen { #target { color: rgb(1, 2, 3); width: 40px; } }';
-				var style = document.styleSheets[0].cssRules[0].style;
+				var style = document.styleSheets[0].cssRules[0].cssRules[0].style;
 				style.setProperty('color', 'rgb(25, 35, 45)');
 				style.setProperty('width', '72px');
 				var cs = getComputedStyle(document.getElementById('target'));

@@ -33,6 +33,12 @@ type Rule struct {
 	StartingStyle     bool
 	Import            *ImportRule
 	FontPalette       *FontPaletteValuesRule
+	Media             *MediaRule
+}
+
+type MediaRule struct {
+	Condition string
+	Rules     []Rule
 }
 
 type ImportRule struct {

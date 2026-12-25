@@ -2443,13 +2443,15 @@ func (s *ruleStyleDeclaration) store(decls []css.Declaration) {
 		return
 	}
 	replacement := cssRuleSelectorText(rule) + " { " + cssRuleDeclarationText(decls) + " }"
-	text, ok := mutateCSSOMRuleText(info.view.effective, info.index, replacement, false)
+	text, ok := mutateCSSOMRuleTextAtPath(info.view.effective, info.rulePath(), replacement, false)
 	if !ok {
 		return
 	}
 	s.runtime.admitCSSOMText(text)
 	info.view.effective = text
-	info.view.parsed[info.index].Declarations = decls
+	if target := info.rulePtr(); target != nil {
+		target.Declarations = decls
+	}
 	s.runtime.notifyCSSOMChange(info.view)
 }
 

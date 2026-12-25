@@ -90,7 +90,9 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	r.defineInterfaceToStringTag("CSSFontPaletteValuesRule", r.cssFontPaletteValuesRuleProto)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		info := r.requireCSSRuleInfo(call.This)
-		if rule, ok := info.rule(); ok && rule.Import != nil {
+		if rule, ok := info.rule(); ok && rule.Media != nil {
+			return r.vm.ToValue(4)
+		} else if ok && rule.Import != nil {
 			return r.vm.ToValue(3)
 		} else if ok && rule.FeatureValuesRule != nil {
 			return r.vm.ToValue(14)
@@ -119,7 +121,30 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		return r.wrapCSSStyleSheet(info.owner)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.cssRuleProto.DefineAccessorProperty("parentRule", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		r.requireCSSRuleInfo(call.This)
+		info := r.requireCSSRuleInfo(call.This)
+		path := info.rulePath()
+		if len(path) > 1 {
+			prefix := path[:len(path)-1]
+			for object, candidate := range r.cssRuleWrappers {
+				if candidate.view != info.view {
+					continue
+				}
+				candidatePath := candidate.rulePath()
+				if len(candidatePath) != len(prefix) {
+					continue
+				}
+				matched := true
+				for i := range prefix {
+					if candidatePath[i] != prefix[i] {
+						matched = false
+						break
+					}
+				}
+				if matched {
+					return object
+				}
+			}
+		}
 		return goja.Null()
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.cssStyleRuleProto.DefineAccessorProperty("selectorText", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -345,6 +370,7 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	}
 	r.defineConstructor("CSSImportRule", r.cssImportRuleProto)
 	r.defineConstructor("CSSStyleRule", r.cssStyleRuleProto)
+	r.setupCSSMediaRuleProto()
 	r.defineConstructor("CSSStyleDeclaration", r.cssStyleDeclarationProto)
 
 	if r.documentProto != nil {
@@ -756,6 +782,55 @@ func fontFeatureValueInt(value interface{}) (int, bool) {
 }
 
 func cssRulesForCSSOM(text string) []css.Rule {
+	segments := cssomRawSegments(text)
+	hasMedia := false
+	for _, segment := range segments {
+		if cssomMediaSegment(text[segment.start:segment.end]) != nil {
+			hasMedia = true
+			break
+		}
+	}
+	if !hasMedia {
+		return cssRulesForCSSOMFlat(text)
+	}
+	var rules []css.Rule
+	for _, segment := range segments {
+		piece := text[segment.start:segment.end]
+		if media := cssomMediaSegment(piece); media != nil {
+			rules = append(rules, *media)
+			continue
+		}
+		rules = append(rules, cssRulesForCSSOMFlat(piece)...)
+	}
+	return rules
+}
+
+func cssomMediaSegment(piece string) *css.Rule {
+	trimmed := strings.TrimSpace(piece)
+	for strings.HasPrefix(trimmed, "/*") {
+		end := strings.Index(trimmed[2:], "*/")
+		if end < 0 {
+			return nil
+		}
+		trimmed = strings.TrimSpace(trimmed[end+4:])
+	}
+	if len(trimmed) <= len("@media") || !strings.EqualFold(trimmed[:len("@media")], "@media") {
+		return nil
+	}
+	next := trimmed[len("@media")]
+	if isIdentByte(next) || next == '-' {
+		return nil
+	}
+	open, close := cssomBlockBodyRange(trimmed)
+	if open < 0 || close < 0 || open == 0 || trimmed[open-1] != '{' {
+		return nil
+	}
+	condition := strings.TrimSpace(trimmed[len("@media") : open-1])
+	inner := cssRulesForCSSOM(trimmed[open:close])
+	return &css.Rule{SelectorStrs: []string{"@media"}, Media: &css.MediaRule{Condition: condition, Rules: inner}}
+}
+
+func cssRulesForCSSOMFlat(text string) []css.Rule {
 	parsed := css.Parse(text)
 	imports := make([]css.Rule, 0, len(parsed.Imports))
 	for i := range parsed.Imports {
@@ -1041,16 +1116,24 @@ func (st *mediaListState) deleteMedium(medium string) bool {
 }
 
 func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object {
+	return r.wrapCSSRuleAtPath(view, []int{index})
+}
+
+func (r *Runtime) wrapCSSRuleAtPath(view *cachedCSSRules, path []int) *goja.Object {
 	obj := r.vm.NewObject()
 	_ = obj.SetPrototype(r.cssStyleRuleProto)
 	if r.cssRuleWrappers == nil {
 		r.cssRuleWrappers = make(map[*goja.Object]cssRuleInfo)
 	}
-	info := cssRuleInfo{view: view, index: index}
+	info := cssRuleInfo{view: view, index: path[0], path: append([]int(nil), path...)}
 	if view != nil {
 		info.owner = view.owner
 	}
-	if rule, ok := info.rule(); ok && rule.Import != nil {
+	if rule, ok := info.rule(); ok && rule.Media != nil {
+		if r.cssMediaRuleProto != nil {
+			_ = obj.SetPrototype(r.cssMediaRuleProto)
+		}
+	} else if rule, ok := info.rule(); ok && rule.Import != nil {
 		if r.cssImportRuleProto != nil {
 			_ = obj.SetPrototype(r.cssImportRuleProto)
 		}
@@ -1069,14 +1152,45 @@ type cssRuleInfo struct {
 	owner       *dom.Node
 	view        *cachedCSSRules
 	index       int
+	path        []int
 	importState *cssImportRuleState
 }
 
+func (i cssRuleInfo) rulePath() []int {
+	if len(i.path) > 0 {
+		return i.path
+	}
+	return []int{i.index}
+}
+
+func (i cssRuleInfo) rulePtr() *css.Rule {
+	if i.view == nil {
+		return nil
+	}
+	path := i.rulePath()
+	rules := i.view.parsed
+	var current *css.Rule
+	for depth, index := range path {
+		if index < 0 || index >= len(rules) {
+			return nil
+		}
+		current = &rules[index]
+		if depth < len(path)-1 {
+			if current.Media == nil {
+				return nil
+			}
+			rules = current.Media.Rules
+		}
+	}
+	return current
+}
+
 func (i cssRuleInfo) rule() (css.Rule, bool) {
-	if i.view == nil || i.index < 0 || i.index >= len(i.view.parsed) {
+	rule := i.rulePtr()
+	if rule == nil {
 		return css.Rule{}, false
 	}
-	return i.view.parsed[i.index], true
+	return *rule, true
 }
 
 func (i cssRuleInfo) sheetObject() *goja.Object {
@@ -1159,7 +1273,7 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 		panic(r.domError("SyntaxError", "Failed to set the 'selectorText' property on 'CSSStyleRule': The selector provided is invalid."))
 	}
 	replacement := cssRuleSelectorText(parsed.Rules[0]) + " { " + cssRuleDeclarationText(rule.Declarations) + " }"
-	text, ok := mutateCSSOMRuleText(info.view.effective, info.index, replacement, false)
+	text, ok := mutateCSSOMRuleTextAtPath(info.view.effective, info.rulePath(), replacement, false)
 	if !ok {
 		return
 	}
@@ -2425,6 +2539,20 @@ func isHexDigit(c byte) bool {
 }
 
 func cssRuleStyleText(rule css.Rule) string {
+	if rule.Media != nil {
+		head := "@media"
+		if rule.Media.Condition != "" {
+			head += " " + rule.Media.Condition
+		}
+		if len(rule.Media.Rules) == 0 {
+			return head + " { }"
+		}
+		parts := make([]string, len(rule.Media.Rules))
+		for i, inner := range rule.Media.Rules {
+			parts[i] = cssRuleStyleText(inner)
+		}
+		return head + " { " + strings.Join(parts, " ") + " }"
+	}
 	if rule.FontPalette != nil {
 		return cssFontPaletteRuleText(*rule.FontPalette)
 	}

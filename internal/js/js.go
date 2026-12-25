@@ -333,6 +333,11 @@ type Runtime struct {
 	cssRuleProto                       *goja.Object
 	cssStyleRuleProto                  *goja.Object
 	cssImportRuleProto                 *goja.Object
+	cssGroupingRuleProto               *goja.Object
+	cssMediaRuleProto                  *goja.Object
+	cssMediaInnerRules                 map[*goja.Object][]*goja.Object
+	cssMediaInnerLists                 map[*goja.Object]goja.Value
+	cssMediaRuleLists                  map[*goja.Object]goja.Value
 	cssFontFeatureValuesRuleProto      *goja.Object
 	cssFontPaletteValuesRuleProto      *goja.Object
 	windowProto                        *goja.Object

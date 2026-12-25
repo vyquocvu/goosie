@@ -378,6 +378,35 @@ func (r *Runtime) cssRuleListForSheetValue(value goja.Value) goja.Value {
 	return r.cssRuleList(r.sheetOwner(value))
 }
 
+func (r *Runtime) shiftCSSRulePaths(view *cachedCSSRules, prefix []int, at int, delta int, strict bool) {
+	for object, info := range r.cssRuleWrappers {
+		if info.view != view {
+			continue
+		}
+		path := info.rulePath()
+		if len(path) <= len(prefix) {
+			continue
+		}
+		matched := true
+		for i := range prefix {
+			if path[i] != prefix[i] {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		index := path[len(prefix)]
+		if (strict && index > at) || (!strict && index >= at) {
+			path[len(prefix)] = index + delta
+			info.path = append([]int(nil), path...)
+			info.index = path[0]
+			r.cssRuleWrappers[object] = info
+		}
+	}
+}
+
 func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 	if view == nil {
 		return
@@ -385,6 +414,9 @@ func (r *Runtime) resetSheetRuleView(view *cachedCSSRules, text string) {
 	for object, info := range r.cssRuleWrappers {
 		if info.view == view {
 			delete(r.cssRuleWrappers, object)
+			delete(r.cssMediaInnerRules, object)
+			delete(r.cssMediaInnerLists, object)
+			delete(r.cssMediaRuleLists, object)
 		}
 	}
 	view.effective = text
@@ -600,12 +632,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
 		}
 		at := int(index)
-		for object, info := range r.cssRuleWrappers {
-			if info.view == view && info.index >= at {
-				info.index++
-				r.cssRuleWrappers[object] = info
-			}
-		}
+		r.shiftCSSRulePaths(view, nil, at, 1, false)
 		palette := parsed.FontPalettes[0]
 		rule := css.Rule{SelectorStrs: []string{"@font-palette-values"}, FontPalette: &palette}
 		view.parsed = append(view.parsed, css.Rule{})
@@ -623,12 +650,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
 		}
 		at := int(index)
-		for object, info := range r.cssRuleWrappers {
-			if info.view == view && info.index >= at {
-				info.index++
-				r.cssRuleWrappers[object] = info
-			}
-		}
+		r.shiftCSSRulePaths(view, nil, at, 1, false)
 		feature := parsed.FontFeatureValues[0]
 		rule := css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values, FeatureValuesRule: &feature}
 		view.parsed = append(view.parsed, css.Rule{})
@@ -646,12 +668,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
 		}
 		at := int(index)
-		for object, info := range r.cssRuleWrappers {
-			if info.view == view && info.index >= at {
-				info.index++
-				r.cssRuleWrappers[object] = info
-			}
-		}
+		r.shiftCSSRulePaths(view, nil, at, 1, false)
 		rule := css.Rule{SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(parsed.FontFaces[0].Declarations)}
 		view.parsed = append(view.parsed, css.Rule{})
 		copy(view.parsed[at+1:], view.parsed[at:])
@@ -688,12 +705,7 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 		panic(r.domError("SyntaxError", "Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '"+source+"'."))
 	}
 	at := int(index)
-	for object, info := range r.cssRuleWrappers {
-		if info.view == view && info.index >= at {
-			info.index++
-			r.cssRuleWrappers[object] = info
-		}
-	}
+	r.shiftCSSRulePaths(view, nil, at, 1, false)
 	view.effective = text
 	view.parsed = next
 	view.rules = append(view.rules, nil)
@@ -807,12 +819,7 @@ func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
 		at := int(index)
 		view.parsed = append(view.parsed[:at], view.parsed[at+1:]...)
 		view.rules = append(view.rules[:at], view.rules[at+1:]...)
-		for object, info := range r.cssRuleWrappers {
-			if info.view == view && info.index > at {
-				info.index--
-				r.cssRuleWrappers[object] = info
-			}
-		}
+		r.shiftCSSRulePaths(view, nil, at, -1, true)
 		if len(view.parsed) == 0 {
 			view.effective = ""
 		}
@@ -836,14 +843,13 @@ func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
 	removed := view.rules[at]
 	if info, ok := r.cssRuleWrappers[removed]; ok {
 		info.index = -1
+		info.path = nil
 		r.cssRuleWrappers[removed] = info
 	}
-	for object, info := range r.cssRuleWrappers {
-		if info.view == view && info.index > at {
-			info.index--
-			r.cssRuleWrappers[object] = info
-		}
-	}
+	delete(r.cssMediaInnerRules, removed)
+	delete(r.cssMediaInnerLists, removed)
+	delete(r.cssMediaRuleLists, removed)
+	r.shiftCSSRulePaths(view, nil, at, -1, true)
 	view.effective = text
 	view.parsed = next
 	view.rules = append(view.rules[:at], view.rules[at+1:]...)
@@ -858,8 +864,19 @@ type cssomTextSegment struct {
 }
 
 func cssomTextSegments(text string, ruleCount int) ([]cssomTextSegment, bool) {
-	var segments []cssomTextSegment
+	segments := cssomRawSegments(text)
 	ruleStart := 0
+	for i := range segments {
+		count := len(cssRulesForCSSOM(text[segments[i].start:segments[i].end]))
+		segments[i].ruleStart = ruleStart
+		segments[i].ruleCount = count
+		ruleStart += count
+	}
+	return segments, ruleStart == ruleCount
+}
+
+func cssomRawSegments(text string) []cssomTextSegment {
+	var segments []cssomTextSegment
 	for i := 0; i < len(text); {
 		start := i
 		for i < len(text) {
@@ -878,7 +895,7 @@ func cssomTextSegments(text string, ruleCount int) ([]cssomTextSegment, bool) {
 			break
 		}
 		if i >= len(text) {
-			segments = append(segments, cssomTextSegment{start: start, end: i, ruleStart: ruleStart})
+			segments = append(segments, cssomTextSegment{start: start, end: i})
 			break
 		}
 		quote := byte(0)
@@ -936,11 +953,9 @@ func cssomTextSegments(text string, ruleCount int) ([]cssomTextSegment, bool) {
 			i++
 		}
 	segmentDone:
-		count := cssomStylesheetRuleCount(css.Parse(text[start:i]))
-		segments = append(segments, cssomTextSegment{start: start, end: i, ruleStart: ruleStart, ruleCount: count})
-		ruleStart += count
+		segments = append(segments, cssomTextSegment{start: start, end: i})
 	}
-	return segments, ruleStart == ruleCount
+	return segments
 }
 
 func isCSSOMSpace(c byte) bool {
@@ -956,9 +971,33 @@ func cssomSegmentForRule(segments []cssomTextSegment, index int) (cssomTextSegme
 	return cssomTextSegment{}, false
 }
 
+func insertCSSOMRuleTextAtPath(text string, path []int, index int, rule string) (string, bool) {
+	if len(path) == 0 {
+		return insertCSSOMRuleText(text, index, rule)
+	}
+	count := len(cssRulesForCSSOM(text))
+	segments, ok := cssomTextSegments(text, count)
+	if !ok {
+		return "", false
+	}
+	segment, ok := cssomSegmentForRule(segments, path[0])
+	if !ok {
+		return "", false
+	}
+	piece := text[segment.start:segment.end]
+	open, close := cssomBlockBodyRange(piece)
+	if open < 0 || close < 0 {
+		return "", false
+	}
+	next, ok := insertCSSOMRuleTextAtPath(piece[open:close], path[1:], index, rule)
+	if !ok {
+		return "", false
+	}
+	return text[:segment.start] + piece[:open] + next + piece[close:] + text[segment.end:], true
+}
+
 func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
-	parsed := css.Parse(text)
-	count := cssomStylesheetRuleCount(parsed)
+	count := len(cssRulesForCSSOM(text))
 	if index < 0 || index > count {
 		return "", false
 	}
@@ -980,20 +1019,29 @@ func insertCSSOMRuleText(text string, index int, rule string) (string, bool) {
 }
 
 func mutateCSSOMRuleText(text string, index int, replacement string, remove bool) (string, bool) {
-	parsed := css.Parse(text)
-	count := cssomStylesheetRuleCount(parsed)
-	if index < 0 || index >= count {
+	return mutateCSSOMRuleTextAtPath(text, []int{index}, replacement, remove)
+}
+
+func mutateCSSOMRuleTextAtPath(text string, path []int, replacement string, remove bool) (string, bool) {
+	if len(path) == 0 {
+		return "", false
+	}
+	count := len(cssRulesForCSSOM(text))
+	if path[0] < 0 || path[0] >= count {
 		return "", false
 	}
 	segments, ok := cssomTextSegments(text, count)
 	if !ok {
 		return "", false
 	}
-	segment, ok := cssomSegmentForRule(segments, index)
+	segment, ok := cssomSegmentForRule(segments, path[0])
 	if !ok {
 		return "", false
 	}
-	if segment.ruleCount == 1 {
+	if len(path) == 1 {
+		if segment.ruleCount != 1 {
+			return "", false
+		}
 		if remove {
 			return text[:segment.start] + text[segment.end:], true
 		}
@@ -1005,7 +1053,7 @@ func mutateCSSOMRuleText(text string, index int, replacement string, remove bool
 		return "", false
 	}
 	body := piece[open:close]
-	next, ok := mutateCSSOMRuleText(body, index-segment.ruleStart, replacement, remove)
+	next, ok := mutateCSSOMRuleTextAtPath(body, path[1:], replacement, remove)
 	if !ok {
 		return "", false
 	}

@@ -181,7 +181,10 @@ type cachedCSSRuleList struct {
 }
 
 func (r *Runtime) newCSSRuleList(view *cachedCSSRules) goja.Value {
-	items := func() []*goja.Object { return view.rules }
+	return r.newCSSRuleListItems(func() []*goja.Object { return view.rules })
+}
+
+func (r *Runtime) newCSSRuleListItems(items func() []*goja.Object) goja.Value {
 	target := r.vm.NewObject()
 	_ = target.SetPrototype(r.cssomCollectionProto("CSSRuleList"))
 	return r.cssomCollection(r.vm.ToValue(r.vm.NewProxy(target, &goja.ProxyTrapConfig{
