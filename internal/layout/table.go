@@ -21,6 +21,32 @@ type tableRow struct {
 	cells []ObjectID
 }
 
+func cellHasNonReplacedPctHeight(a *Arena, id ObjectID) bool {
+	obj := a.Get(id)
+	if obj == nil {
+		return false
+	}
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k == nil || k.Style == nil {
+			continue
+		}
+		if isReplacedElement(k) {
+			continue
+		}
+		s := k.Style
+		if isPctLength(s.Height) || s.HeightCalc.FuncHasPercent() ||
+			isPctLength(s.MinHeight) || s.MinHeightCalc.FuncHasPercent() ||
+			isPctLength(s.MaxHeight) && s.MaxHeight >= 0 {
+			return true
+		}
+		if cellHasNonReplacedPctHeight(a, kid) {
+			return true
+		}
+	}
+	return false
+}
+
 func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	obj := a.Get(id)
 	s := obj.Style
@@ -776,7 +802,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		grow := inner - cell.H
 		cell.H = inner
-		if grow != 0 && !spanHasCollapsed && c.col >= 0 && c.col < colCount {
+		if grow != 0 && !spanHasCollapsed && c.col >= 0 && c.col < colCount && cellHasNonReplacedPctHeight(a, c.id) {
 			cellW := colW[c.col]
 			for col := c.col + 1; col < c.col+c.colSpan && col < colCount; col++ {
 				cellW += colW[col] + spacingH
@@ -1762,7 +1788,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
-			if isReplacedElement(k) && !k.Style.WidthCalc.Set && k.Style.Width <= 0 {
+			if k.Node != nil && k.Node.Data == "input" && isReplacedElement(k) && !k.Style.WidthCalc.Set && k.Style.Width <= 0 {
 				if rw, _, ok := replacedSize(a, k, a.ViewportW); ok && rw > 0 {
 					subMax = rw
 					subMin = rw

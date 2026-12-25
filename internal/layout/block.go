@@ -5712,7 +5712,7 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 	if obj.Node != nil && obj.Node.Data == "img" && isPctLength(s.Height) {
 	}
 	heightVal := resolveBoxHeight(a, s, containingH)
-	if heightVal < 0 && containingH < 0 && (isPctLength(s.Height) || s.HeightCalc.FuncHasPercent()) &&
+	if heightVal < 0 && containingH < 0 && !isReplacedElement(obj) && (isPctLength(s.Height) || s.HeightCalc.FuncHasPercent()) &&
 		(s.OverflowY == style.OverflowAuto || s.OverflowY == style.OverflowScroll || s.Overflow == style.OverflowAuto || s.Overflow == style.OverflowScroll) &&
 		obj.Parent != 0 && a.Get(obj.Parent).Style != nil && a.Get(obj.Parent).Style.Display == style.DisplayTableCell {
 		heightVal = 0
