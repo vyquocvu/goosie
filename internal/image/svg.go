@@ -303,6 +303,14 @@ func svgViewport(el xml.StartElement) (int, int, error) {
 	}
 	w, wOk := svgLength(svgAttr(el, "width"), 0)
 	h, hOk := svgLength(svgAttr(el, "height"), 0)
+	wPct := strings.HasSuffix(strings.TrimSpace(svgAttr(el, "width")), "%")
+	hPct := strings.HasSuffix(strings.TrimSpace(svgAttr(el, "height")), "%")
+	if wPct {
+		w, wOk = 0, false
+	}
+	if hPct {
+		h, hOk = 0, false
+	}
 	if (!wOk || w <= 0) || (!hOk || h <= 0) {
 		vb := strings.Fields(svgAttr(el, "viewBox"))
 		if len(vb) == 4 {
@@ -313,7 +321,7 @@ func svgViewport(el xml.StartElement) (int, int, error) {
 					} else if (!hOk || h <= 0) && wOk && w > 0 {
 						h = w * vh / vw
 					} else if (!wOk || w <= 0) && (!hOk || h <= 0) {
-						if svgAttr(el, "width") == "" && svgAttr(el, "height") == "" {
+						if (svgAttr(el, "width") == "" && svgAttr(el, "height") == "") || wPct || hPct {
 							w = defaultSVGSize
 							h = math.Round(w * vh / vw)
 						} else {
