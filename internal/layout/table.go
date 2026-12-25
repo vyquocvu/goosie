@@ -508,6 +508,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	colMin, colMax, colFixed := columnExtents(a, id, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	mergedCols := mergedEmptyCols(a, id, cells, colCount, intrinsicContainingW, !s.BorderCollapse && !fixedLayout)
+	for i := range mergedCols {
+		if mergedCols[i] && i < len(colMin) {
+			colMin[i] = 0
+			colMax[i] = 0
+		}
+	}
 	colRightBorder := float32(0)
 	var colRightStyle *style.ComputedStyle
 	if s.BorderCollapse && colCount > 0 {
@@ -659,8 +666,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 
 	visibleCols := colCount
-	for _, collapsedCol := range collapsedTableColumns(a, id, colCount) {
-		if collapsedCol {
+	collapsedForGaps := collapsedTableColumns(a, id, colCount)
+	for i := 0; i < colCount; i++ {
+		if (i < len(collapsedForGaps) && collapsedForGaps[i]) || (i < len(mergedCols) && mergedCols[i]) {
 			visibleCols--
 		}
 	}
@@ -670,6 +678,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		available = contentW
 	}
 	percent := tableColumnPercents(a, id, cells, colCount)
+	for i := range percent {
+		if i < len(mergedCols) && mergedCols[i] {
+			percent[i] = 0
+		}
+	}
 	var fixedSpec, fixedPct, fixedPctChrome []float32
 	var fixedSpan []bool
 	if fixedLayout {
@@ -844,6 +857,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				hasOrigin[i] = true
 			}
 		}
+		for i := range hasOrigin {
+			if i < len(mergedCols) && mergedCols[i] {
+				hasOrigin[i] = false
+				colMin[i] = 0
+				colMax[i] = 0
+			}
+		}
 		colW = assignAutoColumns(colMin, colMax, colFixed, percent, available, hasOrigin)
 	}
 	collapsedCols := collapsedTableColumns(a, id, colCount)
@@ -904,7 +924,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	for i := range colX {
 		colX[i] = x
 		x += colW[i]
-		if i >= len(collapsedCols) || !collapsedCols[i] {
+		if (i >= len(collapsedCols) || !collapsedCols[i]) && (i >= len(mergedCols) || !mergedCols[i]) {
 			x += spacingH
 		}
 	}
@@ -1036,8 +1056,17 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			cell.X = colX[c.col]
 			cell.Y = rowY
 			cellW := colW[c.col]
-			for col := c.col + 1; col < c.col+c.colSpan && col < colCount; col++ {
-				cellW += colW[col] + spacingH
+			visibleSpan := 0
+			for col := c.col; col < c.col+c.colSpan && col < colCount; col++ {
+				if col > c.col {
+					cellW += colW[col]
+				}
+				if col >= len(mergedCols) || !mergedCols[col] {
+					visibleSpan++
+				}
+			}
+			if visibleSpan > 1 {
+				cellW += spacingH * float32(visibleSpan-1)
 			}
 			if s.BorderCollapse {
 				cellW += cell.Style.UsedBorderWidths()[1]
@@ -1378,7 +1407,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if rowsH < 0 {
 		rowsH = 0
 	}
-	layoutTableColumns(a, id, colX, colW, spacingH, s.BorderCollapse, collapsedCols, rowsTop, rowsH)
+	layoutTableColumns(a, id, colX, colW, spacingH, s.BorderCollapse, collapsedCols, mergedCols, rowsTop, rowsH)
 
 	// Position empty row groups (no rows) that were not sized above.
 	var positionEmptyGroups func(parentID ObjectID)
@@ -1450,8 +1479,17 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		cell.H = inner
 		if grow != 0 && !spanHasCollapsed && c.col >= 0 && c.col < colCount && cellHasNonReplacedPctHeight(a, c.id) {
 			cellW := colW[c.col]
-			for col := c.col + 1; col < c.col+c.colSpan && col < colCount; col++ {
-				cellW += colW[col] + spacingH
+			visibleSpan := 0
+			for col := c.col; col < c.col+c.colSpan && col < colCount; col++ {
+				if col > c.col {
+					cellW += colW[col]
+				}
+				if col >= len(mergedCols) || !mergedCols[col] {
+					visibleSpan++
+				}
+			}
+			if visibleSpan > 1 {
+				cellW += spacingH * float32(visibleSpan-1)
 			}
 			if s.BorderCollapse && cell.Style != nil {
 				cellW += cell.Style.UsedBorderWidths()[1]
@@ -1594,7 +1632,7 @@ func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, 
 	obj.H = h
 }
 
-func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacingH float32, collapse bool, collapsedCols []bool, rowsTop, rowsH float32) {
+func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacingH float32, collapse bool, collapsedCols []bool, mergedCols []bool, rowsTop, rowsH float32) {
 	colCount := len(colW)
 	index := 0
 	var walk func(pid ObjectID)
@@ -1638,7 +1676,7 @@ func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacin
 						// add spacing between visible columns inside the span
 						visible := 0
 						for i := start; i < end; i++ {
-							if i >= len(collapsedCols) || !collapsedCols[i] {
+							if (i >= len(collapsedCols) || !collapsedCols[i]) && (i >= len(mergedCols) || !mergedCols[i]) {
 								visible++
 							}
 						}
@@ -1668,7 +1706,7 @@ func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacin
 					if !collapse {
 						visible := 0
 						for i := groupStart; i < groupEnd; i++ {
-							if i >= len(collapsedCols) || !collapsedCols[i] {
+							if (i >= len(collapsedCols) || !collapsedCols[i]) && (i >= len(mergedCols) || !mergedCols[i]) {
 								visible++
 							}
 						}
@@ -1879,6 +1917,81 @@ func cellByRef(cells []tableCell, id ObjectID) *tableCell {
 		}
 	}
 	return nil
+}
+
+func mergedEmptyCols(a *Arena, id ObjectID, cells []tableCell, colCount int, containingW float32, enabled bool) []bool {
+	merged := make([]bool, colCount)
+	if !enabled || colCount == 0 {
+		return merged
+	}
+	hasOrigin := make([]bool, colCount)
+	for i := range cells {
+		if cells[i].col >= 0 && cells[i].col < colCount {
+			hasOrigin[cells[i].col] = true
+		}
+	}
+	var colSpec, colPct []float32
+	if id != 0 {
+		colSpec, colPct = tableColumnElementSpecs(a, id, containingW)
+	}
+	explicitStart := make([]bool, colCount)
+	if id != 0 {
+		index := 0
+		var walk func(pid ObjectID)
+		walk = func(pid ObjectID) {
+			for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+				k := a.Get(kid)
+				if k.Style == nil {
+					continue
+				}
+				switch k.Style.Display {
+				case style.DisplayTableColumn:
+					if index < colCount {
+						explicitStart[index] = true
+					}
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					index += span
+				case style.DisplayTableColumnGroup:
+					hasColumns := false
+					for c := k.FirstKid; c != 0; c = a.Get(c).NextSibling {
+						if cs := a.Get(c).Style; cs != nil && (cs.Display == style.DisplayTableColumn || cs.Display == style.DisplayTableColumnGroup) {
+							hasColumns = true
+							break
+						}
+					}
+					if hasColumns {
+						walk(kid)
+						continue
+					}
+					if index < colCount {
+						explicitStart[index] = true
+					}
+					span := tableSpan(a, kid, "span")
+					if span < 1 {
+						span = 1
+					}
+					index += span
+				}
+			}
+		}
+		walk(id)
+	}
+	for i := 0; i < colCount; i++ {
+		if hasOrigin[i] || explicitStart[i] {
+			continue
+		}
+		if i < len(colSpec) && colSpec[i] > 0 {
+			continue
+		}
+		if i < len(colPct) && colPct[i] > 0 {
+			continue
+		}
+		merged[i] = true
+	}
+	return merged
 }
 
 func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, fixed []bool, colCount int, containingW float32) ([]float32, []float32, []bool, int) {
@@ -2146,6 +2259,7 @@ func columnExtents(a *Arena, id ObjectID, cells []tableCell, colCount int, spaci
 			hasOrigin[i] = true
 		}
 	}
+	mergedCols := mergedEmptyCols(a, id, cells, colCount, containingW, !collapse && firstFixedRow < 0)
 	for i := range cells {
 		c := &cells[i]
 		c.minW, c.maxW, c.maxWCons, c.fixedW, c.pctW = cellMeasures(a, c.id, collapse, containingW, firstFixedRow >= 0)
@@ -2257,10 +2371,16 @@ func columnExtents(a *Arena, id ObjectID, cells []tableCell, colCount int, spaci
 			}
 			idxs := make([]int, 0, covered)
 			for col := c.col; col < int(end); col++ {
+				if col < len(mergedCols) && mergedCols[col] {
+					continue
+				}
 				idxs = append(idxs, col)
 			}
 			distribute := func(needRaw float32, isMin bool, widths []float32) {
-				need := needRaw - spacingH*float32(covered-1)
+				if len(idxs) == 0 {
+					return
+				}
+				need := needRaw - spacingH*float32(len(idxs)-1)
 				if need < 0 {
 					need = 0
 				}
