@@ -2240,7 +2240,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 						targetY = lineY[l] + mTop + spare/2
 						apply = true
 					default:
-						if wrapReverse && !flexWritingVertical(obj.Style) {
+						if wrapReverse {
 							targetY = lineY[l] + mTop + spare
 							apply = true
 						}
@@ -3145,12 +3145,6 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	if n == 0 {
 		return 0
 	}
-	if reverse := obj.Style.FlexDirection == style.FlexColumnReverse; reverse {
-		for l, r := 0, n-1; l < r; l, r = l+1, r-1 {
-			items[l], items[r] = items[r], items[l]
-		}
-	}
-
 	availForItems := contentH - flexMainScrollbarGutter(obj.Style, true) - vMargins - gap*float32(n-1)
 	if availForItems < 0 {
 		availForItems = 0
@@ -3665,6 +3659,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if len(line) == 0 {
 			continue
+		}
+		if mainReverse {
+			for l2, r2 := 0, len(line)-1; l2 < r2; l2, r2 = l2+1, r2-1 {
+				line[l2], line[r2] = line[r2], line[l2]
+			}
 		}
 		var lineBasis, lineMargins, lineGrow float32
 		for _, i := range line {

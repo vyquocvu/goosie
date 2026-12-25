@@ -122,8 +122,8 @@ func TestFlexColumnWrapBreaksLines(t *testing.T) {
 	if len(divs) != 7 {
 		t.Fatalf("found %d divs, want 7 (container + 6 items)", len(divs))
 	}
-	if !almostEqual(divs[6].X, 0) || !almostEqual(divs[6].W, 100) {
-		t.Errorf("f = {X:%v W:%v}, want the 100px first line", divs[6].X, divs[6].W)
+	if !almostEqual(divs[6].X, 200) || !almostEqual(divs[6].W, 100) {
+		t.Errorf("f = {X:%v W:%v}, want the 100px third line", divs[6].X, divs[6].W)
 	}
 	xs := map[float32]bool{}
 	for _, d := range divs[1:] {
