@@ -420,6 +420,10 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 							}
 						}
 						clearInlineLaidOut(a, kid)
+						if ps := k.Style; ps != nil && (ps.Display == style.DisplayTable || ps.Display == style.DisplayInlineTable) {
+							w = k.W
+							hasExtent = true
+						}
 						if hasExtent {
 							k.W = w
 							k = a.Get(kid)
@@ -1396,6 +1400,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		switch {
 		case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
 			basis = flexBasisIntrinsicW(a, items[i].id, s.FlexBasisIntrinsic, contentW)
+		case strings.EqualFold(strings.TrimSpace(s.FlexBasisRaw), "content"):
 		case s.FlexBasis >= 0:
 			basis = s.FlexBasis
 			if isPctLength(s.Width) {
@@ -1501,6 +1506,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		if candidate := flexPctFixedTableW(a, items[i].id, contentW); candidate > contentWidth {
 			contentWidth = candidate
 			items[i].blockKids = true
+		}
+		if isPctFixedTable(it.Style) {
+			contentWidth = maxFlexMeasureWidth
+			items[i].pct = -10000 - it.Style.Width
 		}
 		if flexWritingVertical(it.Style) && inlineVerticalEligible(a, items[i].id) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !it.Style.WidthCalc.Set {
 			if w := verticalLineBlockExtentStretched(a, items[i].id, contentH, definiteCross, alignItems, contentH); w > 0 {
@@ -4346,6 +4355,7 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 		!flexMainIsColumn(obj.Style) {
 		return rowFlexMinContent(a, id)
 	}
+	tableMinW, _, isTable := tableIntrinsicWidths(a, id)
 	var walk func(ObjectID, bool) (float32, float32)
 	walk = func(cid ObjectID, nowrap bool) (float32, float32) {
 		wrapItems := false
@@ -4459,6 +4469,9 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 	m, run := walk(id, noWrapStyle(a.Get(id).Style))
 	if run > m {
 		m = run
+	}
+	if isTable && tableMinW > m {
+		m = tableMinW
 	}
 	return m
 }
@@ -4638,6 +4651,7 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 	if !probed && blockifiesChildren(obj.Style) {
 		return 0
 	}
+	_, tableMaxW, isTable := tableIntrinsicWidths(a, id)
 	origin := obj.X + obj.BorderLeft + obj.PaddingLeft
 	right := origin
 	var walk func(ObjectID, float32) float32
@@ -4705,6 +4719,12 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 						continue
 					}
 				}
+				if isPctFixedTable(k.Style) {
+					if w := origin + trail + lead + maxFlexMeasureWidth + trailBox; w > right {
+						right = w
+					}
+					continue
+				}
 				if own := declaredOuterW(k.Style); own >= 0 {
 					if w := origin + trail + lead + own + trailBox; w > right {
 						right = w
@@ -4753,6 +4773,9 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 	w := right - origin
 	if w < 0 {
 		w = 0
+	}
+	if isTable && tableMaxW > w {
+		w = tableMaxW
 	}
 	return clampIntrinsicContentWidth(a, obj, w)
 }
@@ -4940,6 +4963,8 @@ func flexIntrinsicBaseInner(a *Arena, kid ObjectID, k *Object, maxInner float32)
 	switch {
 	case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
 		base = flexBasisIntrinsicW(a, kid, s.FlexBasisIntrinsic, -1)
+	case strings.EqualFold(strings.TrimSpace(s.FlexBasisRaw), "content"):
+		base = maxInner
 	case s.FlexBasis >= 0:
 		base = s.FlexBasis
 		if s.BoxSizing == style.BoxSizingBorderBox {
@@ -5353,7 +5378,7 @@ func rowFlexIntrinsic(a *Arena, id ObjectID, useMin bool) float32 {
 		case chosen > 0:
 			inner = it.base + it.grow*chosen
 		case chosen < 0:
-			if it.shrink > 0 {
+			if it.shrink > 0 || (useMin && it.base >= maxFlexMeasureWidth) {
 				inner = it.minContrib
 			} else {
 				inner = it.base

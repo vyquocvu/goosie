@@ -508,6 +508,14 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	colMin, colMax, colFixed := columnExtents(a, id, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
+	if colCount == 0 {
+		if resolveBoxWidth(a, s, containingW) < 0 && s.WidthIntrinsic == style.IntrinsicSizeNone {
+			spacingH = 0
+		}
+		if resolveBoxHeight(a, s, definiteH(a, obj.Parent)) < 0 && obj.DefiniteH < 0 {
+			spacingV = 0
+		}
+	}
 	mergedCols := mergedEmptyCols(a, id, cells, colCount, intrinsicContainingW, !s.BorderCollapse && !fixedLayout)
 	for i := range mergedCols {
 		if mergedCols[i] && i < len(colMin) {
@@ -3378,6 +3386,7 @@ func quirksCellAutoWidth(a *Arena, id ObjectID) bool {
 }
 
 func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, maxW float32) {
+	tableMinW, tableMaxW, isTable := tableIntrinsicWidths(a, id)
 	cur := float32(0)
 	pending := float32(0)
 	imgRun := float32(0)
@@ -3484,7 +3493,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		} else {
 			subMin, subMax = measureInlineContentQuirk(a, kid, noWrapImgs)
 		}
-		if ps := a.Get(id).Style; ps != nil && (ps.Display == style.DisplayFlex || ps.Display == style.DisplayInlineFlex) && !flexMainIsColumn(ps) && isPctFixedTable(k.Style) && subMax < maxFlexMeasureWidth {
+		if ps := a.Get(id).Style; ps != nil && (ps.Display == style.DisplayFlex || ps.Display == style.DisplayInlineFlex || ps.Display == style.DisplayTableCell) && !flexMainIsColumn(ps) && isPctFixedTable(k.Style) && subMax < maxFlexMeasureWidth {
 			subMax = maxFlexMeasureWidth
 		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
@@ -3537,6 +3546,14 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		pending = 0
 	}
 	flush()
+	if isTable {
+		if tableMinW > minW {
+			minW = tableMinW
+		}
+		if tableMaxW > maxW {
+			maxW = tableMaxW
+		}
+	}
 	return minW, maxW
 }
 
@@ -3562,6 +3579,75 @@ func declaredOuterW(s *style.ComputedStyle) float32 {
 		}
 	}
 	return w
+}
+
+func tableIntrinsicWidths(a *Arena, id ObjectID) (float32, float32, bool) {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return 0, 0, false
+	}
+	s := obj.Style
+	if s.Display != style.DisplayTable && s.Display != style.DisplayInlineTable {
+		return 0, 0, false
+	}
+	if flexWritingVertical(s) {
+		return 0, 0, false
+	}
+	wrapAnonymousTableBoxes(a, id)
+	var rows []tableRow
+	collectRows(a, id, &rows)
+	if len(rows) == 0 {
+		return 0, 0, true
+	}
+	colCount := 0
+	cells := buildTableGrid(a, rows, &colCount)
+	if colCount == 0 {
+		return 0, 0, true
+	}
+	spacingH := s.BorderSpacingH
+	if s.BorderCollapse {
+		spacingH = 0
+	}
+	containingW := float32(0)
+	if resolveBoxWidth(a, s, -1) >= 0 {
+		containingW = a.ViewportW
+	}
+	firstFixedRow := -1
+	if s.TableLayout == "fixed" {
+		firstFixedRow = 0
+		for i, r := range rows {
+			p := a.Get(r.id).Parent
+			if p != 0 {
+				if ps := a.Get(p).Style; ps != nil && ps.Display == style.DisplayTableHeaderGroup {
+					firstFixedRow = i
+					break
+				}
+			}
+		}
+	}
+	colMin, colMax, _ := columnExtents(a, id, cells, colCount, spacingH, s.BorderCollapse, containingW, firstFixedRow)
+	merged := mergedEmptyCols(a, id, cells, colCount, containingW, !s.BorderCollapse && firstFixedRow < 0)
+	collapsed := collapsedTableColumns(a, id, colCount)
+	visible := 0
+	minW := float32(0)
+	maxW := float32(0)
+	for i := 0; i < colCount; i++ {
+		if i < len(merged) && merged[i] {
+			continue
+		}
+		visible++
+		if i < len(collapsed) && collapsed[i] {
+			continue
+		}
+		minW += colMin[i]
+		maxW += colMax[i]
+	}
+	minW += spacingH * float32(visible+1)
+	maxW += spacingH * float32(visible+1)
+	if maxW < minW {
+		maxW = minW
+	}
+	return minW, maxW, true
 }
 
 func cellContentBottom(a *Arena, cellID ObjectID) float32 {
