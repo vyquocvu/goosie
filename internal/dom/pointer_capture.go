@@ -54,7 +54,7 @@ func (d *Document) HasPointerCapture(target *Node) bool {
 	}
 	d.pointerCaptureMu.Lock()
 	defer d.pointerCaptureMu.Unlock()
-	return d.activePointerCapture == target
+	return d.activePointerCapture == target || d.pendingPointerCapture == target
 }
 
 func (d *Document) PromotePointerCapture() *Node {

@@ -636,8 +636,10 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	wasModal := moved.IsModal
 	oldParent := moved.Parent
 	var removal childRemovalSnapshot
+	var selectionOrder *moveSelectionOrder
 	if oldParent != nil {
 		removal = childRemovalSnapshot{parent: oldParent, node: moved, previous: moved.PrevSibling, next: moved.NextSibling}
+		selectionOrder = r.captureSelectionOrderForMove(moved.Doc)
 		r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
 	}
 	moveDoc := moved.Doc
@@ -653,6 +655,10 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 			parent.InsertBefore(moved, reference)
 		}
 	}()
+	if oldParent != nil {
+		r.restoreSelectionOrderAfterMove(selectionOrder)
+		r.normalizeSelectionAfterMove(moveDoc, oldParent)
+	}
 	if wasModal {
 		moved.IsModal = true
 	}

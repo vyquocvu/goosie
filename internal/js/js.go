@@ -1870,6 +1870,13 @@ func (r *Runtime) EnableTestUserActivationHook() {
 			r.testDriverPointerDown = make(map[string]*dom.Node)
 		}
 		r.testDriverPointerDown[call.Argument(1).String()] = target
+		button := 0
+		if len(call.Arguments) > 2 {
+			button = int(call.Argument(2).ToInteger())
+		}
+		if button == 0 && target.Doc != nil {
+			target.Doc.BeginPointerPress()
+		}
 		return r.vm.ToValue(true)
 	})
 	_ = r.vm.Set("__goosieTestDriverPointer", func(call goja.FunctionCall) goja.Value {
@@ -1926,7 +1933,11 @@ func (r *Runtime) EnableTestUserActivationHook() {
 		if len(call.Arguments) > 2 {
 			button = int(call.Argument(2).ToInteger())
 		}
-		return r.vm.ToValue(r.handleTestDriverPointerUp(target, call.Argument(1).String(), button))
+		handled := r.handleTestDriverPointerUp(target, call.Argument(1).String(), button)
+		if button == 0 && target.Doc != nil {
+			target.Doc.EndPointerPress()
+		}
+		return r.vm.ToValue(handled)
 	})
 	for _, child := range r.iframeChildRuntimes {
 		child.EnableTestUserActivationHook()
@@ -2053,6 +2064,9 @@ func (r *Runtime) setupDOM() {
 	r.domDoc.RegisterBeforeNodeRemovalCallback(func(_, child *dom.Node) {
 		if child != nil && child.Doc != nil && child.Doc.InAtomicMove() {
 			return
+		}
+		if child != nil && child.Doc != nil {
+			child.Doc.ReleasePointerCapture(child)
 		}
 		fullscreen := r.domDoc.FullscreenElement
 		if fullscreen == nil || child == nil {

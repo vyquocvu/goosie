@@ -108,6 +108,126 @@ func (r *Runtime) adjustLiveRangesForTextMerge(parent, target, merged *dom.Node,
 	visit(root)
 }
 
+type moveSelectionOrder struct {
+	selection *jsSelection
+	anchor    rangeBoundary
+	focus     rangeBoundary
+	wasAfter  bool
+}
+
+func (r *Runtime) captureSelectionOrderForMove(doc *dom.Document) *moveSelectionOrder {
+	sel := r.selectionForDocument(doc)
+	if sel == nil || len(sel.ranges) == 0 || sel.selectedControl != nil {
+		return nil
+	}
+	anchor := selectionAnchor(sel)
+	focus := selectionFocus(sel)
+	if anchor.container == nil || focus.container == nil {
+		return nil
+	}
+	return &moveSelectionOrder{
+		selection: sel,
+		anchor:    anchor,
+		focus:     focus,
+		wasAfter:  treePosition(anchor.container) > treePosition(focus.container),
+	}
+}
+
+func (r *Runtime) restoreSelectionOrderAfterMove(order *moveSelectionOrder) {
+	if order == nil || order.selection == nil || len(order.selection.ranges) == 0 {
+		return
+	}
+	nowAfter := treePosition(order.anchor.container) > treePosition(order.focus.container)
+	if nowAfter == order.wasAfter {
+		return
+	}
+	ran := order.selection.ranges[0]
+	ran.start = order.anchor
+	ran.end = order.anchor
+	order.selection.backward = false
+}
+
+func (r *Runtime) normalizeSelectionBoundaryAfterMove(b rangeBoundary) rangeBoundary {
+	if b.container == nil || isRangeCharacterData(b.container) {
+		return b
+	}
+	children := b.container.ChildNodes()
+	if b.offset < 0 {
+		b.offset = 0
+	}
+	if b.offset > len(children) {
+		b.offset = len(children)
+	}
+	for i := b.offset; i < len(children); i++ {
+		if text := firstSignificantTextDescendant(children[i]); text != nil {
+			return rangeBoundary{container: text, offset: 0}
+		}
+	}
+	for i := b.offset - 1; i >= 0; i-- {
+		if text := lastSignificantTextDescendant(children[i]); text != nil {
+			return rangeBoundary{container: text, offset: len(characterDataCodeUnits(text))}
+		}
+	}
+	return b
+}
+
+func firstSignificantTextDescendant(node *dom.Node) *dom.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Text() {
+		if strings.TrimSpace(node.DataContent) != "" {
+			return node
+		}
+		return nil
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if text := firstSignificantTextDescendant(child); text != nil {
+			return text
+		}
+	}
+	return nil
+}
+
+func lastSignificantTextDescendant(node *dom.Node) *dom.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Text() {
+		if strings.TrimSpace(node.DataContent) != "" {
+			return node
+		}
+		return nil
+	}
+	for child := node.LastChild; child != nil; child = child.PrevSibling {
+		if text := lastSignificantTextDescendant(child); text != nil {
+			return text
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) normalizeSelectionAfterMove(doc *dom.Document, oldParent *dom.Node) {
+	if r == nil || oldParent == nil {
+		return
+	}
+	sel := r.selectionForDocument(doc)
+	if sel == nil || sel.selectedControl != nil {
+		return
+	}
+	for _, ran := range sel.ranges {
+		if ran == nil {
+			continue
+		}
+		if ran.start.container == oldParent {
+			ran.start = r.normalizeSelectionBoundaryAfterMove(ran.start)
+		}
+		if ran.end.container == oldParent {
+			ran.end = r.normalizeSelectionBoundaryAfterMove(ran.end)
+		}
+	}
+}
+
 func (r *Runtime) adjustLiveRangesForNodeRemoval(parent, removed *dom.Node, index int) {
 	root := r
 	for root.iframeParent != nil {

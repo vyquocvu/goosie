@@ -272,6 +272,10 @@ func (s *Session) fixupHiddenFocus() {
 		return
 	}
 	for current := focused; current != nil; current = current.Parent {
+		if current.HasAttribute("inert") {
+			s.BlurNode(focused)
+			return
+		}
 		if cs := styles[current.ID]; cs != nil && cs.Display == style.DisplayNone {
 			s.BlurNode(focused)
 			return
