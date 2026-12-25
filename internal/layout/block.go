@@ -1503,7 +1503,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			items[i].blockKids = true
 		}
 		if flexWritingVertical(it.Style) && inlineVerticalEligible(a, items[i].id) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !it.Style.WidthCalc.Set {
-			if w := verticalLineBlockExtent(a, items[i].id); w > 0 {
+			if w := verticalLineBlockExtentStretched(a, items[i].id, contentH, definiteCross, alignItems, contentH); w > 0 {
 				contentWidth = w
 			}
 		}
@@ -1559,7 +1559,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				minW = minMain + extra
 			} else if !hasSizeContainment(it.Style) && !scrollMainW {
 				if flexWritingVertical(it.Style) {
-					minW = verticalLineBlockExtent(a, items[i].id) + extra
+					minW = verticalLineBlockExtentStretched(a, items[i].id, contentH, definiteCross, alignItems, contentH) + extra
 				} else {
 					minW = inlineMinWidth(a, items[i].id, contentW) + extra
 				}
@@ -2230,7 +2230,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			if align == "" {
 				align = "stretch"
 			}
-			if align == "stretch" && it.Style.Height < 0 && !it.Style.HeightCalc.Set && !isPctLength(it.Style.Height) {
+			autoCrossTop := it.Style.MarginTopAuto
+			autoCrossBottom := it.Style.MarginBottomAuto
+			if align == "stretch" && !autoCrossTop && !autoCrossBottom && it.Style.Height < 0 && !it.Style.HeightCalc.Set && !isPctLength(it.Style.Height) {
 				pb := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom + mTop + mBottom
 				stretchedH := float32(0)
 				if cross > pb {
@@ -2274,7 +2276,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			if kind == flexBaselineLast {
 				g = lastGroups[l]
 			}
-			if kind != flexBaselineNone && g.ascent+g.descent <= cross+0.5 {
+			if kind != flexBaselineNone && !autoCrossTop && !autoCrossBottom && g.ascent+g.descent <= cross+0.5 {
 				base := it.BorderH()
 				if kind == flexBaselineLast {
 					if items[i].hasLast {
@@ -2302,6 +2304,19 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				if dy != 0 {
 					shiftSubtree(a, items[i].id, 0, dy)
+				}
+			} else if autoCrossTop || autoCrossBottom {
+				if spare := cross - it.BorderH() - mTop - mBottom; spare > 0 {
+					topMargin := mTop
+					switch {
+					case autoCrossTop && autoCrossBottom:
+						topMargin += spare / 2
+					case autoCrossTop:
+						topMargin += spare
+					}
+					if dy := lineY[l] + topMargin - it.Y; dy != 0 {
+						shiftSubtree(a, items[i].id, 0, dy)
+					}
 				}
 			} else if kind == flexBaselineNone {
 				if spare := cross - it.BorderH() - mTop - mBottom; spare != 0 {
@@ -2629,8 +2644,23 @@ func flexIsStretch(s *style.ComputedStyle, alignItems string) bool {
 	if s == nil {
 		return false
 	}
-	n := normalizeAxis(flexAlignName(s, alignItems))
-	return n == "" || n == "stretch"
+	n := flexAlignName(s, alignItems)
+	return n == "" || n == "stretch" || n == "normal"
+}
+
+func verticalLineBlockExtentStretched(a *Arena, id ObjectID, contentH float32, definiteCross bool, alignItems string, containingH float32) float32 {
+	it := a.Get(id)
+	if it == nil || it.Style == nil || !flexWritingVertical(it.Style) || !definiteCross || !flexIsStretch(it.Style, alignItems) {
+		return verticalLineBlockExtent(a, id)
+	}
+	h, ok := flexRowCrossContentH(a, it, contentH, definiteCross, alignItems, containingH)
+	if !ok {
+		return verticalLineBlockExtent(a, id)
+	}
+	state := setPctBase(a, h, -1)
+	w := verticalLineBlockExtent(a, id)
+	restorePctBase(a, state)
+	return w
 }
 
 func rowCrossExplicitHeight(a *Arena, it *Object, s *style.ComputedStyle, contentH float32, definiteCross bool) (float32, bool) {
@@ -2690,7 +2720,7 @@ func flexRowCrossContentH(a *Arena, it *Object, contentH float32, definiteCross 
 			}
 		}
 	}
-	if !ok && flexIsStretch(s, alignItems) && definiteCross {
+	if !ok && flexIsStretch(s, alignItems) && definiteCross && !s.MarginTopAuto && !s.MarginBottomAuto {
 		mTop := flexMarginTop(a, s, a.ViewportW)
 		mBottom := flexMarginBottom(a, s, a.ViewportW)
 		h = contentH - it.PaddingTop - it.PaddingBottom - it.BorderTop - it.BorderBottom - mTop - mBottom
@@ -2753,7 +2783,7 @@ func flexColumnCrossContentW(a *Arena, it *Object, contentW float32, alignItems 
 			}
 		}
 	}
-	if !ok && flexIsStretch(s, alignItems) {
+	if !ok && flexIsStretch(s, alignItems) && !s.MarginLeftAuto && !s.MarginRightAuto {
 		w = contentW - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
 		if w < 0 {
 			w = 0
@@ -3907,8 +3937,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			it := a.Get(items[i].id)
 			stretchReplaced := lineCross[l] == contentW && isReplacedElement(it) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !(flexWritingVertical(obj.Style) && hasIntrinsicRatio(it))
 			if lineCross[l] < contentW || stretchReplaced || (!flexWritingVertical(obj.Style) && !flexWritingVertical(it.Style) && items[i].crossW < lineCross[l]) {
-				alignN := flexAlignName(it.Style, alignItems)
-				if normalizeAxis(alignN) == "" && it.Style.Width < 0 && !isPctLength(it.Style.Width) {
+				if flexIsStretch(it.Style, alignItems) && !it.Style.MarginLeftAuto && !it.Style.MarginRightAuto && it.Style.Width < 0 && !isPctLength(it.Style.Width) {
 					w := lineCross[l] - it.PaddingLeft - it.PaddingRight - it.BorderLeft - it.BorderRight
 					if w < 0 {
 						w = 0
@@ -4036,16 +4065,28 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 			} else {
 				targetX := lineOriginX + items[i].mLeft
-				switch normalizeAxis(items[i].align) {
-				case "center":
-					targetX = lineOriginX + (lineCross[l]-items[i].crossW)/2 + it.MarginLeft
-				case "flex-end":
-					if crossStartLeft {
+				switch items[i].align {
+				case "self-start", "self-end":
+					selfStartRight := crossStartLeft == false
+					if !flexWritingVertical(it.Style) {
+						selfStartRight = it.Style != nil && it.Style.Direction == "rtl"
+					}
+					wantRight := selfStartRight != (items[i].align == "self-end")
+					if wantRight {
 						targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
 					}
 				default:
-					if !crossStartLeft {
-						targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
+					switch normalizeAxis(items[i].align) {
+					case "center":
+						targetX = lineOriginX + (lineCross[l]-items[i].crossW)/2 + it.MarginLeft
+					case "flex-end":
+						if crossStartLeft {
+							targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
+						}
+					default:
+						if !crossStartLeft {
+							targetX = lineOriginX + lineCross[l] - it.BorderW() - it.MarginRight
+						}
 					}
 				}
 				if dx := targetX - it.X; dx != 0 {
