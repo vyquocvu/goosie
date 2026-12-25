@@ -776,6 +776,21 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		grow := inner - cell.H
 		cell.H = inner
+		if grow != 0 && !spanHasCollapsed && c.col >= 0 && c.col < colCount {
+			cellW := colW[c.col]
+			for col := c.col + 1; col < c.col+c.colSpan && col < colCount; col++ {
+				cellW += colW[col] + spacingH
+			}
+			if s.BorderCollapse && cell.Style != nil {
+				cellW += cell.Style.UsedBorderWidths()[1]
+			}
+			cell.DefiniteH = inner
+			blockIntoSized(a, c.id, cellW)
+			inlineInto(a, c.id)
+			cell = a.Get(c.id)
+			cell.H = inner
+			cell.DefiniteH = inner
+		}
 		if centerCellContent(cell.Style) && c.usedH > 0 {
 			shiftInlineContent(a, c.id, 0, grow/2)
 		}
@@ -1747,6 +1762,12 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
+			if isReplacedElement(k) && !k.Style.WidthCalc.Set && k.Style.Width <= 0 {
+				if rw, _, ok := replacedSize(a, k, a.ViewportW); ok && rw > 0 {
+					subMax = rw
+					subMin = rw
+				}
+			}
 			if own := declaredOuterW(k.Style); own >= 0 {
 				if k.Style.Width > 0 || k.Style.WidthCalc.Set {
 					subMax = own

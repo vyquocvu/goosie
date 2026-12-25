@@ -469,21 +469,21 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 			s.layoutDirty.Store(true)
 		}
 	}
-	pending := scriptImgsPending || s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || (s.Doc != nil && s.Doc.FullStyleDirty)
+	pending := scriptImgsPending || s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || (s.Doc != nil && s.Doc.FullStyleDirty) || (s.Doc != nil && s.Arena != nil && s.Doc.TreeSeq() != s.arenaTreeSeq)
 	s.opMu.Unlock()
 	if !pending {
 		return
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.Doc == nil || (!scriptImgsPending && !s.layoutDirty.Load() && !s.styleDirty.Load() && !s.focusStylePending && !s.Doc.FullStyleDirty) {
+	if s.Doc == nil || (!scriptImgsPending && !s.layoutDirty.Load() && !s.styleDirty.Load() && !s.focusStylePending && !s.Doc.FullStyleDirty && !(s.Arena != nil && s.Doc.TreeSeq() != s.arenaTreeSeq)) {
 		return
 	}
 	if s.focusStylePending {
 		s.focusStylePending = false
 		s.styleDirty.Store(true)
 	}
-	if s.Doc.FullStyleDirty || s.HasPendingDOMMutation() {
+	if s.Doc.FullStyleDirty || s.HasPendingDOMMutation() || (s.Arena != nil && s.Doc.TreeSeq() != s.arenaTreeSeq) {
 		s.styleDirty.Store(true)
 	}
 	treeSeq := s.Doc.TreeSeq()
