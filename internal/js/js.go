@@ -1820,6 +1820,13 @@ func (r *Runtime) SetTestKeyboardModalityHook(fn func(bool)) {
 	r.testKeyboardModality = fn
 }
 
+type testGCSync struct {
+	running          atomic.Bool
+	lastFinishedNano atomic.Int64
+}
+
+var sharedTestGC = &testGCSync{}
+
 func (r *Runtime) InstallTestGC() {
 	if r == nil || r.vm == nil {
 		return
@@ -1846,10 +1853,23 @@ func (r *Runtime) InstallTestGC() {
 		})();
 	`)
 	gc := func(goja.FunctionCall) goja.Value {
-		for i := 0; i < 10; i++ {
+		if sharedTestGC.running.CompareAndSwap(false, true) {
+			defer func() {
+				sharedTestGC.lastFinishedNano.Store(time.Now().UnixNano())
+				sharedTestGC.running.Store(false)
+			}()
+			last := sharedTestGC.lastFinishedNano.Load()
+			if last == 0 || time.Since(time.Unix(0, last)) >= 30*time.Millisecond {
+				for i := 0; i < 4; i++ {
+					runtime.GC()
+					runtime.Gosched()
+					time.Sleep(5 * time.Millisecond)
+				}
+			} else {
+				runtime.GC()
+			}
+		} else {
 			runtime.GC()
-			runtime.Gosched()
-			time.Sleep(10 * time.Millisecond)
 		}
 		r.collectOrphanMessagePortsForTestGC()
 		r.DrainMessagePortEvents()
