@@ -873,6 +873,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("background-size", backgroundSizeValue(cs))
 	put("background-origin", backgroundBoxList(rare.BackgroundOriginRaw, bgBoxKeyword(cs.BackgroundOrigin), false))
 	put("background-clip", backgroundBoxList(rare.BackgroundClipRaw, bgBoxKeyword(cs.BackgroundClip), true))
+	blendModes := "normal"
+	if len(cs.BackgroundBlendModes) > 0 {
+		blendModes = strings.Join(cs.BackgroundBlendModes, ", ")
+	}
+	put("background-blend-mode", blendModes)
 	put("background", cssColor(cs.BackgroundColor)+" "+backgroundImageValue(cs)+" "+backgroundRepeatValue(cs)+" "+
 		defaultKeyword(cs.BackgroundAttachment, "scroll")+" "+backgroundPositionValue(cs)+" / "+backgroundSizeValue(cs))
 

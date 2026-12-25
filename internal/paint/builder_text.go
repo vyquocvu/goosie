@@ -46,19 +46,8 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 		b.paintTextShadow(text, rect, s, opacity, order, levels)
 	}
 	color := s.Color
-	if clipBG, ok := textClipColor(s); ok {
+	if clipBG, ok := b.textClipBackground(obj); ok {
 		color = compositeOverBackground(color, clipBG)
-	} else {
-		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
-			parent := b.arena.Get(pid)
-			if parent == nil || parent.Style == nil {
-				break
-			}
-			if clipBG, ok := textClipColor(parent.Style); ok {
-				color = compositeOverBackground(color, clipBG)
-				break
-			}
-		}
 	}
 	b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
 }

@@ -2,9 +2,11 @@ package paint
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"strings"
 
+	"github.com/vyquocvu/goosie/internal/css"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
@@ -161,14 +163,22 @@ func BGTileSize(s *style.ComputedStyle, areaW, areaH, natW, natH float32, noRati
 }
 
 func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
-	src, ok := obj.BgImage.(image.Image)
-	if !ok || src == nil {
+	src, _ := obj.BgImage.(image.Image)
+	if obj.Style == nil {
+		return
+	}
+	b.paintBackgroundImage(obj, src, opacity, obj.Style.BackgroundClip, "")
+}
+
+func (b *Builder) paintBackgroundImage(obj *layout.Object, src image.Image, opacity float32, clipBox style.BgBox, blend string) {
+	if src == nil {
 		return
 	}
 	s := obj.Style
 	if s == nil {
 		return
 	}
+	s = layerStyle(s, clipBox)
 	sb := src.Bounds()
 	natW, natH := float32(sb.Dx()), float32(sb.Dy())
 	if natW <= 0 || natH <= 0 {
@@ -203,16 +213,35 @@ func (b *Builder) paintBackground(obj *layout.Object, opacity float32) {
 				Ring:    ringF,
 				Image:   ImageSpec{Src: src, SrcBox: image.Rect(int(sx0), int(sy0), int(sx1), int(sy1)), Nearest: nearestImage(s)},
 				Opacity: opacity,
+				Blend:   blend,
 			})
 		}
 	}
 }
 
+func layerStyle(s *style.ComputedStyle, clipBox style.BgBox) *style.ComputedStyle {
+	if s == nil || s.BackgroundClip == clipBox {
+		return s
+	}
+	cp := *s
+	cp.BackgroundClip = clipBox
+	return &cp
+}
+
 func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, radius frame.Corners, sg *style.Gradient, srg *style.RadialGradient, opacity float32) {
+	clipBox := style.BgBoxBorder
+	if obj != nil && obj.Style != nil {
+		clipBox = obj.Style.BackgroundClip
+	}
+	b.paintGradientTilesClip(obj, clipRect, radius, sg, srg, opacity, clipBox, "")
+}
+
+func (b *Builder) paintGradientTilesClip(obj *layout.Object, clipRect frame.Rect, radius frame.Corners, sg *style.Gradient, srg *style.RadialGradient, opacity float32, clipBox style.BgBox, blend string) {
 	s := obj.Style
 	if s == nil {
 		return
 	}
+	s = layerStyle(s, clipBox)
 	px0, py0, px1, py1 := obj.BgAreaRect(s.BackgroundOrigin)
 	areaW, areaH := px1-px0, py1-py0
 	if fixedAttachment(s) && b.arena != nil {
@@ -259,6 +288,7 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 					Radius:         radius,
 					Ring:           ringF,
 					Mask:           b.resolveMaskImage(obj, dst),
+					Blend:          blend,
 				}
 				if ringF != nil {
 					cmd.Radius = frame.Corners{}
@@ -292,6 +322,7 @@ func (b *Builder) paintGradientTiles(obj *layout.Object, clipRect frame.Rect, ra
 					Radius:   radius,
 					Ring:     ringF,
 					Mask:     b.resolveMaskImage(obj, dst),
+					Blend:    blend,
 				}
 				if ringF != nil {
 					cmd.Radius = frame.Corners{}
@@ -700,4 +731,282 @@ func nearestImage(s *style.ComputedStyle) bool {
 		return false
 	}
 	return s.ImageRendering == "pixelated" || s.ImageRendering == "crisp-edges"
+}
+
+type bgLayerKind uint8
+
+const (
+	bgLayerNone bgLayerKind = iota
+	bgLayerImage
+	bgLayerGradient
+	bgLayerRadial
+)
+
+type bgLayerPaint struct {
+	kind       bgLayerKind
+	grad       style.Gradient
+	rgrad      style.RadialGradient
+	img        image.Image
+	clip       style.BgBox
+	clipText   bool
+	blendValue string
+}
+
+func layersHaveTextClip(layers []bgLayerPaint) bool {
+	for _, l := range layers {
+		if l.clipText {
+			return true
+		}
+	}
+	return false
+}
+
+func bgLayerImageAt(obj *layout.Object, idx int) image.Image {
+	if idx < len(obj.BgImages) && obj.BgImages[idx] != nil {
+		return obj.BgImages[idx]
+	}
+	if idx == 0 {
+		if img, ok := obj.BgImage.(image.Image); ok {
+			return img
+		}
+	}
+	return nil
+}
+
+func multiBackgroundLayers(obj *layout.Object) ([]bgLayerPaint, bool) {
+	if obj == nil || obj.Style == nil {
+		return nil, false
+	}
+	s := obj.Style
+	if len(s.BackgroundBlendModes) == 0 {
+		return nil, false
+	}
+	var clipParts []string
+	if s.Rare != nil && strings.TrimSpace(s.Rare.BackgroundClipRaw) != "" {
+		clipParts = css.SplitTopLevel(s.Rare.BackgroundClipRaw, ',')
+	}
+	clipFor := func(i int) (style.BgBox, bool) {
+		if len(clipParts) > 0 {
+			tok := strings.TrimSpace(clipParts[minInt(i, len(clipParts)-1)])
+			hasText := false
+			for _, f := range strings.Fields(strings.ToLower(tok)) {
+				if f == "text" {
+					hasText = true
+				}
+			}
+			clip := style.ParseBackgroundBox(tok, true)
+			if hasText && clip == style.BgBoxBorderArea {
+				return clip, true
+			}
+			return clip, hasText
+		}
+		return s.BackgroundClip, s.BackgroundClip == style.BgBoxText
+	}
+	blendFor := func(i int) string {
+		return s.BackgroundBlendModes[i%len(s.BackgroundBlendModes)]
+	}
+	if clip, hasText := clipFor(0); hasText && clip == style.BgBoxBorderArea && len(clipParts) > 0 {
+		for i := range clipParts {
+			if c, t := clipFor(i); t && c == style.BgBoxBorderArea {
+				return nil, false
+			}
+		}
+	}
+	raw := strings.TrimSpace(s.BackgroundImageRaw)
+	var parts []string
+	if raw != "" {
+		parts = css.SplitTopLevel(raw, ',')
+	}
+	var layers []bgLayerPaint
+	if len(parts) == 0 {
+		switch {
+		case !s.BackgroundGradient.Empty():
+			clip, hasText := clipFor(0)
+			layers = append(layers, bgLayerPaint{kind: bgLayerGradient, grad: s.BackgroundGradient, clip: clip, clipText: hasText, blendValue: blendFor(0)})
+		case !s.BackgroundRadialGradient.Empty():
+			clip, hasText := clipFor(0)
+			layers = append(layers, bgLayerPaint{kind: bgLayerRadial, rgrad: s.BackgroundRadialGradient, clip: clip, clipText: hasText, blendValue: blendFor(0)})
+		case bgLayerImageAt(obj, 0) != nil:
+			clip, hasText := clipFor(0)
+			layers = append(layers, bgLayerPaint{kind: bgLayerImage, img: bgLayerImageAt(obj, 0), clip: clip, clipText: hasText, blendValue: blendFor(0)})
+		case strings.TrimSpace(s.BackgroundImage) != "":
+			clip, hasText := clipFor(0)
+			layers = append(layers, bgLayerPaint{kind: bgLayerImage, clip: clip, clipText: hasText, blendValue: blendFor(0)})
+		}
+		if len(layers) == 0 {
+			return nil, false
+		}
+		return layers, true
+	}
+	urlIdx := 0
+	for i, part := range parts {
+		p := strings.TrimSpace(part)
+		lower := strings.ToLower(p)
+		clip, hasText := clipFor(i)
+		if hasText && clip == style.BgBoxBorderArea {
+			return nil, false
+		}
+		layer := bgLayerPaint{clip: clip, clipText: hasText, blendValue: blendFor(i)}
+		switch {
+		case strings.Contains(lower, "linear-gradient("):
+			layer.kind = bgLayerGradient
+			layer.grad = style.ParseGradient(p)
+		case strings.Contains(lower, "radial-gradient("):
+			layer.kind = bgLayerRadial
+			layer.rgrad = style.ParseRadialGradient(p)
+		case strings.Contains(lower, "url("):
+			layer.kind = bgLayerImage
+			layer.img = bgLayerImageAt(obj, urlIdx)
+			urlIdx++
+		default:
+			layer.kind = bgLayerNone
+		}
+		layers = append(layers, layer)
+	}
+	if len(layers) == 0 {
+		return nil, false
+	}
+	return layers, true
+}
+
+func layerUniformColor(l bgLayerPaint) (css.Color, bool) {
+	switch l.kind {
+	case bgLayerGradient:
+		return uniformStopsColor(l.grad.Stops)
+	case bgLayerRadial:
+		return uniformStopsColor(l.rgrad.Stops)
+	case bgLayerImage:
+		if l.img == nil {
+			return css.Color{}, true
+		}
+		return uniformImageColor(l.img)
+	}
+	return css.Color{}, true
+}
+
+func uniformImageColor(img image.Image) (css.Color, bool) {
+	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return css.Color{}, false
+	}
+	at := func(x, y int) color.NRGBA {
+		return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+	}
+	first := at(b.Min.X, b.Min.Y)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if at(x, y) != first {
+				return css.Color{}, false
+			}
+		}
+	}
+	return css.Color{R: first.R, G: first.G, B: first.B, A: first.A}, true
+}
+
+func blendCSSColors(mode string, src, dst css.Color) css.Color {
+	out := frame.BlendWith(convertColor(dst), convertColor(src), mode)
+	a := out.A()
+	if a == 0 {
+		return css.Color{}
+	}
+	un := func(v uint8) uint8 {
+		r := uint32(v) * 255 / uint32(a)
+		if r > 255 {
+			r = 255
+		}
+		return uint8(r)
+	}
+	return css.Color{R: un(out.R()), G: un(out.G()), B: un(out.B()), A: a}
+}
+
+func layerPresentAtText(l bgLayerPaint) bool {
+	return l.clip != style.BgBoxBorderArea
+}
+
+func blendedTextColor(obj *layout.Object, layers []bgLayerPaint) (css.Color, bool) {
+	if obj == nil || obj.Style == nil || len(layers) == 0 {
+		return css.Color{}, false
+	}
+	acc := css.Color{}
+	if bottom := layers[len(layers)-1]; obj.Style.BackgroundColor.A > 0 && layerPresentAtText(bottom) {
+		acc = obj.Style.BackgroundColor
+	}
+	for i := len(layers) - 1; i >= 0; i-- {
+		l := layers[i]
+		if !layerPresentAtText(l) {
+			continue
+		}
+		c, ok := layerUniformColor(l)
+		if !ok {
+			return css.Color{}, false
+		}
+		if c.A == 0 {
+			continue
+		}
+		acc = blendCSSColors(l.blendValue, c, acc)
+	}
+	return acc, acc.A > 0
+}
+
+func (b *Builder) bgClipRect(obj *layout.Object, paint boxPaintContext, clip style.BgBox) (frame.Rect, frame.Corners) {
+	if clip == style.BgBoxText || clip == style.BgBoxBorderArea {
+		return paint.rect, paint.radius
+	}
+	x0, y0, x1, y1 := obj.BgAreaRect(clip)
+	r := paint.rect.Intersection(frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale))
+	if r.Empty() {
+		return r, frame.Corners{}
+	}
+	radius := paint.radius.Shrunk(r.Y0-paint.rect.Y0, paint.rect.X1-r.X1, paint.rect.Y1-r.Y1, r.X0-paint.rect.X0).Normalized(float32(r.W()), float32(r.H()))
+	return r, radius
+}
+
+func (b *Builder) paintMultiBackground(obj *layout.Object, paint boxPaintContext, layers []bgLayerPaint) {
+	s := obj.Style
+	start := b.list.Len()
+	anyBlend := false
+	_, uniformTextOK := blendedTextColor(obj, layers)
+	textOnly := layersHaveTextClip(layers) && uniformTextOK
+	bottom := layers[len(layers)-1]
+	if s.BackgroundColor.A > 0 && !(textOnly && bottom.clipText) {
+		col := convertColor(s.BackgroundColor)
+		if bottom.clip == style.BgBoxBorderArea {
+			b.list.Append(DisplayCmd{Kind: CmdFill, Rect: paint.rect, Color: col, Ring: b.borderAreaRing(obj), Opacity: paint.opacity})
+		} else {
+			rect, radius := b.bgClipRect(obj, paint, bottom.clip)
+			if !rect.Empty() {
+				b.list.Append(DisplayCmd{Kind: CmdFill, Rect: rect, Color: col, Radius: radius, Opacity: paint.opacity})
+			}
+		}
+	}
+	for i := len(layers) - 1; i >= 0; i-- {
+		l := layers[i]
+		if textOnly && l.clipText {
+			continue
+		}
+		rect, radius := b.bgClipRect(obj, paint, l.clip)
+		switch l.kind {
+		case bgLayerGradient:
+			if l.blendValue != "" && l.blendValue != "normal" {
+				anyBlend = true
+			}
+			b.paintGradientTilesClip(obj, rect, radius, &l.grad, nil, paint.opacity, l.clip, l.blendValue)
+		case bgLayerRadial:
+			if l.blendValue != "" && l.blendValue != "normal" {
+				anyBlend = true
+			}
+			b.paintGradientTilesClip(obj, rect, radius, nil, &l.rgrad, paint.opacity, l.clip, l.blendValue)
+		case bgLayerImage:
+			if l.img == nil {
+				continue
+			}
+			if l.blendValue != "" && l.blendValue != "normal" {
+				anyBlend = true
+			}
+			b.paintBackgroundImage(obj, l.img, paint.opacity, l.clip, l.blendValue)
+		}
+	}
+	if anyBlend && b.list.Len() > start {
+		b.list.AddBlendGroup(b.list.Len() - start)
+	}
 }

@@ -131,6 +131,7 @@ type DisplayCmd struct {
 	RadialGradient frame.RadialGradient
 	Filter         string
 	BackdropFilter string
+	Blend          string
 
 	Clip frame.Rect
 

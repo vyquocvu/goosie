@@ -75,6 +75,14 @@ func (l *List) AddGroup(own float32, count int) {
 	l.pending = append(l.pending, pendingGroup{own: own, first: last - int32(count), last: last})
 }
 
+func (l *List) AddBlendGroup(count int) {
+	if count <= 0 {
+		return
+	}
+	last := int32(len(l.cmds))
+	l.pending = append(l.pending, pendingGroup{own: 1, first: last - int32(count), last: last})
+}
+
 func (l *List) Len() int { return len(l.cmds) }
 
 func (l *List) SetZPath(path string) { l.zPath = path }
@@ -292,7 +300,7 @@ func groupDamage(a, b *LayerDL) frame.Rect {
 func sameCommand(a, b DisplayCmd) bool {
 	return a.Kind == b.Kind && a.Rect == b.Rect && a.Color == b.Color &&
 		a.Border == b.Border && a.Radius == b.Radius && a.Opacity == b.Opacity &&
-		a.Clip == b.Clip && a.Z == b.Z && a.ZKey == b.ZKey && a.Filter == b.Filter && a.BackdropFilter == b.BackdropFilter &&
+		a.Clip == b.Clip && a.Z == b.Z && a.ZKey == b.ZKey && a.Filter == b.Filter && a.BackdropFilter == b.BackdropFilter && a.Blend == b.Blend &&
 		a.Text.Color == b.Text.Color && slices.Equal(a.Text.Glyphs, b.Text.Glyphs) &&
 		a.Image.SrcBox == b.Image.SrcBox && sameImage(a.Image.Src, b.Image.Src) && sameImage(a.Mask, b.Mask) &&
 		a.Gradient.Angle == b.Gradient.Angle && slices.Equal(a.Gradient.Stops, b.Gradient.Stops) &&

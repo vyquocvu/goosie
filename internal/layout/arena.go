@@ -52,6 +52,8 @@ type Object struct {
 
 	BgImage any
 
+	BgImages []image.Image
+
 	MaskImage any
 
 	BorderImage any

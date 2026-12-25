@@ -376,12 +376,36 @@ func textClipColor(s *style.ComputedStyle) (css.Color, bool) {
 	return css.Color{}, false
 }
 
+func (b *Builder) textClipBackground(obj *layout.Object) (css.Color, bool) {
+	for cur := obj; cur != nil; {
+		if cur.Style != nil {
+			if layers, ok := multiBackgroundLayers(cur); ok && layersHaveTextClip(layers) {
+				if c, ok := blendedTextColor(cur, layers); ok {
+					return c, true
+				}
+			}
+			if c, ok := textClipColor(cur.Style); ok {
+				return c, true
+			}
+		}
+		if cur.Parent == 0 {
+			break
+		}
+		cur = b.arena.Get(cur.Parent)
+	}
+	return css.Color{}, false
+}
+
 func solidTextClip(s *style.ComputedStyle) bool {
 	_, ok := textClipColor(s)
 	return ok
 }
 
 func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) {
+	if layers, ok := multiBackgroundLayers(obj); ok {
+		b.paintMultiBackground(obj, paint, layers)
+		return
+	}
 	computed := obj.Style
 	if computed.BackgroundColor.A > 0 && !paint.backgroundClip.Empty() {
 		b.appendBgFill(obj, paint.backgroundClip, paint.clipRadius, convertColor(computed.BackgroundColor), paint.opacity)

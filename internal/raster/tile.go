@@ -147,11 +147,54 @@ func drawCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, tile
 	if ink != nil && c.Kind != paint.CmdText {
 		*ink = ink.Union(c.Rect.Translate(dx, dy).Canon())
 	}
+	if c.Blend != "" && c.Blend != "normal" {
+		return drawBlendedCommand(dst, dl, i, &c, dx, dy, cmdClip, f, g)
+	}
 	if c.Filter != "" && c.Filter != "none" {
 		if funcs := parseFilterSpecs(c.Filter); len(funcs) > 0 {
 			return drawFilteredCommand(dst, &c, funcs, dx, dy, cmdClip, f, g, ink)
 		}
 	}
+	return drawCommandBody(dst, dl, i, dx, dy, cmdClip, f, g, ink)
+}
+
+func drawBlendedCommand(dst *frame.Bitmap, dl *paint.LayerDL, i int, c *paint.DisplayCmd, dx, dy int32, cmdClip frame.Rect, f *Fonts, g *GlyphAtlas) error {
+	scratch := borrowScratchBitmap(dst.W, dst.H)
+	defer releaseScratchBitmap(scratch)
+	if c.Filter != "" && c.Filter != "none" {
+		if funcs := parseFilterSpecs(c.Filter); len(funcs) > 0 {
+			if err := drawFilteredCommand(scratch, c, funcs, dx, dy, cmdClip, f, g, nil); err != nil {
+				return err
+			}
+		} else if err := drawCommandBody(scratch, dl, i, dx, dy, cmdClip, f, g, nil); err != nil {
+			return err
+		}
+	} else if err := drawCommandBody(scratch, dl, i, dx, dy, cmdClip, f, g, nil); err != nil {
+		return err
+	}
+	for y := 0; y < dst.H; y++ {
+		srcRow := scratch.RGBA[y*scratch.Stride:]
+		dstRow := dst.RGBA[y*dst.Stride:]
+		for x := 0; x < dst.W; x++ {
+			o := x * 4
+			sa := srcRow[o+3]
+			if sa == 0 {
+				continue
+			}
+			src := frame.Color(uint32(srcRow[o])<<24 | uint32(srcRow[o+1])<<16 | uint32(srcRow[o+2])<<8 | uint32(sa))
+			dstc := frame.Color(uint32(dstRow[o])<<24 | uint32(dstRow[o+1])<<16 | uint32(dstRow[o+2])<<8 | uint32(dstRow[o+3]))
+			outc := frame.BlendWith(dstc, src, c.Blend)
+			dstRow[o] = byte(outc >> 24)
+			dstRow[o+1] = byte(outc >> 16)
+			dstRow[o+2] = byte(outc >> 8)
+			dstRow[o+3] = byte(outc)
+		}
+	}
+	return nil
+}
+
+func drawCommandBody(dst *frame.Bitmap, dl *paint.LayerDL, i int, dx, dy int32, cmdClip frame.Rect, f *Fonts, g *GlyphAtlas, ink *frame.Rect) error {
+	c := dl.At(i)
 	switch c.Kind {
 	case paint.CmdFill:
 		rect := c.Rect.Translate(dx, dy)

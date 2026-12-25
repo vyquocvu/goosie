@@ -35,6 +35,7 @@ var supportedProperties = map[string]bool{
 	"backdrop-filter":                    true,
 	"background":                         true,
 	"background-attachment":              true,
+	"background-blend-mode":              true,
 	"background-clip":                    true,
 	"background-color":                   true,
 	"background-image":                   true,

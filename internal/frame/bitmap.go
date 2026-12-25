@@ -3,6 +3,7 @@ package frame
 import (
 	"image"
 	"image/color"
+	"math"
 )
 
 type Color uint32
@@ -51,6 +52,120 @@ func BlendOver(dst, src Color) Color {
 	b := (uint32(src.B())*255 + uint32(dst.B())*inv + 127) / 255
 	a := (uint32(src.A())*255 + uint32(dst.A())*inv + 127) / 255
 	return Color(r<<24 | g<<16 | b<<8 | a)
+}
+
+func BlendWith(dst, src Color, mode string) Color {
+	if mode == "" || mode == "normal" {
+		return BlendOver(dst, src)
+	}
+	sa := uint32(src.A())
+	ba := uint32(dst.A())
+	if sa == 0 {
+		return dst
+	}
+	if sa == 255 && ba == 255 {
+		r := blendChannel(mode, float64(dst.R())/255, float64(src.R())/255)
+		g := blendChannel(mode, float64(dst.G())/255, float64(src.G())/255)
+		b := blendChannel(mode, float64(dst.B())/255, float64(src.B())/255)
+		return Color(clampByte(r)<<24 | clampByte(g)<<16 | clampByte(b)<<8 | 255)
+	}
+	as := float64(sa) / 255
+	ab := float64(ba) / 255
+	ao := as + ab*(1-as)
+	if ao <= 0 {
+		return TransparentBlack
+	}
+	straight := func(c Color, ch uint8, a uint32) float64 {
+		if a == 0 {
+			return 0
+		}
+		return float64(ch) / float64(a)
+	}
+	mix := func(d uint8, s uint8) uint32 {
+		cb := straight(dst, d, ba)
+		cs := straight(src, s, sa)
+		co := as*(1-ab)*cs + as*ab*blendChannel(mode, cb, cs) + (1-as)*ab*cb
+		return clampByte(co)
+	}
+	return Color(mix(dst.R(), src.R())<<24 | mix(dst.G(), src.G())<<16 | mix(dst.B(), src.B())<<8 | clampByte(ao))
+}
+
+func clampByte(v float64) uint32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 255
+	}
+	return uint32(v*255 + 0.5)
+}
+
+func blendChannel(mode string, cb, cs float64) float64 {
+	switch mode {
+	case "multiply":
+		return cb * cs
+	case "screen":
+		return cb + cs - cb*cs
+	case "overlay":
+		if cb <= 0.5 {
+			return 2 * cb * cs
+		}
+		return 1 - 2*(1-cb)*(1-cs)
+	case "darken":
+		if cb < cs {
+			return cb
+		}
+		return cs
+	case "lighten":
+		if cb > cs {
+			return cb
+		}
+		return cs
+	case "color-dodge":
+		if cs >= 1 {
+			return 1
+		}
+		v := cb / (1 - cs)
+		if v > 1 {
+			return 1
+		}
+		return v
+	case "color-burn":
+		if cs <= 0 {
+			return 0
+		}
+		v := 1 - (1-cb)/cs
+		if v < 0 {
+			return 0
+		}
+		return v
+	case "hard-light":
+		if cs <= 0.5 {
+			return 2 * cb * cs
+		}
+		return 1 - 2*(1-cb)*(1-cs)
+	case "soft-light":
+		if cs <= 0.5 {
+			return cb - (1-2*cs)*cb*(1-cb)
+		}
+		d := softLightD(cb)
+		return cb + (2*cs-1)*(d-cb)
+	case "difference":
+		if cb > cs {
+			return cb - cs
+		}
+		return cs - cb
+	case "exclusion":
+		return cb + cs - 2*cb*cs
+	}
+	return cs
+}
+
+func softLightD(cb float64) float64 {
+	if cb <= 0.25 {
+		return ((16*cb-12)*cb + 4) * cb
+	}
+	return math.Sqrt(cb)
 }
 
 func BlendOverCoverage(dst Color, c Color, cov uint8) Color {

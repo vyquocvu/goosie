@@ -449,6 +449,7 @@ type ComputedStyle struct {
 	ListStyleTypeRaw         string
 	ListStyleImage           string
 	BackgroundAttachment     string
+	BackgroundBlendModes     []string
 	BackgroundImageRaw       string
 	JustifyContent           string
 	JustifySelf              string
@@ -6306,6 +6307,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BackgroundRepeat = BgRepeatRepeat
 		cs.BackgroundRepeatY = BgRepeatRepeat
 		cs.BackgroundAttachment = ""
+		cs.BackgroundBlendModes = nil
 		cs.BackgroundPosX = 0
 		cs.BackgroundPosY = 0
 		cs.BgPosXPct = false
@@ -6370,6 +6372,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "background-clip", "-webkit-background-clip":
 		cs.BackgroundClip = parseBackgroundBox(value, true)
 		cs.ensureRare().BackgroundClipRaw = strings.TrimSpace(value)
+	case "background-blend-mode":
+		if modes, ok := parseBackgroundBlendModes(value); ok {
+			cs.BackgroundBlendModes = modes
+		}
 	case "will-change":
 		cs.WillChange = strings.TrimSpace(value)
 	case "background-size":
@@ -8887,6 +8893,26 @@ func parseBackgroundRepeat(v string) (BgRepeat, BgRepeat) {
 	return x, y
 }
 
+func ParseBackgroundBox(v string, allowText bool) BgBox { return parseBackgroundBox(v, allowText) }
+
+func parseBackgroundBlendModes(v string) ([]string, bool) {
+	parts := strings.Split(v, ",")
+	modes := make([]string, 0, len(parts))
+	for _, p := range parts {
+		m := strings.ToLower(strings.TrimSpace(p))
+		switch m {
+		case "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity":
+			modes = append(modes, m)
+		default:
+			return nil, false
+		}
+	}
+	if len(modes) == 0 {
+		return nil, false
+	}
+	return modes, true
+}
+
 func parseBackgroundBox(v string, allowText bool) BgBox {
 	fields := strings.Fields(strings.ToLower(v))
 	hasText, hasBorderArea := false, false
@@ -10548,6 +10574,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 				cs.Rare.BackgroundRepeatRaw = ""
 			}
 			cs.BackgroundAttachment = src.BackgroundAttachment
+			cs.BackgroundBlendModes = src.BackgroundBlendModes
 			if src.Rare != nil {
 				cs.ensureRare().BackgroundSizeRaw = src.Rare.BackgroundSizeRaw
 			} else if cs.Rare != nil {
@@ -10576,6 +10603,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		}
 	case "background-attachment":
 		cs.BackgroundAttachment = src.BackgroundAttachment
+	case "background-blend-mode":
+		cs.BackgroundBlendModes = src.BackgroundBlendModes
 	case "background-size":
 		if src.Rare != nil {
 			cs.ensureRare().BackgroundSizeRaw = src.Rare.BackgroundSizeRaw
