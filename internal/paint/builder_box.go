@@ -37,7 +37,7 @@ func (b *Builder) fragmentOwnsDecorations(obj *layout.Object) bool {
 		return true
 	}
 	st := b.arena.Get(generator).Style
-	return st == nil || st.Display == style.DisplayInline
+	return st == nil || st.Display.IsInlineContainer()
 }
 
 func (b *Builder) fragmentShadowOwnedByInlineParent(obj *layout.Object) bool {
@@ -49,7 +49,7 @@ func (b *Builder) fragmentShadowOwnedByInlineParent(obj *layout.Object) bool {
 		return false
 	}
 	genObj := b.arena.Get(generator)
-	return genObj.Style != nil && genObj.Style.Display == style.DisplayInline && len(genObj.InlineFragments) > 0
+	return genObj.Style != nil && genObj.Style.Display.IsInlineContainer() && len(genObj.InlineFragments) > 0
 }
 
 func (b *Builder) paintInlineBoxShadowFragments(obj *layout.Object, opacity float32) {
@@ -277,10 +277,10 @@ func (b *Builder) paintContextFor(obj *layout.Object, opacity float32) boxPaintC
 
 func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, ordinal int, id layout.ObjectID) {
 	computed := obj.Style
-	atomicPositionedInline := computed.Display == style.DisplayInline && len(obj.InlineFragments) == 0 &&
+	atomicPositionedInline := computed.Display.IsInlineContainer() && len(obj.InlineFragments) == 0 &&
 		(computed.Position == style.PositionAbsolute || computed.Position == style.PositionFixed)
-	paintsInlineFragments := computed.Display != style.DisplayInline || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
-	if computed.Display == style.DisplayInline && len(obj.InlineFragments) > 0 && len(computed.BoxShadow) > 0 {
+	paintsInlineFragments := !computed.Display.IsInlineContainer() || atomicPositionedInline || (obj.Node != nil && obj.Node.Text())
+	if computed.Display.IsInlineContainer() && len(obj.InlineFragments) > 0 && len(computed.BoxShadow) > 0 {
 		b.paintInlineBoxShadowFragments(obj, paint.opacity)
 	}
 	if paintsInlineFragments {
@@ -298,7 +298,7 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 		}
 	}
 	switch {
-	case computed.Display == style.DisplayInline:
+	case computed.Display.IsInlineContainer():
 		if len(obj.InlineFragments) > 0 {
 			b.paintInlineBorderFragments(obj, paint.opacity)
 		} else if atomicPositionedInline {

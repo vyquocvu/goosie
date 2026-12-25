@@ -81,7 +81,7 @@ func definiteH(a *Arena, id ObjectID) float32 {
 	}
 	obj := a.Get(id)
 	for obj != nil && obj.Parent != 0 && obj.DefiniteH < 0 && obj.Style != nil {
-		if obj.Style.Display != style.DisplayInline && (obj.flags&flagAnonymous == 0 || obj.Style.Display != style.DisplayBlock) {
+		if !obj.Style.Display.IsInlineContainer() && (obj.flags&flagAnonymous == 0 || obj.Style.Display != style.DisplayBlock) {
 			break
 		}
 		obj = a.Get(obj.Parent)
@@ -675,7 +675,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 				if f := clearanceFloor(k.Style, floatBottomL, floatBottomR); f > 0 && y+topMargin.value() < f {
 					y = f - topMargin.value()
 				}
-				blockifiedInline := k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)
+				blockifiedInline := k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid)
 				lead := float32(0)
 				avail := contentW
 				if startsNewFC(a, k) && !blockifiedInline && !isFlowFloat(k.Style) && !isOutOfFlow(k.Style) {
@@ -901,7 +901,7 @@ func verticalBlockEligible(a *Arena, id ObjectID, obj *Object) bool {
 	if s.AspectRatio > 0 {
 		return false
 	}
-	if s.Display == style.DisplayInline && !holdsBlockContent(a, id) {
+	if s.Display.IsInlineContainer() && !holdsBlockContent(a, id) {
 		return false
 	}
 	if isReplacedElement(obj) || isTableStructure(s) {
@@ -936,7 +936,7 @@ func vertCollapsesThroughSide(a *Arena, obj *Object, sideRight bool) bool {
 	if obj.Style == nil {
 		return false
 	}
-	blockifiedInline := obj.Style.Display == style.DisplayInline && holdsBlockObject(a, obj)
+	blockifiedInline := obj.Style.Display.IsInlineContainer() && holdsBlockObject(a, obj)
 	if startsNewFC(a, obj) && !blockifiedInline {
 		return false
 	}
@@ -960,7 +960,7 @@ func vertAdjoiningBlockChild(a *Arena, obj *Object, sideRight bool) ObjectID {
 		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
-		if !(isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid))) {
+		if !(isFlowBlock(k) || (k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid))) {
 			return 0
 		}
 		if first == 0 {
@@ -1000,7 +1000,7 @@ func vertSelfCollapsing(a *Arena, id ObjectID) bool {
 		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
-		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
+		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid)) {
 			return false
 		}
 		if !vertSelfCollapsing(a, kid) {
@@ -1166,7 +1166,7 @@ func layoutVerticalBlockFlow(a *Arena, id ObjectID, containingW, childH float32)
 			k.PaddingBottom = pctLen(a, s.PaddingBottom, contentH)
 			k.PaddingLeft = pctLen(a, s.PaddingLeft, contentH)
 			k.PaddingRight = pctLen(a, s.PaddingRight, contentH)
-			if resolveBoxWidth(a, s, contentW) < 0 && s.Display != style.DisplayInline && k.flags&flagFlexSized == 0 {
+			if resolveBoxWidth(a, s, contentW) < 0 && !s.Display.IsInlineContainer() && k.flags&flagFlexSized == 0 {
 				k.W -= (k.MarginLeft + k.MarginRight + k.PaddingLeft + k.PaddingRight) - oldWExtra
 				if k.W < 0 {
 					k.W = 0
@@ -4434,7 +4434,7 @@ func inlineHasBlockKid(a *Arena, id ObjectID) bool {
 
 func inlineExtentWalk(a *Arena, id ObjectID, trimEmptySpace bool) (minX, maxX float32, ok bool) {
 	obj := a.Get(id)
-	parentInline := obj.Style != nil && obj.Style.Display == style.DisplayInline
+	parentInline := obj.Style != nil && obj.Style.Display.IsInlineContainer()
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
@@ -5608,7 +5608,7 @@ func clearInlineLaidOut(a *Arena, id ObjectID) {
 	obj.flags &^= flagInlineLaidOut
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style != nil && ((k.Node != nil && k.Node.Text()) || k.Style.Display == style.DisplayInline) {
+		if k.Style != nil && ((k.Node != nil && k.Node.Text()) || k.Style.Display.IsInlineContainer()) {
 			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
 		}
 		clearInlineLaidOut(a, kid)
@@ -6502,14 +6502,14 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 		obj.W = explicitW
 	} else if s.Display == style.DisplayInlineFlex || s.Display == style.DisplayInlineGrid {
 		obj.W = intrinsicFitContentWidth(a, obj)
-	} else if s.Display != style.DisplayInline {
+	} else if !s.Display.IsInlineContainer() {
 		obj.W = containingW - obj.MarginLeft - obj.MarginRight - innerExtra
 	}
 	if obj.W < 0 {
 		obj.W = 0
 	}
 	clampWidth(a, obj, containingW)
-	if s.Display != style.DisplayInline {
+	if !s.Display.IsInlineContainer() {
 		distributeAutoMargins(obj, leftAuto, rightAuto, containingW, innerExtra)
 	}
 
@@ -6786,7 +6786,7 @@ func collapsesThroughTop(a *Arena, obj *Object) bool {
 	if obj.Style == nil {
 		return false
 	}
-	blockifiedInline := obj.Style.Display == style.DisplayInline && holdsBlockObject(a, obj)
+	blockifiedInline := obj.Style.Display.IsInlineContainer() && holdsBlockObject(a, obj)
 	if startsNewFC(a, obj) && !blockifiedInline {
 		return false
 	}
@@ -6797,7 +6797,7 @@ func collapsesThroughBottom(a *Arena, obj *Object) bool {
 	if obj.Style == nil {
 		return false
 	}
-	blockifiedInline := obj.Style.Display == style.DisplayInline && holdsBlockObject(a, obj)
+	blockifiedInline := obj.Style.Display.IsInlineContainer() && holdsBlockObject(a, obj)
 	if startsNewFC(a, obj) && !blockifiedInline {
 		return false
 	}
@@ -6831,7 +6831,7 @@ func selfCollapsingBox(a *Arena, id ObjectID) bool {
 		if excludedFromMarginCollapse(k) || isWhitespaceText(k) {
 			continue
 		}
-		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
+		if !isFlowBlock(k) && !(k.Style != nil && k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid)) {
 			return false
 		}
 		if !selfCollapsingBox(a, kid) {
@@ -6847,7 +6847,7 @@ func firstCollapsingChild(a *Arena, obj *Object) ObjectID {
 		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
-		if isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid)) {
+		if isFlowBlock(k) || (k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid)) {
 			return kid
 		}
 		return 0
@@ -6862,7 +6862,7 @@ func lastCollapsingChild(a *Arena, obj *Object) ObjectID {
 		if excludedFromMarginCollapse(k) || isWhitespaceText(k) || skipsDetailsContent(obj, k) {
 			continue
 		}
-		if !(isFlowBlock(k) || (k.Style.Display == style.DisplayInline && holdsBlockContent(a, kid))) {
+		if !(isFlowBlock(k) || (k.Style.Display.IsInlineContainer() && holdsBlockContent(a, kid))) {
 			return 0
 		}
 		last = kid

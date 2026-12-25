@@ -465,7 +465,7 @@ func inlineSelfRects(a *Arena, id ObjectID) {
 	if obj.Style == nil || obj.Node == nil || !obj.Node.Element() {
 		return
 	}
-	if obj.Style.Display != style.DisplayInline {
+	if !obj.Style.Display.IsInlineContainer() {
 		return
 	}
 	a.finalizeInlineFragments(id)
@@ -537,7 +537,7 @@ func resolveInlineEdges(a *Arena, id ObjectID, containingW float32) {
 	if isBlock(obj) {
 		cw = obj.W
 	}
-	if obj.Style != nil && obj.Style.Display == style.DisplayInline && obj.Node != nil && obj.Node.Element() {
+	if obj.Style != nil && obj.Style.Display.IsInlineContainer() && obj.Node != nil && obj.Node.Element() {
 		ubw := obj.Style.UsedBorderWidths()
 		obj.BorderTop, obj.BorderRight, obj.BorderBottom, obj.BorderLeft = ubw[0], ubw[1], ubw[2], ubw[3]
 		obj.PaddingTop = pctLen(a, obj.Style.PaddingTop, cw)
@@ -568,7 +568,7 @@ func inlineFragmentGenerator(a *Arena, frag *Object) (ObjectID, bool) {
 		return 0, false
 	}
 	g := a.Get(gen)
-	if g.Style == nil || g.Style.Display != style.DisplayInline {
+	if g.Style == nil || !g.Style.Display.IsInlineContainer() {
 		return 0, false
 	}
 	return gen, true
@@ -750,7 +750,7 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display != style.DisplayInline {
+		if k.Style == nil || !k.Style.Display.IsInlineContainer() {
 			continue
 		}
 		for line, r := range a.inlineFragLines[kid] {
@@ -848,7 +848,7 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 	if obj.Style == nil || !flexWritingVertical(obj.Style) {
 		return false
 	}
-	if obj.Style.Display == style.DisplayInline {
+	if obj.Style.Display.IsInlineContainer() {
 		return false
 	}
 	if isReplacedElement(obj) {
@@ -1340,7 +1340,7 @@ func clearInlineFragLinesSubtree(a *Arena, id ObjectID) {
 	}
 	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
-		if k.Style != nil && k.Style.Display == style.DisplayInline {
+		if k.Style != nil && k.Style.Display.IsInlineContainer() {
 			delete(a.inlineFragLines, kid)
 			clearInlineFragLinesSubtree(a, kid)
 		}
@@ -1961,7 +1961,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		return
 	}
 	k = a.Get(nodeID)
-	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display == style.DisplayInline
+	inlineEdgesHere := edges != nil && k.Node != nil && k.Node.Element() && k.Style != nil && k.Style.Display.IsInlineContainer()
 	if inlineEdgesHere && !bc.nowrap && noWrapStyle(k.Style) && current.w > 0 && len(current.runs) > 0 {
 		parentNoWrap := k.Parent != 0 && noWrapStyle(a.Get(k.Parent).Style)
 		if !parentNoWrap {

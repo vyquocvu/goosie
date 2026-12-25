@@ -39,7 +39,12 @@ const (
 	DisplayInlineGrid
 	DisplayContents
 	DisplayInlineTable
+	DisplayInlineListItem
 )
+
+func (d Display) IsInlineContainer() bool {
+	return d == DisplayInline || d == DisplayInlineListItem
+}
 
 type Position uint8
 
@@ -2245,13 +2250,14 @@ func deleteNodePseudos(pseudos map[PseudoKey]*ComputedStyle, id dom.NodeID) {
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-line"})
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "placeholder"})
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "selection"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "marker"})
 }
 
 func saveNodePseudos(pseudos map[PseudoKey]*ComputedStyle, dst map[PseudoKey]*ComputedStyle, id dom.NodeID) {
 	if len(pseudos) == 0 {
 		return
 	}
-	for _, name := range [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection"} {
+	for _, name := range [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection", "marker"} {
 		key := PseudoKey{NodeID: id, Pseudo: name}
 		if cs, ok := pseudos[key]; ok {
 			if _, saved := dst[key]; !saved {
@@ -2833,7 +2839,7 @@ func inheritStyle(parent *ComputedStyle) *ComputedStyle {
 }
 
 func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedStyle {
-	if parent.Display == DisplayInline && parent.Position == PositionStatic {
+	if (parent.Display == DisplayInline || parent.Display == DisplayInlineListItem) && parent.Position == PositionStatic {
 		return parent
 	}
 	switch parent.Display {
@@ -3194,6 +3200,8 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 			switch cs.Display {
 			case DisplayInline, DisplayInlineBlock:
 				cs.Display = DisplayBlock
+			case DisplayInlineListItem:
+				cs.Display = DisplayListItem
 			case DisplayInlineFlex:
 				cs.Display = DisplayFlex
 			case DisplayInlineGrid:
@@ -3206,6 +3214,8 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 		switch cs.Display {
 		case DisplayInline, DisplayInlineBlock, DisplayInlineFlex:
 			cs.Display = DisplayBlock
+		case DisplayInlineListItem:
+			cs.Display = DisplayListItem
 		case DisplayInlineGrid:
 			cs.Display = DisplayGrid
 		}
@@ -3215,6 +3225,8 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 		switch cs.Display {
 		case DisplayInline, DisplayInlineBlock, DisplayInlineFlex:
 			cs.Display = DisplayBlock
+		case DisplayInlineListItem:
+			cs.Display = DisplayListItem
 		case DisplayInlineGrid:
 			cs.Display = DisplayGrid
 		case DisplayInlineTable:
@@ -7518,8 +7530,10 @@ func parseDisplay(v string) (Display, bool) {
 		return DisplayInlineGrid, true
 	case "contents":
 		return DisplayContents, true
-	case "list-item":
+	case "list-item", "block list-item":
 		return DisplayListItem, true
+	case "inline list-item":
+		return DisplayInlineListItem, true
 	case "table":
 		return DisplayTable, true
 	case "inline-table":

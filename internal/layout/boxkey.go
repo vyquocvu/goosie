@@ -25,6 +25,7 @@ const (
 	BoxKindWord
 	BoxKindGeneratedBeforeItem
 	BoxKindGeneratedAfterItem
+	BoxKindPseudoMarker
 )
 
 const (
@@ -55,7 +56,7 @@ func boxKindForStyle(s *style.ComputedStyle) BoxKind {
 	switch s.Display {
 	case style.DisplayInline:
 		return BoxKindInline
-	case style.DisplayListItem:
+	case style.DisplayListItem, style.DisplayInlineListItem:
 		return BoxKindListItem
 	case style.DisplayTable, style.DisplayInlineTable:
 		return BoxKindTable

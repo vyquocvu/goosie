@@ -7179,6 +7179,8 @@ func displayKeyword(d style.Display) string {
 		return "inline-flex"
 	case style.DisplayListItem:
 		return "list-item"
+	case style.DisplayInlineListItem:
+		return "inline list-item"
 	case style.DisplayTable:
 		return "table"
 	case style.DisplayInlineTable:

@@ -2,6 +2,7 @@ package layout
 
 import (
 	"image"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -789,7 +790,7 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 			}
 		}
 
-		if obj.Style.Display == style.DisplayListItem {
+		if obj.Style.Display == style.DisplayListItem || obj.Style.Display == style.DisplayInlineListItem {
 			if n.Data == "li" {
 				if v, ok := parseHTMLInteger(n.GetAttribute("value")); ok {
 					m := make(map[string]int, len(set)+1)
@@ -825,6 +826,12 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 		scope = scope.ApplyReset(reset)
 		scope = scope.ApplySet(set)
 		scope = scope.ApplyIncrement(incr)
+	}
+
+	if obj.Style != nil && obj.Style.Display == style.DisplayInlineListItem {
+		if markerID, ok := buildInlineMarker(a, doc, n, obj.Style, pseudoStyles, scope); ok {
+			a.Link(id, markerID)
+		}
 	}
 
 	if n.Element() && pseudoStyles != nil {
@@ -969,6 +976,81 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 	}
 
 	return id
+}
+
+func buildInlineMarker(a *Arena, doc *dom.Document, n *dom.Node, elemStyle *style.ComputedStyle, pseudoStyles map[style.PseudoKey]*style.ComputedStyle, scope *style.CounterScope) (ObjectID, bool) {
+	var markerStyle *style.ComputedStyle
+	text := ""
+	if pseudoStyles != nil {
+		if ms, ok := pseudoStyles[style.PseudoKey{NodeID: n.ID, Pseudo: "marker"}]; ok && ms != nil {
+			clone := *ms
+			markerStyle = &clone
+			if len(ms.ContentParts) > 0 {
+				text = style.EvaluateContentWithQuotes(ms.ContentParts, scope, ms.Quotes, &a.QuoteDepth)
+			} else if ms.ContentIsString {
+				text = ms.Content
+			} else {
+				text = ms.Content
+			}
+		}
+	}
+	if text == "" || text == "normal" {
+		text = defaultMarkerText(elemStyle, scope)
+		if text == "" {
+			return 0, false
+		}
+	}
+	if text == "none" {
+		return 0, false
+	}
+	if markerStyle == nil {
+		clone := *elemStyle
+		markerStyle = &clone
+	}
+	markerStyle.Display = style.DisplayInline
+	id, obj := a.Alloc()
+	obj.flags |= flagAnonymous
+	obj.Style = markerStyle
+	a.setKey(id, NewBoxKey(uint32(n.ID), BoxKindPseudoMarker, 0))
+	obj.Node = doc.NewText(text)
+	return id, true
+}
+
+func defaultMarkerText(s *style.ComputedStyle, scope *style.CounterScope) string {
+	if s == nil || s.ListStyleType == style.ListStyleNone {
+		return ""
+	}
+	ordinal := 1
+	if scope != nil {
+		if v, ok := scope.Lookup("list-item"); ok {
+			ordinal = v
+		}
+	}
+	switch s.ListStyleType {
+	case style.ListStyleDisc:
+		return "• "
+	case style.ListStyleCircle:
+		return "◦ "
+	case style.ListStyleSquare:
+		return "▪ "
+	case style.ListStyleDecimal:
+		return strconv.Itoa(ordinal) + ". "
+	case style.ListStyleDecimalLeadingZero:
+		return style.FormatCounter(ordinal, "decimal-leading-zero") + ". "
+	case style.ListStyleUpperRoman:
+		return style.FormatCounter(ordinal, "upper-roman") + ". "
+	case style.ListStyleLowerRoman:
+		return style.FormatCounter(ordinal, "lower-roman") + ". "
+	case style.ListStyleUpperAlpha:
+		return style.FormatCounter(ordinal, "upper-alpha") + ". "
+	case style.ListStyleLowerAlpha:
+		return style.FormatCounter(ordinal, "lower-alpha") + ". "
+	case style.ListStyleGeorgian:
+		return style.FormatCounter(ordinal, "georgian") + ". "
+	case style.ListStyleArmenian:
+		return style.FormatCounter(ordinal, "armenian") + ". "
+	}
+	return ""
 }
 
 func buildPseudoElement(a *Arena, doc *dom.Document, nodeID dom.NodeID, kind BoxKind, pseudoStyle *style.ComputedStyle, scope *style.CounterScope) ObjectID {

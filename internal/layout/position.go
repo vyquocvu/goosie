@@ -93,7 +93,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 
 	childCB := cb
 	if element && s != nil && s.Position != style.PositionStatic {
-		if s.Display == style.DisplayInline && len(obj.InlineFragments) > 0 {
+		if s.Display.IsInlineContainer() && len(obj.InlineFragments) > 0 {
 			first := obj.InlineFragments[0]
 			last := obj.InlineFragments[len(obj.InlineFragments)-1]
 			x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
@@ -210,7 +210,7 @@ func absposContainingBlock(a *Arena, id ObjectID, icb containingBlock) containin
 			break
 		}
 		if p.Style != nil && p.Style.Position != style.PositionStatic {
-			if p.Style.Display == style.DisplayInline && len(p.InlineFragments) > 0 {
+			if p.Style.Display.IsInlineContainer() && len(p.InlineFragments) > 0 {
 				first := p.InlineFragments[0]
 				last := p.InlineFragments[len(p.InlineFragments)-1]
 				x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
@@ -386,7 +386,7 @@ func subtreeMarginBox(a *Arena, root ObjectID) (float32, float32, float32, float
 }
 
 func stickyOrigin(a *Arena, obj *Object) (float32, float32) {
-	if obj == nil || obj.Style == nil || obj.Style.Display != style.DisplayInline || obj.W != 0 || obj.H != 0 {
+	if obj == nil || obj.Style == nil || !obj.Style.Display.IsInlineContainer() || obj.W != 0 || obj.H != 0 {
 		return obj.X, obj.Y
 	}
 	if x, y, ok := stickyDescendantOrigin(a, obj); ok {
@@ -414,7 +414,7 @@ func stickyDescendantOrigin(a *Arena, obj *Object) (float32, float32, bool) {
 
 func stickyClimbs(d style.Display) bool {
 	switch d {
-	case style.DisplayInline, style.DisplayTableRow, style.DisplayTableRowGroup,
+	case style.DisplayInline, style.DisplayInlineListItem, style.DisplayTableRow, style.DisplayTableRowGroup,
 		style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
 		return true
 	}
@@ -436,7 +436,7 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 	bw := obj.BorderW()
 	bh := obj.BorderH()
 	ox, oy := stickyOrigin(a, obj)
-	if s.Display == style.DisplayInline && obj.W == 0 && obj.H == 0 {
+	if s.Display.IsInlineContainer() && obj.W == 0 && obj.H == 0 {
 		obj.X, obj.Y = ox, oy
 		obj.StaticX, obj.StaticY = ox, oy
 	}
