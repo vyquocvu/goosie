@@ -600,6 +600,7 @@ type splitFrag struct {
 }
 
 func splitInlineFragments(a *Arena, id ObjectID) []splitFrag {
+	vertical := flexWritingVertical(a.Get(id).Style)
 	var segs []splitFrag
 	var cur frame.RectF
 	hasCur := false
@@ -613,8 +614,14 @@ func splitInlineFragments(a *Arena, id ObjectID) []splitFrag {
 		if r.X1 <= r.X0 || r.Y1 <= r.Y0 {
 			return
 		}
-		if hasCur && (r.Y0 >= cur.Y1-0.5 || r.Y1 <= cur.Y0+0.5) {
-			flush()
+		if hasCur {
+			if vertical {
+				if r.X0 > cur.X0+0.5 || r.X0 < cur.X0-0.5 {
+					flush()
+				}
+			} else if r.Y0 > cur.Y0+0.5 || r.Y0 < cur.Y0-0.5 {
+				flush()
+			}
 		}
 		if !hasCur {
 			cur, hasCur = r, true
@@ -641,22 +648,26 @@ func splitInlineFragments(a *Arena, id ObjectID) []splitFrag {
 			if isFlowBlock(k) {
 				flush()
 				bx0, y0, bx1, y1 := k.BorderRect()
-				if y1 > y0 {
-					mx0, mx1 := bx0, bx1
+				if y1 > y0 && bx1 > bx0 {
+					r := frame.RectF4(bx0, y0, bx1, y1)
 					for p := k.Parent; p != 0; p = a.Get(p).Parent {
 						po := a.Get(p)
 						if po == nil || po.Style == nil {
 							continue
 						}
 						if isBlock(po) && !atomicInlineLevel(po.Style) {
-							cx0, _, cx1, _ := po.ContentRect()
-							if cx1 > cx0 {
-								mx0, mx1 = cx0, cx1
+							cx0, cy0, cx1, cy1 := po.ContentRect()
+							if vertical {
+								if cy1 > cy0 {
+									r = frame.RectF4(bx0, cy0, bx1, cy1)
+								}
+							} else if cx1 > cx0 {
+								r = frame.RectF4(cx0, y0, cx1, y1)
 							}
 							break
 						}
 					}
-					segs = append(segs, splitFrag{r: frame.RectF4(mx0, y0, mx1, y1), middle: true})
+					segs = append(segs, splitFrag{r: r, middle: true})
 				}
 				continue
 			}
@@ -675,7 +686,7 @@ func splitInlineFragments(a *Arena, id ObjectID) []splitFrag {
 
 func (a *Arena) finalizeInlineFragments(id ObjectID) {
 	obj := a.Get(id)
-	if obj.Style != nil && !flexWritingVertical(obj.Style) && holdsBlockContent(a, id) {
+	if obj.Style != nil && holdsBlockContent(a, id) {
 		if segs := splitInlineFragments(a, id); len(segs) > 0 {
 			rtl := obj.Style.Direction == "rtl"
 			firstIdx, lastIdx := -1, -1
@@ -698,13 +709,25 @@ func (a *Arena) finalizeInlineFragments(id ObjectID) {
 					continue
 				}
 				x0, y0, x1, y1 := s.r.X0, s.r.Y0, s.r.X1, s.r.Y1
-				y0 -= obj.PaddingTop + obj.BorderTop
-				y1 += obj.PaddingBottom + obj.BorderBottom
-				if (i == firstIdx && !rtl) || (i == lastIdx && rtl) {
+				if flexWritingVertical(obj.Style) {
+					reverse := verticalInlineReverse(obj.Style)
 					x0 -= obj.PaddingLeft + obj.BorderLeft
-				}
-				if (i == lastIdx && !rtl) || (i == firstIdx && rtl) {
 					x1 += obj.PaddingRight + obj.BorderRight
+					if (i == firstIdx && !reverse) || (i == lastIdx && reverse) {
+						y0 -= obj.PaddingTop + obj.BorderTop
+					}
+					if (i == lastIdx && !reverse) || (i == firstIdx && reverse) {
+						y1 += obj.PaddingBottom + obj.BorderBottom
+					}
+				} else {
+					y0 -= obj.PaddingTop + obj.BorderTop
+					y1 += obj.PaddingBottom + obj.BorderBottom
+					if (i == firstIdx && !rtl) || (i == lastIdx && rtl) {
+						x0 -= obj.PaddingLeft + obj.BorderLeft
+					}
+					if (i == lastIdx && !rtl) || (i == firstIdx && rtl) {
+						x1 += obj.PaddingRight + obj.BorderRight
+					}
 				}
 				f := frame.RectF4(x0, y0, x1, y1)
 				frags = append(frags, f)

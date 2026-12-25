@@ -109,6 +109,22 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 			} else {
 				x0, x1 = first.X0, last.X1
 			}
+			if !flexWritingVertical(s) {
+				if prev := obj.PrevSibling; prev != 0 && hasMulticolAncestor(a, obj) {
+					if po := a.Get(prev); po != nil && po.flags&flagAnonymous != 0 {
+						if px0, py0, px1, py1, ok := inlineFragmentBounds(a, prev); ok && py1 > py0 && py1-py0 <= first.Y1-first.Y0+0.5 {
+							if d := first.Y0 - py1; d > -0.5 && d < 0.5 {
+								y0 = py0
+								if s.Direction == "rtl" {
+									x1 = px0
+								} else {
+									x0 = px1
+								}
+							}
+						}
+					}
+				}
+			}
 			childCB = containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
 		} else {
 			childCB = containingBlock{
@@ -1189,7 +1205,11 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 				if bw > avail {
 					bw = avail
 				}
-				obj.W = clampFlexBasis(a, obj, bw, cb.w)
+				extraW := obj.PaddingLeft + obj.PaddingRight + obj.BorderLeft + obj.BorderRight
+				obj.W = clampFlexBasis(a, obj, bw+extraW, cb.w) - extraW
+				if obj.W < 0 {
+					obj.W = 0
+				}
 				if s.HasRight && !s.HasLeft {
 					obj.X = cb.x0 + cb.w - obj.MarginRight - insetR - (obj.W + extra)
 				}
@@ -1596,4 +1616,18 @@ func parseFallbackLength(s string) float32 {
 		return 0
 	}
 	return float32(f)
+}
+
+func hasMulticolAncestor(a *Arena, obj *Object) bool {
+	for pid := obj.Parent; pid != 0; {
+		p := a.Get(pid)
+		if p == nil {
+			return false
+		}
+		if p.Style != nil && p.Style.ColumnCount > 0 {
+			return true
+		}
+		pid = p.Parent
+	}
+	return false
 }
