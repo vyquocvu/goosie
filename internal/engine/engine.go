@@ -75,6 +75,7 @@ type Session struct {
 	bgVectorRef             map[dom.NodeID]string
 	bgNoRatio               map[string]bool
 	imageCache              map[string]stdimage.Image
+	parserDataImageTried    map[string]bool
 	svgFallback             map[string]bool
 	svgNoRatio              map[string]bool
 	imgReservation          *imageReservation
@@ -1053,6 +1054,7 @@ func (s *Session) runParserScript(doc *dom.Document, node *dom.Node, authorCSS [
 		}
 	}
 	s.ensureTransitionBaseline()
+	s.loadParserDataImages(doc)
 	if err := s.jsRT.RunParserScriptForNode(source, name, node); err != nil {
 		s.recordScriptError(err)
 	}
@@ -1438,6 +1440,7 @@ func (s *Session) initImageMaps() {
 	s.bgVectorRef = make(map[dom.NodeID]string)
 	s.bgNoRatio = make(map[string]bool)
 	s.imageCache = make(map[string]stdimage.Image)
+	s.parserDataImageTried = make(map[string]bool)
 	s.svgFallback = make(map[string]bool)
 	s.svgNoRatio = make(map[string]bool)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
@@ -1466,6 +1469,49 @@ func (s *Session) LoadDeferredImages(onReady func(loaded int)) {
 	if onReady != nil {
 		onReady(loaded)
 	}
+}
+
+func (s *Session) loadParserDataImages(doc *dom.Document) {
+	if s == nil || doc == nil {
+		return
+	}
+	s.initImageMaps()
+	var refs []imgRef
+	attempted := map[string]bool{}
+	_, _ = walkDocument(doc, func(n *dom.Node) error {
+		if !n.Element() || (n.Data != "img" && !dom.IsImageInput(n)) {
+			return nil
+		}
+		candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
+		src := strings.TrimSpace(candidate.Src)
+		if !strings.HasPrefix(src, "data:") {
+			return nil
+		}
+		s.imgMu.Lock()
+		_, decoded := s.decodedNatural[n.ID]
+		_, cached := s.imageCache[src]
+		tried := s.parserDataImageTried[src]
+		s.imgMu.Unlock()
+		if decoded || (tried && !cached) {
+			return nil
+		}
+		if !cached {
+			attempted[src] = true
+		}
+		refs = append(refs, imgRef{id: n.ID, abs: src})
+		return nil
+	})
+	if len(refs) == 0 {
+		return
+	}
+	if len(attempted) > 0 {
+		s.imgMu.Lock()
+		for src := range attempted {
+			s.parserDataImageTried[src] = true
+		}
+		s.imgMu.Unlock()
+	}
+	s.applyImages(refs, s.fetchImages(refs))
 }
 
 func (s *Session) collectImageRefs() []imgRef {
