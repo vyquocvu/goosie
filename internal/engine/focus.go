@@ -3167,7 +3167,11 @@ func (s *Session) scrollFocusedNodeIntoViewLocked(n *dom.Node) {
 	_, top, _, bottom := obj.BorderRect()
 	if obj.Style != nil && obj.Style.Position == style.PositionSticky {
 		top = obj.StaticY
-		bottom = obj.StaticY + obj.BorderH()
+		if parent := s.Arena.Get(obj.Parent); parent != nil {
+			_, py, _, _ := parent.ContentRect()
+			top -= py
+		}
+		bottom = top + obj.BorderH()
 	}
 	scrollY := float32(s.jsRT.WindowScrollY())
 	if top < scrollY {

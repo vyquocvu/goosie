@@ -67,6 +67,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 			obj = a.Get(id)
 		case style.PositionSticky:
 			a.HasViewportDependentPos = true
+			obj.StaticX, obj.StaticY = obj.X, obj.Y
 			dx, dy := stickyShift(a, id, obj, icb)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)

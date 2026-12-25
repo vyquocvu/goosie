@@ -1832,12 +1832,6 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 
 	scroller := r.documentScrollingElementNode()
 	var originX, originY float64
-	if scroller != nil {
-		if sInfo, ok := provider(scroller); ok {
-			originX = sInfo.X + sInfo.BorderLeft
-			originY = sInfo.Y + sInfo.BorderTop
-		}
-	}
 	var style map[string]string
 	if scroller != nil {
 		style = r.computedValues(scroller)
