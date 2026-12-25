@@ -356,7 +356,14 @@ func (r *Resolver) PseudoStyleForRead(n *dom.Node, pseudo string, elementStyles 
 	if parent == nil {
 		return nil, false
 	}
-	cs := computePseudoStyle(n, pseudo, generatedPseudoBit(pseudo), r.index.candidates(n), parent, fonts, css.NewSiblingIndex())
+	candidates := r.index.candidates(n)
+	if slotted := slottedRulesFor(n); len(slotted) > 0 {
+		combined := make([]*indexedSelector, 0, len(candidates)+len(slotted))
+		combined = append(combined, candidates...)
+		combined = append(combined, slotted...)
+		candidates = combined
+	}
+	cs := computePseudoStyle(n, pseudo, generatedPseudoBit(pseudo), candidates, parent, fonts, css.NewSiblingIndex())
 	if cs == nil {
 		defaulted := DefaultStyle()
 		inheritFromParent(&defaulted, parent)
