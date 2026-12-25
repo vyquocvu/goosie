@@ -3462,9 +3462,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				if h < 0 {
 					h = 0
 				}
-				changed := h != it.H || ((mainDefinite || mainConstrained) && it.DefiniteH != h)
+				containerDefinite := obj.DefiniteH >= 0 || resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent)) >= 0
+				definiteFlexH := (mainDefinite && containerDefinite) || flexWritingVertical(obj.Style) || flexWritingVertical(it.Style)
+				changed := h != it.H || (definiteFlexH && it.DefiniteH != h)
 				it.H = h
-				if mainDefinite || mainConstrained {
+				if definiteFlexH {
 					it.DefiniteH = h
 				}
 				it = a.Get(items[i].id)
@@ -3477,6 +3479,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 							inlineInto(a, items[i].id)
 						}
 						it = a.Get(items[i].id)
+						if mainConstrained {
+							it.H = h
+						}
+						if definiteFlexH {
+							it.DefiniteH = h
+						}
 					}
 				}
 			}
