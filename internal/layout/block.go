@@ -5321,7 +5321,7 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 	heightVal := resolveBoxHeight(a, s, containingH)
 	obj.DefiniteH = -1
 	if heightVal >= 0 {
-		if s.BoxSizing == style.BoxSizingBorderBox {
+		if borderBoxHeight(a, s) {
 			obj.H = heightVal - obj.PaddingTop - obj.PaddingBottom - obj.BorderTop - obj.BorderBottom
 		} else {
 			obj.H = heightVal
@@ -5404,6 +5404,16 @@ func clampWidth(a *Arena, obj *Object, containingW float32) {
 	}
 }
 
+func borderBoxHeight(a *Arena, s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		return true
+	}
+	return a.QuirksMode && s.Display == style.DisplayTableCell
+}
+
 func clampHeight(a *Arena, obj *Object, containingH float32) {
 	s := obj.Style
 	if s == nil {
@@ -5412,7 +5422,7 @@ func clampHeight(a *Arena, obj *Object, containingH float32) {
 	obj.flags &^= flagMinHeightClamped
 	minH := resolveBoxMinHeight(a, s, containingH)
 	maxH := resolveBoxMaxHeight(a, s, containingH)
-	if s.BoxSizing == style.BoxSizingBorderBox {
+	if borderBoxHeight(a, s) {
 		extra := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
 		if minH >= 0 {
 			minH -= extra

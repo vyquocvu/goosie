@@ -1539,8 +1539,21 @@ func lastRowBorder(a *Arena, id ObjectID, cells []tableCell, rowCount int) (floa
 }
 
 func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
+	return measureInlineContentQuirk(a, id, quirksCellAutoWidth(a, id))
+}
+
+func quirksCellAutoWidth(a *Arena, id ObjectID) bool {
+	if !a.QuirksMode {
+		return false
+	}
+	s := a.Get(id).Style
+	return s != nil && s.Display == style.DisplayTableCell && s.Width < 0 && !s.WidthCalc.Set && !s.WidthFitContent
+}
+
+func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, maxW float32) {
 	cur := float32(0)
 	pending := float32(0)
+	imgRun := float32(0)
 	noWrap := noWrapStyle(a.Get(id).Style)
 	flush := func() {
 		if cur > maxW {
@@ -1551,6 +1564,7 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 		}
 		cur = 0
 		pending = 0
+		imgRun = 0
 	}
 	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -1573,6 +1587,7 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 				if word == " " {
 					w += k.Style.WordSpacing
 				}
+				imgRun = 0
 				if word != " " && w > minW {
 					minW = w
 				}
@@ -1601,19 +1616,33 @@ func measureInlineContent(a *Arena, id ObjectID) (minW, maxW float32) {
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
-			if w+chrome > minW {
-				minW = w + chrome
+			outer := w + chrome
+			if noWrapImgs && k.Node != nil && k.Node.Data == "img" {
+				if pending == 0 {
+					imgRun += outer
+				} else {
+					imgRun = outer
+				}
+				if imgRun > minW {
+					minW = imgRun
+				}
+			} else {
+				imgRun = 0
+				if outer > minW {
+					minW = outer
+				}
 			}
-			cur += pending + w + chrome
+			cur += pending + outer
 			pending = 0
 			continue
 		}
+		imgRun = 0
 		var subMin, subMax float32
 		if isBlock(k) && flexWritingVertical(k.Style) && !flexWritingVertical(a.Get(id).Style) {
 			subMax = verticalMaxContentBlock(a, kid)
 			subMin = subMax
 		} else {
-			subMin, subMax = measureInlineContent(a, kid)
+			subMin, subMax = measureInlineContentQuirk(a, kid, noWrapImgs)
 		}
 		if isBlock(k) || k.Style.Display == style.DisplayInlineBlock {
 			kubw := k.Style.UsedBorderWidths()

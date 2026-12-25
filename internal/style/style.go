@@ -2943,6 +2943,9 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	if parent != nil {
 		inheritFromParent(cs, parent)
 	}
+	if n.Doc != nil && n.Doc.QuirksMode && n.Element() && n.Data == "table" {
+		resetQuirksTableFont(cs)
+	}
 	cs.inheritedFont = readFontGroup(cs)
 
 	parentFontSize := float32(16)
@@ -3132,6 +3135,21 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	}
 
 	return cs
+}
+
+func resetQuirksTableFont(cs *ComputedStyle) {
+	base := DefaultStyle()
+	cs.FontSize = base.FontSize
+	cs.FontFamily = base.FontFamily
+	cs.FontFamilyRaw = base.FontFamilyRaw
+	cs.CustomFamily = base.CustomFamily
+	cs.FontWeight = base.FontWeight
+	cs.FontStyle = base.FontStyle
+	cs.FontStyleRaw = base.FontStyleRaw
+	cs.LineHeight = base.LineHeight
+	cs.LineHeightRatio = 0
+	cs.LineHeightEm = 0
+	cs.MathFontSize = false
 }
 
 func normalizeOverflowAxes(cs *ComputedStyle) {
