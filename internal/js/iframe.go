@@ -1530,10 +1530,13 @@ func (r *Runtime) installWindowFrameProperties() {
 }
 
 func (r *Runtime) windowFrameNodes() []*dom.Node {
-	var frames []*dom.Node
 	if r.domDoc == nil {
-		return frames
+		return nil
 	}
+	if r.frameNodesCacheDoc == r.domDoc && r.frameNodesCacheSeq == r.domDoc.IframeSeq() {
+		return r.frameNodesCache
+	}
+	var frames []*dom.Node
 	var walk func(*dom.Node)
 	walk = func(node *dom.Node) {
 		if node == nil {
@@ -1550,6 +1553,9 @@ func (r *Runtime) windowFrameNodes() []*dom.Node {
 		}
 	}
 	walk(&r.domDoc.Node)
+	r.frameNodesCache = frames
+	r.frameNodesCacheDoc = r.domDoc
+	r.frameNodesCacheSeq = r.domDoc.IframeSeq()
 	return frames
 }
 

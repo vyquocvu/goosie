@@ -2013,6 +2013,7 @@ type Document struct {
 	sheetCandidates               []*Node
 	sheetCandidateSet             map[*Node]struct{}
 	treeSeq                       atomic.Uint64
+	iframeSeq                     atomic.Uint64
 	FullStyleDirty                bool
 	nodeSlab                      []Node
 	nodeSlabIdx                   int
@@ -2108,6 +2109,13 @@ func (d *Document) TreeSeq() uint64 {
 		return 0
 	}
 	return d.treeSeq.Load()
+}
+
+func (d *Document) IframeSeq() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.iframeSeq.Load()
 }
 
 func (d *Document) MarkTreeDirty() {
@@ -2246,6 +2254,7 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	}
 	d.treeSeq.Add(1)
 	hitBase := false
+	hitIframe := false
 	hitSheet := parent != nil && parent.Element() && parent.Data == "style"
 	if child != nil {
 		for cur := child; cur != nil; {
@@ -2253,6 +2262,8 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 				switch cur.Data {
 				case "base":
 					hitBase = true
+				case "iframe":
+					hitIframe = true
 				case "style", "link":
 					hitSheet = true
 					if d.sheetCandidatesInit && cur.Namespace == NSHTML && parent != nil {
@@ -2266,7 +2277,7 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 						d.sheetCandidatesSorted = false
 					}
 				}
-				if hitBase && hitSheet && !d.sheetCandidatesInit {
+				if hitBase && hitSheet && hitIframe && !d.sheetCandidatesInit {
 					break
 				}
 			}
@@ -2291,6 +2302,9 @@ func (d *Document) noteSubtreeMutation(parent, child *Node) {
 	}
 	if hitSheet {
 		d.sheetSeq.Add(1)
+	}
+	if hitIframe {
+		d.iframeSeq.Add(1)
 	}
 }
 

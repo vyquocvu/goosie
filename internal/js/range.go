@@ -228,6 +228,31 @@ func (r *Runtime) normalizeSelectionAfterMove(doc *dom.Document, oldParent *dom.
 	}
 }
 
+func (r *Runtime) hasLiveRanges() bool {
+	root := r
+	for root.iframeParent != nil {
+		root = root.iframeParent
+	}
+	visited := make(map[*Runtime]bool)
+	var visit func(*Runtime) bool
+	visit = func(runtime *Runtime) bool {
+		if runtime == nil || visited[runtime] {
+			return false
+		}
+		visited[runtime] = true
+		if len(runtime.liveRanges) > 0 {
+			return true
+		}
+		for _, child := range runtime.iframeChildRuntimes {
+			if visit(child) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(root)
+}
+
 func (r *Runtime) adjustLiveRangesForNodeRemoval(parent, removed *dom.Node, index int) {
 	root := r
 	for root.iframeParent != nil {

@@ -2269,13 +2269,16 @@ func (r *Runtime) adoptedReaction(node *dom.Node, oldDoc, newDoc *dom.Document) 
 func (r *Runtime) notifyMovedSubtrees(nodes []*dom.Node, previous map[*dom.Node]*dom.Document) {
 	batch, owns := r.beginCustomElementReactionBatch()
 	touched := make([]*dom.Node, 0, len(nodes))
-	var visit func(*dom.Node)
-	visit = func(node *dom.Node) {
+	var visit func(*dom.Node, *dom.Document)
+	visit = func(node *dom.Node, inheritedOldDoc *dom.Document) {
 		if node == nil {
 			return
 		}
+		oldDoc := inheritedOldDoc
 		if node.Type == dom.NodeElement {
-			oldDoc := previous[node]
+			if recorded, ok := previous[node]; ok {
+				oldDoc = recorded
+			}
 			if oldDoc == nil {
 				oldDoc = previousOwnerDocument(node, nodes, previous)
 			}
@@ -2293,10 +2296,6 @@ func (r *Runtime) notifyMovedSubtrees(nodes []*dom.Node, previous map[*dom.Node]
 				r.upgradeElementInRegistry(node, def, false, false, r.customElementRegistryForNode(node))
 			}
 			if def != nil && r.isCustomElementInstance(node, def) {
-				oldDoc := previous[node]
-				if oldDoc == nil {
-					oldDoc = previousOwnerDocument(node, nodes, previous)
-				}
 				if wasCustomElement {
 					if reaction := r.adoptedReaction(node, oldDoc, node.Doc); reaction != nil {
 						batch.enqueue(node, reaction)
@@ -2321,16 +2320,16 @@ func (r *Runtime) notifyMovedSubtrees(nodes []*dom.Node, previous map[*dom.Node]
 			}
 			if node.ShadowRoot != nil {
 				for child := node.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
-					visit(child)
+					visit(child, oldDoc)
 				}
 			}
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			visit(child)
+			visit(child, oldDoc)
 		}
 	}
 	for _, node := range nodes {
-		visit(node)
+		visit(node, nil)
 	}
 	r.finishCustomElementReactionBatch(batch, owns, touched)
 }

@@ -513,6 +513,10 @@ func (s *Session) focusBlurEventsLocked(related *dom.Node) []trustedEvent {
 }
 
 func (s *Session) applyFocusLocked(n, related *dom.Node) []trustedEvent {
+	if n != nil {
+		s.focusTabAfter = nil
+		s.focusTabBefore = nil
+	}
 	s.focus = n
 	s.focusState.Store(n)
 	s.marked = ""
@@ -626,6 +630,34 @@ func (s *Session) focusRemovalFixup(removed *dom.Node) {
 	}
 	s.opMu.Lock()
 	focused := s.focus
+	if focused != nil && s.Doc != nil {
+		withinRemoved := false
+		for current := focused; current != nil; current = current.Parent {
+			if current == removed {
+				withinRemoved = true
+				break
+			}
+		}
+		if withinRemoved {
+			positions := focusTreePositions(s.Doc)
+			if at, ok := positions[focused]; ok {
+				s.focusTabAfter = nil
+				s.focusTabBefore = nil
+				for _, control := range tabbableControls(s.Doc) {
+					position, found := positions[control]
+					if !found {
+						continue
+					}
+					if position > at && s.focusTabAfter == nil {
+						s.focusTabAfter = control
+					}
+					if position < at {
+						s.focusTabBefore = control
+					}
+				}
+			}
+		}
+	}
 	s.opMu.Unlock()
 	if focused == nil {
 		return
@@ -3073,6 +3105,26 @@ func (s *Session) FocusFrom(from *dom.Node, backwards bool) {
 			idx = groupIndex - 1
 		}
 	}
+	if idx < 0 && from == nil {
+		anchor := s.focusTabAfter
+		if backwards {
+			anchor = s.focusTabBefore
+		}
+		if anchor != nil && anchor.IsConnected() {
+			for i, c := range controls {
+				if c == anchor {
+					if backwards {
+						idx = i + 1
+					} else {
+						idx = i - 1
+					}
+					break
+				}
+			}
+		}
+	}
+	s.focusTabAfter = nil
+	s.focusTabBefore = nil
 	step := 1
 	if backwards {
 		step = -1
@@ -3157,6 +3209,16 @@ func (s *Session) FocusPrev() {
 			idx = groupIndex + 1
 		}
 	}
+	if idx == 0 && controls[0] != s.focus && s.focusTabBefore != nil && s.focusTabBefore.IsConnected() {
+		for i, c := range controls {
+			if c == s.focusTabBefore {
+				idx = i + 1
+				break
+			}
+		}
+	}
+	s.focusTabAfter = nil
+	s.focusTabBefore = nil
 	prev := controls[(idx-1+len(controls))%len(controls)]
 	s.clearKeyboardActiveLocked()
 	if s.focus != nil {

@@ -562,6 +562,9 @@ type Runtime struct {
 
 	shadowRoots           map[int]*goja.Object
 	windowNamedProperties map[string]bool
+	frameNodesCache       []*dom.Node
+	frameNodesCacheDoc    *dom.Document
+	frameNodesCacheSeq    uint64
 
 	dtWrappers map[*dom.DataTransfer]*goja.Object
 	dtProto    *goja.Object
@@ -4232,7 +4235,9 @@ func (r *Runtime) jsRemoveChild(call goja.FunctionCall) goja.Value {
 	wasLive := r.nodeIsLive(child)
 	wasConnected := child.IsConnected()
 	removal := snapshotChildRemovals([]*dom.Node{child})
-	r.adjustLiveRangesForNodeRemoval(parent, child, childIndex(parent, child))
+	if r.hasLiveRanges() {
+		r.adjustLiveRangesForNodeRemoval(parent, child, childIndex(parent, child))
+	}
 	parent.RemoveChild(child)
 	for _, snapshot := range removal {
 		r.queueMutationRecord(MutationRecord{Type: "childList", Target: parent, RemovedNodes: []*dom.Node{child}, PreviousSibling: snapshot.previous, NextSibling: snapshot.next})
@@ -6672,7 +6677,9 @@ func (r *Runtime) jsRemove(call goja.FunctionCall) goja.Value {
 	wasLive := r.nodeIsLive(node)
 	parent := node.Parent
 	r.preserveCustomElementRegistryForDetachedNode(node)
-	r.adjustLiveRangesForNodeRemoval(parent, node, childIndex(parent, node))
+	if r.hasLiveRanges() {
+		r.adjustLiveRangesForNodeRemoval(parent, node, childIndex(parent, node))
+	}
 	if root := parent.ShadowRoot; root == nil || !root.RemoveChild(node) {
 		parent.RemoveChild(node)
 	}

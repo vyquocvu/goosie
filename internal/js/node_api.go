@@ -640,7 +640,9 @@ func (r *Runtime) jsMoveBefore(call goja.FunctionCall) goja.Value {
 	if oldParent != nil {
 		removal = childRemovalSnapshot{parent: oldParent, node: moved, previous: moved.PrevSibling, next: moved.NextSibling}
 		selectionOrder = r.captureSelectionOrderForMove(moved.Doc)
-		r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
+		if r.hasLiveRanges() {
+			r.adjustLiveRangesForNodeRemoval(oldParent, moved, childIndex(oldParent, moved))
+		}
 	}
 	moveDoc := moved.Doc
 	if moveDoc == nil {

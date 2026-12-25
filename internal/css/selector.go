@@ -2263,7 +2263,7 @@ func matchPseudoClass(c *Condition, n *dom.Node, ix *SiblingIndex) bool {
 			return false
 		}
 		if c.compiled != nil {
-			return matchHasCompiled(c.compiled.has, n, ix)
+			return matchHasCompiled(c.compiled, n, ix)
 		}
 		return matchHas(c.Pseudo, n, ix)
 	case "nth-child":
@@ -2643,8 +2643,26 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 	return false
 }
 
-func matchHasCompiled(args []hasArg, n *dom.Node, ix *SiblingIndex) bool {
-	for _, a := range args {
+func matchHasCompiled(compiled *pseudoCompiled, n *dom.Node, ix *SiblingIndex) bool {
+	for i, a := range compiled.has {
+		if ix != nil {
+			key := hasCacheKey{anchor: n, compiled: compiled, arg: i, shadow: ix.shadowStyle}
+			if cached, ok := ix.hasCache[key]; ok {
+				if cached {
+					return true
+				}
+				continue
+			}
+			matched := matchHasSelector(a.sel, a.combinator, n, ix)
+			if ix.hasCache == nil {
+				ix.hasCache = make(map[hasCacheKey]bool)
+			}
+			ix.hasCache[key] = matched
+			if matched {
+				return true
+			}
+			continue
+		}
 		if matchHasSelector(a.sel, a.combinator, n, ix) {
 			return true
 		}
@@ -3139,6 +3157,7 @@ type SiblingIndex struct {
 	shadow      map[*dom.ShadowRoot]*dom.Node
 	filt        map[filterKey]*filteredSibs
 	hasDesc     map[descCacheKey]bool
+	hasCache    map[hasCacheKey]bool
 	shadowStyle bool
 }
 
@@ -3164,6 +3183,13 @@ type descCacheKey struct {
 	sel    string
 }
 
+type hasCacheKey struct {
+	anchor   *dom.Node
+	compiled *pseudoCompiled
+	arg      int
+	shadow   bool
+}
+
 type filterKey struct {
 	parent *dom.Node
 	cond   any
@@ -3176,10 +3202,11 @@ type filteredSibs struct {
 
 func NewSiblingIndex() *SiblingIndex {
 	return &SiblingIndex{
-		lists:   make(map[*dom.Node]*siblingList),
-		shadow:  make(map[*dom.ShadowRoot]*dom.Node),
-		filt:    make(map[filterKey]*filteredSibs),
-		hasDesc: make(map[descCacheKey]bool),
+		lists:    make(map[*dom.Node]*siblingList),
+		shadow:   make(map[*dom.ShadowRoot]*dom.Node),
+		filt:     make(map[filterKey]*filteredSibs),
+		hasDesc:  make(map[descCacheKey]bool),
+		hasCache: make(map[hasCacheKey]bool),
 	}
 }
 

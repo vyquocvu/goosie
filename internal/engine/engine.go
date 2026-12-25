@@ -132,6 +132,8 @@ type Session struct {
 	fontDoc         *dom.Document
 
 	focus                  *dom.Node
+	focusTabAfter          *dom.Node
+	focusTabBefore         *dom.Node
 	focusState             atomic.Pointer[dom.Node]
 	removalObservedDoc     *dom.Document
 	hovered                *dom.Node
@@ -1028,8 +1030,24 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.SetSegmentTabNavigation(func(backwards bool) bool {
 			s.opMu.Lock()
-			defer s.opMu.Unlock()
-			return s.advanceSegmentedFocusLocked(backwards)
+			handled := s.advanceSegmentedFocusLocked(backwards)
+			anchor := s.focusTabAfter
+			if backwards {
+				anchor = s.focusTabBefore
+			}
+			s.opMu.Unlock()
+			if handled {
+				return true
+			}
+			if anchor == nil {
+				return false
+			}
+			if backwards {
+				s.FocusPrev()
+			} else {
+				s.FocusNext()
+			}
+			return true
 		})
 		var testDriverClipboardText, testDriverClipboardHTML string
 		s.jsRT.ChainOnTestDriverKeyDefault(func(key string, shift, ctrl, alt, meta bool) {
