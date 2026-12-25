@@ -215,7 +215,7 @@ func hslFromSRGBU(r, g, b float64) (h, s, l float64) {
 		return 0, 0, l
 	}
 	d := max - min
-	if d < 1e-3 {
+	if d < 1e-7 {
 		return 0, 0, l
 	}
 	if l > 0.5 {
@@ -366,10 +366,6 @@ func srgbToFloatSpace(srgb [3]float64, target string) ([3]float64, bool) {
 	case "oklch":
 		L, a, bv := srgbFloatToOklabU(r, g, b)
 		L2, C, h := polarFromRect(L, a, bv)
-		if C < 1e-3 {
-			C = 0
-			h = 0
-		}
 		return [3]float64{L2, C, h}, true
 	default:
 		x, y, z := srgbToXYZd65U(r, g, b)
@@ -1455,9 +1451,9 @@ func fcPowerlessHue(c floatColor, space string) bool {
 	case "hwb":
 		return c.v[1]+c.v[2] >= 1 && !c.missing[1] && !c.missing[2]
 	case "lch":
-		return c.v[1] < 0.02 && !c.missing[1]
+		return c.v[1] <= 0.0015*1.000000001 && !c.missing[1]
 	case "oklch":
-		return c.v[1] < 1e-6 && !c.missing[1]
+		return c.v[1] <= 0.000004*1.000000001 && !c.missing[1]
 	}
 	return false
 }
