@@ -373,11 +373,12 @@ const (
 )
 
 const (
-	tokenDoctype  = 0
-	tokenStartTag = 1
-	tokenEndTag   = 2
-	tokenComment  = 3
-	tokenChars    = 4
+	tokenDoctype               = 0
+	tokenStartTag              = 1
+	tokenEndTag                = 2
+	tokenComment               = 3
+	tokenChars                 = 4
+	tokenProcessingInstruction = 5
 )
 
 type formatEntry struct {
@@ -992,6 +993,112 @@ func (tb *treeBuilder) insertComment(data string) {
 	}
 }
 
+func (tb *treeBuilder) insertProcessingInstruction(target, data string) {
+	parent := tb.appropriateInsertionParent(tb.current())
+	if !tb.allowNode(parent) {
+		return
+	}
+	n := tb.doc.NewProcessingInstruction(target, data)
+	parent.AppendChild(n)
+	if tb.onParserInserted != nil {
+		tb.onParserInserted(n)
+	}
+}
+
+func (tb *treeBuilder) appendDocumentProcessingInstruction(target, data string) {
+	if !tb.allowNode(&tb.doc.Node) {
+		return
+	}
+	n := tb.doc.NewProcessingInstruction(target, data)
+	tb.doc.Node.AppendChild(n)
+	if tb.onParserInserted != nil {
+		tb.onParserInserted(n)
+	}
+}
+
+func (tb *treeBuilder) appendProcessingInstructionTo(parent *Node, target, data string) {
+	if !tb.allowNode(parent) {
+		return
+	}
+	n := tb.doc.NewProcessingInstruction(target, data)
+	parent.AppendChild(n)
+	if tb.onParserInserted != nil {
+		tb.onParserInserted(n)
+	}
+}
+
+func (tb *treeBuilder) consumeProcessingInstruction(p *tokenizer) {
+	start := p.pos
+	p.pos += 2
+	if p.pos >= len(p.input) {
+		p.pos = len(p.input)
+		return
+	}
+	first := p.input[p.pos]
+	if !isASCIILetter(first) && first != '_' {
+		p.pos = start
+		tb.consumeBogusComment(p, 1)
+		return
+	}
+	targetStart := p.pos
+	for p.pos < len(p.input) {
+		c := p.input[p.pos]
+		if isASCIILetter(c) || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			p.pos++
+			continue
+		}
+		break
+	}
+	target := p.input[targetStart:p.pos]
+	if p.pos >= len(p.input) {
+		p.pos = len(p.input)
+		return
+	}
+	term := p.input[p.pos]
+	if term != ' ' && term != '\t' && term != '\n' && term != '\f' && term != '?' && term != '>' {
+		p.pos = start
+		tb.consumeBogusComment(p, 1)
+		return
+	}
+	if strings.EqualFold(target, "xml") || strings.EqualFold(target, "xml-stylesheet") {
+		p.pos = start
+		tb.consumeBogusComment(p, 1)
+		return
+	}
+	for p.pos < len(p.input) && isHTMLSpace(p.input[p.pos]) {
+		p.pos++
+	}
+	if p.pos >= len(p.input) {
+		p.pos = len(p.input)
+		return
+	}
+	var data strings.Builder
+	for p.pos < len(p.input) {
+		c := p.input[p.pos]
+		if c == '?' {
+			if p.pos+1 >= len(p.input) {
+				p.pos = len(p.input)
+				return
+			}
+			if p.input[p.pos+1] == '>' {
+				p.pos += 2
+				tb.insertProcessingInstruction(target, data.String())
+				return
+			}
+			data.WriteByte('?')
+			p.pos++
+			continue
+		}
+		if c == '>' {
+			p.pos++
+			tb.insertProcessingInstruction(target, data.String())
+			return
+		}
+		data.WriteByte(c)
+		p.pos++
+	}
+}
+
 func (tb *treeBuilder) parse(html string) {
 	p := &tokenizer{input: preprocessHTMLInput(html), limits: tb.limits}
 	if tb.fragmentContext != nil {
@@ -1011,7 +1118,7 @@ func (tb *treeBuilder) parse(html string) {
 						tb.handleCommentOrDoctype(p)
 					}
 				case c == '?':
-					tb.consumeBogusComment(p, 1)
+					tb.consumeProcessingInstruction(p)
 				case isASCIILetter(c):
 					tb.handleStartTag(p)
 				default:

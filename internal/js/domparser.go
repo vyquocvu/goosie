@@ -126,7 +126,9 @@ func (r *Runtime) parseXMLString(src string, mime string, contextURL string) goj
 		Nodes: 4096, Depth: 64, Attributes: 256, AttributeBytes: 8192,
 	})
 	if err != nil {
-		doc = xmlParserErrorDocument(mime, err)
+		doc = xmlParserErrorDocument(mime, err, src, dom.ParseLimits{
+			Nodes: 4096, Depth: 64, Attributes: 256, AttributeBytes: 8192,
+		})
 	}
 	doc.IsDOMParserDocument = true
 	markParsedScriptsStarted(&doc.Node)
@@ -294,11 +296,55 @@ func ParseXMLFragmentBounded(context *dom.Node, src string, limits dom.ParseLimi
 
 const maxXMLFragmentBytes = 1 << 20
 
-func xmlParserErrorDocument(mime string, err error) *dom.Document {
+func xmlParserErrorDocument(mime string, err error, source string, limits dom.ParseLimits) *dom.Document {
 	doc := dom.NewDocument()
 	doc.IsXML = true
 	doc.CharacterSet = "UTF-8"
 	doc.ContentType = mime
+	p := &xmlParser{input: source, doc: doc}
+	nodeCount := 0
+parseProlog:
+	for p.pos < len(source) && nodeCount < limits.Nodes {
+		p.skipWhitespace()
+		if p.pos+1 >= len(source) || p.input[p.pos] != '<' {
+			break
+		}
+		switch p.input[p.pos+1] {
+		case '?':
+			node, perr := p.parseProcessingInstruction()
+			if perr != nil {
+				break parseProlog
+			}
+			if node != nil {
+				doc.Node.AppendChild(node)
+				nodeCount++
+			}
+		case '!':
+			if strings.HasPrefix(p.input[p.pos:], "<!--") {
+				p.pos += 4
+				end := strings.Index(p.input[p.pos:], "-->")
+				if end < 0 {
+					break parseProlog
+				}
+				doc.Node.AppendChild(doc.NewComment(p.input[p.pos : p.pos+end]))
+				p.pos += end + 3
+				nodeCount++
+				continue
+			}
+			if strings.HasPrefix(p.input[p.pos:], "<!DOCTYPE") {
+				doctype, derr := p.parseDoctype()
+				if derr != nil {
+					break parseProlog
+				}
+				doc.Node.AppendChild(doctype)
+				nodeCount++
+				continue
+			}
+			break parseProlog
+		default:
+			break parseProlog
+		}
+	}
 	root := doc.NewElement("parsererror")
 	root.Namespace = dom.NSOther
 	root.NamespaceURI = "http://www.mozilla.org/newlayout/xml/parsererror.xml"

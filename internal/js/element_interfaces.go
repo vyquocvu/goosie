@@ -440,6 +440,94 @@ func (r *Runtime) setupProtoChain() {
 		_ = obj.Set("href", href)
 		return obj
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.processingInstructionProto.Set("hasAttributes", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		return r.vm.ToValue(node != nil && node.Type == dom.NodeProcessingInstruction && node.PIHasAttributes())
+	}))
+	_ = r.processingInstructionProto.Set("getAttributeNames", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction {
+			return r.vm.NewArray()
+		}
+		names := node.PIAttributeNames()
+		values := make([]interface{}, len(names))
+		for i, name := range names {
+			values[i] = name
+		}
+		return r.vm.NewArray(values...)
+	}))
+	_ = r.processingInstructionProto.Set("getAttribute", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction || len(call.Arguments) < 1 {
+			return goja.Null()
+		}
+		value, ok := node.PIGetAttribute(call.Arguments[0].String())
+		if !ok {
+			return goja.Null()
+		}
+		return r.vm.ToValue(value)
+	}))
+	_ = r.processingInstructionProto.Set("hasAttribute", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction || len(call.Arguments) < 1 {
+			return r.vm.ToValue(false)
+		}
+		_, ok := node.PIGetAttribute(call.Arguments[0].String())
+		return r.vm.ToValue(ok)
+	}))
+	_ = r.processingInstructionProto.Set("setAttribute", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction {
+			return goja.Undefined()
+		}
+		if len(call.Arguments) < 2 {
+			panic(r.vm.NewTypeError("Failed to execute 'setAttribute': 2 arguments required"))
+		}
+		name := call.Arguments[0].String()
+		r.requireAttributeLocalName(name, "setAttribute")
+		node.PISetAttribute(name, call.Arguments[1].String())
+		r.updateProcessingInstructionDataFromAttributes(node)
+		return goja.Undefined()
+	}))
+	_ = r.processingInstructionProto.Set("removeAttribute", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction || len(call.Arguments) < 1 {
+			return goja.Undefined()
+		}
+		node.PIRemoveAttribute(call.Arguments[0].String())
+		r.updateProcessingInstructionDataFromAttributes(node)
+		return goja.Undefined()
+	}))
+	_ = r.processingInstructionProto.Set("toggleAttribute", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil || node.Type != dom.NodeProcessingInstruction {
+			return goja.Undefined()
+		}
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required"))
+		}
+		name := call.Arguments[0].String()
+		r.requireAttributeLocalName(name, "toggleAttribute")
+		_, exists := node.PIGetAttribute(name)
+		forcePresent := !exists
+		if len(call.Arguments) > 1 && !goja.IsUndefined(call.Arguments[1]) {
+			forcePresent = call.Arguments[1].ToBoolean()
+		}
+		if !exists {
+			if !forcePresent {
+				return r.vm.ToValue(false)
+			}
+			node.PISetAttribute(name, "")
+			r.updateProcessingInstructionDataFromAttributes(node)
+			return r.vm.ToValue(true)
+		}
+		if forcePresent {
+			return r.vm.ToValue(true)
+		}
+		node.PIRemoveAttribute(name)
+		r.updateProcessingInstructionDataFromAttributes(node)
+		return r.vm.ToValue(false)
+	}))
 
 	r.defineEventTargetConstructor()
 	nodeConstructor := r.defineConstructor("Node", r.nodeProto)
@@ -664,6 +752,10 @@ func (r *Runtime) replaceCharacterData(node *dom.Node, offset, count int, insert
 }
 
 func (r *Runtime) replaceCharacterDataUnits(node *dom.Node, offset, count int, insertedUnits []uint16) {
+	r.replaceCharacterDataUnitsInternal(node, offset, count, insertedUnits, false)
+}
+
+func (r *Runtime) replaceCharacterDataUnitsInternal(node *dom.Node, offset, count int, insertedUnits []uint16, piAttributesAlreadyUpdated bool) {
 	units := characterDataCodeUnits(node)
 	oldValue := string(utf16.Decode(units))
 	if offset < 0 || offset > len(units) {
@@ -682,11 +774,20 @@ func (r *Runtime) replaceCharacterDataUnits(node *dom.Node, offset, count int, i
 	updated = append(updated, units[end:]...)
 	r.adjustLiveRangesForCharacterData(node, offset, end, len(insertedUnits))
 	setCharacterDataCodeUnits(node, updated)
+	if node.Type == dom.NodeProcessingInstruction && !piAttributesAlreadyUpdated {
+		node.UpdatePIAttributesFromData()
+	}
 	r.queueMutationRecord(MutationRecord{Type: "characterData", Target: node, OldValue: &oldValue})
 	if node.Doc != nil {
 		node.Doc.MarkQueryDirty()
 	}
 	r.notifyMutation()
+}
+
+func (r *Runtime) updateProcessingInstructionDataFromAttributes(node *dom.Node) {
+	data := node.PIDataFromAttributes()
+	units := utf16.Encode([]rune(data))
+	r.replaceCharacterDataUnitsInternal(node, 0, len(characterDataCodeUnits(node)), units, true)
 }
 
 func (r *Runtime) newChildProto(parent *goja.Object) *goja.Object {

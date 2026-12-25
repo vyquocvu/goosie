@@ -42,6 +42,7 @@ type Attribute struct {
 
 type Node struct {
 	Attr                          []Attribute
+	PIAttributes                  []Attribute
 	DataUTF16                     []uint16
 	classNames                    []string
 	NamespaceURI                  string
@@ -911,6 +912,10 @@ func (n *Node) CloneNode(deep bool) *Node {
 	if len(n.Attr) > 0 {
 		clone.Attr = make([]Attribute, len(n.Attr))
 		copy(clone.Attr, n.Attr)
+	}
+	if len(n.PIAttributes) > 0 {
+		clone.PIAttributes = make([]Attribute, len(n.PIAttributes))
+		copy(clone.PIAttributes, n.PIAttributes)
 	}
 	if n.Data == "input" {
 		clone.InputValue = n.InputValue
@@ -2587,6 +2592,7 @@ func (d *Document) NewProcessingInstruction(target, data string) *Node {
 	n.DataContent = data
 	n.Doc = d
 	n.CreationDoc = d
+	n.UpdatePIAttributesFromData()
 	return n
 }
 

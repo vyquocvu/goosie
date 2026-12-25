@@ -677,6 +677,9 @@ func (tb *treeBuilder) handleInitial(tokenType int, tag string, attrs []Attribut
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false
+	case tokenProcessingInstruction:
+		tb.appendDocumentProcessingInstruction(tag, data)
+		return false
 	case tokenDoctype:
 		if !tb.allowNode(&tb.doc.Node) {
 			return false
@@ -720,6 +723,9 @@ func (tb *treeBuilder) handleBeforeHTML(tokenType int, tag string, attrs []Attri
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
 		return false
+	case tokenProcessingInstruction:
+		tb.appendDocumentProcessingInstruction(tag, data)
+		return false
 	case tokenChars:
 		if !hasNonSpace(data) {
 			return false
@@ -762,6 +768,9 @@ func (tb *treeBuilder) handleBeforeHead(tokenType int, tag string, attrs []Attri
 	case tokenComment:
 		tb.insertComment(data)
 		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
+		return false
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -794,6 +803,9 @@ func (tb *treeBuilder) handleInHead(tokenType int, tag string, attrs []Attribute
 		}
 	case tokenComment:
 		tb.insertComment(data)
+		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
 		return false
 	case tokenDoctype:
 		return false
@@ -953,6 +965,9 @@ func (tb *treeBuilder) handleAfterHead(tokenType int, tag string, attrs []Attrib
 	case tokenComment:
 		tb.insertComment(data)
 		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
+		return false
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -991,6 +1006,9 @@ func (tb *treeBuilder) handleInBody(tokenType int, tag string, attrs []Attribute
 
 	case tokenComment:
 		tb.insertComment(data)
+		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
 		return false
 
 	case tokenDoctype:
@@ -1479,6 +1497,9 @@ func (tb *treeBuilder) handleInTable(tokenType int, tag string, attrs []Attribut
 	case tokenComment:
 		tb.insertComment(data)
 		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
+		return false
 
 	case tokenDoctype:
 		return false
@@ -1636,6 +1657,9 @@ func (tb *treeBuilder) handleInColumnGroup(tokenType int, tag string, attrs []At
 		}
 	case tokenComment:
 		tb.insertComment(data)
+		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
 		return false
 	case tokenDoctype:
 		return false
@@ -1812,6 +1836,9 @@ func (tb *treeBuilder) handleInSelect(tokenType int, tag string, attrs []Attribu
 	case tokenComment:
 		tb.insertComment(data)
 		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
+		return false
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -1912,6 +1939,8 @@ func (tb *treeBuilder) handleInTemplate(tokenType int, tag string, attrs []Attri
 		return tb.handleInBody(tokenType, tag, attrs, selfClose, data)
 	case tokenComment:
 		return tb.handleInBody(tokenType, tag, attrs, selfClose, data)
+	case tokenProcessingInstruction:
+		return tb.handleInBody(tokenType, tag, attrs, selfClose, data)
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -1982,6 +2011,11 @@ func (tb *treeBuilder) handleAfterBody(tokenType int, tag string, attrs []Attrib
 			tb.htmlElem.AppendChild(n)
 		}
 		return false
+	case tokenProcessingInstruction:
+		if tb.htmlElem != nil {
+			tb.appendProcessingInstructionTo(tb.htmlElem, tag, data)
+		}
+		return false
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -2008,6 +2042,9 @@ func (tb *treeBuilder) handleInFrameset(tokenType int, tag string, attrs []Attri
 		return false
 	case tokenComment:
 		tb.insertComment(data)
+		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
 		return false
 	case tokenDoctype:
 		return false
@@ -2050,6 +2087,9 @@ func (tb *treeBuilder) handleAfterFrameset(tokenType int, tag string, attrs []At
 	case tokenComment:
 		tb.insertComment(data)
 		return false
+	case tokenProcessingInstruction:
+		tb.insertProcessingInstruction(tag, data)
+		return false
 	case tokenDoctype:
 		return false
 	case tokenStartTag:
@@ -2078,6 +2118,9 @@ func (tb *treeBuilder) handleAfterAfterBody(tokenType int, tag string, attrs []A
 		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
+		return false
+	case tokenProcessingInstruction:
+		tb.appendDocumentProcessingInstruction(tag, data)
 		return false
 	case tokenDoctype:
 		return false
@@ -2111,6 +2154,9 @@ func (tb *treeBuilder) handleAfterAfterFrameset(tokenType int, tag string, attrs
 		}
 		n := tb.doc.NewComment(data)
 		tb.doc.Node.AppendChild(n)
+		return false
+	case tokenProcessingInstruction:
+		tb.appendDocumentProcessingInstruction(tag, data)
 		return false
 	case tokenDoctype:
 		return false
