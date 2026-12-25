@@ -1776,6 +1776,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 		colInline := make([]float32, colCount)
+		colContentInline := make([]float32, colCount)
 		colSpecH := make([]float32, colCount)
 		for i := range colSpecH {
 			colSpecH[i] = -1
@@ -1840,6 +1841,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			if colSpecH[i] >= 0 {
 				colInline[i] = colSpecH[i]
+				colContentInline[i] = colSpecH[i]
 				continue
 			}
 			for ci := range cells {
@@ -1849,6 +1851,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				if h := a.Get(c.id).BorderH(); h > colInline[i] {
 					colInline[i] = h
+				}
+				cell := a.Get(c.id)
+				ch := cellContentBottom(a, c.id) + cell.PaddingTop + cell.PaddingBottom + cell.BorderTop + cell.BorderBottom
+				if ch > colContentInline[i] {
+					colContentInline[i] = ch
 				}
 			}
 		}
@@ -1892,6 +1899,19 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			vtVisibleCols++
 			vtTotalH += colInline[i]
+		}
+		vtContentH := float32(0)
+		for i := 0; i < colCount; i++ {
+			if i < len(collapsedCols) && collapsedCols[i] {
+				continue
+			}
+			vtContentH += colContentInline[i]
+		}
+		if vtVisibleCols > 1 {
+			vtContentH += spacingV * float32(vtVisibleCols-1)
+		}
+		if vtVisibleCols > 0 {
+			vtContentH += 2 * spacingV
 		}
 		rowBandX := make([]float32, len(rows))
 		blockRev := verticalBlockReverse(s)
@@ -2063,6 +2083,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		vtPlaceCols(id)
 		height = vtTotalH + 2*spacingV
+		if dh := a.Get(id).DefiniteH; dh >= 0 && dh >= vtContentH {
+			height = dh
+		}
 		if minH > 0 && height < minH {
 			height = minH
 		}
