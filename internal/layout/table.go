@@ -1547,7 +1547,7 @@ func quirksCellAutoWidth(a *Arena, id ObjectID) bool {
 		return false
 	}
 	s := a.Get(id).Style
-	return s != nil && s.Display == style.DisplayTableCell && s.Width < 0 && !s.WidthCalc.Set && !s.WidthFitContent
+	return s != nil && s.Display == style.DisplayTableCell && s.Width < 0 && !s.WidthCalc.Set && s.WidthIntrinsic == style.IntrinsicSizeNone
 }
 
 func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, maxW float32) {

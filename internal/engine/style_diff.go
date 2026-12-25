@@ -33,6 +33,7 @@ type layoutStyleKey struct {
 	Width, Height, MinWidth, MinHeight            float32
 	WidthStretch, HeightStretch                   bool
 	MinWidthAuto                                  bool
+	WidthIntrinsic                                uint8
 	MinWidthIntrinsic, MaxWidthIntrinsic          uint8
 	MaxWidth, MaxHeight                           float32
 	MarginTop, MarginRight                        float32
@@ -192,7 +193,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		LineClamp: s.LineClamp, ShapeMargin: s.ShapeMargin,
 		Width: s.Width, Height: s.Height, MinWidth: s.MinWidth, MinHeight: s.MinHeight, MaxWidth: s.MaxWidth, MaxHeight: s.MaxHeight,
 		WidthStretch: s.WidthStretch, HeightStretch: s.HeightStretch,
-		MinWidthAuto: s.MinWidthAuto, MinWidthIntrinsic: uint8(s.MinWidthIntrinsic), MaxWidthIntrinsic: uint8(s.MaxWidthIntrinsic),
+		MinWidthAuto: s.MinWidthAuto, WidthIntrinsic: uint8(s.WidthIntrinsic), MinWidthIntrinsic: uint8(s.MinWidthIntrinsic), MaxWidthIntrinsic: uint8(s.MaxWidthIntrinsic),
 		MarginTop: s.MarginTop, MarginRight: s.MarginRight, MarginBottom: s.MarginBottom, MarginLeft: s.MarginLeft,
 		MarginLeftAuto: s.MarginLeftAuto, MarginRightAuto: s.MarginRightAuto,
 		PaddingTop: s.PaddingTop, PaddingRight: s.PaddingRight, PaddingBottom: s.PaddingBottom, PaddingLeft: s.PaddingLeft,
@@ -292,7 +293,7 @@ func layoutStyleKeyEqual(a, b *style.ComputedStyle) bool {
 		a.Width == b.Width && a.Height == b.Height && a.MinWidth == b.MinWidth && a.MinHeight == b.MinHeight &&
 		a.WidthStretch == b.WidthStretch && a.HeightStretch == b.HeightStretch &&
 		a.MaxWidth == b.MaxWidth && a.MaxHeight == b.MaxHeight && a.MinWidthAuto == b.MinWidthAuto &&
-		a.MinWidthIntrinsic == b.MinWidthIntrinsic && a.MaxWidthIntrinsic == b.MaxWidthIntrinsic &&
+		a.WidthIntrinsic == b.WidthIntrinsic && a.MinWidthIntrinsic == b.MinWidthIntrinsic && a.MaxWidthIntrinsic == b.MaxWidthIntrinsic &&
 		a.MarginTop == b.MarginTop && a.MarginRight == b.MarginRight && a.MarginBottom == b.MarginBottom && a.MarginLeft == b.MarginLeft &&
 		a.MarginLeftAuto == b.MarginLeftAuto && a.MarginRightAuto == b.MarginRightAuto &&
 		a.PaddingTop == b.PaddingTop && a.PaddingRight == b.PaddingRight && a.PaddingBottom == b.PaddingBottom && a.PaddingLeft == b.PaddingLeft &&

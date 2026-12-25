@@ -210,7 +210,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 			if resolveBoxHeight(a, obj.Style, parentH) < 0 {
 				obj.H = 0
 			}
-			if resolveBoxWidth(a, obj.Style, containingW) < 0 && !obj.Style.WidthFitContent {
+			if resolveBoxWidth(a, obj.Style, containingW) < 0 && obj.Style.WidthIntrinsic == style.IntrinsicSizeNone {
 				obj.W = 0
 			}
 			return obj.H
@@ -3989,20 +3989,22 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
 				continue
 			}
+			if isCollapsedFlexText(k) {
+				continue
+			}
 			if wrapItems {
 				flush()
 			}
 			if k.Node != nil && k.Node.Text() {
-				wordExtent := intrinsicTextExtent(a, k, vertical)
 				if isSpaceWord(k.Node.DataContent) {
 					if nowrap && run > 0 {
-						run += wordExtent
+						run += intrinsicTextExtent(a, k, vertical)
 					}
 					continue
 				}
 				if nowrap {
-					run += wordExtent
-				} else if wordExtent > m {
+					run += intrinsicTextExtent(a, k, vertical)
+				} else if wordExtent := intrinsicMinTextExtent(a, k, vertical); wordExtent > m {
 					m = wordExtent
 				}
 				continue
@@ -4043,6 +4045,16 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			subMin, subRun := walk(kid, inner)
 			if blockKid {
+				if cs := a.Get(cid).Style; cs != nil && (cs.Display == style.DisplayFlex || cs.Display == style.DisplayInlineFlex) && !flexMainIsColumn(cs) &&
+					k.Style.Height < 0 && !k.Style.HeightCalc.Set && !isPctLength(k.Style.Height) {
+					if dh := definiteH(a, cid); dh >= 0 {
+						if ratio := flexRatio(a, k); ratio > 0 {
+							if w := dh * ratio; w > subMin {
+								subMin = w
+							}
+						}
+					}
+				}
 				if own := declaredOuterW(k.Style); own >= 0 && own > subMin {
 					subMin = own
 				}
@@ -4125,6 +4137,39 @@ func intrinsicTextExtent(a *Arena, k *Object, vertical bool) float32 {
 	return best
 }
 
+func intrinsicMinTextExtent(a *Arena, k *Object, vertical bool) float32 {
+	if vertical {
+		return k.H
+	}
+	text := k.Node.DataContent
+	if k.Style.TextTransform != "" {
+		text = applyTextTransform(text, k.Style.TextTransform)
+	}
+	var words []string
+	if k.Style.WhiteSpace == style.WhiteSpacePreline {
+		words = splitWords(collapseWhitespacePreserveNewlines(text))
+	} else if shouldCollapseWhitespace(k) {
+		words = splitCollapsedWords(text)
+	} else {
+		words = splitWords(text)
+	}
+	metrics := textMetricsForStyle(a, k.Style)
+	tabSpaces := int(k.Style.TabSize)
+	if tabSpaces <= 0 {
+		tabSpaces = 8
+	}
+	best := float32(0)
+	for _, word := range words {
+		if word == " " || word == "\n" {
+			continue
+		}
+		if w := metrics.measure(word, a, tabSpaces); w > best {
+			best = w
+		}
+	}
+	return best
+}
+
 func itemMaxContentW(a *Arena, id ObjectID) float32 {
 	return maxContentW(a, id, true)
 }
@@ -4136,11 +4181,11 @@ func intrinsicFitContentWidth(a *Arena, obj *Object) float32 {
 	for i := range a.Objects {
 		if &a.Objects[i] == obj {
 			id := ObjectID(i)
-			style := a.Get(id).Style
-			fit := style.WidthFitContent
-			style.WidthFitContent = false
+			cs := a.Get(id).Style
+			intrinsic := cs.WidthIntrinsic
+			cs.WidthIntrinsic = style.IntrinsicSizeNone
 			width := itemMaxContentW(a, id)
-			a.Get(id).Style.WidthFitContent = fit
+			a.Get(id).Style.WidthIntrinsic = intrinsic
 			return width
 		}
 	}
@@ -5286,8 +5331,8 @@ func resolveBoxSizes(a *Arena, obj *Object, containingW, containingH float32) {
 
 	var explicitW float32 = -1
 	widthVal := resolveBoxWidth(a, s, containingW)
-	if widthVal < 0 && s.WidthFitContent {
-		widthVal = intrinsicFitContentWidth(a, obj)
+	if widthVal < 0 && s.WidthIntrinsic != style.IntrinsicSizeNone {
+		widthVal = intrinsicSizeWidth(a, obj, s.WidthIntrinsic, containingW)
 	}
 	if widthVal >= 0 {
 		if s.BoxSizing == style.BoxSizingBorderBox {
@@ -5965,11 +6010,11 @@ func intrinsicSizeWidth(a *Arena, obj *Object, kind style.IntrinsicSize, contain
 		return 0
 	}
 	s := obj.Style
-	savedMin, savedMax := s.MinWidthIntrinsic, s.MaxWidthIntrinsic
-	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = style.IntrinsicSizeNone, style.IntrinsicSizeNone
+	savedWidth, savedMin, savedMax := s.WidthIntrinsic, s.MinWidthIntrinsic, s.MaxWidthIntrinsic
+	s.WidthIntrinsic, s.MinWidthIntrinsic, s.MaxWidthIntrinsic = style.IntrinsicSizeNone, style.IntrinsicSizeNone, style.IntrinsicSizeNone
 	minW := inlineMinWidth(a, id, containingW)
 	maxW := maxContentW(a, id, true)
-	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = savedMin, savedMax
+	s.WidthIntrinsic, s.MinWidthIntrinsic, s.MaxWidthIntrinsic = savedWidth, savedMin, savedMax
 	if minW < 0 {
 		minW = 0
 	}

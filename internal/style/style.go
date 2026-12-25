@@ -526,6 +526,7 @@ type ComputedStyle struct {
 	MinHeight                float32
 	MaxWidth                 float32
 	MaxHeight                float32
+	WidthIntrinsic           IntrinsicSize
 	MinWidthIntrinsic        IntrinsicSize
 	MaxWidthIntrinsic        IntrinsicSize
 	MarginTop                float32
@@ -608,7 +609,6 @@ type ComputedStyle struct {
 	isDark                   bool
 	HasClip                  bool
 	HasZIndex                bool
-	WidthFitContent          bool
 	HeightContentSized       bool
 	WidthStretch             bool
 	HeightStretch            bool
@@ -665,6 +665,7 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	s.Width = -1
 	s.Height = -1
 	s.MinWidth, s.MinHeight, s.MaxWidth, s.MaxHeight = 0, 0, -1, -1
+	s.WidthIntrinsic = IntrinsicSizeNone
 	s.MinWidthIntrinsic, s.MaxWidthIntrinsic = IntrinsicSizeNone, IntrinsicSizeNone
 	s.MinWidthAuto = true
 	s.MarginTop, s.MarginRight, s.MarginBottom, s.MarginLeft = 0, 0, 0, 0
@@ -3655,7 +3656,7 @@ func isSizeProperty(prop string) bool {
 }
 
 func resetSizeSlots(cs *ComputedStyle) {
-	cs.Width, cs.WidthCalc, cs.WidthFitContent, cs.WidthAnchor = -1, DeferredLength{}, false, ""
+	cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, IntrinsicSizeNone, ""
 	cs.WidthStretch = false
 	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
 	cs.HeightStretch = false
@@ -3693,24 +3694,30 @@ func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varEx
 }
 
 func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
+	if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
+		cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, kw, ""
+		cs.WidthStretch = false
+		return
+	}
+	cs.WidthIntrinsic = IntrinsicSizeNone
+	cs.WidthStretch = false
 	if isAnchorSizeFunc(value) {
 		cs.WidthAnchor = extractAnchorArgs(value)
-		cs.WidthFitContent = false
+		cs.WidthCalc = DeferredLength{}
+		cs.Width = -1
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.WidthCalc, cs.Width = d, -1
-		cs.WidthFitContent = false
+		cs.WidthAnchor = ""
 	} else {
 		cs.WidthCalc = DeferredLength{}
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "fit-content", "-moz-fit-content", "max-content", "min-content":
-			cs.Width = -1
-			cs.WidthFitContent = true
 		case "stretch":
 			cs.Width = -1
 			cs.WidthStretch = true
+			cs.WidthAnchor = ""
 		default:
 			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
-			cs.WidthFitContent = false
+			cs.WidthAnchor = ""
 		}
 	}
 }
@@ -3848,11 +3855,11 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 			cs.HeightStretch = src.WidthStretch
 		}
 	} else if srcHeight {
-		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Height, src.HeightCalc, false
+		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Height, src.HeightCalc, IntrinsicSizeNone
 		cs.WidthAnchor = src.HeightAnchor
 		cs.WidthStretch = src.HeightStretch
 	} else {
-		cs.Width, cs.WidthCalc, cs.WidthFitContent = src.Width, src.WidthCalc, src.WidthFitContent
+		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Width, src.WidthCalc, src.WidthIntrinsic
 		cs.WidthAnchor = src.WidthAnchor
 		cs.WidthStretch = src.WidthStretch
 	}

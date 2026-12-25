@@ -556,7 +556,9 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("width", px(boxW))
 		put("height", px(boxH))
 	} else {
-		if cs.Width >= 0 {
+		if cs.WidthIntrinsic != style.IntrinsicSizeNone {
+			put("width", cs.WidthIntrinsic.Keyword())
+		} else if cs.Width >= 0 {
 			put("width", px(cs.Width))
 		}
 		if cs.Height >= 0 {
