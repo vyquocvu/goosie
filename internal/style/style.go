@@ -1018,10 +1018,10 @@ ol { list-style-type: decimal; }
 li { display: list-item; }
 a { color: light-dark(#0000ee, #9ecbff); text-decoration: underline; }
 table { display: table; border-collapse: separate; border-spacing: 2px; }
-thead { display: table-header-group; }
-tbody { display: table-row-group; }
-tfoot { display: table-footer-group; }
-tr { display: table-row; }
+thead { display: table-header-group; vertical-align: middle; }
+tbody { display: table-row-group; vertical-align: middle; }
+tfoot { display: table-footer-group; vertical-align: middle; }
+tr { display: table-row; vertical-align: middle; }
 td { display: table-cell; padding: 1px; }
 th { display: table-cell; padding: 1px; font-weight: 700; }
 caption { display: table-caption; text-align: center; }
@@ -2824,7 +2824,7 @@ func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedSty
 	}
 	switch parent.Display {
 	case DisplayBlock, DisplayListItem, DisplayInlineBlock:
-		if parent.Float == FloatNone && parent.Position == PositionStatic && parent.firstLineSpecified == 0 {
+		if parent.Float == FloatNone && parent.Position == PositionStatic && parent.firstLineSpecified == 0 && (parent.VerticalAlign == "" || parent.VerticalAlign == "baseline") {
 			return parent
 		}
 	}
@@ -2840,6 +2840,9 @@ func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedSty
 		cs.Float = FloatNone
 		cs.Position = PositionStatic
 		cs.firstLineSpecified = 0
+		if parent.Display != DisplayInline {
+			cs.VerticalAlign = "baseline"
+		}
 		return cs
 	}
 	cs := *parent
@@ -2847,6 +2850,9 @@ func inheritStyleWithIndex(index *ruleIndex, parent *ComputedStyle) *ComputedSty
 	cs.Float = FloatNone
 	cs.Position = PositionStatic
 	cs.firstLineSpecified = 0
+	if parent.Display != DisplayInline {
+		cs.VerticalAlign = "baseline"
+	}
 	return &cs
 }
 
@@ -4713,7 +4719,12 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.TextDecoration = parent.TextDecoration
 	cs.TextDecorationStyle = parent.TextDecorationStyle
 	cs.TextShadow = parent.TextShadow
-	cs.VerticalAlign = parent.VerticalAlign
+	switch parent.Display {
+	case DisplayInline, DisplayTable, DisplayTableRow, DisplayTableRowGroup, DisplayTableHeaderGroup, DisplayTableFooterGroup:
+		cs.VerticalAlign = parent.VerticalAlign
+	default:
+		cs.VerticalAlign = "baseline"
+	}
 	cs.CaptionSide = parent.CaptionSide
 	cs.BorderCollapse = parent.BorderCollapse
 	cs.BorderSpacingH = parent.BorderSpacingH

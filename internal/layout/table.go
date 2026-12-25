@@ -1110,7 +1110,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 					cell.H = cell.DefiniteH
 				}
 			}
-			if cell.DefiniteH >= 0 {
+			if cell.DefiniteH >= 0 && c.rowSpan == 1 {
 				rowAuto[ri] = false
 			}
 			cell.W = cellW - (cell.BorderLeft + cell.PaddingLeft + cell.PaddingRight + cell.BorderRight)
@@ -1504,6 +1504,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	positionEmptyGroups(id)
 
+	alignGrow := make([]float32, len(cells))
 	for i := range cells {
 		c := &cells[i]
 		last := c.row + c.rowSpan
@@ -1567,8 +1568,71 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			cell.H = inner
 			cell.DefiniteH = inner
 		}
-		if centerCellContent(cell.Style) && c.usedH > 0 {
-			shiftInlineContent(a, c.id, 0, grow/2)
+		alignGrow[i] = grow
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.row < 0 || c.row >= len(rows) || collapsedRows[c.row] {
+			continue
+		}
+		cell := a.Get(c.id)
+		if cell.Style == nil {
+			continue
+		}
+		rowStyle := a.Get(rows[c.row].id).Style
+		class := cellVAClass(cell.Style, rowStyle)
+		if c.rowSpan > 1 {
+			if class == cellVAMiddle || class == cellVABaseline {
+				if alignGrow[i] > 0 && c.usedH > 0 {
+					shiftCellContent(a, c.id, alignGrow[i]/2)
+				}
+			} else if class == cellVABottom && alignGrow[i] > 0 {
+				shiftCellContent(a, c.id, alignGrow[i])
+			}
+			continue
+		}
+		switch class {
+		case cellVAMiddle:
+			if alignGrow[i] > 0 && c.usedH > 0 {
+				shiftCellContent(a, c.id, alignGrow[i]/2)
+			}
+		case cellVABottom:
+			if alignGrow[i] > 0 && c.usedH > 0 {
+				shiftCellContent(a, c.id, alignGrow[i])
+			}
+		case cellVABaseline:
+			rowBase := float32(0)
+			found := false
+			for j := range cells {
+				other := &cells[j]
+				if other.row != c.row || other.rowSpan != 1 {
+					continue
+				}
+				otherCell := a.Get(other.id)
+				if otherCell.Style == nil || cellVAClass(otherCell.Style, rowStyle) != cellVABaseline {
+					continue
+				}
+				off := otherCell.Y - placed[c.row].y
+				if base, ok := tableCellFirstBaseline(a, other.id); ok {
+					off += base
+				} else {
+					off += otherCell.BorderH() - otherCell.BorderBottom - otherCell.PaddingBottom
+				}
+				if !found || off > rowBase {
+					rowBase, found = off, true
+				}
+			}
+			if found {
+				off := cell.Y - placed[c.row].y
+				if base, ok := tableCellFirstBaseline(a, c.id); ok {
+					off += base
+				} else {
+					off += cell.BorderH() - cell.BorderBottom - cell.PaddingBottom
+				}
+				if shift := rowBase - off; shift > 0 {
+					shiftCellContent(a, c.id, shift)
+				}
+			}
 		}
 	}
 
@@ -1832,15 +1896,41 @@ func layoutTableColumns(a *Arena, tableID ObjectID, colX, colW []float32, spacin
 	_ = colCount
 }
 
-func centerCellContent(s *style.ComputedStyle) bool {
-	if s == nil {
-		return false
+func shiftCellContent(a *Arena, id ObjectID, dy float32) {
+	if dy == 0 {
+		return
 	}
-	switch s.VerticalAlign {
-	case "", "middle", "baseline", "auto":
-		return true
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		shiftSubtree(a, kid, 0, dy)
 	}
-	return false
+}
+
+type cellVA int
+
+const (
+	cellVABaseline cellVA = iota
+	cellVATop
+	cellVAMiddle
+	cellVABottom
+)
+
+func cellVAClass(s *style.ComputedStyle, rowStyle *style.ComputedStyle) cellVA {
+	va := ""
+	if s != nil {
+		va = strings.TrimSpace(strings.ToLower(s.VerticalAlign))
+	}
+	if va == "" && rowStyle != nil {
+		va = strings.TrimSpace(strings.ToLower(rowStyle.VerticalAlign))
+	}
+	switch va {
+	case "top":
+		return cellVATop
+	case "middle":
+		return cellVAMiddle
+	case "bottom":
+		return cellVABottom
+	}
+	return cellVABaseline
 }
 
 func wrapAnonymousTableBoxes(a *Arena, id ObjectID) {

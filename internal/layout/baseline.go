@@ -90,6 +90,28 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			return clamp(v), true
 		}
 	}
+	if k.Style.Display == style.DisplayInlineBlock {
+		direct := false
+		for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			c := a.Get(kid)
+			if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
+				continue
+			}
+			if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.Node.DataContent) == "" {
+				continue
+			}
+			if !isBlock(c) || atomicInlineLevel(c.Style) {
+				direct = true
+				break
+			}
+		}
+		if !direct {
+			if k.W == 0 && k.H == 0 {
+				return 0, false
+			}
+			return clamp(k.BorderH()), true
+		}
+	}
 	if last && k.flags&flagHasLastBaseline != 0 {
 		return clamp(k.LastBaseline), true
 	}
@@ -120,6 +142,9 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			continue
 		}
 		if isFieldsetLegend(k, c) {
+			continue
+		}
+		if k.Style.Display == style.DisplayInlineBlock && isBlock(c) && !atomicInlineLevel(c.Style) {
 			continue
 		}
 		kids = append(kids, kid)
@@ -491,13 +516,7 @@ func tableCellEmpty(a *Arena, id ObjectID) bool {
 }
 
 func tableCellBaselineAligned(a *Arena, cellID ObjectID, rowID ObjectID) bool {
-	for _, id := range []ObjectID{cellID, rowID} {
-		s := a.Get(id).Style
-		if s != nil && strings.EqualFold(strings.TrimSpace(s.VerticalAlign), "baseline") {
-			return true
-		}
-	}
-	return false
+	return cellVAClass(a.Get(cellID).Style, a.Get(rowID).Style) == cellVABaseline
 }
 
 func tableCellFirstBaseline(a *Arena, id ObjectID) (float32, bool) {
@@ -513,18 +532,21 @@ func tableBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	var rows []tableRow
 	collectRows(a, id, &rows)
 	if len(rows) == 0 {
-		if last {
-			return k.BorderTop + k.PaddingTop, true
-		}
-		return k.BorderTop + k.PaddingTop + k.H, true
+		return k.BorderH(), true
 	}
 	row := rows[0]
 	if last {
 		row = rows[len(rows)-1]
 	}
 	rowObj := a.Get(row.id)
+	if len(row.cells) == 0 {
+		return rowObj.Y - k.Y, true
+	}
 	aligned := make([]ObjectID, 0, len(row.cells))
 	for _, cid := range row.cells {
+		if tableSpan(a, cid, "rowspan") > 1 {
+			continue
+		}
 		if tableCellBaselineAligned(a, cid, row.id) {
 			aligned = append(aligned, cid)
 		}
@@ -542,8 +564,12 @@ func tableBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 				best, found = off, true
 			}
 		}
-	} else {
+	}
+	if !found {
 		for _, cid := range row.cells {
+			if tableSpan(a, cid, "rowspan") > 1 {
+				continue
+			}
 			c := a.Get(cid)
 			off := c.Y - rowObj.Y + c.BorderH() - c.BorderBottom - c.PaddingBottom
 			if !found || off > best {
