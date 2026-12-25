@@ -337,6 +337,24 @@ func interpolateAtOffset(a *ActiveAnimation, property string, offset float32) st
 		}
 	}
 
+	if offset < stops[0].Offset || offset > stops[len(stops)-1].Offset {
+		segLo, segHi := 0, 1
+		if offset > stops[len(stops)-1].Offset {
+			segLo = len(stops) - 2
+			segHi = len(stops) - 1
+		}
+		if fromVal, ok := stops[segLo].Declarations[property]; ok {
+			if toVal, ok := stops[segHi].Declarations[property]; ok {
+				span := float64(stops[segHi].Offset - stops[segLo].Offset)
+				if span > 0 {
+					segProgress := (float64(offset) - float64(stops[segLo].Offset)) / span
+					if v, ok := fontInterpolatedValue(property, fromVal, toVal, segProgress); ok {
+						return v
+					}
+				}
+			}
+		}
+	}
 	if offset <= stops[0].Offset {
 		v, _ := stops[0].Declarations[property]
 		return v
@@ -377,6 +395,10 @@ func interpolateAtOffset(a *ActiveAnimation, property string, offset float32) st
 			n := InterpolateNum(fromNum, toNum, segProgress)
 			return formatNumericValue(n, fromUnit)
 		}
+	}
+
+	if v, ok := fontInterpolatedValue(property, fromVal, toVal, segProgress); ok {
+		return v
 	}
 
 	if fromFuncs := css.ParseTransform(fromVal); len(fromFuncs) > 0 {
@@ -465,6 +487,69 @@ func parseNumericValue(s string) (float64, string, bool) {
 		return 0, "", false
 	}
 	return v, unit, true
+}
+
+func fontInterpolatedValue(property, fromVal, toVal string, t float64) (string, bool) {
+	fromNum, fromUnit, ok := parseFontInterpolatable(property, fromVal)
+	if !ok {
+		return "", false
+	}
+	toNum, toUnit, ok := parseFontInterpolatable(property, toVal)
+	if !ok || toUnit != fromUnit {
+		return "", false
+	}
+	return formatNumericValue(fromNum*(1-t)+toNum*t, fromUnit), true
+}
+
+func parseFontInterpolatable(property, s string) (float64, string, bool) {
+	if property != "font-size-adjust" && property != "font-stretch" && property != "font-width" {
+		return 0, "", false
+	}
+	unit := ""
+	if property != "font-size-adjust" {
+		unit = "%"
+	}
+	trimmed := strings.TrimSpace(s)
+	if n, u, ok := parseNumericValue(trimmed); ok {
+		if property == "font-size-adjust" {
+			if u != "" {
+				return 0, "", false
+			}
+			return n, "", true
+		}
+		if u == "%" || u == "" {
+			return n, "%", true
+		}
+		return 0, "", false
+	}
+	fields := splitTopLevelSpaceTokens(strings.ToLower(trimmed))
+	expr := trimmed
+	if len(fields) == 2 {
+		if fields[0] != "ex-height" {
+			return 0, "", false
+		}
+		expr = fields[1]
+	} else if len(fields) != 1 {
+		return 0, "", false
+	}
+	open := strings.Index(expr, "(")
+	if open < 0 {
+		return 0, "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(expr[:open]))
+	if (name == "calc" || name == "min" || name == "max" || name == "clamp") && strings.HasSuffix(strings.TrimSpace(expr), ")") {
+		inner := expr[open+1 : strings.LastIndex(expr, ")")]
+		v, ok := css.EvalFuncWithBaseAndRem(name, inner, 16, 16, 1440, 900, 100)
+		if ok {
+			return float64(v), unit, true
+		}
+		return 0, "", false
+	}
+	v, ok := css.EvalFuncWithBaseAndRem("calc", expr, 16, 16, 1440, 900, 100)
+	if !ok {
+		return 0, "", false
+	}
+	return float64(v), unit, true
 }
 
 func formatNumericValue(v float64, unit string) string {

@@ -224,6 +224,22 @@ func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool
 		cs.EnsureRare().CounterSetRaw = v
 		cs.CounterSet = style.ParseCounterDecls(v, 0)
 		return true
+	case "font-size-adjust":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "" {
+			return false
+		}
+		cs.EnsureRare().FontSizeAdjust = v
+		return true
+	case "font-stretch", "font-width":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "" {
+			return false
+		}
+		cs.EnsureRare().FontStretch = v
+		cs.EnsureRare().FontWidth = v
+		cs.FontStretchSpecified = true
+		return true
 	case "font-family":
 		v := strings.TrimSpace(value)
 		if v == "" {

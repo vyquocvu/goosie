@@ -1027,6 +1027,24 @@ func interpolateKeyframes(stops []css.KeyframeStop, property string, offset floa
 		return stops[0].Declarations[property]
 	}
 
+	if offset < stops[0].Offset || offset > stops[len(stops)-1].Offset {
+		segLo, segHi := 0, 1
+		if offset > stops[len(stops)-1].Offset {
+			segLo = len(stops) - 2
+			segHi = len(stops) - 1
+		}
+		if fromVal, ok := stops[segLo].Declarations[property]; ok {
+			if toVal, ok := stops[segHi].Declarations[property]; ok {
+				span := float64(stops[segHi].Offset - stops[segLo].Offset)
+				if span > 0 {
+					segProgress := (float64(offset) - float64(stops[segLo].Offset)) / span
+					if v, ok := fontInterpolatedKeyframeValue(property, fromVal, toVal, segProgress); ok {
+						return v
+					}
+				}
+			}
+		}
+	}
 	if offset <= stops[0].Offset {
 		return stops[0].Declarations[property]
 	}
@@ -1076,10 +1094,108 @@ func interpolateKeyframes(stops []css.KeyframeStop, property string, offset floa
 		}
 	}
 
+	if v, ok := fontInterpolatedKeyframeValue(property, fromVal, toVal, segProgress); ok {
+		return v
+	}
+
 	if segProgress < 0.5 {
 		return fromVal
 	}
 	return toVal
+}
+
+func topLevelSpaceFields(s string) []string {
+	var out []string
+	depth := 0
+	start := -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ' ', '\t', '\n', '\r':
+			if depth == 0 && start >= 0 {
+				out = append(out, s[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func fontInterpolatedKeyframeValue(property, fromVal, toVal string, t float64) (string, bool) {
+	fromNum, fromUnit, ok := parseFontKeyframeNumeric(property, fromVal)
+	if !ok {
+		return "", false
+	}
+	toNum, toUnit, ok := parseFontKeyframeNumeric(property, toVal)
+	if !ok || toUnit != fromUnit {
+		return "", false
+	}
+	return formatCSSNumeric(fromNum*(1-t)+toNum*t, fromUnit), true
+}
+
+func parseFontKeyframeNumeric(property, s string) (float64, string, bool) {
+	if property != "font-size-adjust" && property != "font-stretch" && property != "font-width" {
+		return 0, "", false
+	}
+	unit := ""
+	if property != "font-size-adjust" {
+		unit = "%"
+	}
+	trimmed := strings.TrimSpace(s)
+	if n, u, ok := parseCSSNumeric(trimmed); ok {
+		if property == "font-size-adjust" {
+			if u != "" {
+				return 0, "", false
+			}
+			return n, "", true
+		}
+		if u == "%" || u == "" {
+			return n, "%", true
+		}
+		return 0, "", false
+	}
+	fields := topLevelSpaceFields(strings.ToLower(trimmed))
+	expr := trimmed
+	if len(fields) == 2 {
+		if fields[0] != "ex-height" {
+			return 0, "", false
+		}
+		end := strings.Index(strings.ToLower(trimmed), fields[1])
+		if end < 0 {
+			return 0, "", false
+		}
+		expr = trimmed[end:]
+	} else if len(fields) != 1 {
+		return 0, "", false
+	}
+	open := strings.Index(expr, "(")
+	if open < 0 {
+		return 0, "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(expr[:open]))
+	if (name == "calc" || name == "min" || name == "max" || name == "clamp") && strings.HasSuffix(strings.TrimSpace(expr), ")") {
+		inner := expr[open+1 : strings.LastIndex(expr, ")")]
+		v, ok := css.EvalFuncWithBaseAndRem(name, inner, 16, 16, 1440, 900, 100)
+		if ok {
+			return float64(v), unit, true
+		}
+		return 0, "", false
+	}
+	v, ok := css.EvalFuncWithBaseAndRem("calc", expr, 16, 16, 1440, 900, 100)
+	if !ok {
+		return 0, "", false
+	}
+	return float64(v), unit, true
 }
 
 func interpColor(from, to css.Color, t float64) css.Color {

@@ -189,7 +189,8 @@ func IsTransitionable(property string) bool {
 		"opacity",
 		"width", "height",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
-		"padding-top", "padding-right", "padding-bottom", "padding-left":
+		"padding-top", "padding-right", "padding-bottom", "padding-left",
+		"font-size-adjust", "font-stretch", "font-width":
 		return true
 	}
 	return false
@@ -247,6 +248,40 @@ func GetNumericValue(cs *style.ComputedStyle, property string) float64 {
 		return float64(cs.PaddingBottom)
 	case "padding-left":
 		return float64(cs.PaddingLeft)
+	case "font-size-adjust":
+		if cs.Rare == nil {
+			return -1
+		}
+		computed := computedFontSizeAdjustValue(fontInitial(cs.Rare.FontSizeAdjust, "none"), cs.FontSize, style.FontSizeAdjustMetrics{})
+		fields := splitTopLevelSpaceTokens(computed)
+		if len(fields) == 0 {
+			return -1
+		}
+		n, _, ok := parseNumericValue(fields[len(fields)-1])
+		if !ok {
+			return -1
+		}
+		return n
+	case "font-stretch":
+		fs := ""
+		if cs.Rare != nil {
+			fs = cs.Rare.FontStretch
+		}
+		n, _, ok := parseNumericValue(canonicalFontWidthComputed(fs))
+		if !ok {
+			return -1
+		}
+		return n
+	case "font-width":
+		fs := ""
+		if cs.Rare != nil {
+			fs = cs.Rare.FontWidth
+		}
+		n, _, ok := parseNumericValue(canonicalFontWidthComputed(fs))
+		if !ok {
+			return -1
+		}
+		return n
 	}
 	return 0
 }
@@ -292,5 +327,12 @@ func ApplyTransitionValue(cs *style.ComputedStyle, property string, color css.Co
 		cs.PaddingBottom = float32(num)
 	case "padding-left":
 		cs.PaddingLeft = float32(num)
+	case "font-size-adjust":
+		cs.EnsureRare().FontSizeAdjust = formatNumericValue(num, "")
+	case "font-stretch", "font-width":
+		v := formatNumericValue(num, "%")
+		cs.EnsureRare().FontStretch = v
+		cs.EnsureRare().FontWidth = v
+		cs.FontStretchSpecified = true
 	}
 }

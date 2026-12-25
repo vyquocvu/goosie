@@ -17,6 +17,7 @@ var transitionableProperties = []string{
 	"width", "height",
 	"margin-top", "margin-right", "margin-bottom", "margin-left",
 	"padding-top", "padding-right", "padding-bottom", "padding-left",
+	"font-size-adjust", "font-stretch", "font-width",
 }
 
 func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedStyle, now time.Time) {
@@ -187,6 +188,9 @@ func (s *Session) inFlightStyle(id dom.NodeID, cs *style.ComputedStyle, now time
 	if s.Transitions != nil {
 		for _, at := range s.Transitions.ForNode(id) {
 			p := at.Progress(now)
+			if at.hasProgress && (at.Property == "font-size-adjust" || at.Property == "font-stretch" || at.Property == "font-width") {
+				p = at.lastProgress
+			}
 			target := ensure()
 			if at.Discrete {
 				value := at.StartValue
