@@ -85,6 +85,11 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		}
 		return v
 	}
+	if k.Style.ColumnCount >= 2 && writingSide(k.Style) == 0 {
+		if v, ok := multicolBaselineOffset(a, id, last, false); ok {
+			return clamp(v), true
+		}
+	}
 	if last && k.flags&flagHasLastBaseline != 0 {
 		return clamp(k.LastBaseline), true
 	}
@@ -334,6 +339,144 @@ func tableBlockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) 
 		return best - captionExtent, true
 	}
 	return best + captionExtent, true
+}
+
+type multicolSegKid struct {
+	extent float32
+	lead   float32
+	base   float32
+	has    bool
+}
+
+func multicolBaselineKid(a *Arena, kid ObjectID, last bool, vertical bool) (multicolSegKid, bool) {
+	c := a.Get(kid)
+	var out multicolSegKid
+	if vertical {
+		out.extent = c.MarginLeft + c.BorderW() + c.MarginRight
+		if writingSide(c.Style) == 2 {
+			out.lead = c.MarginRight
+		} else {
+			out.lead = c.MarginLeft
+		}
+		out.base, out.has = blockBaselineOffset(a, kid, last)
+	} else {
+		out.extent = c.MarginTop + c.BorderH() + c.MarginBottom
+		out.lead = c.MarginTop
+		out.base, out.has = objectBaseline(a, kid, last)
+	}
+	if out.extent < 0 {
+		out.extent = 0
+	}
+	return out, true
+}
+
+func multicolBaselineSegment(seg []multicolSegKid, count int, start float32, last bool, consider func(float32)) float32 {
+	if len(seg) == 0 {
+		return 0
+	}
+	var lo, hi float64
+	for _, kid := range seg {
+		v := float64(kid.extent)
+		hi += v
+		if v > lo {
+			lo = v
+		}
+	}
+	for j := 0; j < 32 && hi-lo > 0.00001; j++ {
+		mid := (hi + lo) / 2
+		var height float64
+		columns := 1
+		for _, kid := range seg {
+			v := float64(kid.extent)
+			if height+v > mid {
+				columns++
+				height = 0
+			}
+			height += v
+		}
+		if columns > count {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	col := 0
+	var cursor, tallest float64
+	for _, kid := range seg {
+		v := float64(kid.extent)
+		if col+1 < count && cursor+v > hi {
+			col++
+			cursor = 0
+		}
+		if kid.has {
+			consider(start + float32(cursor) + kid.lead + kid.base)
+		}
+		cursor += v
+		if cursor > tallest {
+			tallest = cursor
+		}
+	}
+	return float32(tallest)
+}
+
+func multicolBaselineOffset(a *Arena, id ObjectID, last bool, vertical bool) (float32, bool) {
+	k := a.Get(id)
+	s := k.Style
+	if s == nil || s.ColumnCount < 2 || s.ColumnCount > 32 {
+		return 0, false
+	}
+	var inset float32
+	if vertical {
+		if writingSide(s) == 2 {
+			inset = k.BorderRight + k.PaddingRight
+		} else {
+			inset = k.BorderLeft + k.PaddingLeft
+		}
+	} else {
+		inset = k.BorderTop + k.PaddingTop
+	}
+	best := float32(0)
+	found := false
+	consider := func(v float32) {
+		if !found || (!last && v < best) || (last && v > best) {
+			best, found = v, true
+		}
+	}
+	cursor := inset
+	var seg []multicolSegKid
+	var maxStrip float32
+	flush := func() {
+		cursor += multicolBaselineSegment(seg, s.ColumnCount, cursor, last, consider)
+		seg = nil
+	}
+	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		c := a.Get(kid)
+		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) || isWhitespaceText(c) {
+			continue
+		}
+		if c.Node == nil || !c.Node.Element() || c.Style.Display != style.DisplayBlock ||
+			c.Style.Position != style.PositionStatic || c.Style.Float != style.FloatNone {
+			return 0, false
+		}
+		mk, _ := multicolBaselineKid(a, kid, last, vertical)
+		if c.Style.ColumnSpanAll {
+			flush()
+			if mk.has {
+				consider(cursor + mk.lead + mk.base)
+			}
+			cursor += mk.extent
+			continue
+		}
+		if mk.extent > maxStrip {
+			maxStrip = mk.extent
+		}
+		seg = append(seg, mk)
+	}
+	flush()
+	if vertical && writingSide(s) == 2 && found {
+		best += maxStrip
+	}
+	return best, found
 }
 
 func flexBaselineLines(a *Arena, k *Object, kids []ObjectID) [][]ObjectID {
@@ -628,6 +771,11 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	}
 	if side != 0 && (k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable) {
 		if v, ok := tableBlockBaselineOffset(a, id, last); ok {
+			return v, true
+		}
+	}
+	if side != 0 && k.Style.ColumnCount >= 2 {
+		if v, ok := multicolBaselineOffset(a, id, last, true); ok {
 			return v, true
 		}
 	}

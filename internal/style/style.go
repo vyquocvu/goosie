@@ -494,6 +494,7 @@ type ComputedStyle struct {
 	Starting                 *StartingStyle
 	LineClamp                int
 	ColumnCount              int
+	ColumnSpanAll            bool
 	Order                    int
 	GridColumnSpan           int
 	GridRowSpan              int
@@ -6693,6 +6694,15 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else if parsed.Type == css.ValueNumber && parsed.Num >= 1 && parsed.Num <= 2147483647 && math.Trunc(parsed.Num) == parsed.Num {
 			cs.ColumnCount = int(parsed.Num)
 		}
+	case "columns":
+		cs.ColumnCount = 0
+		for _, tok := range strings.Fields(value) {
+			if n := css.ParseValue(tok); n.Type == css.ValueNumber && n.Num >= 1 && n.Num <= 2147483647 && math.Trunc(n.Num) == n.Num {
+				cs.ColumnCount = int(n.Num)
+			}
+		}
+	case "column-span":
+		cs.ColumnSpanAll = value == "all"
 	case "break-inside":
 		switch value {
 		case "avoid", "avoid-column":
@@ -10420,8 +10430,10 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		}
 	case "column-gap", "grid-column-gap":
 		cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
-	case "column-count":
+	case "column-count", "columns":
 		cs.ColumnCount = src.ColumnCount
+	case "column-span":
+		cs.ColumnSpanAll = src.ColumnSpanAll
 	case "break-inside":
 		cs.BreakInsideAvoid = src.BreakInsideAvoid
 	case "position":

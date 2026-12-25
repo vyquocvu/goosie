@@ -43,6 +43,9 @@ func multicolColumnWidth(a *Arena, st *style.ComputedStyle, w float32) float32 {
 func layoutMulticolCards(a *Arena, id ObjectID, ids []ObjectID, x, y, w float32) float32 {
 	st := a.Get(id).Style
 	cw, gap := multicolColumnWidth(a, st, w), multicolGap(a, st, w)
+	if cw < 0 {
+		cw = 0
+	}
 	heights := make([]float64, len(ids))
 	var lo, hi float64
 	for i, kid := range ids {

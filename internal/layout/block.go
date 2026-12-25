@@ -328,7 +328,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	} else if pass, kind, ok := lookupPass(obj.Style); ok {
 		a.PassCounts[kind]++
 		y = pass(a, id, containingW)
-	} else if cards := multicolCards(a, obj, childH); len(cards) > 0 && multicolColumnWidth(a, obj.Style, contentW) > 0 {
+	} else if cards := multicolCards(a, obj, childH); len(cards) > 0 {
 		a.PassCounts[FCBlockFlow]++
 		y = layoutMulticolCards(a, id, cards, contentX, contentY, contentW)
 	} else if verticalBlockEligible(a, id, obj) {
