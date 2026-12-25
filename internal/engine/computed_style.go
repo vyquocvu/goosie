@@ -163,6 +163,11 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		values["margin-bottom"] = px(mBottom)
 		values["margin-left"] = px(mLeft)
 	}
+	if cs.Rare != nil && strings.Contains(strings.ToLower(cs.Rare.FontSizeAdjust), "from-font") && cs.CustomFontIdx != 0 && s.customFonts != nil {
+		if metrics, ok := s.customFonts.SizeAdjustMetricsFor(cs.CustomFontIdx); ok {
+			values["font-size-adjust"] = computedFontSizeAdjustValue(cs.Rare.FontSizeAdjust, cs.FontSize, metrics)
+		}
+	}
 	if cs.FontStretchSpecified || strings.Contains(strings.ToLower(n.GetAttribute("style")), "font-width") {
 		fs := ""
 		if cs.Rare != nil {
@@ -923,7 +928,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("font-variation-settings", fontSettingsValue(rare.FontVariationSettings, true))
 	put("font-kerning", fontInitial(rare.FontKerning, "auto"))
 	put("font-optical-sizing", fontInitial(rare.FontOpticalSizing, "auto"))
-	put("font-size-adjust", fontInitial(rare.FontSizeAdjust, "none"))
+	put("font-size-adjust", computedFontSizeAdjustValue(fontInitial(rare.FontSizeAdjust, "none"), cs.FontSize, style.FontSizeAdjustMetrics{}))
 	put("font-synthesis", fontInitial(rare.FontSynthesis, "weight style small-caps position"))
 	put("font-synthesis-weight", fontInitial(rare.FontSynthesisWeight, "auto"))
 	put("font-synthesis-style", fontInitial(rare.FontSynthesisStyle, "auto"))
@@ -2232,6 +2237,75 @@ func canonicalFontWeight(value string) string {
 		return "calc(" + trimFixedNumber(strconv.FormatFloat(float64(v), 'f', 4, 64)) + ")"
 	}
 	return value
+}
+
+func computedFontSizeAdjustValue(value string, fontSize float32, metrics style.FontSizeAdjustMetrics) string {
+	fields := splitTopLevelSpaceTokens(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || len(fields) > 2 {
+		return fontInitial(value, "none")
+	}
+	basis := "ex-height"
+	item := fields[0]
+	if len(fields) == 2 {
+		basis = fields[0]
+		item = fields[1]
+	}
+	format := func(n float32) string {
+		if n < 0 {
+			n = 0
+		}
+		text := formatCSSNumber(float64(n))
+		if basis == "ex-height" {
+			return text
+		}
+		return basis + " " + text
+	}
+	switch item {
+	case "none":
+		return "none"
+	case "from-font":
+		switch basis {
+		case "cap-height":
+			if metrics.CapHeight > 0 {
+				return format(metrics.CapHeight)
+			}
+			return format(0.7)
+		case "ch-width":
+			if metrics.ChWidth > 0 {
+				return format(metrics.ChWidth)
+			}
+			return format(0.5)
+		case "ic-width":
+			if metrics.IcWidth > 0 {
+				return format(metrics.IcWidth)
+			}
+			return format(1)
+		case "ic-height":
+			if metrics.IcHeight > 0 {
+				return format(metrics.IcHeight)
+			}
+			return format(1)
+		default:
+			if metrics.ExHeight > 0 {
+				return format(metrics.ExHeight)
+			}
+			return format(0.5)
+		}
+	}
+	if strings.HasPrefix(item, "calc(") {
+		em := fontSize
+		if em <= 0 {
+			em = 16
+		}
+		if v, ok := css.EvalCalc(item, em, 1440, 900); ok {
+			return format(v)
+		}
+		return canonicalFontSizeAdjust(value)
+	}
+	if n, err := strconv.ParseFloat(item, 32); err == nil {
+		return format(float32(n))
+	}
+	return canonicalFontSizeAdjust(value)
 }
 
 func canonicalFontSizeAdjust(value string) string {

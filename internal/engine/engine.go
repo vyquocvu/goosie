@@ -23,6 +23,9 @@ import (
 	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/style"
 	"github.com/vyquocvu/goosie/internal/userscript"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/math/fixed"
 )
 
 type Session struct {
@@ -1305,7 +1308,7 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		if err != nil {
 			continue
 		}
-		regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges})
+		regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges, metrics: fontSizeAdjustMetrics(data[i].Data)})
 		regKeys = append(regKeys, fontJobKey(j))
 	}
 	s.opMu.Lock()
@@ -1320,22 +1323,68 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 	for _, reg := range s.cssFontFaces {
 		fonts.Register(reg.family, reg.idx, reg.bold, reg.italic, reg.light)
 		fonts.SetUnicodeRange(reg.idx, reg.ranges)
+		fonts.SetSizeAdjustMetrics(reg.idx, reg.metrics)
 	}
 	for _, jf := range s.jsFontFaces {
 		fonts.Register(jf.family, jf.idx, jf.bold, jf.italic, jf.light)
 		fonts.SetUnicodeRange(jf.idx, jf.ranges)
+		fonts.SetSizeAdjustMetrics(jf.idx, jf.metrics)
 	}
 	s.customFonts = fonts
 	s.opMu.Unlock()
 }
 
 type fontFaceReg struct {
-	family string
-	idx    uint16
-	bold   bool
-	italic bool
-	light  bool
-	ranges []style.RuneRange
+	family  string
+	idx     uint16
+	bold    bool
+	italic  bool
+	light   bool
+	ranges  []style.RuneRange
+	metrics style.FontSizeAdjustMetrics
+}
+
+func fontSizeAdjustMetrics(data []byte) style.FontSizeAdjustMetrics {
+	var out style.FontSizeAdjustMetrics
+	if len(data) == 0 {
+		return out
+	}
+	parsed, err := sfnt.Parse(data)
+	if err != nil {
+		return out
+	}
+	upem := parsed.UnitsPerEm()
+	if upem <= 0 {
+		return out
+	}
+	ppem := fixed.I(int(upem))
+	var buf sfnt.Buffer
+	metrics, err := parsed.Metrics(&buf, ppem, font.HintingNone)
+	if err != nil {
+		return out
+	}
+	ratio := func(v fixed.Int26_6) float32 {
+		if ppem == 0 {
+			return 0
+		}
+		return float32(v) / float32(ppem)
+	}
+	out.ExHeight = ratio(metrics.XHeight)
+	out.CapHeight = ratio(metrics.CapHeight)
+	advance := func(r rune) float32 {
+		gid, err := parsed.GlyphIndex(&buf, r)
+		if err != nil || gid == 0 {
+			return 0
+		}
+		adv, err := parsed.GlyphAdvance(&buf, gid, ppem, font.HintingNone)
+		if err != nil {
+			return 0
+		}
+		return ratio(adv)
+	}
+	out.ChWidth = advance('0')
+	out.IcWidth = advance('水')
+	return out
 }
 
 func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors map[string]string) error {
@@ -1406,13 +1455,15 @@ func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors
 	light := weight == "300" || weight == "200" || weight == "100"
 	italic := fontStyle == "italic" || fontStyle == "oblique"
 	ranges := style.ParseUnicodeRange(descriptors["unicodeRange"])
+	metrics := fontSizeAdjustMetrics(data)
 	s.opMu.Lock()
-	s.jsFontFaces = append(s.jsFontFaces, fontFaceReg{family: family, idx: idx, bold: bold, italic: italic, light: light, ranges: ranges})
+	s.jsFontFaces = append(s.jsFontFaces, fontFaceReg{family: family, idx: idx, bold: bold, italic: italic, light: light, ranges: ranges, metrics: metrics})
 	if s.customFonts == nil {
 		s.customFonts = &style.CustomFonts{}
 	}
 	s.customFonts.Register(family, idx, bold, italic, light)
 	s.customFonts.SetUnicodeRange(idx, ranges)
+	s.customFonts.SetSizeAdjustMetrics(idx, metrics)
 	s.opMu.Unlock()
 	s.RefreshAfterFonts()
 	return nil

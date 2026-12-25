@@ -7501,11 +7501,42 @@ func (r RuneRange) Contains(ch rune) bool {
 	return ch >= r.Lo && ch <= r.Hi
 }
 
+type FontSizeAdjustMetrics struct {
+	ExHeight  float32
+	CapHeight float32
+	ChWidth   float32
+	IcWidth   float32
+	IcHeight  float32
+}
+
 type CustomFonts struct {
-	mu       sync.RWMutex
-	families map[string]uint16
-	variants map[CustomFontKey]uint16
-	ranges   map[uint16][]RuneRange
+	mu         sync.RWMutex
+	families   map[string]uint16
+	variants   map[CustomFontKey]uint16
+	ranges     map[uint16][]RuneRange
+	sizeAdjust map[uint16]FontSizeAdjustMetrics
+}
+
+func (f *CustomFonts) SetSizeAdjustMetrics(idx uint16, m FontSizeAdjustMetrics) {
+	if f == nil || idx == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sizeAdjust == nil {
+		f.sizeAdjust = map[uint16]FontSizeAdjustMetrics{}
+	}
+	f.sizeAdjust[idx] = m
+}
+
+func (f *CustomFonts) SizeAdjustMetricsFor(idx uint16) (FontSizeAdjustMetrics, bool) {
+	if f == nil || idx == 0 {
+		return FontSizeAdjustMetrics{}, false
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	m, ok := f.sizeAdjust[idx]
+	return m, ok
 }
 
 func (f *CustomFonts) Register(family string, idx uint16, bold, italic, light bool) {
