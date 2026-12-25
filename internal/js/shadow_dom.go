@@ -139,6 +139,60 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return call.Arguments[0]
 	})
+	_ = r.shadowRootProto.Set("insertBefore", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Undefined()
+		}
+		if len(call.Arguments) < 2 {
+			panic(r.vm.NewTypeError("Failed to execute 'insertBefore' on 'Node': 2 arguments required"))
+		}
+		newChild := r.getNode(call.Argument(0))
+		if newChild == nil {
+			panic(r.vm.NewTypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'"))
+		}
+		var ref *dom.Node
+		if !goja.IsNull(call.Argument(1)) && !goja.IsUndefined(call.Argument(1)) {
+			ref = r.getNode(call.Argument(1))
+			if ref == nil {
+				panic(r.vm.NewTypeError("Failed to execute 'insertBefore' on 'Node': parameter 2 is not of type 'Node'"))
+			}
+			inRoot := false
+			for c := sr.FirstChild; c != nil; c = c.NextSibling {
+				if c == ref {
+					inRoot = true
+					break
+				}
+			}
+			if !inRoot {
+				panic(r.domError("NotFoundError", "Failed to execute 'insertBefore' on 'Node': The reference node is not a child of this node."))
+			}
+		}
+		inserted := insertCharge(newChild)
+		r.requireNoAncestorInsertion(host, inserted)
+		for _, node := range inserted {
+			switch node.Type {
+			case dom.NodeDocumentFragment, dom.NodeDoctype, dom.NodeElement, dom.NodeText, dom.NodeCDATASection, dom.NodeProcessingInstruction, dom.NodeComment:
+			default:
+				panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
+			}
+		}
+		oldDocuments := captureOwnerDocuments(inserted)
+		wasConnected := captureConnectedState(inserted)
+		r.admitInsert("insertBefore", host, inserted, func() {
+			for _, node := range inserted {
+				sr.InsertBefore(node, ref)
+			}
+		})
+		r.markRadioGroupsDirtyForNodes(inserted)
+		r.notifyMutation()
+		r.notifyDisconnected(inserted, wasConnected)
+		r.notifyAdopted(inserted, oldDocuments)
+		for _, insertedNode := range inserted {
+			r.activateDOMInsertedSubtree(insertedNode)
+		}
+		return call.Arguments[0]
+	})
 	_ = r.shadowRootProto.Set("removeChild", func(call goja.FunctionCall) goja.Value {
 		host, sr := r.shadowRootFromValue(call.This)
 		child := r.getNode(call.Argument(0))

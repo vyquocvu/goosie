@@ -2438,6 +2438,8 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 		return
 	}
 	if n.ShadowRoot != nil {
+		prevShadowStyle := six.InShadowStyle()
+		six.SetShadowStyle(true)
 		var shadowSheets []*css.Stylesheet
 		collectShadowStyleSheets(n.ShadowRoot.FirstChild, &shadowSheets)
 		partSheet := &css.Stylesheet{}
@@ -2474,6 +2476,10 @@ func resolveNodeTop(n *dom.Node, index *ruleIndex, slotted []*indexedSelector, r
 		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
 			resolveNodeTop(sc, shadowIndex, nil, result, vp, fonts, six, selfStyle, true, false, ^uint64(0))
 		}
+		for sc := n.ShadowRoot.FirstChild; sc != nil; sc = sc.NextSibling {
+			sc.ClearStyleDirty()
+		}
+		six.SetShadowStyle(prevShadowStyle)
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			parentForChild := selfStyle
 			if slot := c.AssignedSlot(); slot != nil {

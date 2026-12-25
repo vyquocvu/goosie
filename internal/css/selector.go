@@ -1678,14 +1678,23 @@ func matchParts(parts []SelectorPart, idx int, n *dom.Node, ix *SiblingIndex) bo
 
 	switch part.Combinator {
 	case ' ':
+		child := n
 		for p := n.Parent; p != nil; p = p.Parent {
+			if ix != nil && ix.shadowStyle && isShadowRootChild(p, child) && !selectorPartHasHostPseudo(parts[idx-1]) {
+				break
+			}
 			if matchParts(parts, idx-1, p, ix) {
 				return true
 			}
+			child = p
 		}
 		return false
 	case '>':
-		return matchParts(parts, idx-1, n.Parent, ix)
+		parent := n.Parent
+		if parent != nil && ix != nil && ix.shadowStyle && isShadowRootChild(parent, n) && !selectorPartHasHostPseudo(parts[idx-1]) {
+			return false
+		}
+		return matchParts(parts, idx-1, parent, ix)
 	case '+':
 		sib := prevElement(n)
 		return sib != nil && matchParts(parts, idx-1, sib, ix)
@@ -1698,6 +1707,28 @@ func matchParts(parts []SelectorPart, idx int, n *dom.Node, ix *SiblingIndex) bo
 		return false
 	}
 
+	return false
+}
+
+func isShadowRootChild(host, child *dom.Node) bool {
+	if host == nil || host.ShadowRoot == nil || child == nil || child.Parent != host {
+		return false
+	}
+	for c := host.ShadowRoot.FirstChild; c != nil; c = c.NextSibling {
+		if c == child {
+			return true
+		}
+	}
+	return false
+}
+
+func selectorPartHasHostPseudo(part SelectorPart) bool {
+	for i := range part.Conditions {
+		c := &part.Conditions[i]
+		if c.Type == CondPseudoClass && (c.Value == "host" || c.Value == "host-context") {
+			return true
+		}
+	}
 	return false
 }
 
@@ -2628,6 +2659,20 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 	visit := func(candidate *dom.Node) bool {
 		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
 	}
+	if ix != nil && ix.shadowStyle && n.ShadowRoot != nil {
+		if combinator == '+' || combinator == '~' {
+			return false
+		}
+		if combinator == '>' && len(sel.Parts) == 1 {
+			return walkHasShadowChildren(n.ShadowRoot, visit)
+		}
+		for c := n.ShadowRoot.FirstChild; c != nil; c = c.NextSibling {
+			if walkHasCandidate(c, visit) {
+				return true
+			}
+		}
+		return false
+	}
 	if len(sel.Parts) == 1 {
 		conds := sel.Parts[0].Conditions
 		switch combinator {
@@ -2694,6 +2739,28 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 	}
 }
 
+func walkHasShadowChildren(root *dom.ShadowRoot, visit func(*dom.Node) bool) bool {
+	if root == nil {
+		return false
+	}
+	for c := root.FirstChild; c != nil; c = c.NextSibling {
+		if !c.Element() {
+			continue
+		}
+		if visit(c) {
+			return true
+		}
+		if c.Data == "slot" {
+			for _, assigned := range c.AssignedNodes() {
+				if assigned.Element() && visit(assigned) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func walkHasCandidate(root *dom.Node, visit func(*dom.Node) bool) bool {
 	if root == nil {
 		return false
@@ -2728,13 +2795,22 @@ func matchRelativeParts(parts []SelectorPart, idx int, n, anchor *dom.Node, anch
 	}
 	switch parts[idx].Combinator {
 	case ' ':
+		child := n
 		for p := n.Parent; p != nil; p = p.Parent {
+			if ix != nil && ix.shadowStyle && isShadowRootChild(p, child) && !selectorPartHasHostPseudo(parts[idx-1]) {
+				break
+			}
 			if matchRelativeParts(parts, idx-1, p, anchor, anchorCombinator, ix) {
 				return true
 			}
+			child = p
 		}
 	case '>':
-		return matchRelativeParts(parts, idx-1, n.Parent, anchor, anchorCombinator, ix)
+		parent := n.Parent
+		if parent != nil && ix != nil && ix.shadowStyle && isShadowRootChild(parent, n) && !selectorPartHasHostPseudo(parts[idx-1]) {
+			return false
+		}
+		return matchRelativeParts(parts, idx-1, parent, anchor, anchorCombinator, ix)
 	case '+':
 		return matchRelativeParts(parts, idx-1, prevElement(n), anchor, anchorCombinator, ix)
 	case '~':
@@ -3059,10 +3135,21 @@ func splitNthOf(arg string) (expr string, of []string) {
 }
 
 type SiblingIndex struct {
-	lists   map[*dom.Node]*siblingList
-	shadow  map[*dom.ShadowRoot]*dom.Node
-	filt    map[filterKey]*filteredSibs
-	hasDesc map[descCacheKey]bool
+	lists       map[*dom.Node]*siblingList
+	shadow      map[*dom.ShadowRoot]*dom.Node
+	filt        map[filterKey]*filteredSibs
+	hasDesc     map[descCacheKey]bool
+	shadowStyle bool
+}
+
+func (ix *SiblingIndex) SetShadowStyle(v bool) {
+	if ix != nil {
+		ix.shadowStyle = v
+	}
+}
+
+func (ix *SiblingIndex) InShadowStyle() bool {
+	return ix != nil && ix.shadowStyle
 }
 
 type siblingList struct {
