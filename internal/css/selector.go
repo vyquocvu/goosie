@@ -451,7 +451,7 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 			for _, nested := range splitSelectorList(cond.Pseudo) {
 				nested = strings.TrimSpace(nested)
 				inner, innerOK := parseSelector(nested, b)
-				if !innerOK || len(inner.Parts) != 1 || selectorHasTypeOrUniversal(inner) {
+				if !innerOK || len(inner.Parts) != 1 || selectorHasNonPseudoClass(inner) {
 					ok = false
 					break
 				}
@@ -917,10 +917,10 @@ func validForgivingSelectorList(s string, b *selBudget) bool {
 	return true
 }
 
-func selectorHasTypeOrUniversal(sel Selector) bool {
+func selectorHasNonPseudoClass(sel Selector) bool {
 	for _, part := range sel.Parts {
 		for _, c := range part.Conditions {
-			if c.Type == CondType || c.Type == CondUniversal {
+			if c.Type != CondPseudoClass {
 				return true
 			}
 		}
@@ -3472,7 +3472,7 @@ func splitSelectorList(s string) []string {
 func splitSelectorListExact(s string) ([]string, bool) {
 	var result []string
 	var current strings.Builder
-	depth := 0
+	var closers []byte
 	ok := true
 
 	for i := 0; i < len(s); i++ {
@@ -3489,16 +3489,20 @@ func splitSelectorListExact(s string) ([]string, bool) {
 			current.WriteString(s[i:end])
 			i = end - 1
 		case '(':
-			depth++
+			closers = append(closers, ')')
 			current.WriteByte(ch)
-		case ')':
-			depth--
-			if depth < 0 {
+		case '[':
+			closers = append(closers, ']')
+			current.WriteByte(ch)
+		case ')', ']':
+			if len(closers) == 0 || closers[len(closers)-1] != ch {
 				ok = false
+			} else {
+				closers = closers[:len(closers)-1]
 			}
 			current.WriteByte(ch)
 		case ',':
-			if depth == 0 {
+			if len(closers) == 0 {
 				result = append(result, trimSelectorWhitespace(current.String()))
 				current.Reset()
 			} else {
@@ -3507,6 +3511,9 @@ func splitSelectorListExact(s string) ([]string, bool) {
 		default:
 			current.WriteByte(ch)
 		}
+	}
+	if len(closers) != 0 {
+		ok = false
 	}
 
 	result = append(result, trimSelectorWhitespace(current.String()))

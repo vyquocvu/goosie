@@ -1242,6 +1242,7 @@ func normalizeWebkitPseudoElements(selector string) string {
 
 func canonicalSelectorAtoms(selector string) string {
 	out := make([]byte, 0, len(selector))
+	rawSpans := partInvalidArgumentSpans(selector)
 	var quote byte
 	escaped := false
 	compoundStart := true
@@ -1291,14 +1292,18 @@ func canonicalSelectorAtoms(selector string) string {
 				end++
 			}
 			if end < len(selector) {
-				out = append(out, canonicalAttributeSelector(selector[i+1:end])...)
+				if offsetInSpans(rawSpans, i) {
+					out = append(out, selector[i:end+1]...)
+				} else {
+					out = append(out, canonicalAttributeSelector(selector[i+1:end])...)
+				}
 				i = end
 				compoundStart = false
 				continue
 			}
 		}
 		if ch == ',' {
-			for len(out) > 0 && out[len(out)-1] == ' ' {
+			for len(out) > 0 && out[len(out)-1] == ' ' && (len(out) < 2 || out[len(out)-2] != ',') {
 				out = out[:len(out)-1]
 			}
 			out = append(out, ',', ' ')
@@ -1332,6 +1337,140 @@ func canonicalSelectorAtoms(selector string) string {
 		out = append(out, ch)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func matchingParenEnd(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+			}
+		case '"', '\'':
+			quote := s[i]
+			i++
+			for i < len(s) && s[i] != quote {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				i++
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func partInvalidArgumentSpans(selector string) [][2]int {
+	var spans [][2]int
+	afterPart := false
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if ch == '\\' {
+			if i+1 < len(selector) {
+				i++
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote := ch
+			i++
+			for i < len(selector) && selector[i] != quote {
+				if selector[i] == '\\' && i+1 < len(selector) {
+					i++
+				}
+				i++
+			}
+			continue
+		}
+		if ch == '[' {
+			for i < len(selector) {
+				if selector[i] == '\\' && i+1 < len(selector) {
+					i += 2
+					continue
+				}
+				if selector[i] == '\'' || selector[i] == '"' {
+					quote := selector[i]
+					i++
+					for i < len(selector) && selector[i] != quote {
+						if selector[i] == '\\' && i+1 < len(selector) {
+							i++
+						}
+						i++
+					}
+				}
+				if i < len(selector) && selector[i] == ']' {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == ',' || ch == '>' || ch == '+' || ch == '~' {
+			afterPart = false
+			continue
+		}
+		if ch != ':' {
+			continue
+		}
+		double := i+1 < len(selector) && selector[i+1] == ':'
+		j := i + 1
+		if double {
+			j++
+		}
+		start := j
+		for j < len(selector) {
+			if selector[j] == '\\' && j+1 < len(selector) {
+				j += 2
+				continue
+			}
+			if !isIdentByte(selector[j]) {
+				break
+			}
+			j++
+		}
+		name := strings.ToLower(selector[start:j])
+		end := -1
+		if j < len(selector) && selector[j] == '(' {
+			end = matchingParenEnd(selector, j)
+		}
+		if double {
+			if name == "part" {
+				afterPart = true
+			}
+			if end > j {
+				i = end
+			} else {
+				i = j - 1
+			}
+			continue
+		}
+		if afterPart && (name == "is" || name == "where") && end > j {
+			spans = append(spans, [2]int{j + 1, end})
+		}
+		if end > j {
+			i = end
+		} else {
+			i = j - 1
+		}
+	}
+	return spans
+}
+
+func offsetInSpans(spans [][2]int, offset int) bool {
+	for _, span := range spans {
+		if offset >= span[0] && offset < span[1] {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicalAttributeSelector(body string) string {
