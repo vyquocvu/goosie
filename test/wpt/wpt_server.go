@@ -20,6 +20,37 @@ import (
 	"time"
 )
 
+const wptTrustedClickScript = "function trusted_click(container = document.body) {\n" +
+	"  var doc = container.ownerDocument;\n" +
+	"  var button = doc.createElement(\"button\");\n" +
+	"  button.textContent = \"click to continue test\";\n" +
+	"  button.style.display = \"block\";\n" +
+	"  button.style.fontSize = \"20px\";\n" +
+	"  button.style.padding = \"10px\";\n" +
+	"  button.addEventListener(\"click\", function () { button.remove(); });\n" +
+	"  container.appendChild(button);\n" +
+	"  if (window.top !== window && window.test_driver && typeof window.test_driver.set_test_context === \"function\") test_driver.set_test_context(window.top);\n" +
+	"  return Promise.race([\n" +
+	"    window.test_driver ? test_driver.click(button) : Promise.reject(new Error(\"test_driver unavailable\")),\n" +
+	"    new Promise(function (resolve) { button.addEventListener(\"click\", resolve); })\n" +
+	"  ]);\n" +
+	"}\n" +
+	"async function trusted_request(element = document.body, whereToCreateButton = null) {\n" +
+	"  await trusted_click(whereToCreateButton ?? element.parentNode ?? element);\n" +
+	"  return element.requestFullscreen();\n" +
+	"}\n" +
+	"function fullScreenChange(target = document) {\n" +
+	"  return new Promise(function (resolve) { target.addEventListener(\"fullscreenchange\", resolve, {once: true}); });\n" +
+	"}\n" +
+	"function promiseMessage(iframe) {\n" +
+	"  return new Promise(function (resolve) {\n" +
+	"    window.addEventListener(\"message\", function (e) {\n" +
+	"      if (e.data && e.data.report && e.data.report.api === \"fullscreen\") resolve(e.data);\n" +
+	"    }, {once: true});\n" +
+	"    iframe.contentWindow.postMessage({action: \"report\"}, \"*\");\n" +
+	"  });\n" +
+	"}\n"
+
 var wptGetSubstitution = regexp.MustCompile(`\{\{GET\[([^\]]+)\]\}\}`)
 var wptPortSubstitution = regexp.MustCompile(`\{\{ports\[([a-zA-Z]+)\]\[([0-9]+)\]\}\}`)
 
@@ -148,6 +179,14 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 	if err != nil || len(rel) >= 2 && rel[:2] == ".." {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+	if strings.EqualFold(cleanPath, "/fullscreen/trusted-click.js") {
+		if _, statErr := os.Stat(absPath); os.IsNotExist(statErr) {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, wptTrustedClickScript)
+			return
+		}
 	}
 
 	switch {

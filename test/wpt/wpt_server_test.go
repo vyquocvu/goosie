@@ -41,6 +41,49 @@ func TestServerMapsLegacyWebIDLParserResource(t *testing.T) {
 	}
 }
 
+func TestServerServesTrustedClickFallbackWhenMissing(t *testing.T) {
+	root := t.TempDir()
+	server := NewServer(root)
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+
+	response, err := wptHTTPClient().Get(server.URL() + "/fullscreen/trusted-click.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"function trusted_click", "function trusted_request", "function fullScreenChange", "function promiseMessage"} {
+		if response.StatusCode != http.StatusOK || !strings.Contains(string(body), want) {
+			t.Fatalf("trusted-click fallback: status=%d body contains %q=%t", response.StatusCode, want, strings.Contains(string(body), want))
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "fullscreen"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const bundle = "function trusted_click() { return 42; }"
+	if err := os.WriteFile(filepath.Join(root, "fullscreen", "trusted-click.js"), []byte(bundle), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	response, err = wptHTTPClient().Get(server.URL() + "/fullscreen/trusted-click.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err = io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || string(body) != bundle {
+		t.Fatalf("trusted-click checkout file: status=%d body=%q, want %q", response.StatusCode, string(body), bundle)
+	}
+}
+
 func TestServerExpandsGetParametersInSubTests(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "forms"), 0o755); err != nil {
