@@ -139,7 +139,13 @@ func (n *Node) AssignedNodes() []*Node {
 		return nil
 	}
 	if shadow.SlotAssignment == "manual" {
-		return shadow.ManualSlots[n]
+		var assigned []*Node
+		for _, node := range shadow.ManualSlots[n] {
+			if node != nil && node.Parent == host {
+				assigned = append(assigned, node)
+			}
+		}
+		return assigned
 	}
 	name, _ := n.NullAttribute("name")
 	if first := findSlotByName(shadow.FirstChild, name); first != n {

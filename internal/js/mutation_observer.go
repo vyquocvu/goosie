@@ -456,11 +456,7 @@ func queueMutationRecordForObserver(obs *mutationObserver, record MutationRecord
 	state.mu.Unlock()
 	if shouldSchedule {
 		obs.r.queueMicrotask(func() error {
-			state.mu.Lock()
-			state.notifyQueued = false
-			state.mu.Unlock()
-			obs.r.DrainMutationObservers()
-			return nil
+			return obs.r.runMutationObserverMicrotask()
 		})
 	}
 	return true
@@ -477,6 +473,11 @@ func (r *Runtime) DrainMutationObservers() {
 	copy(observers, state.observers)
 	state.mu.Unlock()
 
+	type pendingObserverNotification struct {
+		obs     *mutationObserver
+		records []MutationRecord
+	}
+	var pending []pendingObserverNotification
 	for _, obs := range observers {
 		obs.mu.Lock()
 		if obs.disconnected || len(obs.records) == 0 {
@@ -485,14 +486,16 @@ func (r *Runtime) DrainMutationObservers() {
 		}
 		records := obs.records
 		obs.records = nil
-		callback := obs.callback
 		obs.mu.Unlock()
-
+		pending = append(pending, pendingObserverNotification{obs: obs, records: records})
+	}
+	for _, notification := range pending {
+		obs := notification.obs
 		arr := r.vm.NewArray()
-		for i, rec := range records {
+		for i, rec := range notification.records {
 			_ = arr.Set(fmt.Sprintf("%d", i), r.wrapMutationRecord(rec))
 		}
-		if _, err := callback(obs.obj, arr, obs.obj); err != nil {
+		if _, err := obs.callback(obs.obj, arr, obs.obj); err != nil {
 			realm := obs.callbackRealm
 			if realm == nil {
 				realm = r

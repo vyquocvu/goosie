@@ -476,6 +476,13 @@ type Runtime struct {
 	pendingIFrames                     []*dom.Node
 	documentWrites                     map[*dom.Document]*documentWriteState
 	onHandlers                         map[*dom.Node]map[string]*jsEventHandler
+	slotRoots                          []*dom.ShadowRoot
+	slotRootSet                        map[*dom.ShadowRoot]bool
+	slotSnapshots                      map[*dom.Node]*slotChangeSnapshot
+	slotOrder                          []*dom.Node
+	slotSignals                        []*dom.Node
+	slotSignalSet                      map[*dom.Node]bool
+	slotSignalQueued                   bool
 	wrapCache                          map[*dom.Node]int
 	styleObjects                       map[*dom.Node]*goja.Object
 	cssStyleSheetObjects               map[*dom.Node]*goja.Object
@@ -3084,6 +3091,7 @@ func (r *Runtime) setupDOM() {
 	}
 	r.installWindowFrameProperties()
 	r.installDocumentNamedProperties(doc, docNID)
+	r.initializeSlotTracking()
 }
 
 func (r *Runtime) wrapNode(node *dom.Node) goja.Value {
@@ -7031,6 +7039,7 @@ func escapeAttr(s string) string {
 }
 
 func (r *Runtime) notifyMutation() {
+	r.reconcileSlotChanges()
 	r.reconcileDirtyRadioGroups()
 	r.clampTrackedTextControlSelections()
 	r.mu.Lock()

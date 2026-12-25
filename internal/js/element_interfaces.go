@@ -1729,14 +1729,30 @@ func (r *Runtime) installSlotInterface(p *goja.Object) {
 		seen := make(map[*dom.Node]bool, len(call.Arguments))
 		for _, argument := range call.Arguments {
 			n := r.getNode(argument)
-			if n == nil || n.Parent != host || seen[n] {
-				panic(r.vm.NewTypeError("slot.assign arguments must be unique direct children of the host"))
+			if n == nil || n.Parent != host {
+				panic(r.vm.NewTypeError("slot.assign arguments must be direct children of the host"))
+			}
+			if seen[n] {
+				continue
 			}
 			seen[n] = true
 			assigned = append(assigned, n)
 		}
 		if shadow.ManualSlots == nil {
 			shadow.ManualSlots = make(map[*dom.Node][]*dom.Node)
+		}
+		for other, nodes := range shadow.ManualSlots {
+			remaining := make([]*dom.Node, 0, len(nodes))
+			for _, n := range nodes {
+				if !seen[n] {
+					remaining = append(remaining, n)
+				}
+			}
+			if len(remaining) == 0 {
+				delete(shadow.ManualSlots, other)
+			} else {
+				shadow.ManualSlots[other] = remaining
+			}
 		}
 		shadow.ManualSlots[slot] = assigned
 		r.notifyMutation()

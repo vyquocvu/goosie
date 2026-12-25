@@ -1661,6 +1661,7 @@ func (r *Runtime) ParserElementAttributeChangedInDocument(node *dom.Node, attr d
 			}
 		}
 		r.notifyCustomElementAttributeChanged(node, domAttributeLocalName(attr.Name), "", false, attr.Value, true, attr.NamespaceURI)
+		r.reconcileSlotChanges()
 	})
 }
 
@@ -1715,6 +1716,7 @@ func (r *Runtime) parserNodeInserted(n *dom.Node, ownerDocument *dom.Document, u
 			r.ParserElementInserted(n)
 		}
 	}
+	r.reconcileSlotChanges()
 }
 
 func (r *Runtime) ParserElementInsertedInDocument(n *dom.Node, ownerDocument *dom.Document) {
@@ -1737,6 +1739,7 @@ func (r *Runtime) parserElementInserted(n *dom.Node, ownerDocument *dom.Document
 	if def != nil && r.isCustomElementInstance(n, def) && r.isInDocument(n) {
 		r.withDynamicMarkupInsertionCounter(ownerDocument, func() { r.invokeConnectedCallback(n) })
 	}
+	r.reconcileSlotChanges()
 	if n.Data == "form" {
 		r.refreshFormAssociatedStates(n.Doc)
 	}

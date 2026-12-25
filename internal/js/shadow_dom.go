@@ -90,14 +90,53 @@ func (r *Runtime) setupShadowDOM() {
 		if child == nil {
 			return goja.Undefined()
 		}
-		oldDocuments := captureOwnerDocuments([]*dom.Node{child})
-		wasConnected := captureConnectedState([]*dom.Node{child})
-		sr.AppendChild(child)
-		r.markRadioGroupsDirtyForNodes([]*dom.Node{child})
+		nodes := insertCharge(child)
+		oldDocuments := captureOwnerDocuments(nodes)
+		wasConnected := captureConnectedState(nodes)
+		for _, node := range nodes {
+			sr.AppendChild(node)
+		}
+		r.markRadioGroupsDirtyForNodes(nodes)
 		r.notifyMutation()
-		r.notifyDisconnected([]*dom.Node{child}, wasConnected)
-		r.notifyAdopted([]*dom.Node{child}, oldDocuments)
-		r.activateDOMInsertedSubtree(child)
+		r.notifyDisconnected(nodes, wasConnected)
+		r.notifyAdopted(nodes, oldDocuments)
+		for _, node := range nodes {
+			r.activateDOMInsertedSubtree(node)
+		}
+		return call.Arguments[0]
+	})
+	_ = r.shadowRootProto.Set("insertBefore", func(call goja.FunctionCall) goja.Value {
+		_, sr := r.shadowRootFromValue(call.This)
+		if sr == nil || len(call.Arguments) < 1 {
+			return goja.Undefined()
+		}
+		if len(call.Arguments) < 2 {
+			panic(r.vm.NewTypeError("Failed to execute 'insertBefore' on 'Node': 2 arguments required"))
+		}
+		child := r.getNode(call.Arguments[0])
+		if child == nil {
+			panic(r.vm.NewTypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'"))
+		}
+		var ref *dom.Node
+		if !goja.IsNull(call.Arguments[1]) && !goja.IsUndefined(call.Arguments[1]) {
+			ref = r.getNode(call.Arguments[1])
+			if ref == nil || !shadowRootContains(sr, ref) {
+				panic(r.domError("NotFoundError", "The reference node is not a child of this shadow root"))
+			}
+		}
+		nodes := insertCharge(child)
+		oldDocuments := captureOwnerDocuments(nodes)
+		wasConnected := captureConnectedState(nodes)
+		for _, node := range nodes {
+			sr.InsertBefore(node, ref)
+		}
+		r.markRadioGroupsDirtyForNodes(nodes)
+		r.notifyMutation()
+		r.notifyDisconnected(nodes, wasConnected)
+		r.notifyAdopted(nodes, oldDocuments)
+		for _, node := range nodes {
+			r.activateDOMInsertedSubtree(node)
+		}
 		return call.Arguments[0]
 	})
 	_ = r.shadowRootProto.Set("removeChild", func(call goja.FunctionCall) goja.Value {
@@ -124,7 +163,7 @@ func (r *Runtime) setupShadowDOM() {
 		var inserted []*dom.Node
 		for _, arg := range call.Arguments {
 			if child := r.getNode(arg); child != nil {
-				inserted = append(inserted, child)
+				inserted = append(inserted, insertCharge(child)...)
 			} else if host, _ := r.shadowRootFromValue(call.This); host != nil && host.Doc != nil {
 				inserted = append(inserted, host.Doc.NewText(arg.String()))
 			}
@@ -270,6 +309,7 @@ func (r *Runtime) jsAttachShadow(call goja.FunctionCall) goja.Value {
 	}
 	r.associateScopedRegistryWithDocument(registry, node.Doc)
 	node.ShadowRoot = sr
+	r.registerSlotRoot(sr)
 
 	srObj := r.vm.NewObject()
 	_ = srObj.SetPrototype(r.shadowRootProto)
@@ -328,6 +368,7 @@ func (r *Runtime) jsGetShadowRoot(call goja.FunctionCall) goja.Value {
 			_ = srObj.Set("host", hostVal)
 		}
 		sr := node.ShadowRoot
+		r.registerSlotRoot(sr)
 		r.installShadowRootTreeMethods(srObj, node, sr)
 		r.shadowRoots[nodeID] = srObj
 		return srObj
@@ -380,7 +421,15 @@ func shadowHostContaining(nodes, target *dom.Node) *dom.Node {
 }
 
 func (r *Runtime) shadowRootContainingNode(target *dom.Node) *dom.ShadowRoot {
-	if r == nil || r.domDoc == nil || target == nil {
+	if r == nil || target == nil {
+		return nil
+	}
+	for current := target; current != nil; current = current.Parent {
+		if current.ShadowRoot != nil && shadowRootContains(current.ShadowRoot, target) {
+			return current.ShadowRoot
+		}
+	}
+	if r.domDoc == nil {
 		return nil
 	}
 	var find func(*dom.Node) *dom.ShadowRoot
@@ -510,6 +559,32 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 		r.genericEventTargets = make(map[*goja.Object][]*genericEventListener)
 	}
 	r.genericEventTargets[root] = nil
+	var slotChangeValue goja.Value
+	var slotChangeListener *genericEventListener
+	_ = root.DefineAccessorProperty("onslotchange", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if slotChangeValue == nil {
+			return goja.Null()
+		}
+		return slotChangeValue
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if slotChangeListener != nil {
+			r.removeGenericListener(root, slotChangeListener)
+			slotChangeListener = nil
+		}
+		slotChangeValue = nil
+		value := call.Argument(0)
+		if goja.IsNull(value) || goja.IsUndefined(value) {
+			return goja.Undefined()
+		}
+		fn, callable := goja.AssertFunction(value)
+		if !callable {
+			return goja.Undefined()
+		}
+		slotChangeValue = value
+		slotChangeListener = &genericEventListener{typ: "slotchange", value: value, fn: fn, realm: r}
+		r.genericEventTargets[root] = append(r.genericEventTargets[root], slotChangeListener)
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = root.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
 		r.addGenericEventListener(call)
 		return goja.Undefined()

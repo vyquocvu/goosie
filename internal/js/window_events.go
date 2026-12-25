@@ -435,10 +435,16 @@ func (r *Runtime) dispatchWithWindowStep(target *dom.Node, ev *dom.Event) bool {
 	if target == nil {
 		return true
 	}
-	path := dom.EventPath(target)
+	return r.dispatchWithEventPath(target, ev, dom.EventPath(target))
+}
+
+func (r *Runtime) dispatchWithEventPath(target *dom.Node, ev *dom.Event, path []*dom.Node) bool {
+	if target == nil {
+		return true
+	}
 	includeWindow := false
 	if r.domDoc != nil {
-		for current := target; current != nil; current = current.Parent {
+		for _, current := range path {
 			if current == &r.domDoc.Node {
 				includeWindow = true
 				break
