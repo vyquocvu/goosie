@@ -1410,7 +1410,11 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	wrapTolerance := float32(len(items)) * contentW * 5e-6
 	for i := range items {
 		m := a.Get(items[i].id).Style
-		outer := items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
+		hypothetical := items[i].basis
+		if items[i].minW > hypothetical {
+			hypothetical = items[i].minW
+		}
+		outer := hypothetical + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
 		if balanced && outer < 0 {
 			outer = 0
 		}
@@ -2604,11 +2608,22 @@ func clampFlexBasis(a *Arena, obj *Object, basis, containingW float32) float32 {
 	if s == nil {
 		return basis
 	}
-	if maxW := pctLen(a, s.MaxWidth, containingW); maxW >= 0 && basis > maxW {
-		basis = maxW
+	extra := float32(0)
+	if s.BoxSizing != style.BoxSizingBorderBox {
+		ubw := s.UsedBorderWidths()
+		extra = pctLen(a, s.PaddingLeft, containingW) + pctLen(a, s.PaddingRight, containingW) + ubw[1] + ubw[3]
 	}
-	if minW := pctLen(a, s.MinWidth, containingW); minW >= 0 && basis < minW {
-		basis = minW
+	if maxW := pctLen(a, s.MaxWidth, containingW); maxW >= 0 {
+		maxW += extra
+		if basis > maxW {
+			basis = maxW
+		}
+	}
+	if minW := pctLen(a, s.MinWidth, containingW); minW >= 0 {
+		minW += extra
+		if basis < minW {
+			basis = minW
+		}
 	}
 	if basis < 0 {
 		basis = 0
