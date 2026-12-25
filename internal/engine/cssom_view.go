@@ -282,9 +282,10 @@ func documentScrollableOverflow(arena *layout.Arena, root *layout.Object) (float
 func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document bool) (float64, float64) {
 	contentX, contentY, contentX1, contentY1 := root.ContentRect()
 	extentX, extentY := contentX1-contentX, contentY1-contentY
+	absExtentX, absExtentY := float32(0), float32(0)
 	minX, minY := float32(0), float32(0)
-	var walk func(layout.ObjectID)
-	walk = func(id layout.ObjectID) {
+	var walk func(layout.ObjectID, bool)
+	walk = func(id layout.ObjectID, inAbs bool) {
 		for child := id; child != 0; {
 			obj := arena.Get(child)
 			if obj == nil {
@@ -295,16 +296,26 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 				child = next
 				continue
 			}
+			childInAbs := inAbs || (obj.Style != nil && obj.Style.Position == style.PositionAbsolute)
 			x0, y0, x1, y1 := obj.BorderRect()
 			marginRight, marginBottom := obj.MarginRight, obj.MarginBottom
 			if document {
 				marginRight, marginBottom = scrollableTrailingMargins(obj)
 			}
-			if x1+marginRight-contentX > extentX {
-				extentX = x1 + marginRight - contentX
-			}
-			if y1+marginBottom-contentY > extentY {
-				extentY = y1 + marginBottom - contentY
+			if childInAbs && !document {
+				if x1+marginRight-contentX > absExtentX {
+					absExtentX = x1 + marginRight - contentX
+				}
+				if y1+marginBottom-contentY > absExtentY {
+					absExtentY = y1 + marginBottom - contentY
+				}
+			} else {
+				if x1+marginRight-contentX > extentX {
+					extentX = x1 + marginRight - contentX
+				}
+				if y1+marginBottom-contentY > extentY {
+					extentY = y1 + marginBottom - contentY
+				}
 			}
 			if !document {
 				allowNegX, allowNegY := false, false
@@ -319,12 +330,12 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 				}
 			}
 			if obj.Style == nil || (obj.Style.OverflowX == style.OverflowVisible && obj.Style.OverflowY == style.OverflowVisible) {
-				walk(obj.FirstKid)
+				walk(obj.FirstKid, childInAbs)
 			}
 			child = next
 		}
 	}
-	walk(root.FirstKid)
+	walk(root.FirstKid, false)
 	if document {
 		if extentX < 0 {
 			extentX = 0
@@ -344,6 +355,18 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 	}
 	extentX += root.PaddingLeft + root.PaddingRight
 	extentY += root.PaddingTop + root.PaddingBottom
+	if absExtentX > 0 {
+		absExtentX -= minX
+		if v := absExtentX + root.PaddingLeft; v > extentX {
+			extentX = v
+		}
+	}
+	if absExtentY > 0 {
+		absExtentY -= minY
+		if v := absExtentY + root.PaddingTop; v > extentY {
+			extentY = v
+		}
+	}
 	return math.Ceil(float64(extentX)), math.Ceil(float64(extentY))
 }
 

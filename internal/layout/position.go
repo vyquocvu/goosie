@@ -146,8 +146,155 @@ func axisScrollContainer(s *style.ComputedStyle, vertical bool) bool {
 	return isContainer(s.OverflowX) || isContainer(s.Overflow)
 }
 
+func stickyScrollBarrier(a *Arena, id ObjectID) (ObjectID, bool, bool) {
+	for pid := a.Get(id).Parent; pid != 0; {
+		p := a.Get(pid)
+		if p == nil {
+			break
+		}
+		if p.Style != nil && p.Style.Position == style.PositionAbsolute {
+			for qid := p.Parent; qid != 0; {
+				q := a.Get(qid)
+				if q == nil {
+					break
+				}
+				if q.Style != nil && q.Style.Position != style.PositionStatic {
+					return qid, false, true
+				}
+				qid = q.Parent
+			}
+			return 0, true, true
+		}
+		pid = p.Parent
+	}
+	return 0, false, false
+}
+
+func absposContainedBy(a *Arena, id ObjectID, root ObjectID) bool {
+	for pid := a.Get(id).Parent; pid != 0; {
+		p := a.Get(pid)
+		if p == nil {
+			return false
+		}
+		if pid == root {
+			return p.Style != nil && p.Style.Position != style.PositionStatic
+		}
+		if p.Style != nil && p.Style.Position != style.PositionStatic {
+			return true
+		}
+		pid = p.Parent
+	}
+	return false
+}
+
+func absposContainingBlock(a *Arena, id ObjectID, icb containingBlock) containingBlock {
+	for pid := a.Get(id).Parent; pid != 0; {
+		p := a.Get(pid)
+		if p == nil {
+			break
+		}
+		if p.Style != nil && p.Style.Position != style.PositionStatic {
+			if p.Style.Display == style.DisplayInline && len(p.InlineFragments) > 0 {
+				first := p.InlineFragments[0]
+				last := p.InlineFragments[len(p.InlineFragments)-1]
+				x0, y0 := minF(first.X0, last.X0), minF(first.Y0, last.Y0)
+				x1, y1 := maxF(first.X1, last.X1), maxF(first.Y1, last.Y1)
+				if flexWritingVertical(p.Style) {
+					if verticalInlineReverse(p.Style) {
+						y0, y1 = last.Y0, first.Y1
+					} else {
+						y0, y1 = first.Y0, last.Y1
+					}
+				} else if p.Style.Direction == "rtl" {
+					x0, x1 = last.X0, first.X1
+				} else {
+					x0, x1 = first.X0, last.X1
+				}
+				return containingBlock{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
+			}
+			return containingBlock{
+				x0: p.X + p.BorderLeft,
+				y0: p.Y + p.BorderTop,
+				w:  p.W + p.PaddingLeft + p.PaddingRight,
+				h:  p.H + p.PaddingTop + p.PaddingBottom,
+			}
+		}
+		pid = p.Parent
+	}
+	return icb
+}
+
+func scrollableOverflowExtent(a *Arena, root ObjectID, vertical bool, icb containingBlock) (float32, float32, bool) {
+	var start, end float32
+	found := false
+	anchors := map[string]ObjectID{}
+	anchorNodes := map[dom.NodeID]ObjectID{}
+	var walk func(ObjectID)
+	walk = func(id ObjectID) {
+		for kid := a.Get(id).FirstKid; kid != 0; {
+			o := a.Get(kid)
+			if o == nil {
+				break
+			}
+			next := o.NextSibling
+			if o.Style != nil && o.Style.Display != style.DisplayNone && o.Style.Position != style.PositionFixed {
+				contained := true
+				abspos := o.Style.Position == style.PositionAbsolute
+				if abspos {
+					contained = absposContainedBy(a, kid, root)
+				}
+				if contained {
+					if abspos {
+						placeOutOfFlow(a, kid, absposContainingBlock(a, kid, icb), anchors, anchorNodes, a.Get(o.Parent))
+						o = a.Get(kid)
+					}
+					x0, y0, x1, y1 := o.BorderRect()
+					if (x1 > x0 || y1 > y0) || len(o.InlineFragments) > 0 {
+						s, e := y0-o.MarginTop, y1+o.MarginBottom
+						if !vertical {
+							s, e = x0-o.MarginLeft, x1+o.MarginRight
+						}
+						if !found {
+							start, end, found = s, e, true
+						} else {
+							if s < start {
+								start = s
+							}
+							if e > end {
+								end = e
+							}
+						}
+					}
+					if !axisScrollContainer(o.Style, vertical) {
+						walk(kid)
+					}
+				}
+			}
+			kid = next
+		}
+	}
+	if rootObj := a.Get(root); rootObj != nil {
+		walk(root)
+	}
+	return start, end, found
+}
+
 func scrollportFor(a *Arena, id ObjectID, vertical bool, icb containingBlock) (containingBlock, float32) {
+	barrierID, barrierICB, hasBarrier := stickyScrollBarrier(a, id)
+	if hasBarrier && barrierICB {
+		if vertical {
+			return icb, a.RootScrollY
+		}
+		return icb, a.RootScrollX
+	}
+	passedBarrier := !hasBarrier
 	for pid := a.Get(id).Parent; pid != 0; pid = a.Get(pid).Parent {
+		if pid == barrierID {
+			passedBarrier = true
+		}
+		if !passedBarrier {
+			continue
+		}
 		p := a.Get(pid)
 		if p.Style == nil || !axisScrollContainer(p.Style, vertical) {
 			continue
@@ -303,6 +450,14 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 					py0 = ey0
 				}
 			}
+			if sy0, sy1, found := scrollableOverflowExtent(a, obj.Parent, true, icb); found {
+				if v := sy1 - parentObj.PaddingBottom; v > py1 {
+					py1 = v
+				}
+				if v := sy0 + parentObj.PaddingTop; v < py0 {
+					py0 = v
+				}
+			}
 		}
 		if hasParent {
 			maxDy := py1 - (oy + bh + obj.MarginBottom)
@@ -350,6 +505,14 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 				}
 				if ex0 < px0 {
 					px0 = ex0
+				}
+			}
+			if sx0, sx1, found := scrollableOverflowExtent(a, obj.Parent, false, icb); found {
+				if v := sx1 - parentObj.PaddingRight; v > px1 {
+					px1 = v
+				}
+				if v := sx0 + parentObj.PaddingLeft; v < px0 {
+					px0 = v
 				}
 			}
 		}

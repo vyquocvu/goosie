@@ -84,6 +84,9 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if isViewportFixed {
 		inheritedClip = nil
 	}
+	if obj.Style != nil && obj.Style.Position == style.PositionAbsolute && absposEscapesScrollClip(b.arena, id) {
+		inheritedClip = nil
+	}
 	if inheritedClip != nil && inheritedClip.Empty() {
 		return
 	}
@@ -501,6 +504,50 @@ func (b *Builder) applyBoxEffects(obj *layout.Object, box boxPaintContext, comma
 	}
 }
 
+func absposEscapesScrollClip(a *layout.Arena, id layout.ObjectID) bool {
+	if a == nil {
+		return false
+	}
+	isScroll := func(s *style.ComputedStyle) bool {
+		if s == nil {
+			return false
+		}
+		for _, o := range [3]style.Overflow{s.Overflow, s.OverflowX, s.OverflowY} {
+			if o == style.OverflowHidden || o == style.OverflowScroll || o == style.OverflowAuto {
+				return true
+			}
+		}
+		return false
+	}
+	scrollSeq := -1
+	cbSeq := -1
+	seq := 0
+	for pid := a.Get(id).Parent; pid != 0; {
+		p := a.Get(pid)
+		if p == nil {
+			break
+		}
+		if scrollSeq < 0 && isScroll(p.Style) {
+			scrollSeq = seq
+		}
+		if cbSeq < 0 && p.Style != nil && p.Style.Position != style.PositionStatic {
+			cbSeq = seq
+		}
+		if scrollSeq >= 0 && cbSeq >= 0 {
+			break
+		}
+		seq++
+		pid = p.Parent
+	}
+	if scrollSeq < 0 {
+		return false
+	}
+	if cbSeq < 0 {
+		return true
+	}
+	return scrollSeq < cbSeq
+}
+
 func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *frame.Rect {
 	computed := obj.Style
 	hasClip := computed.Overflow == style.OverflowHidden ||
@@ -515,7 +562,7 @@ func (b *Builder) overflowClip(obj *layout.Object, inherited, dst *frame.Rect) *
 	if !hasClip {
 		return inherited
 	}
-	x0, y0, x1, y1 := obj.ContentRect()
+	x0, y0, x1, y1 := obj.BgAreaRect(style.BgBoxPadding)
 	clip := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
 	if inherited == nil {
 		*dst = clip
