@@ -14,6 +14,9 @@ type tableCell struct {
 	row, col         int
 	rowSpan, colSpan int
 	minW, maxW       float32
+	maxWCons         float32
+	fixedW           float32
+	pctW             float32
 	usedH            float32
 }
 
@@ -406,7 +409,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	colMin, colMax, colFixed := columnExtents(a, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
+	colMin, colMax, colFixed := columnExtents(a, id, cells, colCount, spacingH, s.BorderCollapse, intrinsicContainingW, firstFixedRow)
 	colMin, colMax, colFixed, colCount = floorColWidths(a, id, colMin, colMax, colFixed, colCount, intrinsicContainingW)
 	colRightBorder := float32(0)
 	var colRightStyle *style.ComputedStyle
@@ -629,28 +632,68 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			percentSum += p
 		}
 		natural := sumOf(colMax)
-		if percentSum > 0 {
-			if percentSum < 1 {
-				fixed := float32(0)
-				for i := range colMax {
-					if percent[i] <= 0 {
-						fixed += colMax[i]
-					}
+		intrinsic := s.WidthIntrinsic
+		if verticalTable {
+			intrinsic = style.IntrinsicSizeNone
+		}
+		switch intrinsic {
+		case style.IntrinsicSizeMinContent:
+			natural = sumOf(colMin)
+		case style.IntrinsicSizeMaxContent:
+		default:
+			if percentSum >= 1 && intrinsic == style.IntrinsicSizeNone && !s.WidthStretch && !verticalTable {
+				natural = available
+				available = natural
+				if min := sumOf(colMin); min > available {
+					available = min
 				}
-				if guess := fixed / (1 - percentSum); guess > natural {
-					natural = guess
-				}
+				break
 			}
-			for i, p := range percent {
-				if p > 0 {
-					if guess := colMax[i] / p; guess > natural {
+			if s.WidthStretch && !verticalTable {
+				capW := containingW - gaps - obj.MarginLeft - obj.MarginRight -
+					obj.BorderLeft - obj.BorderRight - obj.PaddingLeft - obj.PaddingRight
+				if capW > available {
+					natural = capW
+				} else {
+					natural = available
+				}
+				available = natural
+				if min := sumOf(colMin); min > available {
+					available = min
+				}
+				break
+			}
+			if percentSum > 0 {
+				if percentSum < 1 {
+					fixed := float32(0)
+					for i := range colMax {
+						if percent[i] <= 0 {
+							fixed += colMax[i]
+						}
+					}
+					if guess := fixed / (1 - percentSum); guess > natural {
 						natural = guess
 					}
 				}
+				for i, p := range percent {
+					if p > 0 {
+						if guess := colMax[i] / p; guess > natural {
+							natural = guess
+						}
+					}
+				}
 			}
-		}
-		if natural > available {
-			natural = available
+			capW := available
+			if intrinsic == style.IntrinsicSizeFitContent && !verticalTable {
+				capW = containingW - gaps - obj.MarginLeft - obj.MarginRight -
+					obj.BorderLeft - obj.BorderRight - obj.PaddingLeft - obj.PaddingRight
+				if capW < 0 {
+					capW = available
+				}
+			}
+			if natural > capW {
+				natural = capW
+			}
 		}
 		available = natural
 		if verticalTable && !autoWidth {
@@ -681,10 +724,25 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if fixedLayout {
 		colW = assignFixedColumns(fixedSpec, fixedPct, fixedPctChrome, available)
 		available = sumOf(colW)
-	} else if hasPercentColumns(percent) {
-		colW = assignPercentColumns(colMin, colMax, colFixed, percent, available)
 	} else {
-		colW = distributeColumns(colMin, colMax, available, colFixed)
+		hasOrigin := make([]bool, colCount)
+		for i := range cells {
+			if cells[i].col >= 0 && cells[i].col < colCount {
+				hasOrigin[cells[i].col] = true
+			}
+		}
+		elemSpec, elemPct := tableColumnElementSpecs(a, id, intrinsicContainingW)
+		for i := range elemSpec {
+			if i < colCount {
+				hasOrigin[i] = true
+			}
+		}
+		for i := range elemPct {
+			if i < colCount {
+				hasOrigin[i] = true
+			}
+		}
+		colW = assignAutoColumns(colMin, colMax, colFixed, percent, available, hasOrigin)
 	}
 	collapsedCols := collapsedTableColumns(a, id, colCount)
 	if len(collapsedCols) > 0 {
@@ -1776,9 +1834,6 @@ func floorColWidths(a *Arena, id ObjectID, colMin, colMax []float32, fixed []boo
 			continue
 		}
 		fixed[i] = true
-		if defs[i] > colMin[i] {
-			colMin[i] = defs[i]
-		}
 		if defs[i] > colMax[i] {
 			colMax[i] = defs[i]
 		}
@@ -1829,47 +1884,220 @@ func tableColumnPercents(a *Arena, id ObjectID, cells []tableCell, colCount int)
 			percent[c.col] = p
 		}
 	}
+	for i := range cells {
+		c := &cells[i]
+		if c.colSpan <= 1 || c.col < 0 || c.col >= colCount {
+			continue
+		}
+		s := a.Get(c.id).Style
+		if s == nil || !isPctLength(s.Width) {
+			continue
+		}
+		p := float32(-10000-s.Width) / 100
+		var eligible []int
+		end := c.col + c.colSpan
+		if end > colCount {
+			end = colCount
+		}
+		sumPct := float32(0)
+		for col := c.col; col < end; col++ {
+			sumPct += percent[col]
+			if percent[col] <= 0 {
+				eligible = append(eligible, col)
+			}
+		}
+		if len(eligible) == 0 || p <= sumPct {
+			continue
+		}
+		share := (p - sumPct) / float32(len(eligible))
+		for _, col := range eligible {
+			if share > percent[col] {
+				percent[col] = share
+			}
+		}
+	}
+	rtl := false
+	if ts := a.Get(id).Style; ts != nil && ts.Direction == "rtl" {
+		rtl = true
+	}
+	running := float32(0)
+	for k := 0; k < colCount; k++ {
+		i := k
+		if rtl {
+			i = colCount - 1 - k
+		}
+		if percent[i] > 1-running {
+			percent[i] = 1 - running
+			if percent[i] < 0 {
+				percent[i] = 0
+			}
+		}
+		running += percent[i]
+	}
 	return percent
 }
 
-func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32, firstFixedRow int) ([]float32, []float32, []bool) {
+func tierShares(idxs []int, amount float32, colMax, percent []float32, fixed, hasOrigin []bool, allowFixed bool) map[int]float32 {
+	shares := make(map[int]float32)
+	if amount <= 0 || len(idxs) == 0 {
+		return shares
+	}
+	applyProp := func(cands []int, weight func(int) float32) bool {
+		if len(cands) == 0 {
+			return false
+		}
+		total := float32(0)
+		for _, i := range cands {
+			total += weight(i)
+		}
+		if total <= 0 {
+			return false
+		}
+		for _, i := range cands {
+			shares[i] = amount * weight(i) / total
+		}
+		return true
+	}
+	applyEven := func(cands []int) bool {
+		if len(cands) == 0 {
+			return false
+		}
+		for _, i := range cands {
+			shares[i] = amount / float32(len(cands))
+		}
+		return true
+	}
+	var tier1, tier2, tier3, tier4, tier5 []int
+	for _, i := range idxs {
+		if hasOrigin[i] && percent[i] <= 0 && i < len(colMax) && colMax[i] > 0 && !fixed[i] {
+			tier1 = append(tier1, i)
+		}
+		if hasOrigin[i] && percent[i] <= 0 && !fixed[i] {
+			tier2 = append(tier2, i)
+		}
+		if hasOrigin[i] && percent[i] <= 0 && fixed[i] && i < len(colMax) && colMax[i] > 0 {
+			tier3 = append(tier3, i)
+		}
+		if hasOrigin[i] && percent[i] > 0 {
+			tier4 = append(tier4, i)
+		}
+		if hasOrigin[i] && (allowFixed || !fixed[i]) {
+			tier5 = append(tier5, i)
+		}
+	}
+	if applyProp(tier1, func(i int) float32 { return colMax[i] }) {
+		return shares
+	}
+	if applyEven(tier2) {
+		return shares
+	}
+	if allowFixed && applyProp(tier3, func(i int) float32 { return colMax[i] }) {
+		return shares
+	}
+	if applyProp(tier4, func(i int) float32 { return percent[i] }) {
+		return shares
+	}
+	if applyEven(tier5) {
+		return shares
+	}
+	var rest []int
+	for _, i := range idxs {
+		if allowFixed || !fixed[i] {
+			rest = append(rest, i)
+		}
+	}
+	applyEven(rest)
+	return shares
+}
+
+func columnExtents(a *Arena, id ObjectID, cells []tableCell, colCount int, spacingH float32, collapse bool, containingW float32, firstFixedRow int) ([]float32, []float32, []bool) {
 	colMin := make([]float32, colCount)
 	colMax := make([]float32, colCount)
 	fixed := make([]bool, colCount)
+	var colSpec, colPctElems []float32
+	if id != 0 {
+		colSpec, colPctElems = tableColumnElementSpecs(a, id, containingW)
+	}
+	percent := make([]float32, colCount)
+	if id != 0 {
+		percent = tableColumnPercents(a, id, cells, colCount)
+	}
+	hasOrigin := make([]bool, colCount)
+	for i := range cells {
+		if cells[i].col >= 0 && cells[i].col < colCount {
+			hasOrigin[cells[i].col] = true
+		}
+	}
+	for i := range colSpec {
+		if i < colCount {
+			hasOrigin[i] = true
+		}
+	}
+	for i := range colPctElems {
+		if i < colCount {
+			hasOrigin[i] = true
+		}
+	}
 	for i := range cells {
 		c := &cells[i]
-		c.minW, c.maxW = cellExtents(a, c.id, spacingH, collapse, containingW, firstFixedRow >= 0)
-		if firstFixedRow >= 0 && c.row != firstFixedRow {
-			continue
+		c.minW, c.maxW, c.maxWCons, c.fixedW, c.pctW = cellMeasures(a, c.id, collapse, containingW, firstFixedRow >= 0)
+	}
+	if firstFixedRow >= 0 {
+		for i := range cells {
+			c := &cells[i]
+			if c.row != firstFixedRow || c.colSpan != 1 || c.col < 0 || c.col >= colCount {
+				continue
+			}
+			if specW, _, hasSpec, _ := cellFixedSpec(a, c.id, collapse, containingW); hasSpec {
+				if specW > colMin[c.col] {
+					colMin[c.col] = specW
+				}
+				if specW > colMax[c.col] {
+					colMax[c.col] = specW
+				}
+				fixed[c.col] = true
+			}
+			if c.maxW > colMax[c.col] {
+				colMax[c.col] = c.maxW
+			}
 		}
-		if c.colSpan == 1 {
-			if c.col < colCount {
-				if firstFixedRow >= 0 {
-					if specW, _, hasSpec, _ := cellFixedSpec(a, c.id, collapse, containingW); hasSpec {
-						if specW > colMin[c.col] {
-							colMin[c.col] = specW
-						}
-						if specW > colMax[c.col] {
-							colMax[c.col] = specW
-						}
-						fixed[c.col] = true
-					}
-					if c.maxW > colMax[c.col] {
-						colMax[c.col] = c.maxW
-					}
-					continue
-				}
-				if c.minW > colMin[c.col] {
-					colMin[c.col] = c.minW
-				}
-				if c.maxW > colMax[c.col] {
-					colMax[c.col] = c.maxW
-				}
-				if cs := a.Get(c.id).Style; cs != nil && (cs.WidthCalc.Set || (cs.Width >= 0 && !isPctLength(cs.Width))) {
-					fixed[c.col] = true
+	} else {
+		constrained := make([]bool, colCount)
+		for i := range colSpec {
+			if i < colCount && colSpec[i] >= 0 {
+				constrained[i] = true
+			}
+		}
+		for i := range cells {
+			c := &cells[i]
+			if c.colSpan == 1 && c.col >= 0 && c.col < colCount && c.fixedW >= 0 {
+				constrained[c.col] = true
+			}
+		}
+		for i := range cells {
+			c := &cells[i]
+			if c.colSpan != 1 || c.col < 0 || c.col >= colCount {
+				continue
+			}
+			if c.minW > colMin[c.col] {
+				colMin[c.col] = c.minW
+			}
+			cand := c.maxW
+			if constrained[c.col] {
+				cand = c.maxWCons
+			}
+			if cand > colMax[c.col] {
+				colMax[c.col] = cand
+			}
+		}
+		for i := range colSpec {
+			if i < colCount && colSpec[i] >= 0 {
+				if colSpec[i] > colMax[i] {
+					colMax[i] = colSpec[i]
 				}
 			}
 		}
+		copy(fixed, constrained)
 	}
 	for span := 2; span <= colCount; span++ {
 		for i := range cells {
@@ -1885,40 +2113,127 @@ func columnExtents(a *Arena, cells []tableCell, colCount int, spacingH float32, 
 			if covered < 1 {
 				continue
 			}
-			spread := func(need float32, widths []float32) {
-				need -= spacingH * float32(covered-1)
+			if firstFixedRow >= 0 {
+				spread := func(need float32, widths []float32) {
+					need -= spacingH * float32(covered-1)
+					if need < 0 {
+						need = 0
+					}
+					sum := float32(0)
+					zeros := 0
+					for col := c.col; col < int(end); col++ {
+						sum += widths[col]
+						if widths[col] == 0 {
+							zeros++
+						}
+					}
+					if need <= sum {
+						return
+					}
+					deficit := need - sum
+					if zeros > 0 {
+						share := deficit / float32(zeros)
+						for col := c.col; col < int(end); col++ {
+							if widths[col] == 0 {
+								widths[col] = share
+							}
+						}
+						return
+					}
+					for col := c.col; col < int(end); col++ {
+						widths[col] += deficit * widths[col] / sum
+					}
+				}
+				spread(c.maxW, colMax)
+				continue
+			}
+			idxs := make([]int, 0, covered)
+			for col := c.col; col < int(end); col++ {
+				idxs = append(idxs, col)
+			}
+			distribute := func(needRaw float32, isMin bool, widths []float32) {
+				need := needRaw - spacingH*float32(covered-1)
 				if need < 0 {
 					need = 0
 				}
-				sum := float32(0)
-				zeros := 0
-				for col := c.col; col < int(end); col++ {
-					sum += widths[col]
-					if widths[col] == 0 {
-						zeros++
+				allowFixed := isMin || c.fixedW >= 0 || c.pctW > 0
+				spanOrigin := make([]bool, colCount)
+				copy(spanOrigin, hasOrigin)
+				for _, col := range idxs {
+					spanOrigin[col] = true
+				}
+				var pctIdx, nonPctIdx []int
+				for _, col := range idxs {
+					if percent[col] > 0 {
+						pctIdx = append(pctIdx, col)
+					} else {
+						nonPctIdx = append(nonPctIdx, col)
 					}
 				}
-				if need <= sum {
-					return
+				if isMin && len(pctIdx) == 0 {
+					sumMin, sumMax := float32(0), float32(0)
+					for _, col := range idxs {
+						sumMin += colMin[col]
+						sumMax += colMax[col]
+					}
+					if need > sumMin && need < sumMax {
+						for _, col := range idxs {
+							share := colMin[col] + (need-sumMin)*(colMax[col]-colMin[col])/(sumMax-sumMin)
+							if share > widths[col] {
+								widths[col] = share
+							}
+						}
+						return
+					}
 				}
-				deficit := need - sum
-				if zeros > 0 {
-					share := deficit / float32(zeros)
-					for col := c.col; col < int(end); col++ {
-						if widths[col] == 0 {
-							widths[col] = share
+				shares := make(map[int]float32)
+				if len(pctIdx) > 0 {
+					used := float32(0)
+					for _, col := range pctIdx {
+						shares[col] = need * percent[col]
+						if isMin && widths[col] > shares[col] {
+							shares[col] = widths[col]
+						}
+						used += shares[col]
+					}
+					rest := need - used
+					if rest > 0 {
+						if len(nonPctIdx) > 0 {
+							for col, v := range tierShares(nonPctIdx, rest, colMax, percent, fixed, spanOrigin, allowFixed) {
+								shares[col] = v
+							}
+						} else {
+							pctSum := float32(0)
+							for _, col := range pctIdx {
+								pctSum += percent[col]
+							}
+							for _, col := range pctIdx {
+								if pctSum > 0 {
+									shares[col] += rest * percent[col] / pctSum
+								} else {
+									shares[col] += rest / float32(len(pctIdx))
+								}
+							}
 						}
 					}
-					return
+				} else {
+					for col, v := range tierShares(idxs, need, colMax, percent, fixed, spanOrigin, allowFixed) {
+						shares[col] = v
+					}
 				}
-				for col := c.col; col < int(end); col++ {
-					widths[col] += deficit * widths[col] / sum
+				for col, v := range shares {
+					if v > widths[col] {
+						widths[col] = v
+					}
 				}
 			}
-			if firstFixedRow < 0 {
-				spread(c.minW, colMin)
-			}
-			spread(c.maxW, colMax)
+			distribute(c.minW, true, colMin)
+			distribute(c.maxW, false, colMax)
+		}
+	}
+	for i := range colMax {
+		if colMax[i] < colMin[i] {
+			colMax[i] = colMin[i]
 		}
 	}
 	return colMin, colMax, fixed
@@ -2307,6 +2622,82 @@ func hasPercentColumns(percent []float32) bool {
 	return false
 }
 
+func assignAutoColumns(colMin, colMax []float32, fixed []bool, percent []float32, available float32, hasOrigin []bool) []float32 {
+	n := len(colMin)
+	widths := make([]float32, n)
+	if n == 0 {
+		return widths
+	}
+	pctSize := make([]float32, n)
+	for i := range pctSize {
+		pctSize[i] = colMin[i]
+		if percent[i] > 0 {
+			if v := percent[i] * available; v > pctSize[i] {
+				pctSize[i] = v
+			}
+		}
+	}
+	guesses := make([][]float32, 4)
+	sums := make([]float32, 4)
+	for g := range guesses {
+		guesses[g] = make([]float32, n)
+	}
+	for i := 0; i < n; i++ {
+		maxV := colMax[i]
+		if maxV < colMin[i] {
+			maxV = colMin[i]
+		}
+		if percent[i] > 0 {
+			guesses[0][i] = colMin[i]
+			guesses[1][i] = pctSize[i]
+			guesses[2][i] = pctSize[i]
+			guesses[3][i] = pctSize[i]
+		} else if fixed[i] {
+			guesses[0][i] = colMin[i]
+			guesses[1][i] = colMin[i]
+			guesses[2][i] = maxV
+			guesses[3][i] = maxV
+		} else {
+			guesses[0][i] = colMin[i]
+			guesses[1][i] = colMin[i]
+			guesses[2][i] = colMin[i]
+			guesses[3][i] = maxV
+		}
+		for g := range guesses {
+			sums[g] += guesses[g][i]
+		}
+	}
+	if available <= sums[0] {
+		copy(widths, guesses[0])
+		return widths
+	}
+	for g := 0; g < 3; g++ {
+		if available <= sums[g+1] {
+			denom := sums[g+1] - sums[g]
+			t := float32(0)
+			if denom > 0 {
+				t = (available - sums[g]) / denom
+			}
+			for i := range widths {
+				widths[i] = guesses[g][i] + t*(guesses[g+1][i]-guesses[g][i])
+			}
+			return widths
+		}
+	}
+	copy(widths, guesses[3])
+	excess := available - sums[3]
+	if excess > 0 {
+		idxs := make([]int, n)
+		for i := range idxs {
+			idxs[i] = i
+		}
+		for col, v := range tierShares(idxs, excess, colMax, percent, fixed, hasOrigin, true) {
+			widths[col] += v
+		}
+	}
+	return widths
+}
+
 func assignPercentColumns(colMin, colMax []float32, fixed []bool, percent []float32, available float32) []float32 {
 	widths := make([]float32, len(colMin))
 	used := float32(0)
@@ -2464,7 +2855,7 @@ func cellFixedSpec(a *Arena, id ObjectID, collapse bool, containingW float32) (f
 	return w, 0, true, false
 }
 
-func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32, ignoreSpecified bool) (float32, float32) {
+func cellMeasures(a *Arena, id ObjectID, collapse bool, containingW float32, ignoreSpecified bool) (float32, float32, float32, float32, float32) {
 	obj := a.Get(id)
 	minW, maxW := measureInlineContent(a, id)
 	if obj.Style != nil && flexWritingVertical(obj.Style) {
@@ -2474,39 +2865,75 @@ func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, contain
 		}
 	}
 	if obj.Style == nil {
-		return minW, maxW
+		return minW, maxW, minW, -1, 0
 	}
 	s := obj.Style
 	chrome := cellChrome(a, id, collapse)
-	minW += chrome
-	maxW += chrome
+	contentMin := minW + chrome
+	contentMax := maxW + chrome
 	widthChrome := chrome
 	if s.BoxSizing == style.BoxSizingBorderBox {
 		widthChrome = 0
 	}
-	if w := cellSpecifiedWidth(a, s, containingW); !ignoreSpecified && w >= 0 {
-		if w += widthChrome; w > maxW {
-			maxW = w
+	minAdj := float32(-1)
+	if v := resolveMinWidthFor(a, obj, containingW); v > 0 {
+		minAdj = v + widthChrome
+	}
+	maxAdj := float32(-1)
+	if v := resolveMaxWidthFor(a, obj, containingW); v >= 0 {
+		maxAdj = v + widthChrome
+	}
+	outerMin := contentMin
+	if maxAdj >= 0 && outerMin > maxAdj {
+		outerMin = maxAdj
+	}
+	if minAdj >= 0 && outerMin < minAdj {
+		outerMin = minAdj
+	}
+	fixedAdj := float32(-1)
+	pct := float32(0)
+	if !ignoreSpecified {
+		switch {
+		case s.WidthCalc.Set && !s.WidthCalc.FuncHasPercent():
+			if w := cellSpecifiedWidth(a, s, containingW); w >= 0 {
+				fixedAdj = w + widthChrome
+			}
+		case isPctLength(s.Width):
+			pct = float32(-10000-s.Width) / 100
+		case !s.WidthCalc.Set && s.Width >= 0:
+			fixedAdj = s.Width + widthChrome
+		}
+		if pct > 0 && isPctLength(s.MaxWidth) {
+			if mp := float32(-10000-s.MaxWidth) / 100; mp < pct {
+				pct = mp
+			}
 		}
 	}
-	if maxWidth := resolveMaxWidthFor(a, obj, containingW); maxWidth >= 0 {
-		maxWidth += widthChrome
-		if maxW > maxWidth {
-			maxW = maxWidth
+	outerMax := contentMax
+	if fixedAdj > outerMax {
+		outerMax = fixedAdj
+	}
+	if maxAdj >= 0 && outerMax > maxAdj {
+		outerMax = maxAdj
+	}
+	if outerMax < outerMin {
+		outerMax = outerMin
+	}
+	outerMaxCons := outerMin
+	if fixedAdj >= 0 {
+		f := fixedAdj
+		if maxAdj >= 0 && f > maxAdj {
+			f = maxAdj
 		}
-		if minW > maxWidth {
-			minW = maxWidth
+		if f > outerMaxCons {
+			outerMaxCons = f
 		}
 	}
-	if minWidth := resolveMinWidthFor(a, obj, containingW); minWidth > 0 {
-		minWidth += widthChrome
-		if minW < minWidth {
-			minW = minWidth
-		}
-		if maxW < minWidth {
-			maxW = minWidth
-		}
-	}
+	return outerMin, outerMax, outerMaxCons, fixedAdj, pct
+}
+
+func cellExtents(a *Arena, id ObjectID, spacingH float32, collapse bool, containingW float32, ignoreSpecified bool) (float32, float32) {
+	minW, maxW, _, _, _ := cellMeasures(a, id, collapse, containingW, ignoreSpecified)
 	return minW, maxW
 }
 
@@ -2578,7 +3005,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 	cur := float32(0)
 	pending := float32(0)
 	imgRun := float32(0)
-	noWrap := noWrapStyle(a.Get(id).Style)
+	noWrap := noWrapStyle(a.Get(id).Style) || (a.Get(id).Node != nil && a.Get(id).Node.HasAttribute("nowrap") && a.Get(id).Style != nil && a.Get(id).Style.Display == style.DisplayTableCell)
 	flush := func() {
 		if cur > maxW {
 			maxW = cur

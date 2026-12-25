@@ -3822,7 +3822,7 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 	} else {
 		cs.WidthCalc = DeferredLength{}
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "stretch":
+		case "stretch", "fill-available", "-webkit-fill-available", "-moz-available":
 			cs.Width = -1
 			cs.WidthStretch = true
 			cs.WidthAnchor = ""
@@ -3846,7 +3846,7 @@ func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 			cs.Height = -1
 			cs.HeightContentSized = true
 			return
-		case "stretch":
+		case "stretch", "fill-available", "-webkit-fill-available", "-moz-available":
 			cs.Height = -1
 			cs.HeightStretch = true
 			return
