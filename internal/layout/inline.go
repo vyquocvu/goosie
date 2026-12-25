@@ -1257,6 +1257,52 @@ func clearInlineFragLinesSubtree(a *Arena, id ObjectID) {
 	}
 }
 
+func lineClampAncestor(a *Arena, id ObjectID) (ObjectID, int) {
+	for p := a.Get(id).Parent; p != 0; p = a.Get(p).Parent {
+		po := a.Get(p)
+		if po == nil || po.Style == nil {
+			return 0, 0
+		}
+		if atomicInlineLevel(po.Style) {
+			return 0, 0
+		}
+		if po.Style.LineClamp > 0 {
+			return p, po.Style.LineClamp
+		}
+	}
+	return 0, 0
+}
+
+func linesBeforeLineClamp(a *Arena, clampID, selfID ObjectID) int {
+	total := 0
+	var walk func(ObjectID) bool
+	walk = func(id ObjectID) bool {
+		for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			if kid == selfID {
+				return true
+			}
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || k.Style.Float != style.FloatNone {
+				continue
+			}
+			if atomicInlineLevel(k.Style) {
+				continue
+			}
+			c := k.rowLines
+			if k.flags&flagInlineLaidOut != 0 && k.inlineLines > c {
+				c = k.inlineLines
+			}
+			total += c
+			if walk(kid) {
+				return true
+			}
+		}
+		return false
+	}
+	walk(clampID)
+	return total
+}
+
 func inlineInto(a *Arena, id ObjectID) {
 	obj := a.Get(id)
 	if obj.Style != nil && obj.Style.Display == style.DisplayNone {
@@ -1276,6 +1322,7 @@ func inlineInto(a *Arena, id ObjectID) {
 	}
 	clearInlineFragLinesSubtree(a, id)
 	obj.flags |= flagInlineLaidOut
+	obj.inlineLines = 0
 	obj.flags &^= flagHasBaseline | flagHasLastBaseline
 	contentW := obj.W
 	strut := float32(0)
@@ -1353,6 +1400,7 @@ func inlineInto(a *Arena, id ObjectID) {
 			if blockifiesChildren(a.Get(kid).Style) {
 				continue
 			}
+			a.Get(id).inlineLines = len(lines)
 			inlineInto(a, kid)
 			continue
 		}
@@ -1372,16 +1420,29 @@ func inlineInto(a *Arena, id ObjectID) {
 	if obj.Style != nil && obj.Style.TextWrap == "balance" && len(lines) >= 2 && len(lines) <= 10 {
 		lines = balanceLines(a, lines, bc.contentW)
 	}
-	if obj.Style != nil && obj.Style.LineClamp > 0 && len(lines) > obj.Style.LineClamp {
-		clamp := obj.Style.LineClamp
-		for _, line := range lines[clamp:] {
+	effectiveClamp := -1
+	if obj.Style != nil && obj.Style.LineClamp > 0 {
+		effectiveClamp = obj.Style.LineClamp
+	}
+	if ancID, ancClamp := lineClampAncestor(a, id); ancID != 0 {
+		budget := ancClamp - linesBeforeLineClamp(a, ancID, id)
+		if budget < 0 {
+			budget = 0
+		}
+		if effectiveClamp < 0 || budget < effectiveClamp {
+			effectiveClamp = budget
+		}
+	}
+	if effectiveClamp >= 0 && len(lines) > effectiveClamp {
+		for _, line := range lines[effectiveClamp:] {
 			for _, run := range line.runs {
 				rObj := a.Get(run.obj)
 				rObj.W, rObj.H = 0, 0
 			}
 		}
-		lines = lines[:clamp]
+		lines = lines[:effectiveClamp]
 	}
+	a.Get(id).inlineLines = len(lines)
 	if flStyle != nil && len(lines) > 0 {
 		applyFirstLineRuns(a, &lines[0], flStyle, obj.Style)
 	}

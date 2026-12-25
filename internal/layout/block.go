@@ -245,6 +245,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	}
 	wrapStrayTableBoxes(a, id)
 	obj = a.Get(id)
+	obj.rowLines = 0
 	y := float32(0)
 	prevBottomMargin := marginSet{}
 	firstChild := true
@@ -280,6 +281,9 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 	closeRow := func() {
 		if !rowActive {
 			return
+		}
+		if len(rowKids) > 0 {
+			a.Get(id).rowLines++
 		}
 		st := a.Get(id).Style
 		if st != nil && (st.TextAlign == style.TextAlignCenter || st.TextAlign == style.TextAlignRight) {
@@ -789,7 +793,10 @@ func verticalBlockEligible(a *Arena, id ObjectID, obj *Object) bool {
 		return false
 	}
 	s := obj.Style
-	if s.Display == style.DisplayInline || s.AspectRatio > 0 {
+	if s.AspectRatio > 0 {
+		return false
+	}
+	if s.Display == style.DisplayInline && !holdsBlockContent(a, id) {
 		return false
 	}
 	if isReplacedElement(obj) || isTableStructure(s) {
@@ -1846,6 +1853,30 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			lineCross[0] = contentH
 		}
 	}
+	singleLineMaxCross := float32(-1)
+	if !definiteCross && lineCount == 1 && obj.Style.FlexWrap == style.FlexNowrap {
+		pb := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+		if maxH := resolveBoxMaxHeight(a, obj.Style, definiteH(a, obj.Parent)); maxH >= 0 {
+			if obj.Style.BoxSizing == style.BoxSizingBorderBox {
+				maxH -= pb
+			}
+			if maxH < 0 {
+				maxH = 0
+			}
+			singleLineMaxCross = maxH
+			if lineCross[0] > maxH {
+				lineCross[0] = maxH
+			}
+		}
+		if minH := resolveBoxMinHeight(a, obj.Style, definiteH(a, obj.Parent)); minH > 0 {
+			if obj.Style.BoxSizing == style.BoxSizingBorderBox {
+				minH -= pb
+			}
+			if minH > lineCross[0] {
+				lineCross[0] = minH
+			}
+		}
+	}
 	crossGap := resolveGapV(a, obj.Style.RowGap, contentH, definiteCross)
 	crossUsed := float32(0)
 	for _, h := range lineCross {
@@ -2120,6 +2151,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				it := a.Get(items[i].id)
 				h := flexMarginTop(a, it.Style, contentW) + flexMarginBottom(a, it.Style, contentW) + it.BorderH()
+				if singleLineMaxCross >= 0 && h > singleLineMaxCross {
+					h = singleLineMaxCross
+				}
 				if h > lineCross[l] {
 					grown = h - lineCross[l]
 					lineCross[l] = h

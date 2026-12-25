@@ -74,6 +74,8 @@ type Object struct {
 
 	Baseline     float32
 	LastBaseline float32
+	inlineLines  int
+	rowLines     int
 	flags        uint8
 }
 
