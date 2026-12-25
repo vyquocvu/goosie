@@ -31,16 +31,18 @@ func (f FontFamily) String() string {
 }
 
 type FontSlot struct {
-	Family    FontFamily
-	Bold      bool
-	Italic    bool
-	Light     bool
-	CustomIdx uint16
-	Lang      string
-	Fallbacks string
-	Palette   string
-	Kerning   string
-	Features  string
+	Family        FontFamily
+	Bold          bool
+	Italic        bool
+	Light         bool
+	CustomIdx     uint16
+	Lang          string
+	Fallbacks     string
+	Palette       string
+	Kerning       string
+	Features      string
+	SizeAdjust    float32
+	SizeAdjustSet bool
 }
 
 type LocalFontFace struct {

@@ -614,7 +614,7 @@ func (f *Fonts) ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) (
 		gids[i] = uint16(gid)
 	}
 	shapeMongolian(gsub, gids, runes)
-	ppem := fixed.Int26_6(int64(sizePx) << 6)
+	ppem := fixed.Int26_6(int64(slotScaledSize(sizePx, slot)) << 6)
 	advs := make([]int32, len(gids))
 	for i, gid := range gids {
 		adv, err := src.GlyphAdvance(&buf, sfnt.GlyphIndex(gid), ppem, font.HintingNone)
@@ -647,7 +647,7 @@ func (f *Fonts) GlyphByID(size int32, gid uint16, slot frame.FontSlot, sub int32
 	if src == nil {
 		return Glyph{}
 	}
-	ppem := fixed.Int26_6(int64(size) << 6)
+	ppem := fixed.Int26_6(int64(slotScaledSize(size, slot)) << 6)
 	var buf sfnt.Buffer
 	advFixed, err := src.GlyphAdvance(&buf, sfnt.GlyphIndex(gid), ppem, font.HintingNone)
 	adv := int32((advFixed + 32) >> 6)

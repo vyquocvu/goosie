@@ -557,6 +557,9 @@ type ComputedStyle struct {
 	FontSize                 float32
 	MathFontSize             bool
 	rootFontSize             float32
+	fontSizeScale            float32
+	fontSizeScaleSet         bool
+	fontSizeScaleDescriptor  bool
 	FontWeight               FontWeight
 	LineHeight               float32
 	LineHeightRatio          float32
@@ -796,6 +799,8 @@ func defaultStyleInit() ComputedStyle {
 		Color:                  css.Color{R: 0, G: 0, B: 0, A: 255},
 		FontSize:               16,
 		rootFontSize:           16,
+		fontSizeScale:          1,
+		fontSizeScaleSet:       true,
 		FontWeight:             WeightNormal,
 		LineHeight:             -1,
 		FontFamily:             frame.FontTimes,
@@ -892,14 +897,16 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 		return frame.FontSlot{}
 	}
 	slot := frame.FontSlot{
-		Family:    cs.FontFamily,
-		Bold:      cs.FontWeight >= WeightBold,
-		Italic:    cs.FontStyle != FontStyleNormal,
-		Light:     cs.FontWeight > 0 && cs.FontWeight < WeightNormal,
-		CustomIdx: cs.CustomFontIdx,
-		Lang:      cs.Lang,
-		Fallbacks: fontSlotFallbacks(cs.FontFamilyRaw),
-		Palette:   cs.FontPaletteUsed,
+		Family:        cs.FontFamily,
+		Bold:          cs.FontWeight >= WeightBold,
+		Italic:        cs.FontStyle != FontStyleNormal,
+		Light:         cs.FontWeight > 0 && cs.FontWeight < WeightNormal,
+		CustomIdx:     cs.CustomFontIdx,
+		Lang:          cs.Lang,
+		Fallbacks:     fontSlotFallbacks(cs.FontFamilyRaw),
+		Palette:       cs.FontPaletteUsed,
+		SizeAdjust:    cs.fontSizeScale,
+		SizeAdjustSet: cs.fontSizeScaleSet && (cs.CustomFontIdx != 0 || !cs.fontSizeScaleDescriptor),
 	}
 	if cs.Rare != nil {
 		slot.Kerning = cs.Rare.FontKerning
@@ -3146,6 +3153,12 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	}
 
 	resetSizeSlots(cs)
+	resolveCustomFont(cs, fonts)
+	cs.resolveFontSizeScale(fonts)
+	computedFontSize := cs.FontSize
+	if cs.fontSizeScaleSet && cs.fontSizeScale != 1 {
+		cs.FontSize = computedFontSize * cs.FontSizeScaleFactor()
+	}
 	for _, e := range normal {
 		if againstOwnFont(e.decl.Property) {
 			applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
@@ -3156,6 +3169,7 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 			applyCascadeEntry(cs, parent, e, parentFontSize, vars, fonts)
 		}
 	}
+	cs.FontSize = computedFontSize
 	if normal != nil {
 		index.normalScratch = normal[:0]
 	}
@@ -4065,6 +4079,110 @@ func resolveCustomFont(cs *ComputedStyle, fonts *CustomFonts) {
 		stretch = ParseStretchPercent(cs.Rare.FontWidth)
 	}
 	cs.CustomFontIdx = fonts.index(cs.CustomFamily, cs.FontWeight, cs.FontStyle, stretch)
+}
+
+func (cs *ComputedStyle) FontSizeScaleFactor() float32 {
+	if cs == nil || !cs.fontSizeScaleSet {
+		return 1
+	}
+	if cs.fontSizeScale < 0 {
+		return 0
+	}
+	return cs.fontSizeScale
+}
+
+func (cs *ComputedStyle) resolveFontSizeScale(fonts *CustomFonts) {
+	cs.fontSizeScale = 1
+	cs.fontSizeScaleSet = true
+	cs.fontSizeScaleDescriptor = false
+	if cs.Rare != nil && strings.TrimSpace(cs.Rare.FontSizeAdjust) != "" {
+		if scale, ok := fontSizeAdjustScale(cs, fonts); ok {
+			cs.fontSizeScale = scale
+			return
+		}
+	}
+	if fonts != nil && cs.CustomFontIdx != 0 {
+		if scale, ok := fonts.DescriptorSizeAdjustFor(cs.CustomFontIdx); ok && scale >= 0 {
+			cs.fontSizeScale = scale
+			cs.fontSizeScaleDescriptor = true
+		}
+	}
+}
+
+func fontSizeAdjustScale(cs *ComputedStyle, fonts *CustomFonts) (float32, bool) {
+	fields := splitTopLevelSpaceBuf(strings.ToLower(strings.TrimSpace(cs.Rare.FontSizeAdjust)), nil)
+	if len(fields) == 0 || len(fields) > 2 {
+		return 0, false
+	}
+	basis := "ex-height"
+	item := fields[0]
+	if len(fields) == 2 {
+		basis = fields[0]
+		item = fields[1]
+	}
+	switch item {
+	case "none":
+		return 0, false
+	case "from-font":
+		return 1, true
+	}
+	var target float32
+	if strings.HasPrefix(item, "calc(") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(item, "calc("), ")")
+		v, ok := css.EvalCalc(inner, cs.FontSize, 1440, 900)
+		if !ok {
+			return 0, false
+		}
+		target = v
+	} else {
+		n, err := strconv.ParseFloat(item, 32)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		target = float32(n)
+	}
+	actual := fontSizeAdjustMetric(basis, fonts, cs.CustomFontIdx)
+	if actual <= 0 {
+		return 0, false
+	}
+	return target / actual, true
+}
+
+func fontSizeAdjustMetric(basis string, fonts *CustomFonts, idx uint16) float32 {
+	var m FontSizeAdjustMetrics
+	if fonts != nil && idx != 0 {
+		m, _ = fonts.SizeAdjustMetricsFor(idx)
+	}
+	switch basis {
+	case "cap-height":
+		if m.CapHeight > 0 {
+			return m.CapHeight
+		}
+		return 0.7
+	case "ch-width":
+		if m.ChWidth > 0 {
+			return m.ChWidth
+		}
+		return 0.5
+	case "ic-width":
+		if m.IcWidth > 0 {
+			return m.IcWidth
+		}
+		return 1
+	case "ic-height":
+		if m.IcHeight > 0 {
+			return m.IcHeight
+		}
+		if m.IcWidth > 0 {
+			return m.IcWidth
+		}
+		return 1
+	default:
+		if m.ExHeight > 0 {
+			return m.ExHeight
+		}
+		return 0.5
+	}
 }
 
 func htmlFontSizeKeyword(size string) (string, bool) {
@@ -7657,6 +7775,7 @@ type CustomFonts struct {
 	variants   map[CustomFontKey]uint16
 	ranges     map[uint16][]RuneRange
 	sizeAdjust map[uint16]FontSizeAdjustMetrics
+	descriptor map[uint16]float32
 	mathScales map[uint16]MathScriptScales
 	entries    []customFontEntry
 }
@@ -7693,6 +7812,28 @@ func (f *CustomFonts) SetSizeAdjustMetrics(idx uint16, m FontSizeAdjustMetrics) 
 		f.sizeAdjust = map[uint16]FontSizeAdjustMetrics{}
 	}
 	f.sizeAdjust[idx] = m
+}
+
+func (f *CustomFonts) SetDescriptorSizeAdjust(idx uint16, scale float32) {
+	if f == nil || idx == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.descriptor == nil {
+		f.descriptor = map[uint16]float32{}
+	}
+	f.descriptor[idx] = scale
+}
+
+func (f *CustomFonts) DescriptorSizeAdjustFor(idx uint16) (float32, bool) {
+	if f == nil || idx == 0 {
+		return 0, false
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	v, ok := f.descriptor[idx]
+	return v, ok
 }
 
 func (f *CustomFonts) SizeAdjustMetricsFor(idx uint16) (FontSizeAdjustMetrics, bool) {

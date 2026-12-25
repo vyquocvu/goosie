@@ -1061,6 +1061,20 @@ func systemFontsDisabled() bool {
 	return false
 }
 
+func slotScaledSize(size int32, slot frame.FontSlot) int32 {
+	if !slot.SizeAdjustSet || slot.SizeAdjust == 1 {
+		return size
+	}
+	if slot.SizeAdjust <= 0 {
+		return 0
+	}
+	v := int32(float32(size)*slot.SizeAdjust + 0.5)
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
 func (f *Fonts) Face(size int32, slot frame.FontSlot) font.Face {
 	if f == nil {
 		return nil
@@ -1074,6 +1088,7 @@ func (f *Fonts) Face(size int32, slot frame.FontSlot) font.Face {
 }
 
 func (f *Fonts) faceLocked(size int32, slot frame.FontSlot) *faceEntry {
+	size = slotScaledSize(size, slot)
 	if size <= 0 {
 		return nil
 	}
@@ -1126,6 +1141,7 @@ func (f *Fonts) resolveLocked(slot frame.FontSlot) (frame.FontSlot, *opentype.Fo
 }
 
 func (f *Fonts) lookupLocked(size int32, slot frame.FontSlot) *faceEntry {
+	size = slotScaledSize(size, slot)
 	if size <= 0 {
 		return nil
 	}
@@ -1508,7 +1524,7 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 		data := f.customColor[slot.CustomIdx-1]
 		if !data.empty() {
 			if gid, err := f.custom[slot.CustomIdx-1].GlyphIndex(nil, r); err == nil && gid <= 0xFFFF {
-				g.Layers = renderColorGlyphLayers(f.custom[slot.CustomIdx-1], data, uint16(gid), slot.Palette, size, sub)
+				g.Layers = renderColorGlyphLayers(f.custom[slot.CustomIdx-1], data, uint16(gid), slot.Palette, slotScaledSize(size, slot), sub)
 			}
 		}
 	}
@@ -1527,7 +1543,7 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	if !g.Ok {
 		e.missing[r] = struct{}{}
 		f.missingCount.Add(1)
-		tofu := tofuGlyph(size)
+		tofu := tofuGlyph(slotScaledSize(size, slot))
 		e.glyphs[k] = tofu
 		return tofu
 	}
@@ -1625,6 +1641,10 @@ func (f *Fonts) PairAdvanceFixed(size int32, prev, curr rune, slot frame.FontSlo
 	if f == nil || size <= 0 || slot.CustomIdx == 0 || prev == 0 || curr == 0 {
 		return 0
 	}
+	size = slotScaledSize(size, slot)
+	if size <= 0 {
+		return 0
+	}
 	if !kerningEnabled(slot, prev, curr) {
 		return 0
 	}
@@ -1719,7 +1739,7 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 		}
 		if !ok {
 			f.missingCount.Add(1)
-			fixedAdv := tofuAdvanceFixed(size)
+			fixedAdv := tofuAdvanceFixed(slotScaledSize(size, slot))
 			e.advMiss[r] = struct{}{}
 			e.adv[r] = fixedAdv
 			return fixedAdv
@@ -1731,7 +1751,7 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 			var buf sfnt.Buffer
 			if gid, err := f.custom[slot.CustomIdx-1].GlyphIndex(&buf, r); err == nil {
 				if units, ok := palt.adj[uint16(gid)]; ok && palt.upem > 0 {
-					v += int32(int64(units) * int64(size) * 64 / int64(palt.upem))
+					v += int32(int64(units) * int64(slotScaledSize(size, slot)) * 64 / int64(palt.upem))
 				}
 			}
 		}
