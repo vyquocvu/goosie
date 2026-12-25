@@ -1385,6 +1385,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			constrainedInfos[i].constrained = true
 		}
 	}
+	spanInfos := make([]rowDistInfo, len(constrainedInfos))
+	for i := range constrainedInfos {
+		spanInfos[i] = constrainedInfos[i]
+		spanInfos[i].pctTarget = -1
+	}
 	spanOrder := make([]int, 0, len(cells))
 	for i := range cells {
 		if cells[i].rowSpan > 1 {
@@ -1437,7 +1442,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		for r := c.row; r < end; r++ {
 			idx = append(idx, r)
 		}
-		distributeRowDeficit(rowHeights, idx, need-have, constrainedInfos, c.row, true, a.Get(c.id).H > 0, false, true, true)
+		distributeRowDeficit(rowHeights, idx, need-have, spanInfos, c.row, true, a.Get(c.id).H > 0, false, true, true)
 	}
 	for gid, start := range groupStart {
 		end := groupEnd[gid]
@@ -1457,7 +1462,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if target <= total {
 			continue
 		}
-		distributeRowDeficit(rowHeights, idx, target-total, rowInfos, -1, false, false, false, false, true)
+		distributeRowDeficit(rowHeights, idx, target-total, rowInfos, -1, false, false, false, true, true)
 	}
 	if effectiveH > 0 && len(rows) > 0 {
 		target := effectiveH - captionH
@@ -1758,6 +1763,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			obj.CollapsedBorderRight = colRightStyle
 		}
 		obj.BorderBottom, obj.CollapsedBorderBottom = lastRowBorder(a, id, cells, len(rows))
+		if colCount == 0 && resolveBoxWidth(a, s, containingW) < 0 && resolveBoxHeight(a, s, definiteH(a, obj.Parent)) < 0 {
+			obj.BorderLeft, obj.BorderTop, obj.BorderRight, obj.BorderBottom = 0, 0, 0, 0
+		}
 		obj.W -= obj.BorderRight
 		if obj.W < 0 {
 			obj.W = 0
@@ -2688,8 +2696,54 @@ func columnExtents(a *Arena, id ObjectID, cells []tableCell, colCount int, spaci
 					rest := need - used
 					if rest > 0 {
 						if len(nonPctIdx) > 0 {
-							for col, v := range tierShares(nonPctIdx, rest, colMax, percent, fixed, spanOrigin, allowFixed) {
-								shares[col] = v
+							probe := tierShares(nonPctIdx, rest, colMax, percent, fixed, spanOrigin, allowFixed)
+							if len(probe) == 0 {
+								kept := float32(0)
+								for _, col := range nonPctIdx {
+									if isMin {
+										kept += colMax[col]
+									} else {
+										kept += widths[col]
+									}
+								}
+								leftover := rest - kept
+								if leftover > 0 {
+									pctSum := float32(0)
+									for _, col := range pctIdx {
+										pctSum += percent[col]
+									}
+									for _, col := range pctIdx {
+										if pctSum > 0 {
+											shares[col] += leftover * percent[col] / pctSum
+										} else {
+											shares[col] += leftover / float32(len(pctIdx))
+										}
+									}
+								}
+							} else {
+								kept := float32(0)
+								for _, col := range nonPctIdx {
+									if _, ok := probe[col]; !ok {
+										if isMin {
+											kept += colMax[col]
+										} else {
+											kept += widths[col]
+										}
+									}
+								}
+								amount := rest - kept
+								if amount < 0 {
+									amount = 0
+								}
+								if amount == rest {
+									for col, v := range probe {
+										shares[col] = v
+									}
+								} else {
+									for col, v := range tierShares(nonPctIdx, amount, colMax, percent, fixed, spanOrigin, allowFixed) {
+										shares[col] = v
+									}
+								}
 							}
 						} else {
 							pctSum := float32(0)
@@ -2706,8 +2760,29 @@ func columnExtents(a *Arena, id ObjectID, cells []tableCell, colCount int, spaci
 						}
 					}
 				} else {
-					for col, v := range tierShares(idxs, need, colMax, percent, fixed, spanOrigin, allowFixed) {
-						shares[col] = v
+					probe := tierShares(idxs, need, colMax, percent, fixed, spanOrigin, allowFixed)
+					kept := float32(0)
+					for _, col := range idxs {
+						if _, ok := probe[col]; !ok {
+							if isMin {
+								kept += colMax[col]
+							} else {
+								kept += widths[col]
+							}
+						}
+					}
+					amount := need - kept
+					if amount < 0 {
+						amount = 0
+					}
+					if amount == need {
+						for col, v := range probe {
+							shares[col] = v
+						}
+					} else {
+						for col, v := range tierShares(idxs, amount, colMax, percent, fixed, spanOrigin, allowFixed) {
+							shares[col] = v
+						}
 					}
 				}
 				for col, v := range shares {
