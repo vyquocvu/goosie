@@ -1397,6 +1397,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	reverse := mainStartRight
 
 	wrap := a.Get(id).Style.FlexWrap
+	balanced := wrap == style.FlexWrapBalance || wrap == style.FlexWrapReverseBalance
 	lineOf := make([]int, n)
 	lineCount := 0
 	used := float32(0)
@@ -1405,6 +1406,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	for i := range items {
 		m := a.Get(items[i].id).Style
 		outer := items[i].basis + flexMarginLeft(a, m, contentW) + flexMarginRight(a, m, contentW)
+		if balanced && outer < 0 {
+			outer = 0
+		}
 		if lineOpen {
 			if used+gap+outer > contentW+wrapTolerance && wrap != style.FlexNowrap {
 				lineCount++
@@ -3130,6 +3134,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	_ = totalBasis
 
 	wrap := obj.Style.FlexWrap
+	balanced := wrap == style.FlexWrapBalance || wrap == style.FlexWrapReverseBalance
 	lineOf := make([]int, n)
 	lineCount := 1
 	effMainH := contentH
@@ -3157,6 +3162,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		lineOpen := false
 		for i := range items {
 			outer := items[i].basis + items[i].mTop + items[i].mBottom
+			if balanced && outer < 0 {
+				outer = 0
+			}
 			if lineOpen {
 				if used+gap+outer > effMainH {
 					lineCount++
