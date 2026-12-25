@@ -38,6 +38,7 @@ type FontSlot struct {
 	CustomIdx uint16
 	Lang      string
 	Fallbacks string
+	Palette   string
 }
 
 type LocalFontFace struct {

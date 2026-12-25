@@ -725,9 +725,6 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 		return errors.New("raster: text command with neither a glyph atlas nor a font")
 	}
 	col := applyOpacity(c.Text.Color, c.Opacity)
-	if col.A() == 0 {
-		return nil
-	}
 	for _, gl := range c.Text.Glyphs {
 		if gl.Size <= 0 {
 			continue
@@ -744,10 +741,30 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 		} else {
 			glyph = f.GlyphSubpixel(gl.Size, gl.Rune, gl.Slot, gl.SubX)
 		}
-		if !glyph.Ok || glyph.Mask == nil || glyph.Mask.Bounds().Empty() {
+		if !glyph.Ok || (glyph.Mask == nil || glyph.Mask.Bounds().Empty()) && len(glyph.Layers) == 0 {
 			continue
 		}
 		pen := frame.Point{X: gl.X + dx, Y: gl.Y + dy}
+		if len(glyph.Layers) > 0 {
+			for _, layer := range glyph.Layers {
+				if layer.Mask == nil || layer.Mask.Bounds().Empty() {
+					continue
+				}
+				layerOrigin := pen.Translate(layer.Bounds.X0, layer.Bounds.Y0)
+				if ink != nil {
+					mr := layer.Mask.Bounds()
+					*ink = ink.Union(frame.RectAt(layerOrigin, frame.Size{W: int32(mr.Dx()), H: int32(mr.Dy())}))
+				}
+				layerColor := layer.Color
+				if layer.Foreground {
+					layerColor = col
+				} else {
+					layerColor = applyOpacity(layerColor, c.Opacity)
+				}
+				out.BlitMask(layer.Mask, layerOrigin, layerColor, clip, nil)
+			}
+			continue
+		}
 		origin := pen.Translate(glyph.Bounds.X0, glyph.Bounds.Y0)
 		if ink != nil {
 			mr := glyph.Mask.Bounds()

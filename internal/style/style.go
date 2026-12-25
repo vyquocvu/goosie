@@ -415,6 +415,7 @@ type ComputedStyle struct {
 	ViewTimelineInset        string
 	AnimationTimeline        string
 	FontPalette              string
+	FontPaletteUsed          string
 	OffsetPath               string
 	OffsetRotate             string
 	ShapeOutside             string
@@ -898,6 +899,14 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 		CustomIdx: cs.CustomFontIdx,
 		Lang:      cs.Lang,
 		Fallbacks: fontSlotFallbacks(cs.FontFamilyRaw),
+		Palette:   cs.FontPaletteUsed,
+	}
+	if slot.Palette == "" {
+		lower := strings.ToLower(strings.TrimSpace(cs.FontPalette))
+		switch lower {
+		case "normal", "light", "dark":
+			slot.Palette = lower
+		}
 	}
 	return slot
 }
@@ -3208,6 +3217,7 @@ func computeStyleWithContainer(n *dom.Node, index *ruleIndex, slotted []*indexed
 	resolveBorderColors(cs, parent, normal, important, vars)
 	resolveShadowColors(cs, parent, normal, important)
 	resolveCustomFont(cs, fonts)
+	resolveFontPaletteUsed(cs, index)
 	if cs.CustomFontIdx != 0 && fonts != nil {
 		if ranges := fonts.UnicodeRangeFor(cs.CustomFontIdx); len(ranges) > 0 {
 			covered := false

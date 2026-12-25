@@ -595,6 +595,29 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 		r.admitCSSOMText(source)
 	}
 	parsed := css.Parse(source)
+	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 0 && len(parsed.FontPalettes) == 1 {
+		if uint64(index) > uint64(len(view.parsed)) {
+			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
+		}
+		at := int(index)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index >= at {
+				info.index++
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		palette := parsed.FontPalettes[0]
+		rule := css.Rule{SelectorStrs: []string{"@font-palette-values"}, FontPalette: &palette}
+		view.parsed = append(view.parsed, css.Rule{})
+		copy(view.parsed[at+1:], view.parsed[at:])
+		view.parsed[at] = rule
+		view.rules = append(view.rules, nil)
+		copy(view.rules[at+1:], view.rules[at:])
+		view.rules[at] = r.wrapCSSStyleRule(view, at)
+		view.effective += "\n" + source
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 1 {
 		if uint64(index) > uint64(len(view.parsed)) {
 			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))

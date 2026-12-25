@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -256,6 +257,18 @@ func fontPaletteBase(value string) (string, bool) {
 	if v == "" {
 		return "", false
 	}
+	lower := strings.ToLower(v)
+	switch lower {
+	case "normal", "light", "dark":
+		return lower, true
+	}
+	if strings.HasPrefix(lower, "calc(") {
+		f, ok := evalFontCalcKinds(v, false, fontCalcNumber)
+		if !ok || f < 0 || f != math.Trunc(f) {
+			return "", false
+		}
+		return strconv.Itoa(int(f)), true
+	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
 		return "", false
@@ -307,7 +320,14 @@ func fontPaletteOverrideColors(value string) (string, bool) {
 			return "", false
 		}
 		index, err := strconv.Atoi(fields[0])
-		if err != nil || index < 0 {
+		if err != nil {
+			f, ok := evalFontCalcKinds(fields[0], false, fontCalcNumber)
+			if !ok || f < 0 || f != math.Trunc(f) {
+				return "", false
+			}
+			index = int(f)
+		}
+		if index < 0 {
 			return "", false
 		}
 		color, ok := fontPaletteColor(strings.Join(fields[1:], " "))

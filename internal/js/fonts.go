@@ -17,6 +17,31 @@ func (r *Runtime) setupFonts() {
 	}
 	fonts := r.vm.NewObject()
 	var faces []goja.Value
+	var cssFaces []goja.Value
+	currentFaces := func() []goja.Value {
+		next := r.fontFacesForFamily("")
+		if len(next) != len(cssFaces) {
+			cssFaces = cssFaces[:0]
+			for _, face := range next {
+				cssFaces = append(cssFaces, face)
+			}
+		}
+		out := make([]goja.Value, 0, len(cssFaces)+len(faces))
+		out = append(out, cssFaces...)
+		for _, face := range faces {
+			seen := false
+			for _, existing := range out {
+				if existing.SameAs(face) {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				out = append(out, face)
+			}
+		}
+		return out
+	}
 
 	_ = fonts.Set("status", "loaded")
 	_ = fonts.Set("onloading", goja.Null())
@@ -186,7 +211,7 @@ func (r *Runtime) setupFonts() {
 			return r.vm.ToValue(false)
 		}
 		v := call.Arguments[0]
-		for _, f := range faces {
+		for _, f := range currentFaces() {
 			if f.SameAs(v) {
 				return r.vm.ToValue(true)
 			}
@@ -199,12 +224,13 @@ func (r *Runtime) setupFonts() {
 	})
 
 	_ = fonts.DefineAccessorProperty("size", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		return r.vm.ToValue(len(faces))
+		return r.vm.ToValue(len(currentFaces()))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 	valuesFn := func(goja.FunctionCall) goja.Value {
-		values := make([]interface{}, len(faces))
-		for i, f := range faces {
+		allFaces := currentFaces()
+		values := make([]interface{}, len(allFaces))
+		for i, f := range allFaces {
 			values[i] = f
 		}
 		arr := r.vm.NewArray(values...)
@@ -218,8 +244,8 @@ func (r *Runtime) setupFonts() {
 	_ = fonts.Set("keys", valuesVal)
 	_ = fonts.DefineDataPropertySymbol(goja.SymIterator, valuesVal, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = fonts.Set("entries", func(goja.FunctionCall) goja.Value {
-		pairs := make([]interface{}, 0, len(faces))
-		for _, f := range faces {
+		pairs := make([]interface{}, 0, len(currentFaces()))
+		for _, f := range currentFaces() {
 			pairs = append(pairs, r.vm.NewArray(f, f))
 		}
 		arr := r.vm.NewArray(pairs...)
@@ -234,7 +260,7 @@ func (r *Runtime) setupFonts() {
 			panic(r.vm.NewTypeError("FontFaceSet.forEach: argument is not a function"))
 		}
 		thisArg := call.Argument(1)
-		for _, f := range faces {
+		for _, f := range currentFaces() {
 			_, _ = cb(thisArg, f, f, fonts)
 		}
 		return goja.Undefined()

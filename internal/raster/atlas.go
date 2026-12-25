@@ -150,14 +150,15 @@ func (a *GlyphAtlas) refresh() {
 }
 
 func rotateGlyph(g Glyph, rot int8) Glyph {
-	if rot == 0 || !g.Ok || g.Mask == nil {
+	if rot == 0 || !g.Ok || (g.Mask == nil && len(g.Layers) == 0) {
 		return g
 	}
 	src := g.Mask
-	sb := src.Bounds()
-	w, h := sb.Dx(), sb.Dy()
-	if w <= 0 || h <= 0 {
-		return g
+	var sb image.Rectangle
+	w, h := 0, 0
+	if src != nil {
+		sb = src.Bounds()
+		w, h = sb.Dx(), sb.Dy()
 	}
 	dst := image.NewAlpha(image.Rect(0, 0, h, w))
 	for y := 0; y < h; y++ {
@@ -174,6 +175,37 @@ func rotateGlyph(g Glyph, rot int8) Glyph {
 	}
 	out := g
 	out.Mask = dst
+	if len(g.Layers) > 0 {
+		out.Layers = make([]ColorLayer, len(g.Layers))
+		for i, layer := range g.Layers {
+			rotated := layer
+			if layer.Mask != nil {
+				lb := layer.Mask.Bounds()
+				lw, lh := lb.Dx(), lb.Dy()
+				lmask := image.NewAlpha(image.Rect(0, 0, lh, lw))
+				for y := 0; y < lh; y++ {
+					for x := 0; x < lw; x++ {
+						v := layer.Mask.Pix[(lb.Min.Y+y)*layer.Mask.Stride+(lb.Min.X+x)]
+						var ddx, ddy int
+						if rot > 0 {
+							ddx, ddy = lh-1-y, x
+						} else {
+							ddx, ddy = y, lw-1-x
+						}
+						lmask.Pix[ddy*lmask.Stride+ddx] = v
+					}
+				}
+				rotated.Mask = lmask
+			}
+			b := layer.Bounds
+			if rot > 0 {
+				rotated.Bounds = frame.Rect{X0: -b.Y1, Y0: b.X0, X1: -b.Y0, Y1: b.X1}
+			} else {
+				rotated.Bounds = frame.Rect{X0: b.Y0, Y0: -b.X1, X1: b.Y1, Y1: -b.X0}
+			}
+			out.Layers[i] = rotated
+		}
+	}
 	b := g.Bounds
 	if rot > 0 {
 		out.Bounds = frame.Rect{X0: -b.Y1, Y0: b.X0, X1: -b.Y0, Y1: b.X1}

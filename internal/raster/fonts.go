@@ -28,13 +28,27 @@ type Glyph struct {
 	Advance int32
 	Ok      bool
 	Missing bool
+	Layers  []ColorLayer
+}
+
+type ColorLayer struct {
+	Mask       *image.Alpha
+	Bounds     frame.Rect
+	Color      frame.Color
+	Foreground bool
 }
 
 func (g Glyph) Bytes() int64 {
-	if g.Mask == nil {
-		return 0
+	var total int64
+	if g.Mask != nil {
+		total += int64(len(g.Mask.Pix))
 	}
-	return int64(len(g.Mask.Pix))
+	for _, layer := range g.Layers {
+		if layer.Mask != nil {
+			total += int64(len(layer.Mask.Pix))
+		}
+	}
+	return total
 }
 
 type faceKey struct {
@@ -203,6 +217,7 @@ type Fonts struct {
 	entries               map[faceKey]*faceEntry
 	fbCache               map[faceKey][]*faceEntry
 	custom                []*opentype.Font
+	customColor           []colorFontData
 	fallbacks             []*opentype.Font
 	fbEntries             map[fallbackKey]*faceEntry
 	candidateCoverage     map[string]runeCoverage
@@ -400,7 +415,9 @@ func (f *Fonts) customIdxByNameLocked(name string) uint16 {
 	if err != nil {
 		return 0
 	}
+	decoded, _ := decodeFontData(data)
 	f.custom = append(f.custom, parsed)
+	f.customColor = append(f.customColor, parseColorFontData(decoded))
 	idx := uint16(len(f.custom))
 	if f.localByName == nil {
 		f.localByName = map[string]uint16{}
@@ -943,9 +960,11 @@ func (f *Fonts) Register(data []byte) (uint16, error) {
 		return 0, err
 	}
 	kern := parseKernData(decoded)
+	colorData := parseColorFontData(decoded)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.custom = append(f.custom, parsed)
+	f.customColor = append(f.customColor, colorData)
 	f.runeFaces = nil
 	idx := uint16(len(f.custom))
 	if !kern.empty() {
@@ -1414,6 +1433,14 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 		return g
 	}
 	g := renderGlyph(e.face, r, sub)
+	if g.Ok && slot.CustomIdx != 0 && int(slot.CustomIdx-1) < len(f.customColor) && int(slot.CustomIdx-1) < len(f.custom) {
+		data := f.customColor[slot.CustomIdx-1]
+		if !data.empty() {
+			if gid, err := f.custom[slot.CustomIdx-1].GlyphIndex(nil, r); err == nil && gid <= 0xFFFF {
+				g.Layers = renderColorGlyphLayers(f.custom[slot.CustomIdx-1], data, uint16(gid), slot.Palette, size, sub)
+			}
+		}
+	}
 	if !g.Ok {
 		for _, fb := range f.fallbackForRuneLocked(size, slot, r) {
 			if g = renderGlyph(fb.face, r, sub); g.Ok {

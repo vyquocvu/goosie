@@ -19,6 +19,7 @@ type ruleIndex struct {
 	stamp                int
 	seenStamp            []int
 	properties           map[string]dom.PropertyDefinition
+	fontPalettes         []css.FontPaletteValuesRule
 	selectors            []css.Selector
 	candScratch          []*indexedSelector
 	normalScratch        []cascadeEntry
@@ -195,6 +196,7 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 		for _, prop := range sheet.Properties {
 			ix.properties[prop.Name] = prop
 		}
+		ix.fontPalettes = append(ix.fontPalettes, sheet.FontPalettes...)
 	}
 
 	layerSeq := 0
