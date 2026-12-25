@@ -562,6 +562,20 @@ func (r *Runtime) newThenable() *thenableObj {
 			if !pending {
 				r.invokeResolvedCallback(onErr, true, result, chain)
 			}
+		} else if rejected && onErr == nil {
+			t.mu.Lock()
+			pending := t.callbackPending
+			t.mu.Unlock()
+			if !pending {
+				chain.reject(r.fetchResultValue(result, true))
+			}
+		} else if resolved && onOK == nil {
+			t.mu.Lock()
+			pending := t.callbackPending
+			t.mu.Unlock()
+			if !pending {
+				chain.resolve(r.fetchResultValue(result, false))
+			}
 		}
 
 		return chain.obj
@@ -579,6 +593,7 @@ func (r *Runtime) newThenable() *thenableObj {
 		t.catchCB = onErr
 		t.chain = chain
 		rejected := t.rejected
+		resolved := t.resolved
 		result := t.result
 		t.mu.Unlock()
 
@@ -589,6 +604,20 @@ func (r *Runtime) newThenable() *thenableObj {
 			if !pending {
 				r.invokeResolvedCallback(onErr, true, result, chain)
 			}
+		} else if rejected && onErr == nil {
+			t.mu.Lock()
+			pending := t.callbackPending
+			t.mu.Unlock()
+			if !pending {
+				chain.reject(r.fetchResultValue(result, true))
+			}
+		} else if resolved {
+			t.mu.Lock()
+			pending := t.callbackPending
+			t.mu.Unlock()
+			if !pending {
+				chain.resolve(r.fetchResultValue(result, false))
+			}
 		}
 
 		return chain.obj
@@ -598,20 +627,39 @@ func (r *Runtime) newThenable() *thenableObj {
 	return t
 }
 
+func (r *Runtime) fetchThrownValue(err error) goja.Value {
+	if exception, ok := err.(*goja.Exception); ok {
+		return exception.Value()
+	}
+	return r.vm.ToValue(err.Error())
+}
+
+func (r *Runtime) fetchResultValue(result interface{}, isReject bool) goja.Value {
+	if resp, ok := result.(*FetchResponse); ok && !isReject {
+		return r.makeResponseObject(resp)
+	}
+	if msg, ok := result.(string); ok && isReject {
+		return r.vm.ToValue(msg)
+	}
+	if v, ok := result.(goja.Value); ok {
+		return v
+	}
+	return goja.Undefined()
+}
+
 func (r *Runtime) invokeResolvedCallback(fn goja.Value, isReject bool, result interface{}, chain *thenableObj) {
 	f, ok := goja.AssertFunction(fn)
 	if !ok {
 		return
 	}
-	var arg goja.Value
-	if resp, ok := result.(*FetchResponse); ok && !isReject {
-		arg = r.makeResponseObject(resp)
-	} else if msg, ok := result.(string); ok && isReject {
-		arg = r.vm.ToValue(msg)
-	} else if v, ok := result.(goja.Value); ok {
-		arg = v
+	arg := r.fetchResultValue(result, isReject)
+	ret, err := f(nil, arg)
+	if err != nil {
+		if chain != nil {
+			chain.reject(r.fetchThrownValue(err))
+		}
+		return
 	}
-	ret, _ := f(nil, arg)
 	if chain != nil {
 		r.propagateToChain(ret, chain)
 	}
@@ -624,11 +672,13 @@ func (r *Runtime) propagateToChain(ret goja.Value, chain *thenableObj) {
 	if obj, ok := ret.(*goja.Object); ok {
 		if thenFn := obj.Get("then"); thenFn != nil {
 			if f, ok := goja.AssertFunction(thenFn); ok {
-				_, _ = f(obj, r.vm.ToValue(func(v goja.Value) {
+				if _, err := f(obj, r.vm.ToValue(func(v goja.Value) {
 					chain.resolve(v)
 				}), r.vm.ToValue(func(v goja.Value) {
 					chain.reject(v)
-				}))
+				})); err != nil {
+					chain.reject(r.fetchThrownValue(err))
+				}
 				return
 			}
 		}
@@ -641,11 +691,19 @@ func (t *thenableObj) resolve(val goja.Value) {
 	t.result = val
 	if t.thenCB != nil {
 		if f, ok := goja.AssertFunction(t.thenCB); ok {
-			ret, _ := f(nil, val)
+			ret, err := f(nil, val)
+			if err != nil {
+				if t.chain != nil {
+					t.chain.reject(t.r.fetchThrownValue(err))
+				}
+				return
+			}
 			if t.chain != nil {
 				t.r.propagateToChain(ret, t.chain)
 			}
 		}
+	} else if t.chain != nil {
+		t.r.propagateToChain(val, t.chain)
 	}
 }
 
@@ -654,11 +712,19 @@ func (t *thenableObj) reject(val goja.Value) {
 	t.result = val
 	if t.catchCB != nil {
 		if f, ok := goja.AssertFunction(t.catchCB); ok {
-			ret, _ := f(nil, val)
+			ret, err := f(nil, val)
+			if err != nil {
+				if t.chain != nil {
+					t.chain.reject(t.r.fetchThrownValue(err))
+				}
+				return
+			}
 			if t.chain != nil {
 				t.r.propagateToChain(ret, t.chain)
 			}
 		}
+	} else if t.chain != nil {
+		t.chain.reject(val)
 	}
 }
 
@@ -734,8 +800,18 @@ func (r *Runtime) invokeOneCallback(cb fetchCallback) {
 		}
 	}
 	if fn == nil || goja.IsUndefined(fn) {
-		if cb.chain != nil && !cb.isReject {
-			if resp, ok := cb.arg.(*FetchResponse); ok {
+		if cb.chain != nil {
+			if cb.isReject {
+				var arg goja.Value
+				if v, ok := cb.arg.(goja.Value); ok {
+					arg = v
+				} else if msg, ok := cb.arg.(string); ok {
+					arg = r.vm.ToValue(msg)
+				}
+				if chain != nil {
+					chain.reject(arg)
+				}
+			} else if resp, ok := cb.arg.(*FetchResponse); ok {
 				cb.chain.resolve(r.makeResponseObject(resp))
 			}
 		}
@@ -757,6 +833,9 @@ func (r *Runtime) invokeOneCallback(cb fetchCallback) {
 
 	ret, err := r.callBounded(func() (goja.Value, error) { return f(nil, arg) })
 	if err != nil {
+		if chain != nil {
+			chain.reject(r.fetchThrownValue(err))
+		}
 		return
 	}
 

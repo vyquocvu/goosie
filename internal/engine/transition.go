@@ -190,7 +190,8 @@ func IsTransitionable(property string) bool {
 		"width", "height",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
-		"font-size-adjust", "font-stretch", "font-width":
+		"font-size-adjust", "font-stretch", "font-width",
+		"font-weight", "font-style":
 		return true
 	}
 	return false
@@ -282,6 +283,14 @@ func GetNumericValue(cs *style.ComputedStyle, property string) float64 {
 			return -1
 		}
 		return n
+	case "font-weight":
+		return float64(cs.FontWeight)
+	case "font-style":
+		angle, ok := fontStyleObliqueAngle(computedFontStyle(cs))
+		if !ok {
+			return -1
+		}
+		return angle
 	}
 	return 0
 }
@@ -334,5 +343,16 @@ func ApplyTransitionValue(cs *style.ComputedStyle, property string, color css.Co
 		cs.EnsureRare().FontStretch = v
 		cs.EnsureRare().FontWidth = v
 		cs.FontStretchSpecified = true
+	case "font-weight":
+		if num < 1 {
+			num = 1
+		}
+		if num > 1000 {
+			num = 1000
+		}
+		cs.FontWeight = style.FontWeight(num)
+	case "font-style":
+		cs.FontStyle = style.FontStyleOblique
+		cs.FontStyleRaw = "oblique " + formatNumericValue(num, "deg")
 	}
 }

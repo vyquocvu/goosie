@@ -240,6 +240,34 @@ func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool
 		cs.EnsureRare().FontWidth = v
 		cs.FontStretchSpecified = true
 		return true
+	case "font-weight":
+		n, ok := fontWeightNumber(value)
+		if !ok {
+			return false
+		}
+		if n < 1 {
+			n = 1
+		}
+		if n > 1000 {
+			n = 1000
+		}
+		cs.FontWeight = style.FontWeight(n)
+		return true
+	case "font-style":
+		canonical, ok := css.FontStyleValue(value, false, false)
+		if !ok {
+			return false
+		}
+		cs.FontStyleRaw = canonical
+		switch fields := strings.Fields(canonical); {
+		case len(fields) > 0 && fields[0] == "italic":
+			cs.FontStyle = style.FontStyleItalic
+		case len(fields) > 0 && fields[0] == "oblique":
+			cs.FontStyle = style.FontStyleOblique
+		default:
+			cs.FontStyle = style.FontStyleNormal
+		}
+		return true
 	case "font-family":
 		v := strings.TrimSpace(value)
 		if v == "" {

@@ -18,6 +18,7 @@ var transitionableProperties = []string{
 	"margin-top", "margin-right", "margin-bottom", "margin-left",
 	"padding-top", "padding-right", "padding-bottom", "padding-left",
 	"font-size-adjust", "font-stretch", "font-width",
+	"font-weight", "font-style",
 }
 
 func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedStyle, now time.Time) {
@@ -113,9 +114,17 @@ func transitionValueChanged(oldCS, newCS *style.ComputedStyle, property string) 
 	if IsColorProperty(property) {
 		return GetColorValue(oldCS, property) != GetColorValue(newCS, property)
 	}
+	if property == "font-style" {
+		oldAngle, oldOK := fontStyleObliqueAngle(computedFontStyle(oldCS))
+		newAngle, newOK := fontStyleObliqueAngle(computedFontStyle(newCS))
+		if !oldOK || !newOK {
+			return false
+		}
+		return oldAngle != newAngle
+	}
 	oldNum := GetNumericValue(oldCS, property)
 	newNum := GetNumericValue(newCS, property)
-	if property != "opacity" && (oldNum < 0 || newNum < 0) {
+	if (property == "font-size-adjust" || property == "font-stretch" || property == "font-width") && (oldNum < 0 || newNum < 0) {
 		return false
 	}
 	return oldNum != newNum
@@ -188,7 +197,7 @@ func (s *Session) inFlightStyle(id dom.NodeID, cs *style.ComputedStyle, now time
 	if s.Transitions != nil {
 		for _, at := range s.Transitions.ForNode(id) {
 			p := at.Progress(now)
-			if at.hasProgress && (at.Property == "font-size-adjust" || at.Property == "font-stretch" || at.Property == "font-width") {
+			if at.hasProgress && (at.Property == "font-size-adjust" || at.Property == "font-stretch" || at.Property == "font-width" || at.Property == "font-weight" || at.Property == "font-style") {
 				p = at.lastProgress
 			}
 			target := ensure()

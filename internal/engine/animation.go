@@ -489,7 +489,51 @@ func parseNumericValue(s string) (float64, string, bool) {
 	return v, unit, true
 }
 
+func fontStyleObliqueAngle(s string) (float64, bool) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(s)))
+	if len(fields) == 0 || fields[0] != "oblique" {
+		return 0, false
+	}
+	if len(fields) == 1 {
+		return 14, true
+	}
+	if len(fields) > 2 {
+		return 0, false
+	}
+	return obliqueAngleDegrees(fields[1])
+}
+
+func fontWeightNumber(s string) (float64, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "normal":
+		return 400, true
+	case "bold":
+		return 700, true
+	}
+	n, unit, ok := parseNumericValue(s)
+	if !ok || unit != "" {
+		return 0, false
+	}
+	return n, true
+}
+
 func fontInterpolatedValue(property, fromVal, toVal string, t float64) (string, bool) {
+	if property == "font-weight" {
+		fromNum, fromOK := fontWeightNumber(fromVal)
+		toNum, toOK := fontWeightNumber(toVal)
+		if !fromOK || !toOK {
+			return "", false
+		}
+		return formatNumericValue(fromNum*(1-t)+toNum*t, ""), true
+	}
+	if property == "font-style" {
+		fromAngle, fromOK := fontStyleObliqueAngle(fromVal)
+		toAngle, toOK := fontStyleObliqueAngle(toVal)
+		if !fromOK || !toOK {
+			return "", false
+		}
+		return "oblique " + formatNumericValue(fromAngle*(1-t)+toAngle*t, "deg"), true
+	}
 	fromNum, fromUnit, ok := parseFontInterpolatable(property, fromVal)
 	if !ok {
 		return "", false
