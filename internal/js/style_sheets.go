@@ -35,26 +35,21 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
 		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
 	} {
-		_ = r.cssRuleProto.Set(name, value)
+		_ = r.cssRuleProto.DefineDataProperty(name, r.vm.ToValue(value), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	}
 	r.cssStyleRuleProto = r.vm.NewObject()
 	_ = r.cssStyleRuleProto.SetPrototype(r.cssRuleProto)
 	r.cssImportRuleProto = r.vm.NewObject()
 	_ = r.cssImportRuleProto.SetPrototype(r.cssRuleProto)
-	r.cssFontFeatureValuesRuleProto = r.vm.NewObject()
-	_ = r.cssFontFeatureValuesRuleProto.SetPrototype(r.cssRuleProto)
-	ctor := r.vm.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() })
-	ctorObj := ctor.ToObject(r.vm)
-	_ = ctorObj.Set("prototype", r.cssFontFeatureValuesRuleProto)
-	_ = r.cssFontFeatureValuesRuleProto.Set("constructor", ctor)
-	_ = r.vm.GlobalObject().Set("CSSFontFeatureValuesRule", ctor)
-	r.cssFontPaletteValuesRuleProto = r.vm.NewObject()
-	_ = r.cssFontPaletteValuesRuleProto.SetPrototype(r.cssRuleProto)
-	paletteCtor, _ := r.vm.RunString(`(function CSSFontPaletteValuesRule() { throw new TypeError("Illegal constructor"); })`)
-	paletteCtorObj := paletteCtor.ToObject(r.vm)
-	_ = paletteCtorObj.Set("prototype", r.cssFontPaletteValuesRuleProto)
-	_ = r.cssFontPaletteValuesRuleProto.Set("constructor", paletteCtor)
-	_ = r.vm.GlobalObject().Set("CSSFontPaletteValuesRule", paletteCtor)
+	if r.cssFontFeatureValuesRuleProto == nil {
+		r.cssFontFeatureValuesRuleProto = r.vm.NewObject()
+		_ = r.cssFontFeatureValuesRuleProto.SetPrototype(r.cssRuleProto)
+	}
+	if r.cssFontPaletteValuesRuleProto == nil {
+		r.cssFontPaletteValuesRuleProto = r.vm.NewObject()
+		_ = r.cssFontPaletteValuesRuleProto.SetPrototype(r.cssRuleProto)
+	}
+
 	fontPalette := func(this goja.Value) *css.FontPaletteValuesRule {
 		info := r.requireCSSRuleInfo(this)
 		rule, ok := info.rule()
@@ -63,13 +58,13 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		}
 		return rule.FontPalette
 	}
-	_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty("name", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+	_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty("name", r.namedJSFunction("get name", "", func(call goja.FunctionCall) goja.Value {
 		palette := fontPalette(call.This)
 		if palette == nil {
 			return r.vm.ToValue("")
 		}
 		return r.vm.ToValue(css.DecodeEscapes(palette.Name))
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	for _, accessor := range []struct {
 		name string
 		get  func(*css.FontPaletteValuesRule) string
@@ -79,19 +74,21 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		{"overrideColors", func(p *css.FontPaletteValuesRule) string { return p.OverrideColors }},
 	} {
 		accessor := accessor
-		_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty(accessor.name, r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		_ = r.cssFontPaletteValuesRuleProto.DefineAccessorProperty(accessor.name, r.namedJSFunction("get "+accessor.name, "", func(call goja.FunctionCall) goja.Value {
 			palette := fontPalette(call.This)
 			if palette == nil {
 				return r.vm.ToValue("")
 			}
 			return r.vm.ToValue(accessor.get(palette))
-		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	r.defineInterfaceToStringTag("CSSFontPaletteValuesRule", r.cssFontPaletteValuesRuleProto)
 	_ = r.cssRuleProto.DefineAccessorProperty("type", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		info := r.requireCSSRuleInfo(call.This)
 		if rule, ok := info.rule(); ok && rule.Media != nil {
 			return r.vm.ToValue(4)
+		} else if ok && isFontFaceCSSRule(rule) {
+			return r.vm.ToValue(5)
 		} else if ok && rule.Import != nil {
 			return r.vm.ToValue(3)
 		} else if ok && rule.FeatureValuesRule != nil {
@@ -188,6 +185,230 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		}
 		return arr
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	if r.cssFontFeatureValuesMapProto == nil {
+		r.cssFontFeatureValuesMapProto = r.vm.NewObject()
+	}
+	r.defineInterfaceToStringTag("CSSFontFeatureValuesMap", r.cssFontFeatureValuesMapProto)
+	mapState := func(call goja.FunctionCall) map[string][]int {
+		state := r.fontFeatureValueMapState(call.This)
+		if state == nil {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		return state
+	}
+	sortedMapKeys := func(values map[string][]int) []string {
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	mapIterator := func(items []interface{}) goja.Value {
+		arr := r.vm.NewArray(items...)
+		if fn, ok := goja.AssertFunction(arr.GetSymbol(goja.SymIterator)); ok {
+			if it, err := fn(arr); err == nil {
+				return it
+			}
+		}
+		return arr
+	}
+	_ = r.cssFontFeatureValuesMapProto.Set("get", r.namedInterfaceMethod("get", "key", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'get' on 'CSSFontFeatureValuesMap': 1 argument required, but only 0 present."))
+		}
+		values, ok := state[call.Arguments[0].String()]
+		if !ok {
+			return goja.Undefined()
+		}
+		return r.vm.ToValue(append([]int(nil), values...))
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("set", r.namedInterfaceMethod("set", "key, values", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		if len(call.Arguments) < 2 {
+			panic(r.vm.NewTypeError("Failed to execute 'set' on 'CSSFontFeatureValuesMap': 2 arguments required, but only " + strconv.Itoa(len(call.Arguments)) + " present."))
+		}
+		state[call.Arguments[0].String()] = fontFeatureValueSequence(call.Arguments[1])
+		return goja.Undefined()
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("has", r.namedInterfaceMethod("has", "key", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'has' on 'CSSFontFeatureValuesMap': 1 argument required, but only 0 present."))
+		}
+		_, ok := state[call.Arguments[0].String()]
+		return r.vm.ToValue(ok)
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("delete", r.namedInterfaceMethod("delete", "key", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'delete' on 'CSSFontFeatureValuesMap': 1 argument required, but only 0 present."))
+		}
+		key := call.Arguments[0].String()
+		_, ok := state[key]
+		delete(state, key)
+		return r.vm.ToValue(ok)
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("clear", r.namedInterfaceMethod("clear", "", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		for key := range state {
+			delete(state, key)
+		}
+		return goja.Undefined()
+	}))
+	entriesMethod := r.namedInterfaceMethod("entries", "", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		keys := sortedMapKeys(state)
+		items := make([]interface{}, 0, len(keys))
+		for _, key := range keys {
+			items = append(items, r.vm.NewArray(key, append([]int(nil), state[key]...)))
+		}
+		return mapIterator(items)
+	})
+	_ = r.cssFontFeatureValuesMapProto.Set("entries", entriesMethod)
+	_ = r.cssFontFeatureValuesMapProto.DefineDataPropertySymbol(goja.SymIterator, entriesMethod, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.cssFontFeatureValuesMapProto.Set("keys", r.namedInterfaceMethod("keys", "", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		keys := sortedMapKeys(state)
+		items := make([]interface{}, 0, len(keys))
+		for _, key := range keys {
+			items = append(items, key)
+		}
+		return mapIterator(items)
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("values", r.namedInterfaceMethod("values", "", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		keys := sortedMapKeys(state)
+		items := make([]interface{}, 0, len(keys))
+		for _, key := range keys {
+			items = append(items, append([]int(nil), state[key]...))
+		}
+		return mapIterator(items)
+	}))
+	_ = r.cssFontFeatureValuesMapProto.Set("forEach", r.namedInterfaceMethod("forEach", "callback", func(call goja.FunctionCall) goja.Value {
+		state := mapState(call)
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'forEach' on 'CSSFontFeatureValuesMap': 1 argument required, but only 0 present."))
+		}
+		callback, ok := goja.AssertFunction(call.Arguments[0])
+		if !ok {
+			panic(r.vm.NewTypeError("Failed to execute 'forEach' on 'CSSFontFeatureValuesMap': parameter 1 is not of type 'Function'."))
+		}
+		var thisArg goja.Value = goja.Undefined()
+		if len(call.Arguments) > 1 {
+			thisArg = call.Arguments[1]
+		}
+		for _, key := range sortedMapKeys(state) {
+			if _, err := callback(thisArg, r.vm.ToValue(append([]int(nil), state[key]...)), r.vm.ToValue(key), call.This); err != nil {
+				panic(err)
+			}
+		}
+		return goja.Undefined()
+	}))
+	_ = r.cssFontFeatureValuesMapProto.DefineAccessorProperty("size", r.namedJSFunction("get size", "", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(len(mapState(call)))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.cssFontFeatureValuesRuleProto.DefineAccessorProperty("fontFamily", r.namedJSFunction("get fontFamily", "", func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		rule, ok := info.rule()
+		if !ok || rule.FeatureValuesRule == nil {
+			return r.vm.ToValue("")
+		}
+		if rule.FeatureValuesRule.Family != "" {
+			return r.vm.ToValue(css.DecodeEscapes(rule.FeatureValuesRule.Family))
+		}
+		return r.vm.ToValue(cssFontFeatureFamilyText(*rule.FeatureValuesRule))
+	}), r.namedJSFunction("set fontFamily", "value", func(call goja.FunctionCall) goja.Value {
+		info := r.requireCSSRuleInfo(call.This)
+		if target := info.rulePtr(); target != nil && target.FeatureValuesRule != nil {
+			target.FeatureValuesRule.Family = ruleStyleArgumentText(call.Argument(0))
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	for _, name := range []string{"annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset", "historicalForms"} {
+		name := name
+		_ = r.cssFontFeatureValuesRuleProto.DefineAccessorProperty(name, r.namedJSFunction("get "+name, "", func(call goja.FunctionCall) goja.Value {
+			info := r.requireCSSRuleInfo(call.This)
+			ruleObj, _ := call.This.(*goja.Object)
+			if ruleObj == nil {
+				return r.newFontFeatureValuesMap(map[string][]int{})
+			}
+			if maps := r.fontFeatureValueMaps[ruleObj]; maps != nil {
+				if existing := maps[name]; existing != nil {
+					return existing
+				}
+			}
+			if rule, ok := info.rule(); ok {
+				r.installFontFeatureValueMaps(ruleObj, rule)
+				if maps := r.fontFeatureValueMaps[ruleObj]; maps != nil && maps[name] != nil {
+					return maps[name]
+				}
+			}
+			return r.newFontFeatureValuesMap(map[string][]int{})
+		}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	if r.cssFontFaceDescriptorsProto == nil {
+		r.cssFontFaceDescriptorsProto = r.vm.NewObject()
+		_ = r.cssFontFaceDescriptorsProto.SetPrototype(r.cssStyleDeclarationProto)
+	}
+	r.defineInterfaceToStringTag("CSSFontFaceDescriptors", r.cssFontFaceDescriptorsProto)
+	for _, pair := range [][2]string{
+		{"src", "src"}, {"fontFamily", "font-family"}, {"fontStyle", "font-style"},
+		{"fontWeight", "font-weight"}, {"fontStretch", "font-stretch"}, {"fontWidth", "font-width"},
+		{"fontSize", "font-size"}, {"sizeAdjust", "size-adjust"}, {"unicodeRange", "unicode-range"},
+		{"fontFeatureSettings", "font-feature-settings"}, {"fontVariationSettings", "font-variation-settings"},
+		{"fontNamedInstance", "font-named-instance"}, {"fontDisplay", "font-display"},
+		{"fontLanguageOverride", "font-language-override"}, {"ascentOverride", "ascent-override"},
+		{"descentOverride", "descent-override"}, {"lineGapOverride", "line-gap-override"},
+		{"superscriptPositionOverride", "superscript-position-override"},
+		{"subscriptPositionOverride", "subscript-position-override"},
+		{"superscriptSizeOverride", "superscript-size-override"},
+		{"subscriptSizeOverride", "subscript-size-override"},
+	} {
+		pair := pair
+		for _, spelling := range []string{pair[0], pair[1]} {
+			spelling := spelling
+			_ = spelling
+			getter := r.namedJSFunction("get "+spelling, "", func(call goja.FunctionCall) goja.Value {
+				decl, ok := r.ruleStyleDeclarationOf(call.This)
+				if !ok || decl == nil || !decl.isFontFaceRule() {
+					panic(r.vm.NewTypeError("Illegal invocation"))
+				}
+				if found, ok := ruleDeclarationValue(decl.declarations(), pair[1]); ok {
+					return r.vm.ToValue(serializeDeclarationValue(found.Property, found.Value))
+				}
+				return r.vm.ToValue("")
+			})
+			setter := r.namedJSFunction("set "+spelling, "value", func(call goja.FunctionCall) goja.Value {
+				decl, ok := r.ruleStyleDeclarationOf(call.This)
+				if !ok || decl == nil || !decl.isFontFaceRule() {
+					panic(r.vm.NewTypeError("Illegal invocation"))
+				}
+				decl.mutateSet(pair[1], ruleStyleArgumentText(call.Argument(0)), "")
+				return goja.Undefined()
+			})
+			_ = r.cssFontFaceDescriptorsProto.DefineAccessorProperty(spelling, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+	}
+	if r.cssFontFaceRuleProto == nil {
+		r.cssFontFaceRuleProto = r.vm.NewObject()
+		_ = r.cssFontFaceRuleProto.SetPrototype(r.cssRuleProto)
+	}
+	r.defineInterfaceToStringTag("CSSFontFaceRule", r.cssFontFaceRuleProto)
+	_ = r.cssFontFaceRuleProto.DefineAccessorProperty("style", r.namedJSFunction("get style", "", func(call goja.FunctionCall) goja.Value {
+		r.requireCSSRuleInfo(call.This)
+		obj, _ := call.This.(*goja.Object)
+		return r.ruleStyleDeclaration(obj)
+	}), r.namedJSFunction("set style", "value", func(call goja.FunctionCall) goja.Value {
+		r.requireCSSRuleInfo(call.This)
+		obj, _ := call.This.(*goja.Object)
+		if obj != nil {
+			style := r.ruleStyleDeclaration(obj)
+			_ = style.Set("cssText", call.Argument(0))
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.cssStyleRuleProto.DefineAccessorProperty("style", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		r.requireCSSRuleInfo(call.This)
 		obj, _ := call.This.(*goja.Object)
@@ -365,13 +586,25 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 			"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
 			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
 		} {
-			_ = ctor.Set(name, value)
+			_ = ctor.DefineDataProperty(name, r.vm.ToValue(value), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 	}
 	r.defineConstructor("CSSImportRule", r.cssImportRuleProto)
 	r.defineConstructor("CSSStyleRule", r.cssStyleRuleProto)
+	r.defineConstructor("CSSFontPaletteValuesRule", r.cssFontPaletteValuesRuleProto)
+	r.defineConstructor("CSSFontFeatureValuesRule", r.cssFontFeatureValuesRuleProto)
+	r.defineConstructor("CSSFontFeatureValuesMap", r.cssFontFeatureValuesMapProto)
+	r.defineConstructor("CSSFontFaceRule", r.cssFontFaceRuleProto)
+	r.defineConstructor("CSSFontFaceDescriptors", r.cssFontFaceDescriptorsProto)
+	for _, name := range []string{"CSSFontPaletteValuesRule", "CSSFontFeatureValuesRule", "CSSFontFeatureValuesMap", "CSSFontFaceRule", "CSSFontFaceDescriptors"} {
+		r.defineNonEnumerableGlobal(name)
+	}
 	r.setupCSSMediaRuleProto()
 	r.defineConstructor("CSSStyleDeclaration", r.cssStyleDeclarationProto)
+	r.inheritInterfaceConstructor("CSSFontFaceRule", "CSSRule")
+	r.inheritInterfaceConstructor("CSSFontFeatureValuesRule", "CSSRule")
+	r.inheritInterfaceConstructor("CSSFontPaletteValuesRule", "CSSRule")
+	r.inheritInterfaceConstructor("CSSFontFaceDescriptors", "CSSStyleDeclaration")
 
 	if r.documentProto != nil {
 		_ = r.documentProto.DefineAccessorProperty("styleSheets", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -438,6 +671,49 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
+}
+
+func (r *Runtime) namedInterfaceMethod(name string, params string, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	return r.namedJSFunction(name, params, impl)
+}
+
+func (r *Runtime) namedJSFunction(name string, params string, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	source := `(function (impl, fname) { function goosieNamedFn(PARAMS) { return impl.apply(this, arguments); } Object.defineProperty(goosieNamedFn, 'name', { value: fname, configurable: true }); return goosieNamedFn; })(__goosieNamedFnImpl__, __goosieNamedFnName__)`
+	source = strings.ReplaceAll(source, "PARAMS", params)
+	_ = r.vm.Set("__goosieNamedFnImpl__", r.vm.ToValue(impl))
+	_ = r.vm.Set("__goosieNamedFnName__", name)
+	value, err := r.vm.RunString(source)
+	_ = r.vm.Set("__goosieNamedFnImpl__", nil)
+	_ = r.vm.Set("__goosieNamedFnName__", nil)
+	if err != nil || value == nil {
+		return r.vm.ToValue(impl).(*goja.Object)
+	}
+	return value.ToObject(r.vm)
+}
+
+func (r *Runtime) inheritInterfaceConstructor(name string, parent string) {
+	ctor := r.ifaceCtors[name]
+	parentCtor := r.ifaceCtors[parent]
+	if ctor == nil || parentCtor == nil {
+		return
+	}
+	_ = ctor.SetPrototype(parentCtor)
+}
+
+func (r *Runtime) defineNonEnumerableGlobal(name string) {
+	ctor := r.ifaceCtors[name]
+	if ctor == nil {
+		return
+	}
+	_ = r.vm.GlobalObject().DefineDataProperty(name, ctor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+}
+
+func (r *Runtime) fontFeatureValueMapState(value goja.Value) map[string][]int {
+	obj, ok := value.(*goja.Object)
+	if !ok || r.fontFeatureValueMapStates == nil {
+		return nil
+	}
+	return r.fontFeatureValueMapStates[obj]
 }
 
 func (r *Runtime) installDetachedStyleSheets(obj *goja.Object, doc *dom.Document) {
@@ -683,7 +959,7 @@ func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rul
 		maps[name] = r.newFontFeatureValuesMap(values)
 		_ = ruleObj.Set(name, maps[name])
 	}
-	for _, name := range []string{"annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"} {
+	for _, name := range []string{"annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset", "historicalForms"} {
 		if _, ok := maps[name]; !ok {
 			values := map[string][]int{}
 			if rule.FeatureValues != nil {
@@ -697,55 +973,17 @@ func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rul
 }
 
 func (r *Runtime) newFontFeatureValuesMap(values map[string][]int) *goja.Object {
+	if values == nil {
+		values = map[string][]int{}
+	}
 	obj := r.vm.NewObject()
-	_ = obj.Set("get", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 {
-			return r.vm.ToValue([]int{})
-		}
-		key := call.Arguments[0].String()
-		return r.vm.ToValue(append([]int(nil), values[key]...))
-	})
-	_ = obj.Set("set", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) < 2 {
-			return goja.Undefined()
-		}
-		key := call.Arguments[0].String()
-		values[key] = fontFeatureValueSequence(call.Arguments[1])
-		return goja.Undefined()
-	})
-	_ = obj.Set("delete", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 {
-			return r.vm.ToValue(false)
-		}
-		key := call.Arguments[0].String()
-		_, ok := values[key]
-		delete(values, key)
-		return r.vm.ToValue(ok)
-	})
-	_ = obj.Set("entries", func(goja.FunctionCall) goja.Value {
-		keys := make([]string, 0, len(values))
-		for key := range values {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		index := 0
-		iterator := r.vm.NewObject()
-		_ = iterator.Set("next", func(goja.FunctionCall) goja.Value {
-			result := r.vm.NewObject()
-			if index >= len(keys) {
-				_ = result.Set("value", goja.Undefined())
-				_ = result.Set("done", true)
-				return result
-			}
-			key := keys[index]
-			index++
-			entry := r.vm.NewArray(key, append([]int(nil), values[key]...))
-			_ = result.Set("value", entry)
-			_ = result.Set("done", false)
-			return result
-		})
-		return iterator
-	})
+	if r.cssFontFeatureValuesMapProto != nil {
+		_ = obj.SetPrototype(r.cssFontFeatureValuesMapProto)
+	}
+	if r.fontFeatureValueMapStates == nil {
+		r.fontFeatureValueMapStates = make(map[*goja.Object]map[string][]int)
+	}
+	r.fontFeatureValueMapStates[obj] = values
 	return obj
 }
 
@@ -1148,6 +1386,10 @@ func (r *Runtime) wrapCSSRuleAtPath(view *cachedCSSRules, path []int) *goja.Obje
 		r.installFontFeatureValueMaps(obj, rule)
 	} else if rule, ok := info.rule(); ok && rule.FontPalette != nil {
 		_ = obj.SetPrototype(r.cssFontPaletteValuesRuleProto)
+	} else if rule, ok := info.rule(); ok && isFontFaceCSSRule(rule) {
+		if r.cssFontFaceRuleProto != nil {
+			_ = obj.SetPrototype(r.cssFontFaceRuleProto)
+		}
 	}
 	r.cssRuleWrappers[obj] = info
 	return obj
@@ -1242,6 +1484,15 @@ func (r *Runtime) cssomUnsignedLong(value goja.Value) uint32 {
 	return uint32(value.ToInteger())
 }
 
+func (r *Runtime) ruleStyleDeclarationOf(value goja.Value) (*ruleStyleDeclaration, bool) {
+	obj, ok := value.(*goja.Object)
+	if !ok || r.ruleStyleDeclarations == nil {
+		return nil, false
+	}
+	decl, ok := r.ruleStyleDeclarations[obj]
+	return decl, ok
+}
+
 func (r *Runtime) ruleStyleDeclaration(ruleWrapper *goja.Object) *goja.Object {
 	if r.ruleStyleObjects == nil {
 		r.ruleStyleObjects = make(map[*goja.Object]*goja.Object)
@@ -1249,8 +1500,19 @@ func (r *Runtime) ruleStyleDeclaration(ruleWrapper *goja.Object) *goja.Object {
 	if obj := r.ruleStyleObjects[ruleWrapper]; obj != nil {
 		return obj
 	}
-	obj := r.vm.NewDynamicObject(&ruleStyleDeclaration{runtime: r, ruleWrapper: ruleWrapper})
-	if r.cssStyleDeclarationProto != nil {
+	decl := &ruleStyleDeclaration{runtime: r, ruleWrapper: ruleWrapper}
+	obj := r.vm.NewDynamicObject(decl)
+	if r.ruleStyleDeclarations == nil {
+		r.ruleStyleDeclarations = make(map[*goja.Object]*ruleStyleDeclaration)
+	}
+	r.ruleStyleDeclarations[obj] = decl
+	if info, ok := r.cssRuleWrappers[ruleWrapper]; ok {
+		if rule, ok := info.rule(); ok && isFontFaceCSSRule(rule) && r.cssFontFaceDescriptorsProto != nil {
+			_ = obj.SetPrototype(r.cssFontFaceDescriptorsProto)
+		} else if r.cssStyleDeclarationProto != nil {
+			_ = obj.SetPrototype(r.cssStyleDeclarationProto)
+		}
+	} else if r.cssStyleDeclarationProto != nil {
 		_ = obj.SetPrototype(r.cssStyleDeclarationProto)
 	}
 	r.ruleStyleObjects[ruleWrapper] = obj

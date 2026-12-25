@@ -2566,6 +2566,14 @@ func (s *ruleStyleDeclaration) mutateSet(rawName, value, priority string) {
 	s.store(out)
 }
 
+func isFontFaceDescriptorName(key string) bool {
+	switch cssNameFromJS(key) {
+	case "src", "font-family", "font-style", "font-weight", "font-stretch", "font-width", "font-size", "size-adjust", "unicode-range", "font-feature-settings", "font-variation-settings", "font-named-instance", "font-display", "font-language-override", "ascent-override", "descent-override", "line-gap-override", "superscript-position-override", "subscript-position-override", "superscript-size-override", "subscript-size-override":
+		return true
+	}
+	return false
+}
+
 func (s *ruleStyleDeclaration) isFontFaceRule() bool {
 	if s == nil || s.runtime == nil || s.ruleWrapper == nil {
 		return false
@@ -2691,6 +2699,9 @@ func (s *ruleStyleDeclaration) Get(key string) goja.Value {
 	}
 	decl, ok := ruleDeclarationValue(decls, name)
 	if !ok {
+		if s.isFontFaceRule() && isFontFaceDescriptorName(key) {
+			return s.runtime.vm.ToValue("")
+		}
 		if css.SupportsProperty(name) {
 			return s.runtime.vm.ToValue("")
 		}
@@ -2731,6 +2742,9 @@ func (s *ruleStyleDeclaration) Has(key string) bool {
 	name := idlCSSPropertyName(key)
 	if name == "" {
 		return false
+	}
+	if s.isFontFaceRule() && isFontFaceDescriptorName(key) {
+		return true
 	}
 	_, ok := ruleDeclarationValue(s.declarations(), name)
 	return ok

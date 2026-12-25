@@ -341,9 +341,14 @@ type Runtime struct {
 	cssMediaRuleLists                  map[*goja.Object]goja.Value
 	cssFontFeatureValuesRuleProto      *goja.Object
 	cssFontPaletteValuesRuleProto      *goja.Object
+	cssFontFaceRuleProto               *goja.Object
+	cssFontFaceDescriptorsProto        *goja.Object
+	cssFontFeatureValuesMapProto       *goja.Object
+	fontFeatureValueMapStates          map[*goja.Object]map[string][]int
 	windowProto                        *goja.Object
 	fontFeatureValueMaps               map[*goja.Object]map[string]*goja.Object
 	cssStyleDeclarationProto           *goja.Object
+	ruleStyleDeclarations              map[*goja.Object]*ruleStyleDeclaration
 	fileListProto                      *goja.Object
 	characterDataProto                 *goja.Object
 	textProto                          *goja.Object
