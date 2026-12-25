@@ -343,6 +343,16 @@ func (r *Runtime) fireWindowListeners(ev *dom.Event, capture bool) {
 		wrapped := r.wrapWindowEvent(ev, capture)
 		var result goja.Value
 		var err error
+		listenerRealm := r
+		if l.fnVal != nil {
+			if obj, ok := l.fnVal.(*goja.Object); ok {
+				if realm := r.iframeImportedFunctionRealms[obj]; realm != nil {
+					listenerRealm = realm
+				} else if resolved := r.runtimeForFunctionObject(obj); resolved != nil {
+					listenerRealm = resolved
+				}
+			}
+		}
 		invoke := func() {
 			if l.handler && ev.Type == "error" {
 				if errorEvent := ev.AsError(); errorEvent != nil {
@@ -366,18 +376,16 @@ func (r *Runtime) fireWindowListeners(ev *dom.Event, capture bool) {
 			if l.handler && ev.Type == "beforeunload" && err == nil && result != nil && !goja.IsNull(result) && !goja.IsUndefined(result) {
 				_ = result.ToString()
 			}
-		}
-		currentEventIsPreserved := (r.reportingWindowError || r.preserveWindowErrorEvent) && ev.Type == "error" && r.legacyWindowEvent != nil && !goja.IsUndefined(r.legacyWindowEvent)
-		listenerRealm := r
-		if l.fnVal != nil {
-			if obj, ok := l.fnVal.(*goja.Object); ok {
-				if realm := r.iframeImportedFunctionRealms[obj]; realm != nil {
-					listenerRealm = realm
-				} else if resolved := r.runtimeForFunctionObject(obj); resolved != nil {
-					listenerRealm = resolved
+			if err != nil && listenerRealm != nil {
+				previousLegacyEvent := listenerRealm.legacyWindowEvent
+				if listenerRealm != r && r.iframeEventContext != nil && !goja.IsUndefined(r.iframeEventContext) {
+					listenerRealm.legacyWindowEvent = listenerRealm.importParentValue(r, r.iframeEventContext)
 				}
+				listenerRealm.reportWindowExceptionFrom(r, err)
+				listenerRealm.legacyWindowEvent = previousLegacyEvent
 			}
 		}
+		currentEventIsPreserved := (r.reportingWindowError || r.preserveWindowErrorEvent) && ev.Type == "error" && r.legacyWindowEvent != nil && !goja.IsUndefined(r.legacyWindowEvent)
 		run := invoke
 		if listenerRealm != r && listenerRealm != nil {
 			listenerEvent := listenerRealm.wrapEvent(ev)

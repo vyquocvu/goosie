@@ -1301,7 +1301,67 @@ const wptTestDriverInputShim = `(function () {
       }
       return defaultArea;
     };
+    let scrollbarThumbDrag = null;
+    const routeScrollbarAction = (phase, point) => {
+      if (!point) return false;
+      if (phase === "move" && scrollbarThumbDrag) {
+        const drag = scrollbarThumbDrag;
+        drag.el.scrollTop = drag.startScrollTop + (point.y - drag.startY) * drag.ratio;
+        return true;
+      }
+      if (phase === "up") {
+        const wasDragging = !!scrollbarThumbDrag;
+        scrollbarThumbDrag = null;
+        return wasDragging;
+      }
+      if (phase !== "down") return false;
+      for (const frame of document.querySelectorAll("iframe")) {
+        const frameRect = frame.getBoundingClientRect();
+        if (point.x < frameRect.left || point.x >= frameRect.right || point.y < frameRect.top || point.y >= frameRect.bottom) continue;
+        const frameDoc = frame.contentDocument;
+        if (!frameDoc || typeof frameDoc.querySelectorAll !== "function") continue;
+        const localX = point.x - frameRect.left;
+        const localY = point.y - frameRect.top;
+        let el = null;
+        for (const candidate of frameDoc.querySelectorAll("*")) {
+          const candidateRect = candidate.getBoundingClientRect();
+          if (localX >= candidateRect.left && localX < candidateRect.right && localY >= candidateRect.top && localY < candidateRect.bottom) el = candidate;
+        }
+        while (el && el !== frameDoc.documentElement) {
+          const view = frameDoc.defaultView;
+          const computed = view && view.getComputedStyle ? view.getComputedStyle(el) : null;
+          const overflowY = computed ? computed.overflowY : "";
+          if ((overflowY === "scroll" || overflowY === "auto") && el.scrollHeight > el.clientHeight && el.clientHeight > 0) {
+            const rect = el.getBoundingClientRect();
+            const gutterWidth = Math.max(1, el.offsetWidth - el.clientWidth);
+            if (localX < rect.right - gutterWidth) break;
+            const trackHeight = el.clientHeight;
+            const thumbHeight = Math.max(1, trackHeight * trackHeight / el.scrollHeight);
+            const maxScrollTop = el.scrollHeight - el.clientHeight;
+            const thumbTop = maxScrollTop > 0 ? el.scrollTop / maxScrollTop * (trackHeight - thumbHeight) : 0;
+            const trackY = localY - rect.top - (el.clientTop || 0);
+            if (trackY < thumbTop) {
+              el.scrollTop -= el.clientHeight;
+            } else if (trackY > thumbTop + thumbHeight) {
+              el.scrollTop += el.clientHeight;
+            } else {
+              scrollbarThumbDrag = {
+                el,
+                startY: point.y,
+                startScrollTop: el.scrollTop,
+                ratio: maxScrollTop / Math.max(1, trackHeight - thumbHeight)
+              };
+            }
+            return true;
+          }
+          el = el.parentElement;
+        }
+        break;
+      }
+      return false;
+    };
     const routePointerAction = (phase, point, button) => {
+      routeScrollbarAction(phase, point);
       if (typeof window.__goosieTestDriverPointer !== "function") return false;
       return window.__goosieTestDriverPointer(phase, point.x, point.y, button || 0);
     };

@@ -45,6 +45,9 @@ func (r *Runtime) setupWindowPostMessage(win *goja.Object) {
 			panic(r.dataCloneError(err.Error()))
 		}
 		origin := r.windowOrigin()
+		if r.incumbentRealm != nil {
+			origin = r.incumbentRealm.windowOrigin()
+		}
 		if !r.targetOriginMatches(targetOrigin, origin) {
 			return goja.Undefined()
 		}
@@ -82,6 +85,9 @@ func (r *Runtime) postMessageAcross(call goja.FunctionCall, target *Runtime, sou
 		panic(r.dataCloneError(err.Error()))
 	}
 	origin := r.windowOrigin()
+	if r.incumbentRealm != nil {
+		origin = r.incumbentRealm.windowOrigin()
+	}
 	if !r.targetOriginAllows(target, targetOrigin) {
 		return goja.Undefined()
 	}

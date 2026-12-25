@@ -51,6 +51,42 @@ const wptTrustedClickScript = "function trusted_click(container = document.body)
 	"  });\n" +
 	"}\n"
 
+const wptViewportSupportScript = `async function pinchZoomIn() {
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  const pointerActions = (id, from, mid, to) => [
+    {type: "pointerMove", x: from, y: cy, origin: "viewport"},
+    {type: "pointerDown", button: 0},
+    {type: "pause", duration: 50},
+    {type: "pointerMove", x: mid, y: cy, origin: "viewport"},
+    {type: "pause", duration: 50},
+    {type: "pointerMove", x: to, y: cy, origin: "viewport"},
+    {type: "pointerUp", button: 0}
+  ];
+  await test_driver.action_sequence([
+    {type: "pointer", id: "pinchPointer1", parameters: {pointerType: "touch"}, actions: pointerActions("pinchPointer1", cx - 10, cx - 100, cx - 180)},
+    {type: "pointer", id: "pinchPointer2", parameters: {pointerType: "touch"}, actions: pointerActions("pinchPointer2", cx + 10, cx + 100, cx + 180)}
+  ]);
+}
+async function pinchZoomOut() {
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  const pointerActions = (from, mid, to) => [
+    {type: "pointerMove", x: from, y: cy, origin: "viewport"},
+    {type: "pointerDown", button: 0},
+    {type: "pause", duration: 50},
+    {type: "pointerMove", x: mid, y: cy, origin: "viewport"},
+    {type: "pause", duration: 50},
+    {type: "pointerMove", x: to, y: cy, origin: "viewport"},
+    {type: "pointerUp", button: 0}
+  ];
+  await test_driver.action_sequence([
+    {type: "pointer", id: "pinchPointer1", parameters: {pointerType: "touch"}, actions: pointerActions(cx - 180, cx - 100, cx - 10)},
+    {type: "pointer", id: "pinchPointer2", parameters: {pointerType: "touch"}, actions: pointerActions(cx + 180, cx + 100, cx + 10)}
+  ]);
+}
+`
+
 var wptGetSubstitution = regexp.MustCompile(`\{\{GET\[([^\]]+)\]\}\}`)
 var wptPortSubstitution = regexp.MustCompile(`\{\{ports\[([a-zA-Z]+)\]\[([0-9]+)\]\}\}`)
 
@@ -185,6 +221,14 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if strings.EqualFold(cleanPath, "/visual-viewport/viewport_support.js") {
+		if _, statErr := os.Stat(absPath); os.IsNotExist(statErr) {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, wptViewportSupportScript)
+			return
+		}
+	}
 	if strings.EqualFold(cleanPath, "/fullscreen/trusted-click.js") {
 		if _, statErr := os.Stat(absPath); os.IsNotExist(statErr) {
 			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
@@ -250,6 +294,12 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		data = bytes.ReplaceAll(data, []byte("{{hosts[alt][]}}"), []byte("wpt-other.localhost"))
 		data = bytes.ReplaceAll(data, []byte("{{hosts[alt][www2]}}"), []byte("www2.wpt-other.localhost"))
 		data = bytes.ReplaceAll(data, []byte("{{location[port]}}"), []byte(fmt.Sprint(s.Port())))
+		locationScheme := "http"
+		if r.TLS != nil {
+			locationScheme = "https"
+		}
+		data = bytes.ReplaceAll(data, []byte("{{location[scheme]}}"), []byte(locationScheme))
+		data = bytes.ReplaceAll(data, []byte("{{location[path]}}"), []byte(r.URL.Path))
 		data = wptPortSubstitution.ReplaceAllFunc(data, func(match []byte) []byte {
 			parts := wptPortSubstitution.FindSubmatch(match)
 			if len(parts) != 3 || (!strings.EqualFold(string(parts[1]), "http") && !strings.EqualFold(string(parts[1]), "https")) || string(parts[2]) != "0" {

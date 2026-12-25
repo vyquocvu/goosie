@@ -2451,6 +2451,9 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 			}
 			var bridgedFunction *goja.Object
 			invoke := func(this goja.Value, arguments []goja.Value) goja.Value {
+				previousCaller := child.callerRealm
+				child.callerRealm = r
+				defer func() { child.callerRealm = previousCaller }()
 				previousEvent := child.legacyWindowEvent
 				inheritedEvent := r.legacyWindowEvent
 				if r.iframeEventContext != nil && !goja.IsUndefined(r.iframeEventContext) {
@@ -2851,6 +2854,9 @@ func (child *Runtime) importParentValue(parent *Runtime, value goja.Value) goja.
 	}
 	if fn, ok := goja.AssertFunction(value); ok {
 		invoke := func(this goja.Value, arguments []goja.Value) goja.Value {
+			previousCaller := child.callerRealm
+			child.callerRealm = parent
+			defer func() { child.callerRealm = previousCaller }()
 			previousContext := parent.iframeEventContext
 			previousLegacyEvent := parent.legacyWindowEvent
 			preserveErrorEvent := false
@@ -2861,13 +2867,16 @@ func (child *Runtime) importParentValue(parent *Runtime, value goja.Value) goja.
 			if eventContext != nil && !goja.IsUndefined(eventContext) {
 				importedEvent := parent.importChildValue(child, eventContext, make(map[*goja.Object]*goja.Object), 0)
 				parent.iframeEventContext = importedEvent
-				parent.legacyWindowEvent = importedEvent
-				if importedObject, ok := importedEvent.(*goja.Object); ok {
-					preserveErrorEvent = importedObject.Get("type") != nil && importedObject.Get("type").String() == "error"
+				propagateLegacyEvent := !parent.reportingWindowError
+				if propagateLegacyEvent {
+					parent.legacyWindowEvent = importedEvent
+					if importedObject, ok := importedEvent.(*goja.Object); ok {
+						preserveErrorEvent = importedObject.Get("type") != nil && importedObject.Get("type").String() == "error"
+					}
 				}
 				defer func() {
 					parent.iframeEventContext = previousContext
-					if !preserveErrorEvent {
+					if propagateLegacyEvent && !preserveErrorEvent {
 						parent.legacyWindowEvent = previousLegacyEvent
 					}
 				}()

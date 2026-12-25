@@ -479,6 +479,8 @@ type Runtime struct {
 	iframeParentWindow                 goja.Value
 	iframeEventContext                 goja.Value
 	iframeEventListenerInvocationDepth int
+	incumbentRealm                     *Runtime
+	callerRealm                        *Runtime
 	preserveWindowErrorEvent           bool
 	reportingWindowError               bool
 	iframeParentObjects                map[*goja.Object]goja.Value
@@ -5001,6 +5003,10 @@ func (r *Runtime) jsAddEventListener(call goja.FunctionCall) goja.Value {
 		}
 	}
 	thisValue := call.This
+	registeredIncumbent := listenerRealm
+	if r.callerRealm != nil && r.callerRealm != r {
+		registeredIncumbent = r.callerRealm
+	}
 
 	callback := func(e *dom.Event) {
 		if listenerRealm != nil && !listenerRealm.isFullyActiveBrowsingContext() {
@@ -5008,9 +5014,14 @@ func (r *Runtime) jsAddEventListener(call goja.FunctionCall) goja.Value {
 		}
 		eventObj := r.wrapEvent(e)
 		var callbackErr error
+		previousIncumbent := r.incumbentRealm
+		if registeredIncumbent != nil && registeredIncumbent != r {
+			r.incumbentRealm = registeredIncumbent
+		}
 		r.withEventListenerInvocation(func() {
 			r.withCurrentEventOnNode(eventObj, node, func() { _, callbackErr = fn(thisValue, eventObj) })
 		})
+		r.incumbentRealm = previousIncumbent
 		listenerRealm.reportWindowExceptionFrom(r, callbackErr)
 	}
 	key := call.Arguments[1]
@@ -5022,9 +5033,14 @@ func (r *Runtime) jsAddEventListener(call goja.FunctionCall) goja.Value {
 			}
 			eventObj := r.wrapEvent(e)
 			var callbackErr error
+			previousIncumbent := r.incumbentRealm
+			if registeredIncumbent != nil && registeredIncumbent != r {
+				r.incumbentRealm = registeredIncumbent
+			}
 			r.withEventListenerInvocation(func() {
 				r.withCurrentEventOnNode(eventObj, node, func() { _, callbackErr = fn(thisValue, eventObj) })
 			})
+			r.incumbentRealm = previousIncumbent
 			listenerRealm.reportWindowExceptionFrom(r, callbackErr)
 		}
 	}
