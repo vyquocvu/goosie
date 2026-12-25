@@ -33,7 +33,7 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	r.cssRuleProto = r.vm.NewObject()
 	for name, value := range map[string]int{
 		"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
-		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
 	} {
 		_ = r.cssRuleProto.Set(name, value)
 	}
@@ -92,6 +92,8 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		info := r.requireCSSRuleInfo(call.This)
 		if rule, ok := info.rule(); ok && rule.Import != nil {
 			return r.vm.ToValue(3)
+		} else if ok && rule.FeatureValuesRule != nil {
+			return r.vm.ToValue(14)
 		}
 		return r.vm.ToValue(1)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -103,6 +105,9 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		}
 		if rule.Import != nil {
 			return r.vm.ToValue(r.cssImportRuleText(info, rule))
+		}
+		if rule.FeatureValuesRule != nil {
+			return r.vm.ToValue(cssFontFeatureValuesRuleText(*rule.FeatureValuesRule))
 		}
 		return r.vm.ToValue(cssRuleStyleText(rule))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -333,7 +338,7 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 	if ctor := r.ifaceCtors["CSSRule"]; ctor != nil {
 		for name, value := range map[string]int{
 			"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
-			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
 		} {
 			_ = ctor.Set(name, value)
 		}
@@ -647,6 +652,16 @@ func (r *Runtime) installFontFeatureValueMaps(ruleObj *goja.Object, rule css.Rul
 		maps[name] = r.newFontFeatureValuesMap(values)
 		_ = ruleObj.Set(name, maps[name])
 	}
+	for _, name := range []string{"annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"} {
+		if _, ok := maps[name]; !ok {
+			values := map[string][]int{}
+			if rule.FeatureValues != nil {
+				rule.FeatureValues[name] = values
+			}
+			maps[name] = r.newFontFeatureValuesMap(values)
+			_ = ruleObj.Set(name, maps[name])
+		}
+	}
 	r.fontFeatureValueMaps[ruleObj] = maps
 }
 
@@ -776,8 +791,9 @@ func cssRulesForCSSOM(text string) []css.Rule {
 			raw := "@font-face {" + face.Raw + "}"
 			rules = append(rules, css.Rule{Raw: raw, SelectorStrs: []string{"@font-face"}, Declarations: filterFontFaceDeclarations(face.Declarations)})
 		}
-		for _, feature := range parsed.FontFeatureValues {
-			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values})
+		for i := range parsed.FontFeatureValues {
+			feature := parsed.FontFeatureValues[i]
+			rules = append(rules, css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values, FeatureValuesRule: &feature})
 		}
 		for i := range parsed.FontPalettes {
 			palette := parsed.FontPalettes[i]
@@ -1039,7 +1055,7 @@ func (r *Runtime) wrapCSSStyleRule(view *cachedCSSRules, index int) *goja.Object
 			_ = obj.SetPrototype(r.cssImportRuleProto)
 		}
 		info.importState = &cssImportRuleState{}
-	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil {
+	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil || ok && rule.FeatureValuesRule != nil {
 		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
 		r.installFontFeatureValueMaps(obj, rule)
 	} else if rule, ok := info.rule(); ok && rule.FontPalette != nil {
@@ -2420,6 +2436,108 @@ func cssRuleStyleText(rule css.Rule) string {
 		return cssRuleSelectorText(rule) + " { }"
 	}
 	return cssRuleSelectorText(rule) + " { " + decls + " }"
+}
+
+func cssFontFeatureValuesRuleText(rule css.FontFeatureValuesRule) string {
+	family := cssFontFeatureFamilyText(rule)
+	var blocks []string
+	for _, block := range rule.Blocks {
+		if len(block.Entries) == 0 {
+			continue
+		}
+		var decls []string
+		for _, entry := range block.Entries {
+			nums := make([]string, len(entry.Values))
+			for i, n := range entry.Values {
+				nums[i] = strconv.Itoa(n)
+			}
+			decls = append(decls, serializeCSSIdent(entry.Name)+": "+strings.Join(nums, " ")+";")
+		}
+		blocks = append(blocks, "@"+block.Name+" { "+strings.Join(decls, " ")+" }")
+	}
+	head := "@font-feature-values"
+	if family != "" {
+		head += " " + family
+	}
+	if len(blocks) == 0 {
+		return head + " { }"
+	}
+	return head + " { " + strings.Join(blocks, " ") + " }"
+}
+
+func cssFontFeatureFamilyText(rule css.FontFeatureValuesRule) string {
+	if len(rule.Families) == 0 {
+		return rule.Family
+	}
+	parts := make([]string, len(rule.Families))
+	for i, family := range rule.Families {
+		if family.Quoted {
+			parts[i] = serializeCSSString(family.Text)
+			continue
+		}
+		tokens := strings.Fields(family.Text)
+		for j, token := range tokens {
+			tokens[j] = serializeCSSIdent(token)
+		}
+		parts[i] = strings.Join(tokens, " ")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func serializeCSSString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '\n':
+			b.WriteString("\\a ")
+		case '\r':
+			b.WriteString("\\d ")
+		case '\f':
+			b.WriteString("\\c ")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func serializeCSSIdent(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i, r := range runes {
+		if r == 0 {
+			b.WriteRune(0xFFFD)
+			continue
+		}
+		if r >= 0x01 && r <= 0x1F || r == 0x7F {
+			b.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+			continue
+		}
+		if i == 0 && r >= '0' && r <= '9' {
+			b.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+			continue
+		}
+		if i == 1 && r >= '0' && r <= '9' && runes[0] == '-' {
+			b.WriteString("\\" + strconv.FormatInt(int64(r), 16) + " ")
+			continue
+		}
+		if i == 0 && r == '-' && len(runes) == 1 {
+			b.WriteString("\\-")
+			continue
+		}
+		if r >= 0x80 || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteByte('\\')
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func cssFontPaletteRuleText(rule css.FontPaletteValuesRule) string {

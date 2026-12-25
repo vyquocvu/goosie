@@ -618,6 +618,29 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 		r.notifyCSSOMChange(view)
 		return
 	}
+	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 0 && len(parsed.FontPalettes) == 0 && len(parsed.FontFeatureValues) == 1 {
+		if uint64(index) > uint64(len(view.parsed)) {
+			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
+		}
+		at := int(index)
+		for object, info := range r.cssRuleWrappers {
+			if info.view == view && info.index >= at {
+				info.index++
+				r.cssRuleWrappers[object] = info
+			}
+		}
+		feature := parsed.FontFeatureValues[0]
+		rule := css.Rule{SelectorStrs: []string{"@font-feature-values"}, FeatureValues: feature.Values, FeatureValuesRule: &feature}
+		view.parsed = append(view.parsed, css.Rule{})
+		copy(view.parsed[at+1:], view.parsed[at:])
+		view.parsed[at] = rule
+		view.rules = append(view.rules, nil)
+		copy(view.rules[at+1:], view.rules[at:])
+		view.rules[at] = r.wrapCSSStyleRule(view, at)
+		view.effective += "\n" + source
+		r.notifyCSSOMChange(view)
+		return
+	}
 	if len(parsed.Rules) == 0 && len(parsed.FontFaces) == 1 {
 		if uint64(index) > uint64(len(view.parsed)) {
 			panic(r.domError("IndexSizeError", "Failed to execute 'insertRule' on 'CSSStyleSheet': index out of range"))
@@ -681,6 +704,10 @@ func (r *Runtime) insertSheetRule(view *cachedCSSRules, source string, index uin
 
 func isFontFaceCSSRule(rule css.Rule) bool {
 	return len(rule.SelectorStrs) == 1 && rule.SelectorStrs[0] == "@font-face"
+}
+
+func isFontFeatureValuesCSSRule(rule css.Rule) bool {
+	return rule.FeatureValuesRule != nil
 }
 
 func filterFontFaceDeclarations(decls []css.Declaration) []css.Declaration {
@@ -776,7 +803,7 @@ func validFontFaceDescriptor(name, value string) bool {
 }
 
 func (r *Runtime) deleteSheetRule(view *cachedCSSRules, index uint32) {
-	if uint64(index) < uint64(len(view.parsed)) && isFontFaceCSSRule(view.parsed[int(index)]) {
+	if uint64(index) < uint64(len(view.parsed)) && (isFontFaceCSSRule(view.parsed[int(index)]) || isFontFeatureValuesCSSRule(view.parsed[int(index)])) {
 		at := int(index)
 		view.parsed = append(view.parsed[:at], view.parsed[at+1:]...)
 		view.rules = append(view.rules[:at], view.rules[at+1:]...)
