@@ -336,54 +336,63 @@ func tableBlockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) 
 	return best + captionExtent, true
 }
 
-func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []ObjectID {
+func flexBaselineLines(a *Arena, k *Object, kids []ObjectID) [][]ObjectID {
 	if len(kids) == 0 || k.Style == nil {
-		return kids
+		return nil
 	}
 	ordered := make([]ObjectID, len(kids))
 	copy(ordered, kids)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		return a.Get(ordered[i]).Style.Order < a.Get(ordered[j]).Style.Order
 	})
-	dir := k.Style.FlexDirection
-	reverse := dir == style.FlexRowReverse || dir == style.FlexColumnReverse
-	verticalMain := dir == style.FlexColumn || dir == style.FlexColumnReverse
+	verticalMain := flexMainIsColumn(k.Style)
 	wrap := k.Style.FlexWrap
 	wraps := wrap == style.FlexWrapValue || wrap == style.FlexWrapReverse || wrap == style.FlexWrapBalance || wrap == style.FlexWrapReverseBalance
-	var lines [][]ObjectID
 	if !wraps {
-		lines = [][]ObjectID{ordered}
-	} else {
-		limit := k.W
-		if verticalMain {
-			limit = k.H
-		}
-		base := k.W
-		var cur []ObjectID
-		var used float32
-		for _, kid := range ordered {
-			it := a.Get(kid)
-			var outer float32
-			if verticalMain {
-				outer = flexMarginTop(a, it.Style, base) + flexMarginBottom(a, it.Style, base) + it.BorderH()
-			} else {
-				outer = flexMarginLeft(a, it.Style, base) + flexMarginRight(a, it.Style, base) + it.BorderW()
-			}
-			if len(cur) > 0 && limit > 0 && used+outer > limit+0.5 {
-				lines = append(lines, cur)
-				cur = nil
-				used = 0
-			}
-			cur = append(cur, kid)
-			used += outer
-		}
-		if len(cur) > 0 {
-			lines = append(lines, cur)
-		}
+		return [][]ObjectID{ordered}
 	}
+	limit := k.W
+	if verticalMain {
+		limit = k.H
+	}
+	base := k.W
+	if flexWritingVertical(k.Style) {
+		base = k.H
+	}
+	var lines [][]ObjectID
+	var cur []ObjectID
+	var used float32
+	for _, kid := range ordered {
+		it := a.Get(kid)
+		var outer float32
+		if verticalMain {
+			outer = flexMarginTop(a, it.Style, base) + flexMarginBottom(a, it.Style, base) + it.BorderH()
+		} else {
+			outer = flexMarginLeft(a, it.Style, base) + flexMarginRight(a, it.Style, base) + it.BorderW()
+		}
+		if len(cur) > 0 && limit > 0 && used+outer > limit+0.5 {
+			lines = append(lines, cur)
+			cur = nil
+			used = 0
+		}
+		cur = append(cur, kid)
+		used += outer
+	}
+	if len(cur) > 0 {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []ObjectID {
+	if len(kids) == 0 || k.Style == nil {
+		return kids
+	}
+	lines := flexBaselineLines(a, k, kids)
 	if len(lines) == 0 {
 		return nil
 	}
+	wrap := k.Style.FlexWrap
 	visualLines := lines
 	if wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance {
 		visualLines = make([][]ObjectID, len(lines))
@@ -399,7 +408,8 @@ func flexBaselineCandidates(a *Arena, k *Object, kids []ObjectID, last bool) []O
 	}
 	out := make([]ObjectID, len(line))
 	copy(out, line)
-	if reverse {
+	dir := k.Style.FlexDirection
+	if dir == style.FlexRowReverse || dir == style.FlexColumnReverse {
 		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 			out[i], out[j] = out[j], out[i]
 		}
@@ -466,6 +476,141 @@ func synthesizedBlockBaseline(s *style.ComputedStyle, boxW float32, last bool) f
 	return 0
 }
 
+func flexRowBlockBaseline(a *Arena, k *Object, kids []ObjectID, last bool, side int) (float32, bool) {
+	lines := flexBaselineLines(a, k, kids)
+	if len(lines) == 0 {
+		return 0, false
+	}
+	wrap := k.Style.FlexWrap
+	visual := lines
+	if wrap == style.FlexWrapReverse || wrap == style.FlexWrapReverseBalance {
+		visual = make([][]ObjectID, len(lines))
+		for i := range lines {
+			visual[len(lines)-1-i] = lines[i]
+		}
+	}
+	lineIdx := 0
+	if last {
+		lineIdx = len(visual) - 1
+	}
+	line := visual[lineIdx]
+	base := k.W
+	if flexWritingVertical(k.Style) {
+		base = k.H
+	}
+	outerCross := func(id ObjectID) float32 {
+		it := a.Get(id)
+		if side != 0 {
+			return flexMarginLeft(a, it.Style, base) + flexMarginRight(a, it.Style, base) + it.BorderW()
+		}
+		return flexMarginTop(a, it.Style, base) + flexMarginBottom(a, it.Style, base) + it.BorderH()
+	}
+	lineCross := make([]float32, len(visual))
+	for i, l := range visual {
+		for _, id := range l {
+			if oc := outerCross(id); oc > lineCross[i] {
+				lineCross[i] = oc
+			}
+		}
+	}
+	crossGapBase := k.H
+	if side != 0 {
+		crossGapBase = k.W
+	}
+	crossGap := resolveGapV(a, k.Style.RowGap, crossGapBase, crossGapBase > 0)
+	lineOffset := crossGap * float32(lineIdx)
+	for i := 0; i < lineIdx; i++ {
+		lineOffset += lineCross[i]
+	}
+	edge := k.BorderTop + k.PaddingTop
+	if side == 1 {
+		edge = k.BorderLeft + k.PaddingLeft
+	} else if side == 2 {
+		edge = k.BorderRight + k.PaddingRight
+	}
+	marginBS := func(id ObjectID) float32 {
+		it := a.Get(id)
+		if side == 2 {
+			return flexMarginRight(a, it.Style, base)
+		}
+		if side == 1 {
+			return flexMarginLeft(a, it.Style, base)
+		}
+		return flexMarginTop(a, it.Style, base)
+	}
+	ordered := make([]ObjectID, len(line))
+	copy(ordered, line)
+	if k.Style.FlexDirection == style.FlexRowReverse {
+		for i, j := 0, len(ordered)-1; i < j; i, j = i+1, j-1 {
+			ordered[i], ordered[j] = ordered[j], ordered[i]
+		}
+	}
+	total := func(id ObjectID, kind flexBaseline, baseOff float32, within float32) float32 {
+		return edge + lineOffset + within + marginBS(id) + baseOff
+	}
+	withinLine := func(id ObjectID, kind flexBaseline, baseOff float32) float32 {
+		best := float32(0)
+		found := false
+		for _, other := range line {
+			oStyle := a.Get(other).Style
+			ok2 := flexBaselineKind(flexAlignName(oStyle, k.Style.AlignItems))
+			if ok2 == flexBaselineNone {
+				continue
+			}
+			ob, ok3 := blockBaselineOffset(a, other, ok2 == flexBaselineLast)
+			if !ok3 {
+				continue
+			}
+			if asc := marginBS(other) + ob; !found || asc > best {
+				best, found = asc, true
+			}
+		}
+		if !found {
+			return 0
+		}
+		if within := best - (marginBS(id) + baseOff); within > 0 {
+			return within
+		}
+		return 0
+	}
+	wantKind := flexBaselineFirst
+	if last {
+		wantKind = flexBaselineLast
+	}
+	for pass := 0; pass < 2; pass++ {
+		kind := wantKind
+		if pass == 1 {
+			kind = flexBaselineFirst
+			if wantKind == flexBaselineFirst {
+				kind = flexBaselineLast
+			}
+		}
+		for _, kid := range ordered {
+			c := a.Get(kid)
+			if flexBaselineKind(flexAlignName(c.Style, k.Style.AlignItems)) != kind {
+				continue
+			}
+			if o, ok := blockBaselineOffset(a, kid, kind == flexBaselineLast); ok {
+				return total(kid, kind, o, withinLine(kid, kind, o)), true
+			}
+		}
+	}
+	var result float32
+	found := false
+	for _, kid := range ordered {
+		o, ok := blockBaselineOffset(a, kid, last)
+		if !ok {
+			continue
+		}
+		result = total(kid, wantKind, o, 0)
+		found = true
+		if !last {
+			break
+		}
+	}
+	return result, found
+}
+
 func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	k := a.Get(id)
 	if k.Style == nil || k.Style.Display == style.DisplayNone {
@@ -508,7 +653,7 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	}
 	var off float32
 	found := false
-	hasKids := false
+	var kidList []ObjectID
 	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		c := a.Get(kid)
 		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
@@ -517,11 +662,11 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		if isFieldsetLegend(k, c) {
 			continue
 		}
-		hasKids = true
-		o, ok := blockBaselineOffset(a, kid, last)
-		if !ok {
-			continue
-		}
+		kidList = append(kidList, kid)
+	}
+	hasKids := len(kidList) > 0
+	convert := func(kid ObjectID, o float32) float32 {
+		c := a.Get(kid)
 		kidBSEdge := c.X
 		baseX := c.X + o
 		if writingSide(c.Style) == 2 {
@@ -531,10 +676,24 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		nodeBSEdge := k.X
 		if side == 2 {
 			nodeBSEdge = k.X + k.BorderW()
-			off = nodeBSEdge - baseX
-		} else {
-			off = baseX - nodeBSEdge
+			return nodeBSEdge - baseX
 		}
+		return baseX - nodeBSEdge
+	}
+	if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
+		if k.Style.FlexDirection == style.FlexRow || k.Style.FlexDirection == style.FlexRowReverse {
+			if v, ok := flexRowBlockBaseline(a, k, kidList, last, side); ok {
+				return v, true
+			}
+		}
+		kidList = flexBaselineCandidates(a, k, kidList, last)
+	}
+	for _, kid := range kidList {
+		o, ok := blockBaselineOffset(a, kid, last)
+		if !ok {
+			continue
+		}
+		off = convert(kid, o)
 		found = true
 		if !last {
 			break
