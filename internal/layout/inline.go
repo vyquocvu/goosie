@@ -594,11 +594,133 @@ func unionRectF(a, b frame.RectF) frame.RectF {
 	return frame.RectF4(minF(a.X0, b.X0), minF(a.Y0, b.Y0), maxF(a.X1, b.X1), maxF(a.Y1, b.Y1))
 }
 
+type splitFrag struct {
+	r      frame.RectF
+	middle bool
+}
+
+func splitInlineFragments(a *Arena, id ObjectID) []splitFrag {
+	var segs []splitFrag
+	var cur frame.RectF
+	hasCur := false
+	flush := func() {
+		if hasCur {
+			segs = append(segs, splitFrag{r: cur})
+			hasCur = false
+		}
+	}
+	addRect := func(r frame.RectF) {
+		if r.X1 <= r.X0 || r.Y1 <= r.Y0 {
+			return
+		}
+		if hasCur && (r.Y0 >= cur.Y1-0.5 || r.Y1 <= cur.Y0+0.5) {
+			flush()
+		}
+		if !hasCur {
+			cur, hasCur = r, true
+			return
+		}
+		cur = unionRectF(cur, r)
+	}
+	var walk func(ObjectID)
+	walk = func(pid ObjectID) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || isFlowFloat(k.Style) {
+				continue
+			}
+			if k.flags&flagAnonymous != 0 {
+				walk(kid)
+				continue
+			}
+			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
+				x0, y0, x1, y1 := k.BorderRect()
+				addRect(frame.RectF4(x0, y0, x1, y1))
+				continue
+			}
+			if isFlowBlock(k) {
+				flush()
+				bx0, y0, bx1, y1 := k.BorderRect()
+				if y1 > y0 {
+					mx0, mx1 := bx0, bx1
+					for p := k.Parent; p != 0; p = a.Get(p).Parent {
+						po := a.Get(p)
+						if po == nil || po.Style == nil {
+							continue
+						}
+						if isBlock(po) && !atomicInlineLevel(po.Style) {
+							cx0, _, cx1, _ := po.ContentRect()
+							if cx1 > cx0 {
+								mx0, mx1 = cx0, cx1
+							}
+							break
+						}
+					}
+					segs = append(segs, splitFrag{r: frame.RectF4(mx0, y0, mx1, y1), middle: true})
+				}
+				continue
+			}
+			if k.Node != nil && k.Node.Text() {
+				x0, y0, x1, y1 := k.BorderRect()
+				addRect(frame.RectF4(x0, y0, x1, y1))
+				continue
+			}
+			walk(kid)
+		}
+	}
+	walk(id)
+	flush()
+	return segs
+}
+
 func (a *Arena) finalizeInlineFragments(id ObjectID) {
+	obj := a.Get(id)
+	if obj.Style != nil && !flexWritingVertical(obj.Style) && holdsBlockContent(a, id) {
+		if segs := splitInlineFragments(a, id); len(segs) > 0 {
+			rtl := obj.Style.Direction == "rtl"
+			firstIdx, lastIdx := -1, -1
+			for i, s := range segs {
+				if s.middle {
+					continue
+				}
+				if firstIdx < 0 {
+					firstIdx = i
+				}
+				lastIdx = i
+			}
+			frags := make([]frame.RectF, 0, len(segs))
+			expanded := make(map[int]frame.RectF, len(segs))
+			for i, s := range segs {
+				line := i
+				if s.middle {
+					frags = append(frags, s.r)
+					expanded[line] = s.r
+					continue
+				}
+				x0, y0, x1, y1 := s.r.X0, s.r.Y0, s.r.X1, s.r.Y1
+				y0 -= obj.PaddingTop + obj.BorderTop
+				y1 += obj.PaddingBottom + obj.BorderBottom
+				if (i == firstIdx && !rtl) || (i == lastIdx && rtl) {
+					x0 -= obj.PaddingLeft + obj.BorderLeft
+				}
+				if (i == lastIdx && !rtl) || (i == firstIdx && rtl) {
+					x1 += obj.PaddingRight + obj.BorderRight
+				}
+				f := frame.RectF4(x0, y0, x1, y1)
+				frags = append(frags, f)
+				expanded[line] = f
+			}
+			obj.InlineFragments = frags
+			if a.inlineFragLines == nil {
+				a.inlineFragLines = make(map[ObjectID]map[int]frame.RectF)
+			}
+			a.inlineFragLines[id] = expanded
+			return
+		}
+	}
 	if len(a.inlineFragLines) == 0 {
 		return
 	}
-	obj := a.Get(id)
 	merged := make(map[int]frame.RectF)
 	for line, r := range a.inlineFragLines[id] {
 		merged[line] = r
