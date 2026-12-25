@@ -1207,45 +1207,72 @@ func wrapAnonymousTableBoxes(a *Arena, id ObjectID) {
 		}
 		return false
 	}
-	var run []ObjectID
-	flushRow := func() {
-		if len(run) > 0 && tableRunHasContent(a, run) {
-			tbl := a.Get(id)
-			spliceAnonymousBlock(a, id, run, style.AnonymousTableStyle(tbl.Style, style.DisplayTableRow))
-		}
-		run = nil
-	}
-	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display == style.DisplayNone || isRow(k) {
-			flushRow()
-			continue
-		}
-		run = append(run, kid)
-	}
-	flushRow()
-	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		k := a.Get(kid)
-		if k.Style == nil || k.Style.Display != style.DisplayTableRow {
-			continue
-		}
-		var cells []ObjectID
-		flushCell := func() {
-			if len(cells) > 0 && tableRunHasContent(a, cells) {
-				r := a.Get(kid)
-				spliceAnonymousBlock(a, kid, cells, style.AnonymousTableStyle(r.Style, style.DisplayTableCell))
+	wrapRuns := func(parent ObjectID, sep func(*Object) bool, disp style.Display) {
+		var run []ObjectID
+		flush := func() {
+			if len(run) > 0 && tableRunHasContent(a, run) {
+				spliceAnonymousBlock(a, parent, run, style.AnonymousTableStyle(a.Get(parent).Style, disp))
 			}
-			cells = nil
+			run = nil
 		}
-		for c := a.Get(kid).FirstKid; c != 0; c = a.Get(c).NextSibling {
-			cc := a.Get(c)
-			if cc.Style == nil || cc.Style.Display == style.DisplayNone || cc.Style.Display == style.DisplayTableCell {
-				flushCell()
+		for kid := a.Get(parent).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone || sep(k) {
+				flush()
 				continue
 			}
-			cells = append(cells, c)
+			run = append(run, kid)
 		}
-		flushCell()
+		flush()
+	}
+	wrapRuns(id, isRow, style.DisplayTableRow)
+	isOnlyRow := func(k *Object) bool {
+		return k.Style != nil && k.Style.Display == style.DisplayTableRow
+	}
+	var fixGroups func(pid ObjectID)
+	fixGroups = func(pid ObjectID) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+				wrapRuns(kid, isOnlyRow, style.DisplayTableRow)
+				fixGroups(kid)
+			default:
+				if k.flags&flagAnonymous != 0 {
+					fixGroups(kid)
+				}
+			}
+		}
+	}
+	fixGroups(id)
+	var rowIDs []ObjectID
+	var collectRowIDs func(pid ObjectID)
+	collectRowIDs = func(pid ObjectID) {
+		for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone {
+				continue
+			}
+			switch k.Style.Display {
+			case style.DisplayTableRow:
+				rowIDs = append(rowIDs, kid)
+			case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+				collectRowIDs(kid)
+			default:
+				if k.flags&flagAnonymous != 0 {
+					collectRowIDs(kid)
+				}
+			}
+		}
+	}
+	collectRowIDs(id)
+	for _, rowID := range rowIDs {
+		wrapRuns(rowID, func(k *Object) bool {
+			return k.Style != nil && k.Style.Display == style.DisplayTableCell
+		}, style.DisplayTableCell)
 	}
 }
 
@@ -2224,6 +2251,10 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		if k.Style == nil || k.Style.Display == style.DisplayNone {
 			continue
 		}
+		if ps := a.Get(id).Style; ps != nil && ps.Display == style.DisplayTableCell &&
+			(k.Style.Display == style.DisplayTableColumn || k.Style.Display == style.DisplayTableColumnGroup) {
+			continue
+		}
 		if k.Node != nil && k.Node.Type == dom.NodeText {
 			text := k.Node.DataContent
 			if k.Style.WhiteSpace == style.WhiteSpacePreline {
@@ -2269,6 +2300,15 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 			kubw := k.Style.UsedBorderWidths()
 			chrome := k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1] +
 				marginPctLen(a, k.Style.MarginLeft, -1) + marginPctLen(a, k.Style.MarginRight, -1)
+			if dw := resolveBoxWidth(a, k.Style, a.ViewportW); dw >= 0 {
+				w = dw
+				if k.Style.BoxSizing == style.BoxSizingBorderBox {
+					w -= k.Style.PaddingLeft + k.Style.PaddingRight + kubw[3] + kubw[1]
+				}
+				if w < 0 {
+					w = 0
+				}
+			}
 			outer := w + chrome
 			if noWrapImgs && k.Node != nil && k.Node.Data == "img" {
 				if pending == 0 {
@@ -2343,7 +2383,8 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 		if subMin > minW {
 			minW = subMin
 		}
-		cur += subMax
+		cur += pending + subMax
+		pending = 0
 	}
 	flush()
 	return minW, maxW

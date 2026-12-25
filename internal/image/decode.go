@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	gimage "image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -37,9 +38,15 @@ func Probe(data []byte) (gimage.Config, error) {
 		}
 		return cfg, nil
 	}
-	cfg, _, err := gimage.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return gimage.Config{}, fmt.Errorf("image: decode config: %w", err)
+	var cfg gimage.Config
+	if e, ok := bestICOEntry(data); ok {
+		cfg = gimage.Config{Width: e.w, Height: e.h, ColorModel: color.RGBAModel}
+	} else {
+		var err error
+		cfg, _, err = gimage.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return gimage.Config{}, fmt.Errorf("image: decode config: %w", err)
+		}
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxImageDimension || cfg.Height > MaxImageDimension {
 		return gimage.Config{}, fmt.Errorf("image: dimensions %dx%d exceed admission limit %d", cfg.Width, cfg.Height, MaxImageDimension)
@@ -56,6 +63,9 @@ func Decode(data []byte) (gimage.Image, error) {
 	}
 	if isSVGData(data) {
 		return decodeSVG(data)
+	}
+	if _, ok := bestICOEntry(data); ok {
+		return decodeICO(data)
 	}
 	r := bytes.NewReader(data)
 	img, format, err := gimage.Decode(r)

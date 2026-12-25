@@ -718,6 +718,20 @@ func buildSubtreeWithHost(a *Arena, n *dom.Node, shadowHost *dom.Node, doc *dom.
 	obj.Node = n
 	if s, ok := styles[n.ID]; ok {
 		obj.Style = s
+		if s != nil && isReplacedElement(obj) {
+			switch s.Display {
+			case style.DisplayTable:
+				clone := *s
+				clone.Display = style.DisplayBlock
+				obj.Style = &clone
+			case style.DisplayInlineTable, style.DisplayTableRow, style.DisplayTableCell,
+				style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup,
+				style.DisplayTableColumn, style.DisplayTableColumnGroup, style.DisplayTableCaption:
+				clone := *s
+				clone.Display = style.DisplayInline
+				obj.Style = &clone
+			}
+		}
 	}
 	if n.ID != 0 {
 		a.setKey(id, NewBoxKey(uint32(n.ID), boxKindForStyle(obj.Style), 0))

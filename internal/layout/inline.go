@@ -2467,6 +2467,26 @@ func atomicInlineReplaced(a *Arena, id ObjectID, lines *[]lineBox, current *line
 	if !ok {
 		return
 	}
+	if s := k.Style; s != nil {
+		if dw := resolveBoxWidth(a, s, bc.contentW); dw >= 0 {
+			w = dw
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				w -= k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
+			}
+			if w < 0 {
+				w = 0
+			}
+		}
+		if dh := resolveBoxHeight(a, s, definiteH(a, k.Parent)); dh >= 0 {
+			h = dh
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				h -= k.PaddingTop + k.PaddingBottom + k.BorderTop + k.BorderBottom
+			}
+			if h < 0 {
+				h = 0
+			}
+		}
+	}
 	if k.flags&flagFlexSized == 0 {
 		k.W = w
 	}
