@@ -225,6 +225,13 @@ func stickyOrigin(a *Arena, obj *Object) (float32, float32) {
 	if obj == nil || obj.Style == nil || obj.Style.Display != style.DisplayInline || obj.W != 0 || obj.H != 0 {
 		return obj.X, obj.Y
 	}
+	if x, y, ok := stickyDescendantOrigin(a, obj); ok {
+		return x, y
+	}
+	return obj.X, obj.Y
+}
+
+func stickyDescendantOrigin(a *Arena, obj *Object) (float32, float32, bool) {
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
 		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) {
@@ -232,10 +239,13 @@ func stickyOrigin(a *Arena, obj *Object) (float32, float32) {
 		}
 		x0, y0, x1, y1 := k.BorderRect()
 		if x1 > x0 || y1 > y0 {
-			return x0, y0
+			return x0, y0, true
+		}
+		if x, y, ok := stickyDescendantOrigin(a, k); ok {
+			return x, y, true
 		}
 	}
-	return obj.X, obj.Y
+	return 0, 0, false
 }
 
 func stickyClimbs(d style.Display) bool {
@@ -262,6 +272,10 @@ func stickyShift(a *Arena, id ObjectID, obj *Object, icb containingBlock) (float
 	bw := obj.BorderW()
 	bh := obj.BorderH()
 	ox, oy := stickyOrigin(a, obj)
+	if s.Display == style.DisplayInline && obj.W == 0 && obj.H == 0 {
+		obj.X, obj.Y = ox, oy
+		obj.StaticX, obj.StaticY = ox, oy
+	}
 	var dx, dy float32
 	if s.HasTop || s.HasBottom {
 		pb, scrollY := scrollportFor(a, id, true, icb)

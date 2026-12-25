@@ -36,7 +36,11 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	bx0, by0, bx1, by1 := obj.BorderRect()
 	if (bx0 == bx1 || by0 == by1) && computed != nil && computed.Display == style.DisplayInline {
 		if x0, y0, x1, y1, found := descendantFragmentBounds(arena, n); found {
-			bx0, by0, bx1, by1 = x0, y0, x1, y1
+			if computed.Position == style.PositionSticky {
+				bx1, by1 = bx0+(x1-x0), by0+(y1-y0)
+			} else {
+				bx0, by0, bx1, by1 = x0, y0, x1, y1
+			}
 		} else if computed.FontSize > 0 && hasRenderedText(n) {
 			for parent := n.Parent; parent != nil; parent = parent.Parent {
 				if parent.Type == dom.NodeDocument {
