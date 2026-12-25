@@ -159,9 +159,17 @@ func (r *Runtime) collectNewSlotRoots() []*dom.Node {
 		known[slot] = true
 	}
 	visited := make(map[*dom.Node]bool)
+	chainSeen := make(map[*dom.Node]int)
+	var chainSeq int
 	var visit func(*dom.Node)
 	visit = func(n *dom.Node) {
+		chainSeq++
+		chainID := chainSeq
 		for ; n != nil; n = n.NextSibling {
+			if chainSeen[n] == chainID {
+				break
+			}
+			chainSeen[n] = chainID
 			if visited[n] {
 				continue
 			}
