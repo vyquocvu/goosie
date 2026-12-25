@@ -132,6 +132,54 @@ func hasSizeContainment(s *style.ComputedStyle) bool {
 	return false
 }
 
+func inputPercentAutoMinMain(a *Arena, it *Object, axisHeight bool) (float32, bool) {
+	if it == nil || it.Style == nil || it.Node == nil || it.Node.Data != "input" {
+		return 0, false
+	}
+	s := it.Style
+	hasPct := false
+	fixed := float32(0)
+	if axisHeight {
+		hasPct = isPctLength(s.Height) || (s.HeightCalc.Set && s.HeightCalc.FuncHasPercent())
+		if s.HeightCalc.Set {
+			if v, ok := s.HeightCalc.Resolve(0, a.ViewportW, a.ViewportH); ok {
+				fixed = v
+			}
+		}
+	} else {
+		hasPct = isPctLength(s.Width) || (s.WidthCalc.Set && s.WidthCalc.FuncHasPercent())
+		if s.WidthCalc.Set {
+			if v, ok := s.WidthCalc.Resolve(0, a.ViewportW, a.ViewportH); ok {
+				fixed = v
+			}
+		}
+	}
+	if !hasPct {
+		return 0, false
+	}
+	if fixed < 0 {
+		fixed = 0
+	}
+	content := float32(0)
+	switch strings.ToLower(it.Node.GetAttribute("type")) {
+	case "button", "submit", "reset":
+		text := it.Node.GetAttribute("value")
+		if text == "" {
+			switch strings.ToLower(it.Node.GetAttribute("type")) {
+			case "submit":
+				text = "Submit"
+			case "reset":
+				text = "Reset"
+			}
+		}
+		content = estimateTextWidth(a, s, text)
+	}
+	if content > fixed {
+		return content, true
+	}
+	return fixed, true
+}
+
 func blockInto(a *Arena, id ObjectID, containingW float32) float32 {
 	return blockIntoInner(a, id, containingW, true)
 }
@@ -1213,7 +1261,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		var floor float32
 		if it.Style.MinWidthAuto {
-			if hasSizeContainment(it.Style) || it.Style.ScrollsX() {
+			if minMain, ok := inputPercentAutoMinMain(a, it, false); ok {
+				floor = minMain + extra
+			} else if hasSizeContainment(it.Style) || it.Style.ScrollsX() {
 				floor = 0
 			} else {
 				floor = inlineMinWidth(a, items[i].id, contentW) + extra
@@ -1312,7 +1362,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		minW := float32(0)
 		scrollMainW := it.Style == nil || it.Style.ScrollsX()
 		if it.Style.MinWidthAuto {
-			if !hasSizeContainment(it.Style) && !scrollMainW {
+			if minMain, ok := inputPercentAutoMinMain(a, it, false); ok {
+				minW = minMain + extra
+			} else if !hasSizeContainment(it.Style) && !scrollMainW {
 				minW = inlineMinWidth(a, items[i].id, contentW) + extra
 			}
 		} else {
@@ -1776,25 +1828,29 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				if items[i].pct > 0 {
 					pctW = containW
 				}
+				measureHV := blockIntoMeasureHV
+				if items[i].declared && it.Style.WidthCalc.Set {
+					measureHV = blockIntoSizedMeasureHV
+				}
 				if !flexItemNeedsMeasurement(a, items[i].id) {
 					it.X = finalX
 					it.Y = lineY[l] + mTop
 				} else if items[i].blockKids {
 					clearInlineLaidOut(a, items[i].id)
-					blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
+					measureHV(a, items[i].id, containW, pctW, crossBase)
 					it = a.Get(items[i].id)
 				} else {
 					prevW := it.W
 					if hasBlockChild(a, items[i].id) {
 						clearInlineLaidOut(a, items[i].id)
-						blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
+						measureHV(a, items[i].id, containW, pctW, crossBase)
 						it = a.Get(items[i].id)
 					} else {
-						blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
+						measureHV(a, items[i].id, containW, pctW, crossBase)
 						it = a.Get(items[i].id)
 						if it.W != prevW {
 							clearInlineLaidOut(a, items[i].id)
-							blockIntoMeasureHV(a, items[i].id, containW, pctW, crossBase)
+							measureHV(a, items[i].id, containW, pctW, crossBase)
 							it = a.Get(items[i].id)
 						} else {
 							shiftInlineContent(a, items[i].id, finalX-prevX, lineY[l]+mTop-prevY)
@@ -2915,6 +2971,14 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		if !heightDeclared && it.Style.MinHeightAuto && !isReplacedElement(it) && !it.Style.ScrollsY() {
 			if minMain := it.BorderH(); minMain > items[i].minAutoMain {
 				items[i].minAutoMain = minMain
+			}
+		}
+		if it.Style.MinHeightAuto {
+			if minMain, ok := inputPercentAutoMinMain(a, it, true); ok {
+				extraY := it.PaddingTop + it.PaddingBottom + it.BorderTop + it.BorderBottom
+				if minMain+extraY > items[i].minAutoMain {
+					items[i].minAutoMain = minMain + extraY
+				}
 			}
 		}
 		if items[i].declared {
