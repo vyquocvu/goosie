@@ -608,7 +608,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 			if child == nil && property == "Node" {
 				child = r.ensureIFrameInitialRuntime(frame, locationHref())
 			}
-			if child == nil && property != "Node" && r.ifaceCtors[property] != nil {
+			if child == nil && property != "Node" && r.hasInterface(property) {
 				if existing := target.Get(property); existing != nil && !goja.IsUndefined(existing) {
 					return r.iframeInterfaceConstructor(frame, property)
 				}
@@ -641,7 +641,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 						return r.wrapIFrameDocument(frame)
 					}
 				}
-				if property == "customElements" || property == "CustomElementRegistry" || property == "DOMException" || property == "TypeError" || r.ifaceCtors[property] != nil {
+				if property == "customElements" || property == "CustomElementRegistry" || property == "DOMException" || property == "TypeError" || r.hasInterface(property) {
 					if childValue := child.vm.GlobalObject().Get(property); childValue != nil && !goja.IsUndefined(childValue) {
 						return r.importChildValue(child, childValue, make(map[*goja.Object]*goja.Object), 0)
 					}
@@ -650,12 +650,12 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 			value := target.Get(property)
 			if value == nil || goja.IsUndefined(value) {
 				child = r.iframeChildRuntimes[frame]
-				if child == nil && (iframeRealmIntrinsic(property) || property == "BroadcastChannel" || property == "customElements" || r.ifaceCtors[property] != nil && !r.iframeRegistryHasDefinitions(frame)) {
+				if child == nil && (iframeRealmIntrinsic(property) || property == "BroadcastChannel" || property == "customElements" || r.hasInterface(property) && !r.iframeRegistryHasDefinitions(frame)) {
 					child = r.ensureIFrameInitialRuntime(frame, locationHref())
 				}
 				if child != nil {
 					childValue := child.vm.GlobalObject().Get(property)
-					if (childValue == nil || goja.IsUndefined(childValue)) && r.ifaceCtors[property] != nil {
+					if (childValue == nil || goja.IsUndefined(childValue)) && r.hasInterface(property) {
 						child.ensureHTMLInterfaceConstructor(property)
 						childValue = child.vm.GlobalObject().Get(property)
 					}
@@ -663,6 +663,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 						return r.importChildValue(child, childValue, make(map[*goja.Object]*goja.Object), 0)
 					}
 				}
+				r.ensureHTMLInterfaceConstructor(property)
 				if constructor := r.ifaceCtors[property]; constructor != nil {
 					return r.iframeInterfaceConstructor(frame, property)
 				}
@@ -736,7 +737,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 					return true
 				}
 			}
-			return r.ifaceCtors[property] != nil
+			return r.hasInterface(property)
 		},
 		HasSym: func(target *goja.Object, symbol *goja.Symbol) bool {
 			if !r.iframeIsSameOrigin(frame) {
@@ -1258,6 +1259,7 @@ func (r *Runtime) copyOwnDescriptorsSameRealm(source, target *goja.Object) {
 }
 
 func (r *Runtime) iframeInterfaceConstructor(frame *dom.Node, name string) goja.Value {
+	r.ensureHTMLInterfaceConstructor(name)
 	constructor := r.ifaceCtors[name]
 	if constructor == nil {
 		return goja.Undefined()
@@ -1825,6 +1827,9 @@ func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, chil
 	child.SetIFrameModuleRunner(r.iframeModuleRunner)
 	baseline := make(map[string]goja.Value)
 	for _, key := range child.vm.GlobalObject().Keys() {
+		if child.lazyHTMLInterfaces[key] {
+			continue
+		}
 		baseline[key] = child.vm.GlobalObject().Get(key)
 	}
 	parent := r.vm.GlobalObject()
@@ -1877,7 +1882,16 @@ func (r *Runtime) newIFrameChildRuntime(frame *dom.Node, doc *dom.Document, chil
 		top = child.iframeParentWindow
 	}
 	_ = childGlobal.Set("top", top)
-	_ = childGlobal.Set("frameElement", child.wrapNode(frame))
+	var frameElementValue goja.Value
+	_ = childGlobal.DefineAccessorProperty("frameElement", child.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		if frameElementValue == nil {
+			frameElementValue = child.wrapNode(frame)
+		}
+		return frameElementValue
+	}), child.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		frameElementValue = call.Argument(0)
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	return child, baseline, nil
 }
 
@@ -2133,7 +2147,13 @@ func (r *Runtime) syncIFrameGlobals(frame *dom.Node, child *Runtime, baseline ma
 		if key == "document" || key == "window" || key == "self" || key == "parent" || key == "top" || key == "frameElement" || key == "opener" || key == "close" || key == "onmessage" || key == "event" {
 			continue
 		}
+		if child.lazyHTMLInterfaces[key] {
+			continue
+		}
 		value := global.Get(key)
+		if constructor := child.ifaceCtors[key]; constructor != nil && value.StrictEquals(constructor) {
+			continue
+		}
 		if original, existed := baseline[key]; existed && value.StrictEquals(original) {
 			continue
 		}
@@ -2875,12 +2895,7 @@ func (r *Runtime) importChildOwnProperties(child *Runtime, source, target *goja.
 	if !ok {
 		return
 	}
-	copyProperty := func(sourceKey goja.Value, targetKey goja.Value, targetSymbol *goja.Symbol) {
-		descriptorValue, err := getDescriptor(goja.Undefined(), source, sourceKey)
-		if err != nil || goja.IsUndefined(descriptorValue) || goja.IsNull(descriptorValue) {
-			return
-		}
-		sourceDescriptor := descriptorValue.ToObject(child.vm)
+	buildDescriptor := func(sourceDescriptor *goja.Object) goja.PropertyDescriptor {
 		descriptor := goja.PropertyDescriptor{}
 		if value := sourceDescriptor.Get("get"); value != nil && !goja.IsUndefined(value) {
 			descriptor.Getter = r.importChildAccessorFunction(child, value, seen, depth+1)
@@ -2904,13 +2919,56 @@ func (r *Runtime) importChildOwnProperties(child *Runtime, source, target *goja.
 		if value := sourceDescriptor.Get("configurable"); value != nil && !goja.IsUndefined(value) {
 			descriptor.Configurable = goja.ToFlag(value.ToBoolean())
 		}
+		return descriptor
+	}
+	defineCopied := func(descriptor goja.PropertyDescriptor, targetKey goja.Value, targetSymbol *goja.Symbol) {
 		if targetSymbol != nil {
 			r.defineOwnSymbolProperty(target, targetSymbol, descriptor)
 		} else if targetKey != nil {
 			r.defineOwnProperty(target, targetKey.String(), descriptor)
 		}
 	}
+	copyProperty := func(sourceKey goja.Value, targetKey goja.Value, targetSymbol *goja.Symbol) {
+		descriptorValue, err := getDescriptor(goja.Undefined(), source, sourceKey)
+		if err != nil || goja.IsUndefined(descriptorValue) || goja.IsNull(descriptorValue) {
+			return
+		}
+		defineCopied(buildDescriptor(descriptorValue.ToObject(child.vm)), targetKey, targetSymbol)
+	}
+	var descriptorsObj *goja.Object
+	if getAll, hasAll := goja.AssertFunction(objectConstructor.Get("getOwnPropertyDescriptors")); hasAll {
+		if allValue, err := getAll(goja.Undefined(), source); err == nil && allValue != nil && !goja.IsUndefined(allValue) && !goja.IsNull(allValue) {
+			descriptorsObj = allValue.ToObject(child.vm)
+		}
+	}
 	for _, key := range source.GetOwnPropertyNames() {
+		if descriptorsObj != nil {
+			descriptorValue := descriptorsObj.Get(key)
+			if descriptorValue == nil || goja.IsUndefined(descriptorValue) || goja.IsNull(descriptorValue) {
+				continue
+			}
+			descriptor := buildDescriptor(descriptorValue.ToObject(child.vm))
+			if descriptor.Getter != nil || descriptor.Setter != nil {
+				getter := descriptor.Getter
+				if getter == nil {
+					getter = goja.Undefined()
+				}
+				setter := descriptor.Setter
+				if setter == nil {
+					setter = goja.Undefined()
+				}
+				_ = target.DefineAccessorProperty(key, getter, setter, descriptor.Configurable, descriptor.Enumerable)
+			} else if descriptor.Writable != goja.FLAG_NOT_SET {
+				value := descriptor.Value
+				if value == nil {
+					value = goja.Undefined()
+				}
+				_ = target.DefineDataProperty(key, value, descriptor.Writable, descriptor.Configurable, descriptor.Enumerable)
+			} else {
+				defineCopied(descriptor, r.vm.ToValue(key), nil)
+			}
+			continue
+		}
 		name := child.vm.ToValue(key)
 		copyProperty(name, r.vm.ToValue(key), nil)
 	}

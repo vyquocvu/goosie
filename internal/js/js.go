@@ -357,6 +357,8 @@ type Runtime struct {
 	attrProto                          *goja.Object
 	tagProtos                          map[string]*goja.Object
 	ifaceCtors                         map[string]*goja.Object
+	namedFnFactories                   map[string]*goja.Object
+	lazyHTMLInterfaces                 map[string]bool
 	tokenListObjects                   map[domTokenListKey]*goja.Object
 	domTokenListProto                  *goja.Object
 	domTokenListStates                 map[*goja.Object]*domTokenList
@@ -2189,9 +2191,6 @@ func (r *Runtime) setupDOM() {
 	r.nextNID = 1
 
 	r.setupProtoChain()
-	for tag := range htmlTagInterfaces {
-		r.protoForTag(tag)
-	}
 	r.installLegacyOptionConstructor()
 	r.protoForTag("input")
 	r.installFileInputAccessors()

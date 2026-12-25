@@ -47,7 +47,7 @@ type mpcEntry struct {
 	parent   *ComputedStyle
 	cs       *ComputedStyle
 	nMatched uint8
-	slots    [mpcMaxRules]int
+	slots    [mpcMaxRules]int32
 }
 
 func (ix *ruleIndex) resetMPC() {
@@ -99,7 +99,7 @@ func (ix *ruleIndex) lookupMPC(parent *ComputedStyle, matched []*indexedSelector
 		}
 		same := true
 		for i, s := range matched {
-			if e.slots[i] != s.slot {
+			if e.slots[i] != int32(s.slot) {
 				same = false
 				break
 			}
@@ -127,7 +127,7 @@ func (ix *ruleIndex) storeMPC(idx int, parent *ComputedStyle, matched []*indexed
 	e.cs = cs
 	e.nMatched = uint8(len(matched))
 	for i, s := range matched {
-		e.slots[i] = s.slot
+		e.slots[i] = int32(s.slot)
 	}
 }
 

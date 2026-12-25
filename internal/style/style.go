@@ -2208,7 +2208,9 @@ func (r *Resolver) ResolveViewport(doc *dom.Document, vp Viewport, fonts *Custom
 		r.index.useStyleSlab = false
 		r.index.styleSlab = nil
 		r.index.styleSlabIdx = 0
-		r.index.mpc = nil
+		if r.index.mpc != nil {
+			clear(r.index.mpc[:])
+		}
 	}()
 	canParallel := runtime.GOMAXPROCS(0) > 1 && !r.index.hasScope && !r.index.hasHas
 	for c := doc.Node.FirstChild; c != nil; c = c.NextSibling {
@@ -2291,7 +2293,9 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 		r.index.useStyleSlab = false
 		r.index.styleSlab = nil
 		r.index.styleSlabIdx = 0
-		r.index.mpc = nil
+		if r.index.mpc != nil {
+			clear(r.index.mpc[:])
+		}
 	}()
 	six := css.NewSiblingIndex()
 	recordPrev := func(id dom.NodeID) {

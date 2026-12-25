@@ -678,6 +678,13 @@ func (r *Runtime) namedInterfaceMethod(name string, params string, impl func(goj
 }
 
 func (r *Runtime) namedJSFunction(name string, params string, impl func(goja.FunctionCall) goja.Value) *goja.Object {
+	if factory := r.namedFnFactory(params); factory != nil {
+		if makeFn, ok := goja.AssertFunction(factory); ok {
+			if value, err := makeFn(goja.Undefined(), r.vm.ToValue(impl), r.vm.ToValue(name)); err == nil && value != nil {
+				return value.ToObject(r.vm)
+			}
+		}
+	}
 	source := `(function (impl, fname) { function goosieNamedFn(PARAMS) { return impl.apply(this, arguments); } Object.defineProperty(goosieNamedFn, 'name', { value: fname, configurable: true }); return goosieNamedFn; })(__goosieNamedFnImpl__, __goosieNamedFnName__)`
 	source = strings.ReplaceAll(source, "PARAMS", params)
 	_ = r.vm.Set("__goosieNamedFnImpl__", r.vm.ToValue(impl))
@@ -689,6 +696,27 @@ func (r *Runtime) namedJSFunction(name string, params string, impl func(goja.Fun
 		return r.vm.ToValue(impl).(*goja.Object)
 	}
 	return value.ToObject(r.vm)
+}
+
+func (r *Runtime) namedFnFactory(params string) *goja.Object {
+	if r.namedFnFactories == nil {
+		r.namedFnFactories = make(map[string]*goja.Object)
+	} else if factory, ok := r.namedFnFactories[params]; ok {
+		return factory
+	}
+	source := `(function (impl, fname) { function goosieNamedFn(PARAMS) { return impl.apply(this, arguments); } Object.defineProperty(goosieNamedFn, 'name', { value: fname, configurable: true }); return goosieNamedFn; })`
+	source = strings.ReplaceAll(source, "PARAMS", params)
+	program, err := goja.Compile("goosieNamedFn", source, false)
+	if err != nil {
+		return nil
+	}
+	value, err := r.vm.RunProgram(program)
+	if err != nil || value == nil {
+		return nil
+	}
+	factory := value.ToObject(r.vm)
+	r.namedFnFactories[params] = factory
+	return factory
 }
 
 func (r *Runtime) inheritInterfaceConstructor(name string, parent string) {

@@ -577,13 +577,7 @@ func (r *Runtime) setupProtoChain() {
 	r.defineConstructibleNodeConstructor("Comment", r.commentProto, r.jsCreateComment)
 	r.installCharacterDataAccessors()
 
-	for _, tag := range []string{
-		"html", "head", "body", "title", "div", "span", "p", "a", "img",
-		"input", "button", "form", "select", "option", "textarea", "canvas",
-		"video", "script", "style", "link", "meta", "dialog", "h1", "col", "del", "dir", "font", "td",
-	} {
-		r.protoForTag(tag)
-	}
+	r.installLazyHTMLInterfaceGlobals()
 	r.setupHTMLFormCollectionInterfaces()
 	r.installDocumentCollections()
 
@@ -1190,6 +1184,46 @@ func (r *Runtime) protoForTag(tag string) *goja.Object {
 	r.installInterface(iface, p)
 	r.defineConstructor(iface, p)
 	return p
+}
+
+func (r *Runtime) hasInterface(name string) bool {
+	return r.ifaceCtors[name] != nil || r.isHTMLTagInterface(name)
+}
+
+func (r *Runtime) installLazyHTMLInterfaceGlobals() {
+	seen := make(map[string]bool)
+	for _, iface := range htmlTagInterfaces {
+		if seen[iface] {
+			continue
+		}
+		seen[iface] = true
+		name := iface
+		if r.ifaceCtors[name] != nil {
+			continue
+		}
+		global := r.vm.GlobalObject()
+		if existing := global.Get(name); existing != nil && !goja.IsUndefined(existing) {
+			continue
+		}
+		if r.lazyHTMLInterfaces == nil {
+			r.lazyHTMLInterfaces = make(map[string]bool)
+		}
+		r.lazyHTMLInterfaces[name] = true
+		_ = global.DefineAccessorProperty(name, r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+			delete(r.lazyHTMLInterfaces, name)
+			r.ensureHTMLInterfaceConstructor(name)
+			constructor := r.ifaceCtors[name]
+			if constructor == nil {
+				return goja.Undefined()
+			}
+			_ = global.DefineDataProperty(name, constructor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			return constructor
+		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			delete(r.lazyHTMLInterfaces, name)
+			_ = global.DefineDataProperty(name, call.Argument(0), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
 }
 
 func (r *Runtime) ensureHTMLInterfaceConstructor(name string) {
