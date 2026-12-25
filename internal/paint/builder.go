@@ -1,6 +1,7 @@
 package paint
 
 import (
+	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
 )
 
@@ -11,6 +12,7 @@ type Builder struct {
 	metrics        layout.Metrics
 	focus          focusState
 	selection      map[layout.BoxKey]SelSpan
+	selectedElems  map[layout.BoxKey]frame.Color
 	find           map[layout.BoxKey][]FindMark
 	validation     *ValidationBubble
 	listbox        *ListBox
@@ -71,6 +73,10 @@ func (b *Builder) SetSelection(spans []SelSpan) {
 	for _, sp := range spans {
 		b.selection[sp.Key] = sp
 	}
+}
+
+func (b *Builder) SetSelectedElements(fills map[layout.BoxKey]frame.Color) {
+	b.selectedElems = fills
 }
 
 func (b *Builder) SetFind(marks []FindMark) {

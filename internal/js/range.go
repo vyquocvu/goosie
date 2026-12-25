@@ -1700,6 +1700,144 @@ func (r *Runtime) selectionForDocument(doc *dom.Document) *jsSelection {
 	return selection
 }
 
+type TextSelectionSpan struct {
+	Node       *dom.Node
+	Start, End int
+}
+
+type DocumentSelection struct {
+	Text     []TextSelectionSpan
+	Elements []*dom.Node
+}
+
+func unitOffsetToRuneIndex(content string, units int) int {
+	if units <= 0 {
+		return 0
+	}
+	acc, idx := 0, 0
+	for _, r := range content {
+		if acc >= units {
+			break
+		}
+		length := utf16.RuneLen(r)
+		if length < 0 {
+			length = 1
+		}
+		if acc+length > units {
+			break
+		}
+		acc += length
+		idx++
+	}
+	return idx
+}
+
+func (r *Runtime) DocumentSelection(doc *dom.Document) DocumentSelection {
+	var out DocumentSelection
+	if r == nil || doc == nil {
+		return out
+	}
+	sel := r.selectionForDocument(doc)
+	if sel == nil || len(sel.ranges) == 0 {
+		return out
+	}
+	type normRange struct{ start, end rangeBoundary }
+	var ranges []normRange
+	for _, ran := range sel.ranges {
+		if ran == nil || ran.start.container == nil || ran.end.container == nil {
+			continue
+		}
+		if !isAncestorNode(&doc.Node, ran.start.container) || !isAncestorNode(&doc.Node, ran.end.container) {
+			continue
+		}
+		cmp := compareBoundaryPoints(ran.start, ran.end)
+		if cmp == 0 {
+			continue
+		}
+		nr := normRange{start: ran.start, end: ran.end}
+		if cmp > 0 {
+			nr.start, nr.end = ran.end, ran.start
+		}
+		ranges = append(ranges, nr)
+	}
+	if len(ranges) == 0 {
+		return out
+	}
+	fullySelected := func(n *dom.Node) bool {
+		if n.Parent == nil {
+			return false
+		}
+		idx := childIndex(n.Parent, n)
+		ns := rangeBoundary{container: n.Parent, offset: idx}
+		ne := rangeBoundary{container: n.Parent, offset: idx + 1}
+		for _, rg := range ranges {
+			if compareBoundaryPoints(rg.start, ns) <= 0 && compareBoundaryPoints(rg.end, ne) >= 0 {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Element() && fullySelected(c) {
+				out.Elements = append(out.Elements, c)
+			}
+			if c.Type == dom.NodeText && c.Parent != nil {
+				idx := childIndex(c.Parent, c)
+				ns := rangeBoundary{container: c.Parent, offset: idx}
+				ne := rangeBoundary{container: c.Parent, offset: idx + 1}
+				totalUnits := len(characterDataCodeUnits(c))
+				runes := []rune(c.DataContent)
+				for _, rg := range ranges {
+					startUnits, endUnits := -1, -1
+					if rg.start.container == c {
+						startUnits = rg.start.offset
+					} else if compareBoundaryPoints(rg.start, ns) <= 0 {
+						startUnits = 0
+					}
+					if rg.end.container == c {
+						endUnits = rg.end.offset
+					} else if compareBoundaryPoints(rg.end, ne) >= 0 {
+						endUnits = totalUnits
+					}
+					if startUnits < 0 || endUnits < 0 {
+						continue
+					}
+					start := unitOffsetToRuneIndex(c.DataContent, startUnits)
+					end := unitOffsetToRuneIndex(c.DataContent, endUnits)
+					if start < 0 {
+						start = 0
+					}
+					if end > len(runes) {
+						end = len(runes)
+					}
+					if start < end {
+						out.Text = append(out.Text, TextSelectionSpan{Node: c, Start: start, End: end})
+					}
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(&doc.Node)
+	if len(out.Text) > 1 {
+		merged := out.Text[:1]
+		for _, sp := range out.Text[1:] {
+			last := &merged[len(merged)-1]
+			if sp.Node == last.Node && sp.Start <= last.End {
+				if sp.End > last.End {
+					last.End = sp.End
+				}
+				continue
+			}
+			merged = append(merged, sp)
+		}
+		out.Text = merged
+	}
+	return out
+}
+
 func (r *Runtime) EnsureContentEditableSelection(host *dom.Node) bool {
 	if host == nil || host.Doc == nil || !dom.IsContentEditable(host) {
 		return false

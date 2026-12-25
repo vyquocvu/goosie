@@ -14,6 +14,10 @@ type SelSpan struct {
 
 var selectionColor = frame.RGB(178, 215, 255)
 
+func SelectionHighlightColor() frame.Color {
+	return selectionColor
+}
+
 func (b *Builder) paintSelectionHighlight(obj *layout.Object, rect frame.Rect, s *style.ComputedStyle, sp SelSpan, opacity float32) {
 	runes := []rune(obj.Node.DataContent)
 	start, end := sp.Start, sp.End

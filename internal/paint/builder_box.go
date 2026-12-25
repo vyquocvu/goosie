@@ -494,6 +494,18 @@ func (b *Builder) paintReplacedElement(obj *layout.Object, opacity float32, clip
 	case "audio":
 		b.paintAudio(obj, opacity, clip)
 	}
+	if color, ok := b.selectedElems[obj.Key]; ok {
+		x0, y0, x1, y1 := obj.ContentRect()
+		if x1 > x0 && y1 > y0 {
+			rect := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
+			if clip != nil {
+				rect = rect.Intersection(*clip)
+			}
+			if !rect.Empty() {
+				b.list.Append(DisplayCmd{Kind: CmdFill, Rect: rect, Color: color, Opacity: opacity})
+			}
+		}
+	}
 }
 
 func (b *Builder) paintProgressMeter(obj *layout.Object, rect frame.Rect, opacity float32) {

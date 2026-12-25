@@ -3233,7 +3233,11 @@ func elementTypeKey(n *dom.Node) string {
 	if n.Namespace == dom.NSHTML {
 		namespace = "http://www.w3.org/1999/xhtml"
 	}
-	return namespace + "\x00" + n.Data
+	local := n.Data
+	if n.Prefix != "" && strings.HasPrefix(local, n.Prefix+":") {
+		local = local[len(n.Prefix)+1:]
+	}
+	return namespace + "\x00" + local
 }
 
 func (ix *SiblingIndex) filteredOf(parent *dom.Node, key any, filters []Selector) *filteredSibs {

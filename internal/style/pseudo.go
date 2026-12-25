@@ -17,7 +17,7 @@ func PseudoStyleApplies(pseudo string, cs *ComputedStyle) bool {
 		return false
 	}
 	switch pseudo {
-	case "first-line", "placeholder":
+	case "first-line", "placeholder", "selection":
 		return true
 	case "first-letter":
 		return cs.Content != "" && cs.Content != "none"
@@ -44,6 +44,7 @@ const (
 	generatedFirstLetter
 	generatedFirstLine
 	generatedPlaceholder
+	generatedSelection
 )
 
 func generatedPseudoBit(pseudo string) uint8 {
@@ -58,6 +59,8 @@ func generatedPseudoBit(pseudo string) uint8 {
 		return generatedFirstLine
 	case "placeholder":
 		return generatedPlaceholder
+	case "selection":
+		return generatedSelection
 	default:
 		return 0
 	}
@@ -92,7 +95,7 @@ func resolveGeneratedPseudoStylesMasked(n *dom.Node, candidates []*indexedSelect
 	if mask == 0 {
 		return
 	}
-	names := [...]string{"before", "after", "first-letter", "first-line", "placeholder"}
+	names := [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection"}
 	for i, pseudo := range names {
 		bit := uint8(1 << i)
 		if mask&bit == 0 {

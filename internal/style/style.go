@@ -2244,13 +2244,14 @@ func deleteNodePseudos(pseudos map[PseudoKey]*ComputedStyle, id dom.NodeID) {
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-letter"})
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "first-line"})
 	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "placeholder"})
+	delete(pseudos, PseudoKey{NodeID: id, Pseudo: "selection"})
 }
 
 func saveNodePseudos(pseudos map[PseudoKey]*ComputedStyle, dst map[PseudoKey]*ComputedStyle, id dom.NodeID) {
 	if len(pseudos) == 0 {
 		return
 	}
-	for _, name := range [...]string{"before", "after", "first-letter", "first-line", "placeholder"} {
+	for _, name := range [...]string{"before", "after", "first-letter", "first-line", "placeholder", "selection"} {
 		key := PseudoKey{NodeID: id, Pseudo: name}
 		if cs, ok := pseudos[key]; ok {
 			if _, saved := dst[key]; !saved {

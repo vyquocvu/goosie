@@ -8,6 +8,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/paint"
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 type selPos struct {
@@ -499,6 +500,52 @@ func (s *Session) selectionSpans() []paint.SelSpan {
 		spans = append(spans, paint.SelSpan{Key: words[i].Key, Start: start, End: end})
 	}
 	return spans
+}
+
+func (s *Session) jsSelectionPaint() ([]paint.SelSpan, map[layout.BoxKey]frame.Color, bool) {
+	if s == nil || s.jsRT == nil || s.Doc == nil {
+		return nil, nil, false
+	}
+	sel := s.jsRT.DocumentSelection(s.Doc)
+	if len(sel.Text) == 0 && len(sel.Elements) == 0 {
+		return nil, nil, false
+	}
+	byNode := make(map[*dom.Node]struct {
+		start, end int
+	}, len(sel.Text))
+	for _, sp := range sel.Text {
+		byNode[sp.Node] = struct {
+			start, end int
+		}{sp.Start, sp.End}
+	}
+	var spans []paint.SelSpan
+	for _, obj := range s.selWords() {
+		sp, ok := byNode[obj.Node]
+		if !ok {
+			continue
+		}
+		spans = append(spans, paint.SelSpan{Key: obj.Key, Start: sp.start, End: sp.end})
+	}
+	var fills map[layout.BoxKey]frame.Color
+	for _, el := range sel.Elements {
+		obj := s.objectFor(el)
+		if obj == nil {
+			continue
+		}
+		color := paint.SelectionHighlightColor()
+		if pseudo, ok := s.PseudoStyles[style.PseudoKey{NodeID: el.ID, Pseudo: "selection"}]; ok && pseudo != nil && pseudo.BackgroundColor.A > 0 {
+			bg := pseudo.BackgroundColor
+			color = frame.RGBA(bg.R, bg.G, bg.B, bg.A)
+		}
+		if fills == nil {
+			fills = make(map[layout.BoxKey]frame.Color)
+		}
+		fills[obj.Key] = color
+	}
+	if len(spans) == 0 && len(fills) == 0 {
+		return nil, nil, false
+	}
+	return spans, fills, true
 }
 
 func (s *Session) imeMarkedSpans() []paint.SelSpan {

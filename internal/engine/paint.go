@@ -68,8 +68,18 @@ func (s *Session) Paint(scale float32) *paint.List {
 			b.SetFocus(obj, s.caret, marked, markedLen)
 		}
 	}
-	if spans := s.selectionSpans(); len(spans) > 0 {
+	spans, selFills, jsSel := s.jsSelectionPaint()
+	if s.imeComposing && s.markedHasNode && s.marked != "" {
+		jsSel = false
+	}
+	if !jsSel {
+		spans = s.selectionSpans()
+	}
+	if len(spans) > 0 {
 		b.SetSelection(spans)
+	}
+	if len(selFills) > 0 {
+		b.SetSelectedElements(selFills)
 	}
 	if len(s.findMarks) > 0 {
 		marks := make([]paint.FindMark, 0, len(s.findMarks))
