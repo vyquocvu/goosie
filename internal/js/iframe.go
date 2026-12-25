@@ -295,6 +295,11 @@ func (r *Runtime) iframeDocument(frame *dom.Node) *dom.Document {
 }
 
 func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
+	if r != nil && frame != nil && r.ownerDocumentHasBrowsingContext(frame.Doc) {
+		if owner := r.runtimeForDocument(frame.Doc); owner != nil && owner != r {
+			return owner.iframeWindow(frame)
+		}
+	}
 	if r.iframeWindows == nil {
 		r.iframeWindows = make(map[*dom.Node]*goja.Object)
 	}
@@ -588,7 +593,14 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 			if index, isIndex := numericWindowIndex(property); isIndex {
 				frames := r.childFrameNodes(frame)
 				if index < len(frames) {
-					return r.iframeWindow(frames[index])
+					target := frames[index]
+					win := r.iframeWindow(target)
+					if owner := r.runtimeForDocument(target.Doc); owner != nil && owner != r {
+						if winObject, ok := win.(*goja.Object); ok && winObject != nil {
+							return r.importChildValue(owner, winObject, make(map[*goja.Object]*goja.Object), 0)
+						}
+					}
+					return win
 				}
 				return goja.Undefined()
 			}
@@ -2115,6 +2127,9 @@ func (r *Runtime) syncIFrameGlobals(frame *dom.Node, child *Runtime, baseline ma
 	}))
 	global := child.vm.GlobalObject()
 	for _, key := range global.Keys() {
+		if _, isIndex := numericWindowIndex(key); isIndex {
+			continue
+		}
 		if key == "document" || key == "window" || key == "self" || key == "parent" || key == "top" || key == "frameElement" || key == "opener" || key == "close" || key == "onmessage" || key == "event" {
 			continue
 		}
