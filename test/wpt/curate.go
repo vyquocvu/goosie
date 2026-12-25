@@ -441,6 +441,9 @@ func classifyTest(path string) TestType {
 	if strings.Contains(base, "-manual.") || strings.Contains(base, ".manual.") || strings.HasPrefix(base, "manual-") {
 		return ManualTest
 	}
+	if strings.Contains(base, "-crash-print.") {
+		return SmokeTest
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return ManualTest

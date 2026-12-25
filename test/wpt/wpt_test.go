@@ -503,6 +503,7 @@ func TestDiscoverTestsKeepsManualAndUnclassifiedPagesVisible(t *testing.T) {
 		"range-reftest.html":      `<link rel=match href=range-ref.html>`,
 		"href-first-reftest.html": `<link href='other-ref.html' rel='mismatch'>`,
 		"no-crash.html":           `<p>must not crash</p>`,
+		"print-crash-print.html":  `<link rel=mismatch href=blank.html><p>must not crash</p>`,
 		"helper-child.html":       `<script>parent.postMessage(location.href, '*')</script>`,
 	}
 	for name, source := range fixtures {
@@ -536,12 +537,13 @@ func TestDiscoverTestsKeepsManualAndUnclassifiedPagesVisible(t *testing.T) {
 		types[filepath.Base(test.Path)] = test.Type
 	}
 	want := map[string]TestType{
-		"interactive.html":  ManualTest,
-		"file-manual.html":  ManualTest,
-		"automated.html":    TestHarness,
-		"unmarked.html":     UnclassifiedTest,
-		"no-crash.html":     SmokeTest,
-		"helper-child.html": SupportFile,
+		"interactive.html":       ManualTest,
+		"file-manual.html":       ManualTest,
+		"automated.html":         TestHarness,
+		"unmarked.html":          UnclassifiedTest,
+		"no-crash.html":          SmokeTest,
+		"print-crash-print.html": SmokeTest,
+		"helper-child.html":      SupportFile,
 	}
 	for name, expected := range want {
 		if types[name] != expected {
