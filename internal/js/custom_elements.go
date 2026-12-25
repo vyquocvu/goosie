@@ -3,6 +3,7 @@ package js
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -467,6 +468,52 @@ func (r *Runtime) customElementStringSequence(value goja.Value) []string {
 	iteratorMethod := object.GetSymbol(iteratorSymbol)
 	iteratorFunction, ok := goja.AssertFunction(iteratorMethod)
 	if !ok {
+		if method := object.GetSymbol(goja.SymIterator); method != nil {
+			iteratorFunction, ok = goja.AssertFunction(method)
+		}
+	}
+	if !ok {
+		seen := make(map[*Runtime]bool)
+		stack := []*Runtime{r.realmRoot(), r}
+		for len(stack) > 0 && !ok {
+			current := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if current == nil || seen[current] {
+				continue
+			}
+			seen[current] = true
+			for _, child := range current.iframeChildRuntimes {
+				stack = append(stack, child)
+			}
+			if current == r {
+				continue
+			}
+			if symbolObject, ok := current.vm.Get("Symbol").(*goja.Object); ok {
+				if symbol, ok := symbolObject.Get("iterator").(*goja.Symbol); ok {
+					iteratorFunction, ok = goja.AssertFunction(object.GetSymbol(symbol))
+				}
+			}
+		}
+	}
+	if !ok {
+		if lengthValue := object.Get("length"); lengthValue != nil && !goja.IsUndefined(lengthValue) && !goja.IsNull(lengthValue) {
+			length := lengthValue.ToInteger()
+			if length >= 0 && length <= 100000 {
+				values := make([]string, 0, length)
+				arrayLike := true
+				for i := int64(0); i < length; i++ {
+					entry := object.Get(strconv.FormatInt(i, 10))
+					if entry == nil || goja.IsUndefined(entry) {
+						arrayLike = false
+						break
+					}
+					values = append(values, entry.String())
+				}
+				if arrayLike {
+					return values
+				}
+			}
+		}
 		panic(r.vm.NewTypeError("Value is not iterable"))
 	}
 	iteratorValue, err := iteratorFunction(object)
@@ -1256,7 +1303,8 @@ func (r *Runtime) notifyCustomElementAttributeChanged(node *dom.Node, name, oldV
 		namespaceJS = r.vm.ToValue(namespace)
 	}
 	reaction := func() {
-		_, _ = callback(r.wrapNode(node), r.vm.ToValue(name), oldJS, newJS, namespaceJS)
+		_, err := callback(r.wrapNode(node), r.vm.ToValue(name), oldJS, newJS, namespaceJS)
+		r.reportLifecycleCallbackError(def.attributeChangedCallback, err)
 	}
 	if batch := r.customElementReactionBatch; batch != nil {
 		batch.enqueue(node, reaction)
@@ -1976,7 +2024,8 @@ func (r *Runtime) upgradeElement(n *dom.Node, def *customElementDefinition, sync
 			continue
 		}
 		if fn, ok := goja.AssertFunction(def.attributeChangedCallback); ok {
-			_, _ = fn(instance, r.vm.ToValue(attr.Name), goja.Null(), r.vm.ToValue(attr.Value), goja.Null())
+			_, err := fn(instance, r.vm.ToValue(attr.Name), goja.Null(), r.vm.ToValue(attr.Value), goja.Null())
+			r.reportLifecycleCallbackError(def.attributeChangedCallback, err)
 		}
 	}
 	r.initializeFormDisabledState(n)
@@ -2045,6 +2094,23 @@ func containsCustomAttribute(attributes []string, name string) bool {
 	return false
 }
 
+func (r *Runtime) reportLifecycleCallbackError(callbackValue goja.Value, err error) {
+	if err == nil {
+		return
+	}
+	realm := r
+	if object, ok := callbackValue.(*goja.Object); ok {
+		if owner := r.runtimeForFunctionObject(object); owner != nil {
+			realm = owner
+		} else {
+			realm = r.functionRealm(object, r)
+		}
+	}
+	if realm != nil && realm != r {
+		realm.reportWindowExceptionFrom(r, err)
+	}
+}
+
 func (r *Runtime) invokeLifecycleCallback(n *dom.Node, callback string) {
 	r.mu.Lock()
 	def := r.customElementInstances[n]
@@ -2057,11 +2123,13 @@ func (r *Runtime) invokeLifecycleCallback(n *dom.Node, callback string) {
 	if def == nil || wrapper == nil {
 		return
 	}
-	fn, ok := goja.AssertFunction(def.lifecycleCallbacks[callback])
+	callbackValue := def.lifecycleCallbacks[callback]
+	fn, ok := goja.AssertFunction(callbackValue)
 	if !ok {
 		return
 	}
-	_, _ = fn(wrapper)
+	_, err := fn(wrapper)
+	r.reportLifecycleCallbackError(callbackValue, err)
 }
 
 func (r *Runtime) invokeAdoptedCallbacks(root *dom.Node, oldDoc, newDoc *dom.Document) {
@@ -2083,8 +2151,10 @@ func (r *Runtime) invokeAdoptedCallbacks(root *dom.Node, oldDoc, newDoc *dom.Doc
 			wrapper := r.nodeWrappers[nid]
 			r.mu.Unlock()
 			if def != nil && wrapper != nil {
-				if fn, ok := goja.AssertFunction(def.lifecycleCallbacks["adoptedCallback"]); ok {
-					_, _ = fn(wrapper, oldDocument, newDocument)
+				callbackValue := def.lifecycleCallbacks["adoptedCallback"]
+				if fn, ok := goja.AssertFunction(callbackValue); ok {
+					_, err := fn(wrapper, oldDocument, newDocument)
+					r.reportLifecycleCallbackError(callbackValue, err)
 				}
 			}
 			if node.ShadowRoot != nil {
@@ -2281,6 +2351,44 @@ func hasLifecycleCallback(def *customElementDefinition, name string) bool {
 	return ok
 }
 
+func (r *Runtime) customElementInstanceOwner(node *dom.Node) *Runtime {
+	if node == nil {
+		return nil
+	}
+	seen := make(map[*Runtime]bool)
+	stack := []*Runtime{r.realmRoot(), r}
+	for len(stack) > 0 {
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if current == nil || seen[current] {
+			continue
+		}
+		seen[current] = true
+		current.mu.Lock()
+		_, found := current.customElementInstances[node]
+		current.mu.Unlock()
+		if found {
+			return current
+		}
+		for _, child := range current.iframeChildRuntimes {
+			stack = append(stack, child)
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) wrapAdoptionDocument(doc *dom.Document) goja.Value {
+	if doc == nil {
+		return goja.Null()
+	}
+	if owner := r.runtimeForCreationDocument(doc); owner != nil && owner != r {
+		if wrapper, ok := owner.wrapNodeLocal(&doc.Node).(*goja.Object); ok {
+			return r.importChildValue(owner, wrapper, make(map[*goja.Object]*goja.Object), 0)
+		}
+	}
+	return r.wrapNode(&doc.Node)
+}
+
 func (r *Runtime) adoptedReaction(node *dom.Node, oldDoc, newDoc *dom.Document) func() {
 	if node == nil || oldDoc == nil || newDoc == nil || oldDoc == newDoc {
 		return nil
@@ -2297,9 +2405,13 @@ func (r *Runtime) adoptedReaction(node *dom.Node, oldDoc, newDoc *dom.Document) 
 	if !ok {
 		return nil
 	}
-	oldDocument := r.wrapNode(&oldDoc.Node)
-	newDocument := r.wrapNode(&newDoc.Node)
-	return func() { _, _ = fn(wrapper, oldDocument, newDocument) }
+	oldDocument := r.wrapAdoptionDocument(oldDoc)
+	newDocument := r.wrapAdoptionDocument(newDoc)
+	callbackValue := def.lifecycleCallbacks["adoptedCallback"]
+	return func() {
+		_, err := fn(wrapper, oldDocument, newDocument)
+		r.reportLifecycleCallbackError(callbackValue, err)
+	}
 }
 
 func (r *Runtime) notifyMovedSubtrees(nodes []*dom.Node, previous map[*dom.Node]*dom.Document) {

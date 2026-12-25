@@ -129,7 +129,11 @@ func (r *Runtime) jsAdoptNode(call goja.FunctionCall, target *dom.Document) goja
 	r.markRadioGroupsDirtyForNodes([]*dom.Node{node})
 	r.notifyDisconnected([]*dom.Node{node}, wasConnected)
 	node.AdoptInto(target)
-	r.notifyAdopted([]*dom.Node{node}, oldDocuments)
+	if owner := r.customElementInstanceOwner(node); owner != nil && owner != r {
+		owner.notifyAdopted([]*dom.Node{node}, oldDocuments)
+	} else {
+		r.notifyAdopted([]*dom.Node{node}, oldDocuments)
+	}
 	r.notifyMutation()
 	return r.wrapNode(node)
 }

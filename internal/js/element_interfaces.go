@@ -1066,7 +1066,13 @@ func (r *Runtime) ensureHTMLInterfaceConstructor(name string) {
 
 func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
 	if node.CreationDoc != nil && node.Type != dom.NodeDocument {
-		if owner := r.runtimeForCreationDocument(node.CreationDoc); owner != nil && owner != r {
+		owner := r.runtimeForCreationDocument(node.CreationDoc)
+		if node.Doc != nil && node.CreationDoc != node.Doc && (owner == nil || owner == r && node.CreationDoc != r.domDoc) {
+			if docOwner := r.runtimeForCreationDocument(node.Doc); docOwner != nil && docOwner != r {
+				owner = docOwner
+			}
+		}
+		if owner != nil && owner != r {
 			var prototype *goja.Object
 			if nid, wrapped := owner.wrapCache[node]; wrapped {
 				if wrapper := owner.nodeWrappers[nid]; wrapper != nil {
@@ -1088,7 +1094,7 @@ func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
 
 func (r *Runtime) protoForNodeWithoutCreationRedirect(node *dom.Node) *goja.Object {
 	interfaceDoc := node.Doc
-	if node.CreationDoc != nil && node.Type != dom.NodeDocument {
+	if node.CreationDoc != nil && node.Type != dom.NodeDocument && (r.runtimeForCreationDocument(node.CreationDoc) != nil || node.Doc == nil || r.iframeForDocument(node.Doc) == nil) {
 		interfaceDoc = node.CreationDoc
 	}
 	if node.Element() && node.Namespace == dom.NSSVG {
