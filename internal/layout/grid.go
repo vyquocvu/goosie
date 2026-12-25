@@ -283,6 +283,9 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		if p.rowSpan != 1 || p.row >= nRows {
 			continue
 		}
+		if tr := rowSpecs[p.row]; tr.fr <= 0 && tr.min >= 0 {
+			continue
+		}
 		if h := p.borderH + p.mTop + p.mBottom; h > rowH[p.row] {
 			rowH[p.row] = h
 		}
@@ -369,9 +372,7 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			changed := it.H != inner || it.DefiniteH != inner
 			it.DefiniteH = inner
-			if inner > it.H {
-				it.H = inner
-			}
+			it.H = inner
 			if changed && (imposedHeightAffectsContent(a, p.id) || hasStretchHeightDependency(a, p.id)) {
 				clearInlineLaidOut(a, p.id)
 				blockIntoSized(a, p.id, it.W)
