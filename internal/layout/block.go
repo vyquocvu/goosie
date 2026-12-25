@@ -2125,7 +2125,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 		}
 	}
-	if alignContent == "" && definiteCross && lineCount > 1 && !wrapReverse && crossRemaining < 1 {
+	if alignContent == "" && definiteCross && lineCount > 1 && !wrapReverse && crossRemaining < 1 && crossUsed <= contentH+0.5 {
 		last := lineCount - 1
 		contentBottom := contentY + contentH
 		for i := range items {
@@ -3038,6 +3038,23 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		items[i].crossW = it.W + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
 		if naturalW >= 0 {
+			extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+			minW := resolveMinWidthFor(a, it, contentW)
+			maxW := resolveMaxWidthFor(a, it, contentW)
+			if s := it.Style; s != nil && s.BoxSizing != style.BoxSizingBorderBox {
+				if minW >= 0 {
+					minW += extra
+				}
+				if maxW >= 0 {
+					maxW += extra
+				}
+			}
+			if minW >= 0 && naturalW < minW {
+				naturalW = minW
+			}
+			if maxW >= 0 && naturalW > maxW {
+				naturalW = maxW
+			}
 			items[i].crossW = naturalW
 		} else if flexWritingVertical(it.Style) && it.Style.Width < 0 && !it.Style.WidthCalc.Set && !isPctLength(it.Style.Width) && it.flags&flagFlexSized == 0 {
 			extra := it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight

@@ -277,12 +277,8 @@ func documentScrollableOverflow(arena *layout.Arena, root *layout.Object) (float
 
 func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document bool) (float64, float64) {
 	contentX, contentY, contentX1, contentY1 := root.ContentRect()
-	if !document {
-		contentX -= root.PaddingLeft
-		contentY -= root.PaddingTop
-	}
 	extentX, extentY := contentX1-contentX, contentY1-contentY
-	contentEdgeX, contentEdgeY := extentX, extentY
+	minX, minY := float32(0), float32(0)
 	var walk func(layout.ObjectID)
 	walk = func(id layout.ObjectID) {
 		for child := id; child != 0; {
@@ -295,7 +291,7 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 				child = next
 				continue
 			}
-			_, _, x1, y1 := obj.BorderRect()
+			x0, y0, x1, y1 := obj.BorderRect()
 			marginRight, marginBottom := obj.MarginRight, obj.MarginBottom
 			if document {
 				marginRight, marginBottom = scrollableTrailingMargins(obj)
@@ -306,6 +302,18 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 			if y1+marginBottom-contentY > extentY {
 				extentY = y1 + marginBottom - contentY
 			}
+			if !document {
+				allowNegX, allowNegY := false, false
+				if parent := arena.Get(obj.Parent); parent != nil {
+					allowNegX, allowNegY = flexScrollNegativeAxes(parent.Style)
+				}
+				if x1 > x0 && allowNegX && x0-contentX < minX {
+					minX = x0 - contentX
+				}
+				if y1 > y0 && allowNegY && y0-contentY < minY {
+					minY = y0 - contentY
+				}
+			}
 			if obj.Style == nil || (obj.Style.OverflowX == style.OverflowVisible && obj.Style.OverflowY == style.OverflowVisible) {
 				walk(obj.FirstKid)
 			}
@@ -313,29 +321,64 @@ func scrollableOverflowMode(arena *layout.Arena, root *layout.Object, document b
 		}
 	}
 	walk(root.FirstKid)
+	if document {
+		if extentX < 0 {
+			extentX = 0
+		}
+		if extentY < 0 {
+			extentY = 0
+		}
+		return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
+	}
+	extentX -= minX
+	extentY -= minY
 	if extentX < 0 {
 		extentX = 0
 	}
 	if extentY < 0 {
 		extentY = 0
 	}
-	if document {
-		return math.Ceil(float64(extentX + root.PaddingRight)), math.Ceil(float64(extentY + root.PaddingBottom))
-	}
-	if extentX > contentEdgeX {
-		extentX += root.PaddingRight
-	}
-	if extentY > contentEdgeY {
-		extentY += root.PaddingBottom
-	}
-	padBoxW, padBoxH := contentEdgeX+root.PaddingRight, contentEdgeY+root.PaddingBottom
-	if extentX < padBoxW {
-		extentX = padBoxW
-	}
-	if extentY < padBoxH {
-		extentY = padBoxH
-	}
+	extentX += root.PaddingLeft + root.PaddingRight
+	extentY += root.PaddingTop + root.PaddingBottom
 	return math.Ceil(float64(extentX)), math.Ceil(float64(extentY))
+}
+
+func flexScrollNegativeAxes(s *style.ComputedStyle) (bool, bool) {
+	if s == nil || (s.Display != style.DisplayFlex && s.Display != style.DisplayInlineFlex) {
+		return false, false
+	}
+	vertical := s.WritingMode == "vertical-rl" || s.WritingMode == "vertical-lr" ||
+		s.WritingMode == "sideways-rl" || s.WritingMode == "sideways-lr"
+	row := s.FlexDirection == style.FlexRow || s.FlexDirection == style.FlexRowReverse
+	horizontalMain := row != vertical
+	wrapReverse := s.FlexWrap == style.FlexWrapReverse || s.FlexWrap == style.FlexWrapReverseBalance
+	if horizontalMain {
+		orderReverse := row && s.FlexDirection == style.FlexRowReverse
+		if vertical {
+			orderReverse = !row && s.FlexDirection == style.FlexColumnReverse
+		}
+		mainStartRight := orderReverse
+		if vertical {
+			if s.WritingMode == "vertical-rl" || s.WritingMode == "sideways-rl" {
+				mainStartRight = !mainStartRight
+			}
+		} else if s.Direction == "rtl" {
+			mainStartRight = !mainStartRight
+		}
+		return mainStartRight, wrapReverse
+	}
+	mainReverse := s.FlexDirection == style.FlexColumnReverse
+	if vertical {
+		mainReverse = s.FlexDirection == style.FlexRowReverse
+	}
+	crossStartLeft := s.Direction != "rtl"
+	if vertical {
+		crossStartLeft = s.WritingMode == "vertical-lr" || s.WritingMode == "sideways-lr"
+	}
+	if wrapReverse {
+		crossStartLeft = !crossStartLeft
+	}
+	return !crossStartLeft, mainReverse
 }
 
 func scrollableTrailingMargins(obj *layout.Object) (right, bottom float32) {
