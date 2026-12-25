@@ -1418,7 +1418,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			} else if hasSizeContainment(it.Style) || it.Style.ScrollsX() {
 				floor = 0
 			} else {
-				if flexWritingVertical(it.Style) && inlineVerticalEligible(a, items[i].id) {
+				if flexWritingVertical(it.Style) {
 					floor = verticalLineBlockExtent(a, items[i].id) + extra
 				} else {
 					floor = inlineMinWidth(a, items[i].id, contentW) + extra
@@ -1530,7 +1530,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			if minMain, ok := inputPercentAutoMinMain(a, it, false); ok {
 				minW = minMain + extra
 			} else if !hasSizeContainment(it.Style) && !scrollMainW {
-				if flexWritingVertical(it.Style) && inlineVerticalEligible(a, items[i].id) {
+				if flexWritingVertical(it.Style) {
 					minW = verticalLineBlockExtent(a, items[i].id) + extra
 				} else {
 					minW = inlineMinWidth(a, items[i].id, contentW) + extra

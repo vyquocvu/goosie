@@ -1057,6 +1057,56 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 	return blockExtent, maxLine
 }
 
+func flexVerticalBlockContent(a *Arena, id ObjectID) float32 {
+	obj := a.Get(id)
+	s := obj.Style
+	if s == nil || s.FlexWrap == style.FlexWrapValue || s.FlexWrap == style.FlexWrapReverse {
+		return -1
+	}
+	mainIsBlock := !flexMainIsColumn(s)
+	total := float32(0)
+	best := float32(0)
+	count := 0
+	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || childlessAnonymous(k) {
+			continue
+		}
+		if k.Node != nil && k.Node.Text() {
+			if strings.TrimSpace(k.Node.DataContent) == "" {
+				continue
+			}
+			return -1
+		}
+		inner := declaredOuterW(k.Style)
+		if own := maxContentW(a, kid, true); own > inner {
+			inner = own
+		}
+		if inner < 0 {
+			inner = 0
+		}
+		lead, trail := intrinsicHorizontalEdges(a, k)
+		outer := lead + inner + trail
+		count++
+		if mainIsBlock {
+			total += outer
+		} else if outer > best {
+			best = outer
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	size := best
+	if mainIsBlock {
+		size = total
+		if count > 1 {
+			size += resolveGap(a, s.ColumnGap, 0, false) * float32(count-1)
+		}
+	}
+	return clampIntrinsicContentWidth(a, obj, size)
+}
+
 func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
 	block, _ := verticalContentExtents(a, id, false)
 	return block
@@ -1139,8 +1189,25 @@ func verticalContentExtents(a *Arena, id ObjectID, genericOnly bool) (float32, f
 					lines = append(lines, frame+lead+ow+trail)
 					continue
 				}
+				if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
+					if size := flexVerticalBlockContent(a, kid); size >= 0 {
+						lines = append(lines, frame+lead+size+trail)
+						continue
+					}
+				}
+				start := len(lines)
 				walk(kid, frame+lead+trail)
 				flush(frame + lead + trail)
+				if len(lines) > start {
+					total := float32(0)
+					for _, h := range lines[start:] {
+						total += h
+					}
+					content := total - frame - lead - trail
+					if clamped := clampIntrinsicContentWidth(a, k, content); clamped < content {
+						lines = append(lines[:start], frame+lead+clamped+trail)
+					}
+				}
 				continue
 			}
 			if atomicInlineLevel(k.Style) || isReplacedElement(k) {
