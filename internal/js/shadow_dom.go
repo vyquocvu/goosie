@@ -775,7 +775,7 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 			panic(r.vm.NewTypeError("querySelector requires a selector"))
 		}
 		n := queryRoot()
-		p := r.selectorPlanFor(call.Arguments[0].String())
+		p := r.selectorPlanFor(jsValueWTF8(call.Arguments[0]))
 		if p.syntaxErr != "" {
 			r.throwSelectorSyntaxError("querySelector", n, p)
 		}
@@ -789,7 +789,7 @@ func (r *Runtime) installShadowRootTreeMethods(root *goja.Object, host *dom.Node
 			panic(r.vm.NewTypeError("querySelectorAll requires a selector"))
 		}
 		n := queryRoot()
-		p := r.selectorPlanFor(call.Arguments[0].String())
+		p := r.selectorPlanFor(jsValueWTF8(call.Arguments[0]))
 		if p.syntaxErr != "" {
 			r.throwSelectorSyntaxError("querySelectorAll", n, p)
 		}

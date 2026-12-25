@@ -2004,17 +2004,17 @@ func (r *Runtime) installStringReflection(p *goja.Object, prop, attr string) {
 			return r.vm.ToValue("")
 		}
 		value, _ := node.NullAttribute(attr)
-		return r.vm.ToValue(value)
+		return r.wtf8StringValue(value)
 	})
 	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
 		if node == nil {
 			return goja.Undefined()
 		}
-		value := call.Argument(0).String()
+		value := jsValueWTF8(call.Argument(0))
 		r.setReflectedAttribute(node, attr, value, true)
 		if attr == "id" {
-			r.installWindowNamedProperty(call.Argument(0).String())
+			r.installWindowNamedProperty(value)
 		}
 		return goja.Undefined()
 	})

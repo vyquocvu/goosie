@@ -2914,11 +2914,11 @@ func (r *Runtime) setupDOM() {
 		if node == nil {
 			return r.vm.ToValue("")
 		}
-		return r.vm.ToValue(node.GetAttribute("id"))
+		return r.wtf8StringValue(node.GetAttribute("id"))
 	})
 	_ = doc.Set("__setId__", func(call goja.FunctionCall) goja.Value {
 		nid := int(call.Arguments[0].ToInteger())
-		v := call.Arguments[1].String()
+		v := jsValueWTF8(call.Arguments[1])
 		node := r.nodeRegistry[nid]
 		if node == nil {
 			return goja.Undefined()
@@ -6376,7 +6376,7 @@ func (r *Runtime) jsGetAttribute(call goja.FunctionCall) goja.Value {
 	if !node.HasAttribute(name) {
 		return goja.Null()
 	}
-	return r.vm.ToValue(node.GetAttribute(name))
+	return r.wtf8StringValue(node.GetAttribute(name))
 }
 
 func (r *Runtime) jsGetAttributeNS(call goja.FunctionCall) goja.Value {
@@ -6391,7 +6391,7 @@ func (r *Runtime) jsGetAttributeNS(call goja.FunctionCall) goja.Value {
 	localName := call.Arguments[1].String()
 	for _, attr := range node.Attr {
 		if attr.NamespaceURI == namespace && domAttributeLocalName(attr.Name) == localName {
-			return r.vm.ToValue(attr.Value)
+			return r.wtf8StringValue(attr.Value)
 		}
 	}
 	return goja.Null()
@@ -6410,7 +6410,7 @@ func (r *Runtime) jsSetAttribute(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 	name := call.Arguments[0].String()
-	value := call.Arguments[1].String()
+	value := jsValueWTF8(call.Arguments[1])
 	r.requireAttributeLocalName(name, "setAttribute")
 	before, hadValue := node.GetAttribute(name), node.HasAttribute(name)
 	beforeDetailsOpen := node.Data == "details" && strings.EqualFold(name, "open") && node.HasAttribute("open")
@@ -6467,7 +6467,7 @@ func (r *Runtime) jsSetAttributeNS(call goja.FunctionCall) goja.Value {
 		ns = nsArg.String()
 	}
 	name := call.Arguments[1].String()
-	value := call.Arguments[2].String()
+	value := jsValueWTF8(call.Arguments[2])
 	if _, _, exception := validateDOMAttributeQName(ns, name); exception != "" {
 		panic(r.domError(exception, "Failed to execute 'setAttributeNS': the qualified name is not valid"))
 	}

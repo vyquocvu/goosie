@@ -143,7 +143,7 @@ func (r *Runtime) selectorArgument(call goja.FunctionCall, method string, root *
 		panic(r.vm.NewTypeError("Failed to execute '" + method + "' on '" +
 			selectorContextName(root) + "': 1 argument required, but only 0 present."))
 	}
-	return call.Arguments[0].String()
+	return jsValueWTF8(call.Arguments[0])
 }
 
 func (r *Runtime) throwSelectorSyntaxError(method string, root *dom.Node, p *selectorPlan) {
@@ -331,7 +331,7 @@ func (r *Runtime) jsQuerySelector(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
 			panic(r.vm.NewTypeError("Failed to execute 'querySelector' on 'DocumentFragment': 1 argument required, but only 0 present."))
 		}
-		raw := call.Arguments[0].String()
+		raw := jsValueWTF8(call.Arguments[0])
 		p := r.selectorPlanFor(raw)
 		if p.syntaxErr != "" {
 			panic(r.domError("SyntaxError", "Failed to execute 'querySelector' on 'DocumentFragment': "+p.syntaxErr))
@@ -367,7 +367,7 @@ func (r *Runtime) jsQuerySelectorAll(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
 			panic(r.vm.NewTypeError("Failed to execute 'querySelectorAll' on 'DocumentFragment': 1 argument required, but only 0 present."))
 		}
-		raw := call.Arguments[0].String()
+		raw := jsValueWTF8(call.Arguments[0])
 		p := r.selectorPlanFor(raw)
 		if p.syntaxErr != "" {
 			panic(r.domError("SyntaxError", "Failed to execute 'querySelectorAll' on 'DocumentFragment': "+p.syntaxErr))
