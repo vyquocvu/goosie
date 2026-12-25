@@ -285,6 +285,21 @@ func (r *Runtime) setupRange() {
 			_ = rangeProto.Set(name, value)
 		}
 		_ = r.vm.Set("Range", constructor)
+		_ = rangeProto.Set("cloneContents", func(call goja.FunctionCall) goja.Value {
+			obj, _ := call.This.(*goja.Object)
+			ran := getRange(obj)
+			if ran == nil && obj != nil {
+				if source := r.iframeImportedParentValues[obj]; source != nil {
+					ran = getRange(source)
+				}
+			}
+			if ran == nil && obj != nil {
+				if realm := r.importedObjectRealm(obj); realm != nil && realm != r {
+					ran = getRange(obj)
+				}
+			}
+			return r.jsRangeCloneContents(ran)
+		})
 	}
 
 	doc := r.docObj()

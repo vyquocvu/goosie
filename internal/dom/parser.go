@@ -291,6 +291,27 @@ func ParseFragmentBoundedWithParserCallbacksAndState(context *Node, input string
 		fragment.AppendChild(child)
 		child = next
 	}
+	if context.Doc != nil {
+		var stamp func(current *Node)
+		stamp = func(current *Node) {
+			if current == nil {
+				return
+			}
+			current.CreationDoc = context.Doc
+			for k := current.FirstChild; k != nil; k = k.NextSibling {
+				stamp(k)
+			}
+			if current.ShadowRoot != nil {
+				for k := current.ShadowRoot.FirstChild; k != nil; k = k.NextSibling {
+					stamp(k)
+				}
+			}
+			if current.TemplateContentNode != nil {
+				stamp(current.TemplateContentNode)
+			}
+		}
+		stamp(fragment)
+	}
 	return fragment, complete, nil
 }
 

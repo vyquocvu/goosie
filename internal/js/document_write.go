@@ -651,6 +651,9 @@ func (r *Runtime) runtimeForDocument(doc *dom.Document) *Runtime {
 	if r.domDoc == doc {
 		return r
 	}
+	if realm := r.framelessDocumentRealms[doc]; realm != nil {
+		return realm
+	}
 	for frame, candidate := range r.iframeDocuments {
 		if candidate == doc {
 			if child := r.iframeChildRuntimes[frame]; child != nil {
@@ -664,5 +667,39 @@ func (r *Runtime) runtimeForDocument(doc *dom.Document) *Runtime {
 			}
 		}
 	}
+	for _, child := range r.iframeChildRuntimes {
+		if runtime := child.runtimeForDocument(doc); runtime != nil {
+			return runtime
+		}
+	}
 	return nil
+}
+
+func (r *Runtime) realmRoot() *Runtime {
+	for r != nil && r.iframeParent != nil {
+		r = r.iframeParent
+	}
+	return r
+}
+
+func (r *Runtime) runtimeForCreationDocument(doc *dom.Document) *Runtime {
+	if doc == nil {
+		return nil
+	}
+	if root := r.realmRoot(); root != nil {
+		if runtime := root.runtimeForDocument(doc); runtime != nil {
+			return runtime
+		}
+	}
+	return r.runtimeForDocument(doc)
+}
+
+func (r *Runtime) rememberFramelessDocument(doc *dom.Document) {
+	if r == nil || doc == nil {
+		return
+	}
+	if r.framelessDocumentRealms == nil {
+		r.framelessDocumentRealms = make(map[*dom.Document]*Runtime)
+	}
+	r.framelessDocumentRealms[doc] = r
 }

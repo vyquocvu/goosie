@@ -68,6 +68,7 @@ type Node struct {
 	FormOwner                     *Node
 	CustomStates                  map[string]bool
 	Doc                           *Document
+	CreationDoc                   *Document
 	InputFileCount                int
 	ID                            NodeID
 	DataAtom                      Atom
@@ -900,6 +901,7 @@ func (n *Node) CloneNode(deep bool) *Node {
 		ScriptAlreadyStarted:   n.ScriptAlreadyStarted,
 		CustomElementUndefined: n.CustomElementUndefined,
 		Doc:                    n.Doc,
+		CreationDoc:            n.Doc,
 		SelectNoSelection:      n.SelectNoSelection,
 	}
 	if n.Doc != nil {
@@ -958,7 +960,7 @@ func (n *Node) CloneNode(deep bool) *Node {
 			if contentDoc != nil {
 				contentDoc = contentDoc.TemplateContentsOwnerDocument()
 			}
-			content := &Node{Type: NodeDocumentFragment, Doc: contentDoc, TemplateHost: clone}
+			content := &Node{Type: NodeDocumentFragment, Doc: contentDoc, CreationDoc: contentDoc, TemplateHost: clone}
 			if contentDoc != nil {
 				content.ID = contentDoc.allocID()
 			}
@@ -980,7 +982,7 @@ func (n *Node) TemplateContent() *Node {
 		if contentDoc != nil {
 			contentDoc = contentDoc.TemplateContentsOwnerDocument()
 		}
-		frag := &Node{Type: NodeDocumentFragment, Doc: contentDoc, TemplateHost: n}
+		frag := &Node{Type: NodeDocumentFragment, Doc: contentDoc, CreationDoc: contentDoc, TemplateHost: n}
 		if contentDoc != nil {
 			frag.ID = contentDoc.allocID()
 		}
@@ -1012,6 +1014,28 @@ func (d *Document) ImportNode(n *Node, deep bool) *Node {
 	}
 	clone := n.CloneNode(deep)
 	clone.adopt(d)
+	var stampCreation func(curr *Node)
+	stampCreation = func(curr *Node) {
+		if curr == nil {
+			return
+		}
+		curr.CreationDoc = d
+		for k := curr.FirstChild; k != nil; k = k.NextSibling {
+			stampCreation(k)
+		}
+		if curr.ShadowRoot != nil {
+			for k := curr.ShadowRoot.FirstChild; k != nil; k = k.NextSibling {
+				stampCreation(k)
+			}
+		}
+		if curr.TemplateContentNode != nil {
+			curr.TemplateContentNode.CreationDoc = d.TemplateContentsOwnerDocument()
+			for k := curr.TemplateContentNode.FirstChild; k != nil; k = k.NextSibling {
+				stampCreation(k)
+			}
+		}
+	}
+	stampCreation(clone)
 	return clone
 }
 
@@ -2393,9 +2417,10 @@ func (d *Document) ensureQueryIndex() {
 func NewDocument() *Document {
 	doc := &Document{CharacterSet: "UTF-8"}
 	doc.Node = Node{
-		ID:   doc.allocID(),
-		Type: NodeDocument,
-		Doc:  doc,
+		ID:          doc.allocID(),
+		Type:        NodeDocument,
+		Doc:         doc,
+		CreationDoc: doc,
 	}
 	return doc
 }
@@ -2437,6 +2462,7 @@ func (d *Document) NewElement(tagName string) *Node {
 	n.Data = name
 	n.DataAtom = Lookup(name)
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2446,6 +2472,7 @@ func (d *Document) NewText(data string) *Node {
 	n.Type = NodeText
 	n.DataContent = data
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2455,6 +2482,7 @@ func (d *Document) NewCDATASection(data string) *Node {
 	n.Type = NodeCDATASection
 	n.DataContent = data
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2465,6 +2493,7 @@ func (d *Document) NewProcessingInstruction(target, data string) *Node {
 	n.Data = target
 	n.DataContent = data
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2473,6 +2502,7 @@ func (d *Document) NewDocumentFragment() *Node {
 	n.ID = d.allocID()
 	n.Type = NodeDocumentFragment
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2482,6 +2512,7 @@ func (d *Document) NewComment(data string) *Node {
 	n.Type = NodeComment
 	n.DataContent = data
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 
@@ -2491,6 +2522,7 @@ func (d *Document) NewDoctype(data string) *Node {
 	n.Type = NodeDoctype
 	n.DataContent = data
 	n.Doc = d
+	n.CreationDoc = d
 	return n
 }
 

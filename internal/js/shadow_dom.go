@@ -22,6 +22,25 @@ func (r *Runtime) setupShadowDOM() {
 			}
 		}
 	}
+	_ = r.shadowRootProto.DefineAccessorProperty("innerHTML", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return r.vm.ToValue("")
+		}
+		queryRoot := &dom.Node{Type: dom.NodeDocumentFragment, Doc: host.Doc, CreationDoc: host.CreationDoc, FirstChild: sr.FirstChild, LastChild: sr.LastChild}
+		return r.vm.ToValue(r.serializeChildren(queryRoot))
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Undefined()
+		}
+		html := ""
+		if len(call.Arguments) > 0 && call.Arguments[0] != nil {
+			html = call.Arguments[0].String()
+		}
+		r.setShadowRootInnerHTML(sr, host, html)
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.shadowRootProto.DefineAccessorProperty("customElementRegistry", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		_, root := r.shadowRootFromValue(call.This)
 		if root == nil {
@@ -281,6 +300,15 @@ func (r *Runtime) jsAttachShadow(call goja.FunctionCall) goja.Value {
 	node := r.getNode(call.This)
 	if node == nil {
 		return goja.Null()
+	}
+	if owner := r.runtimeForCreationDocument(node.Doc); owner != nil && owner != r {
+		importedThis := owner.importParentValue(r, call.This)
+		importedArgs := make([]goja.Value, len(call.Arguments))
+		for i, argument := range call.Arguments {
+			importedArgs[i] = owner.importParentValue(r, argument)
+		}
+		result := owner.jsAttachShadow(goja.FunctionCall{This: importedThis, Arguments: importedArgs})
+		return r.importChildValue(owner, result, make(map[*goja.Object]*goja.Object), 0)
 	}
 
 	if !isValidShadowHost(node) {
@@ -589,16 +617,22 @@ func (r *Runtime) shadowRootFromValue(value goja.Value) (*dom.Node, *dom.ShadowR
 		if registered && host != nil && host.ShadowRoot != nil {
 			return host, host.ShadowRoot
 		}
-		return nil, nil
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for id, wrapper := range r.shadowRoots {
 		if wrapper == obj {
 			host := r.nodeRegistry[id]
+			r.mu.Unlock()
 			if host != nil {
 				return host, host.ShadowRoot
 			}
+			break
+		}
+	}
+	r.mu.Unlock()
+	if hostValue := obj.Get("host"); hostValue != nil && !goja.IsUndefined(hostValue) && !goja.IsNull(hostValue) {
+		if host := r.getNode(hostValue); host != nil && host.ShadowRoot != nil {
+			return host, host.ShadowRoot
 		}
 	}
 	return nil, nil

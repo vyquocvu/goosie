@@ -513,6 +513,7 @@ func (r *Runtime) setupProtoChain() {
 
 	r.installImageConstructor()
 	r.installAudioConstructor()
+	r.installDocumentPrototypeFactories()
 }
 
 func (r *Runtime) installCharacterDataAccessors() {
@@ -1064,6 +1065,19 @@ func (r *Runtime) ensureHTMLInterfaceConstructor(name string) {
 }
 
 func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
+	if node.CreationDoc != nil && (node.Type == dom.NodeText || node.Type == dom.NodeCDATASection || node.Type == dom.NodeComment || node.Type == dom.NodeProcessingInstruction) {
+		if owner := r.runtimeForCreationDocument(node.CreationDoc); owner != nil && owner != r {
+			if prototype := owner.protoForNodeWithoutCreationRedirect(node); prototype != nil {
+				if imported, ok := r.importChildValue(owner, prototype, make(map[*goja.Object]*goja.Object), 0).(*goja.Object); ok {
+					return imported
+				}
+			}
+		}
+	}
+	return r.protoForNodeWithoutCreationRedirect(node)
+}
+
+func (r *Runtime) protoForNodeWithoutCreationRedirect(node *dom.Node) *goja.Object {
 	if node.Element() && node.Namespace == dom.NSSVG {
 		return r.svgElementProto
 	}
@@ -2578,6 +2592,9 @@ func (r *Runtime) installNodeAccessors() {
 		}
 		if node.Doc == r.domDoc {
 			return r.wrapNode(&node.Doc.Node)
+		}
+		if owner := r.runtimeForCreationDocument(node.Doc); owner != nil && owner != r {
+			return r.importChildValue(owner, owner.wrapNode(&node.Doc.Node), make(map[*goja.Object]*goja.Object), 0)
 		}
 		return r.wrapDetachedDocument(node.Doc)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)

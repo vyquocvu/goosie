@@ -1004,6 +1004,9 @@ func (r *Runtime) customElementRegistryForDocument(doc *dom.Document) *CustomEle
 	if doc == r.domDoc {
 		return r.customElementRegistry
 	}
+	if owner := r.runtimeForCreationDocument(doc); owner != nil && owner != r {
+		return owner.customElementRegistryForDocument(doc)
+	}
 	if registry, associated := r.customElementDocumentRegistries[doc]; associated {
 		return registry
 	}
@@ -1031,6 +1034,12 @@ func (r *Runtime) associateScopedRegistryWithDocument(registry *CustomElementReg
 func (r *Runtime) associateParsedSubtreeWithRegistry(root *dom.Node, registry *CustomElementRegistry, preserveNull bool) {
 	if root == nil {
 		return
+	}
+	if registry != nil && registry.document != nil {
+		if owner := r.runtimeForCreationDocument(registry.document); owner != nil && owner != r {
+			owner.associateParsedSubtreeWithRegistry(root, registry, preserveNull)
+			return
+		}
 	}
 	if r.customElementNodeRegistries == nil {
 		r.customElementNodeRegistries = make(map[*dom.Node]*CustomElementRegistry)

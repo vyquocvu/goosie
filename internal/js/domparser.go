@@ -117,6 +117,7 @@ func (r *Runtime) parseHTMLString(src string, contextURL string) goja.Value {
 	markParsedScriptsStarted(&doc.Node)
 	r.queueInitialDetailsToggleEventsForDocument(doc)
 	r.setDetachedDocumentURL(doc, contextURL)
+	r.rememberFramelessDocument(doc)
 	return r.wrapDetachedDocument(doc)
 }
 
@@ -130,6 +131,7 @@ func (r *Runtime) parseXMLString(src string, mime string, contextURL string) goj
 	doc.IsDOMParserDocument = true
 	markParsedScriptsStarted(&doc.Node)
 	r.setDetachedDocumentURL(doc, contextURL)
+	r.rememberFramelessDocument(doc)
 	return r.wrapDetachedDocument(doc)
 }
 
@@ -399,6 +401,14 @@ func (r *Runtime) jsCreateAttribute(call goja.FunctionCall, ownerDocuments ...*d
 	if len(ownerDocuments) > 0 {
 		doc = ownerDocuments[0]
 	}
+	if owner := r.runtimeForCreationDocument(doc); owner != nil && owner != r {
+		importedArgs := make([]goja.Value, len(call.Arguments))
+		for i, argument := range call.Arguments {
+			importedArgs[i] = owner.importParentValue(r, argument)
+		}
+		result := owner.jsCreateAttribute(goja.FunctionCall{Arguments: importedArgs}, doc)
+		return r.importChildValue(owner, result, make(map[*goja.Object]*goja.Object), 0)
+	}
 	name := call.Argument(0).String()
 	if doc == nil || !doc.IsXML {
 		name = asciiLowerString(name)
@@ -415,6 +425,16 @@ func (r *Runtime) jsCreateAttribute(call goja.FunctionCall, ownerDocuments ...*d
 func (r *Runtime) jsCreateAttributeNS(call goja.FunctionCall, ownerDocuments ...*dom.Document) goja.Value {
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'createAttributeNS': 2 arguments required"))
+	}
+	if len(ownerDocuments) > 0 {
+		if owner := r.runtimeForCreationDocument(ownerDocuments[0]); owner != nil && owner != r {
+			importedArgs := make([]goja.Value, len(call.Arguments))
+			for i, argument := range call.Arguments {
+				importedArgs[i] = owner.importParentValue(r, argument)
+			}
+			result := owner.jsCreateAttributeNS(goja.FunctionCall{Arguments: importedArgs}, ownerDocuments[0])
+			return r.importChildValue(owner, result, make(map[*goja.Object]*goja.Object), 0)
+		}
 	}
 	namespace := ""
 	if value := call.Arguments[0]; value != nil && !goja.IsNull(value) && !goja.IsUndefined(value) {

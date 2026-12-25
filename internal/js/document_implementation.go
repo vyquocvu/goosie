@@ -16,6 +16,7 @@ func (r *Runtime) setupDocumentImplementation() {
 func (r *Runtime) domImplementationPrototype() *goja.Object {
 	if c := r.ifaceCtors["DOMImplementation"]; c != nil {
 		if proto, ok := c.Get("prototype").(*goja.Object); ok {
+			r.installDOMImplementationPrototypeMethods(proto)
 			return proto
 		}
 	}
@@ -24,23 +25,218 @@ func (r *Runtime) domImplementationPrototype() *goja.Object {
 		return r.vm.ToValue(true)
 	})
 	r.defineConstructor("DOMImplementation", proto)
+	r.installDOMImplementationPrototypeMethods(proto)
 	return proto
 }
 
 func (r *Runtime) installDOMImplementation(impl *goja.Object, owner *dom.Document) {
 	_ = impl.SetPrototype(r.domImplementationPrototype())
+	if r.domImplDocuments == nil {
+		r.domImplDocuments = make(map[*goja.Object]*dom.Document)
+	}
+	if impl != nil && owner != nil {
+		r.domImplDocuments[impl] = owner
+	}
 	_ = impl.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
 		return r.jsCreateHTMLDocument(call)
 	})
 	_ = impl.Set("createDocumentType", func(call goja.FunctionCall) goja.Value {
-		return r.createDocumentType(call, owner)
+		return r.createDocumentType(call, r.associatedDocumentFromImpl(call.This, owner))
 	})
 	_ = impl.Set("createDocument", func(call goja.FunctionCall) goja.Value {
 		return r.jsCreateXMLDocument(call, owner)
 	})
 }
 
+func (r *Runtime) allRealms() []*Runtime {
+	root := r.realmRoot()
+	if root == nil {
+		return nil
+	}
+	var realms []*Runtime
+	var visit func(current *Runtime)
+	visit = func(current *Runtime) {
+		if current == nil {
+			return
+		}
+		realms = append(realms, current)
+		for _, child := range current.iframeChildRuntimes {
+			visit(child)
+		}
+	}
+	visit(root)
+	return realms
+}
+
+func (r *Runtime) associatedDocumentFromImpl(this goja.Value, fallback *dom.Document) *dom.Document {
+	obj, ok := this.(*goja.Object)
+	if !ok || obj == nil {
+		return fallback
+	}
+	candidates := []*goja.Object{obj}
+	if source := r.iframeImportedParentValues[obj]; source != nil {
+		candidates = append(candidates, source)
+	}
+	if original, ok := r.iframeParentObjects[obj].(*goja.Object); ok && original != nil {
+		candidates = append(candidates, original)
+	}
+	for _, rt := range r.allRealms() {
+		if source := rt.iframeImportedParentValues[obj]; source != nil {
+			candidates = append(candidates, source)
+		}
+		if original, ok := rt.iframeParentObjects[obj].(*goja.Object); ok && original != nil {
+			candidates = append(candidates, original)
+		}
+	}
+	if alias := r.iframeImportedFunctionAliases[obj]; alias != nil {
+		candidates = append(candidates, alias)
+	}
+	for _, rt := range r.allRealms() {
+		for _, candidate := range candidates {
+			if doc := rt.domImplDocuments[candidate]; doc != nil {
+				return doc
+			}
+		}
+	}
+	if node := r.getNode(obj); node != nil && node.Type == dom.NodeDocument {
+		return node.Doc
+	}
+	return fallback
+}
+
+func (r *Runtime) documentFromThis(call goja.FunctionCall) *dom.Document {
+	obj, ok := call.This.(*goja.Object)
+	if !ok || obj == nil {
+		return r.domDoc
+	}
+	if source := r.iframeImportedParentValues[obj]; source != nil {
+		for _, rt := range r.allRealms() {
+			if node := rt.getNode(source); node != nil && node.Type == dom.NodeDocument && node.Doc != nil {
+				return node.Doc
+			}
+		}
+	}
+	if original, ok := r.iframeParentObjects[obj].(*goja.Object); ok && original != nil {
+		for _, rt := range r.allRealms() {
+			if node := rt.getNode(original); node != nil && node.Type == dom.NodeDocument && node.Doc != nil {
+				return node.Doc
+			}
+		}
+	}
+	if node := r.getNode(obj); node != nil && node.Type == dom.NodeDocument && node.Doc != nil {
+		return node.Doc
+	}
+	if realm := r.importedObjectRealm(obj); realm != nil && realm != r {
+		if node := realm.getNode(obj); node != nil && node.Type == dom.NodeDocument && node.Doc != nil {
+			return node.Doc
+		}
+	}
+	return r.domDoc
+}
+
+func (r *Runtime) installDocumentPrototypeFactories() {
+	if r.documentProto == nil {
+		return
+	}
+	proto := r.documentProto
+	_ = proto.Set("createTextNode", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		if doc == nil || len(call.Arguments) < 1 {
+			return goja.Null()
+		}
+		return r.wrapNode(doc.NewText(call.Argument(0).String()))
+	})
+	_ = proto.Set("createComment", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		if doc == nil {
+			return goja.Null()
+		}
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'createComment': 1 argument required"))
+		}
+		data := call.Argument(0)
+		if goja.IsUndefined(data) {
+			data = r.vm.ToValue("undefined")
+		}
+		return r.wrapNode(doc.NewComment(data.String()))
+	})
+	_ = proto.Set("createCDATASection", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'createCDATASection': 1 argument required"))
+		}
+		if doc == nil || !doc.IsXML {
+			panic(r.domError("NotSupportedError", "createCDATASection is not supported on HTML documents"))
+		}
+		data := call.Argument(0).String()
+		if strings.Contains(data, "]]>") {
+			panic(r.domError("InvalidCharacterError", "CDATA section data contains the CDATA section terminator"))
+		}
+		return r.wrapNode(doc.NewCDATASection(data))
+	})
+	_ = proto.Set("createProcessingInstruction", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		if len(call.Arguments) < 2 {
+			panic(r.vm.NewTypeError("Failed to execute 'createProcessingInstruction': 2 arguments required"))
+		}
+		if doc == nil {
+			panic(r.vm.NewTypeError("Failed to execute 'createProcessingInstruction': illegal invocation"))
+		}
+		target, data := call.Argument(0).String(), call.Argument(1).String()
+		if !validXMLQName(target) {
+			panic(r.domError("InvalidCharacterError", "The processing instruction target is not a valid XML name"))
+		}
+		if strings.Contains(data, "?>") {
+			panic(r.domError("InvalidCharacterError", "Processing instruction data must not contain ?>"))
+		}
+		return r.wrapNode(doc.NewProcessingInstruction(target, data))
+	})
+	_ = proto.Set("createDocumentFragment", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		if doc == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(doc.NewDocumentFragment())
+	})
+	_ = proto.Set("createAttribute", func(call goja.FunctionCall) goja.Value {
+		return r.jsCreateAttribute(call, r.documentFromThis(call))
+	})
+	_ = proto.Set("createAttributeNS", func(call goja.FunctionCall) goja.Value {
+		return r.jsCreateAttributeNS(call, r.documentFromThis(call))
+	})
+	_ = proto.Set("createElement", func(call goja.FunctionCall) goja.Value {
+		doc := r.documentFromThis(call)
+		return r.jsCreateElementInDocument(call, doc, r.customElementRegistryForDocument(doc))
+	})
+	_ = proto.Set("createElementNS", func(call goja.FunctionCall) goja.Value {
+		return r.jsCreateElementNSInDocument(call, r.documentFromThis(call))
+	})
+	_ = proto.Set("importNode", func(call goja.FunctionCall) goja.Value {
+		return r.jsImportNode(call, r.documentFromThis(call))
+	})
+	_ = proto.Set("adoptNode", func(call goja.FunctionCall) goja.Value {
+		return r.jsAdoptNode(call, r.documentFromThis(call))
+	})
+}
+
+func (r *Runtime) installDOMImplementationPrototypeMethods(proto *goja.Object) {
+	_ = proto.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
+		return r.jsCreateHTMLDocument(call)
+	})
+	_ = proto.Set("createDocumentType", func(call goja.FunctionCall) goja.Value {
+		doc := r.associatedDocumentFromImpl(call.This, r.domDoc)
+		return r.createDocumentType(call, doc)
+	})
+	_ = proto.Set("createDocument", func(call goja.FunctionCall) goja.Value {
+		doc := r.associatedDocumentFromImpl(call.This, r.domDoc)
+		return r.jsCreateXMLDocument(call, doc)
+	})
+}
+
 func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Document) goja.Value {
+	if associated := r.associatedDocumentFromImpl(call.This, nil); associated != nil {
+		owner = associated
+	}
 	if len(call.Arguments) < 2 {
 		panic(r.vm.NewTypeError("Failed to execute 'createDocument': 2 arguments required"))
 	}
@@ -113,6 +309,14 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 	if owner != nil {
 		created.ContentLanguage = owner.ContentLanguage
 	}
+	realmOwner := r.runtimeForCreationDocument(owner)
+	if realmOwner == nil {
+		realmOwner = r
+	}
+	realmOwner.rememberFramelessDocument(created)
+	if realmOwner != r {
+		return r.importChildValue(realmOwner, realmOwner.wrapDetachedDocument(created), make(map[*goja.Object]*goja.Object), 0)
+	}
 	return r.wrapDetachedDocument(created)
 }
 
@@ -140,6 +344,15 @@ func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	doc.CharacterSet = "UTF-8"
 	doc.ContentType = "text/html"
 	r.setDetachedDocumentURL(doc, "about:blank")
+	associated := r.associatedDocumentFromImpl(call.This, r.domDoc)
+	realmOwner := r.runtimeForCreationDocument(associated)
+	if realmOwner == nil {
+		realmOwner = r
+	}
+	realmOwner.rememberFramelessDocument(doc)
+	if realmOwner != r {
+		return r.importChildValue(realmOwner, realmOwner.wrapDetachedDocument(doc), make(map[*goja.Object]*goja.Object), 0)
+	}
 	return r.wrapDetachedDocument(doc)
 }
 

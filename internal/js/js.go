@@ -468,6 +468,8 @@ type Runtime struct {
 	pendingAsyncModules                []pendingAsyncModule
 	asyncModuleStarts                  map[string]time.Time
 	iframeChildRuntimes                map[*dom.Node]*Runtime
+	framelessDocumentRealms            map[*dom.Document]*Runtime
+	domImplDocuments                   map[*goja.Object]*dom.Document
 	iframeConnectedContexts            map[*dom.Node]bool
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
 	iframeParent                       *Runtime
@@ -3108,16 +3110,36 @@ func (r *Runtime) wrapNode(node *dom.Node) goja.Value {
 	if node == nil {
 		return goja.Null()
 	}
-	if node.Type != dom.NodeDocument && node.Doc != nil {
-		if frame := r.iframeForDocument(node.Doc); frame != nil {
-			if child := r.iframeChildRuntimes[frame]; child != nil && child.domDoc == node.Doc {
-				if source, ok := child.wrapNode(node).(*goja.Object); ok {
-					return r.importChildNode(child, source, node, make(map[*goja.Object]*goja.Object), 0)
-				}
+	if node.Type != dom.NodeDocument {
+		if owner := r.runtimeForNodeCreation(node); owner != nil && owner != r {
+			if source, ok := owner.wrapNodeLocal(node).(*goja.Object); ok {
+				return r.importChildNode(owner, source, node, make(map[*goja.Object]*goja.Object), 0)
 			}
 		}
 	}
 	return r.wrapNodeLocal(node)
+}
+
+func (r *Runtime) runtimeForNodeCreation(node *dom.Node) *Runtime {
+	if node == nil {
+		return nil
+	}
+	candidates := []*dom.Document{node.CreationDoc, node.Doc}
+	if node.TemplateHost != nil {
+		candidates = append(candidates, node.TemplateHost.CreationDoc, node.TemplateHost.Doc)
+	}
+	root := r.realmRoot()
+	if root == nil {
+		return nil
+	}
+	for _, doc := range candidates {
+		if doc != nil {
+			if owner := root.runtimeForDocument(doc); owner != nil {
+				return owner
+			}
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
@@ -3139,8 +3161,10 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 					}
 				}
 				if !upgraded && !constructing && !r.isFailedCustomElement(node) {
-					if prototype := r.protoForNode(node); prototype != nil && obj.Prototype() != prototype {
-						_ = obj.SetPrototype(prototype)
+					if owner := r.runtimeForNodeCreation(node); owner == nil || owner == r {
+						if prototype := r.protoForNode(node); prototype != nil && obj.Prototype() != prototype {
+							_ = obj.SetPrototype(prototype)
+						}
 					}
 				}
 			}

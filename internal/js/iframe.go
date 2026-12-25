@@ -1957,6 +1957,9 @@ func (r *Runtime) importChildNode(child *Runtime, source *goja.Object, node *dom
 				if frame := r.iframeForDocument(node.Doc); frame != nil {
 					return r.wrapIFrameDocument(frame)
 				}
+				if owner := r.runtimeForDocument(node.Doc); owner == r {
+					return r.wrapNode(&node.Doc.Node)
+				}
 			}
 			if property == "attributes" && node.Element() {
 				return r.attributesObject(node)
@@ -1993,6 +1996,14 @@ func (r *Runtime) importChildNode(child *Runtime, source *goja.Object, node *dom
 		child.iframeImportedParentValues = make(map[*goja.Object]*goja.Object)
 	}
 	child.iframeImportedParentValues[proxyObject] = source
+	if child.iframeParentObjects == nil {
+		child.iframeParentObjects = make(map[*goja.Object]goja.Value)
+	}
+	child.iframeParentObjects[proxyObject] = source
+	if r.iframeParentObjects == nil {
+		r.iframeParentObjects = make(map[*goja.Object]goja.Value)
+	}
+	r.iframeParentObjects[proxyObject] = source
 	if prototype := source.Prototype(); prototype != nil {
 		importedPrototype := r.importChildValue(child, prototype, seen, depth+1)
 		if importedPrototype != nil && !goja.IsUndefined(importedPrototype) && !goja.IsNull(importedPrototype) {
@@ -2044,6 +2055,14 @@ func (r *Runtime) existingParentNodeWrapper(child *Runtime, source *goja.Object,
 		child.iframeImportedParentValues = make(map[*goja.Object]*goja.Object)
 	}
 	child.iframeImportedParentValues[wrapper] = source
+	if child.iframeParentObjects == nil {
+		child.iframeParentObjects = make(map[*goja.Object]goja.Value)
+	}
+	child.iframeParentObjects[wrapper] = source
+	if r.iframeParentObjects == nil {
+		r.iframeParentObjects = make(map[*goja.Object]goja.Value)
+	}
+	r.iframeParentObjects[wrapper] = source
 	return wrapper
 }
 
@@ -2527,6 +2546,10 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 			child.iframeImportedParentValues = make(map[*goja.Object]*goja.Object)
 		}
 		child.iframeImportedParentValues[copy] = object
+		if r.iframeParentObjects == nil {
+			r.iframeParentObjects = make(map[*goja.Object]goja.Value)
+		}
+		r.iframeParentObjects[copy] = object
 		if sourcePrototype := object.Prototype(); sourcePrototype != nil {
 			importedPrototype := r.importChildValue(child, sourcePrototype, seen, depth+1)
 			if prototype, ok := importedPrototype.(*goja.Object); ok {
@@ -2828,6 +2851,9 @@ func (child *Runtime) importParentValue(parent *Runtime, value goja.Value) goja.
 				child.iframeImportedParentValues = make(map[*goja.Object]*goja.Object)
 			}
 			child.iframeImportedParentValues[object] = proxyObject
+			if child.iframeParentObjects == nil {
+				child.iframeParentObjects = make(map[*goja.Object]goja.Value)
+			}
 			child.iframeParentObjects[proxyObject] = value
 			child.rememberImportedObjectRealm(proxyObject, object, parent)
 		}
