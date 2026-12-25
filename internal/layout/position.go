@@ -376,11 +376,11 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	}
 	row := dir == style.FlexRow || dir == style.FlexRowReverse
 	mainSize, crossSize := parent.W, parent.H
-	mainChild := child.W + child.MarginLeft + child.MarginRight
-	crossChild := child.H + child.MarginTop + child.MarginBottom
+	mainChild := child.BorderW() + child.MarginLeft + child.MarginRight
+	crossChild := child.BorderH() + child.MarginTop + child.MarginBottom
 	if !row {
 		mainSize, crossSize = parent.H, parent.W
-		mainChild, crossChild = child.H+child.MarginTop+child.MarginBottom, child.W+child.MarginLeft+child.MarginRight
+		mainChild, crossChild = child.BorderH()+child.MarginTop+child.MarginBottom, child.BorderW()+child.MarginLeft+child.MarginRight
 	}
 	mainFree := mainSize - mainChild
 	crossFree := crossSize - crossChild
@@ -390,6 +390,8 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	}
 	if vertical && row {
 		reverse = s.WritingMode == "vertical-rl"
+	} else if vertical && !row && s.Direction == "rtl" {
+		reverse = !reverse
 	}
 	justify := normalizeAxis(s.JustifyContent)
 	var mainLead float32
@@ -466,11 +468,18 @@ func flexStaticOffsets(parent, child *Object) (float32, float32) {
 	if vertical && !row && s.WritingMode == "vertical-rl" {
 		crossReverse = !crossReverse
 	}
+	if vertical && row && s.Direction == "rtl" {
+		crossReverse = !crossReverse
+	}
 	alignReverse := !row && (s.Direction == "rtl" || vertical && s.WritingMode == "vertical-rl")
 	var crossLead float32
 	switch align {
 	case "center", "safe center", "unsafe center":
-		crossLead = crossFree / 2
+		if align == "safe center" && crossFree < 0 && !vertical {
+			crossLead = 0
+		} else {
+			crossLead = crossFree / 2
+		}
 	case "flex-start":
 		if row || vertical {
 			if crossReverse {
