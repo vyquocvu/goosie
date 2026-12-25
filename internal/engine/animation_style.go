@@ -224,6 +224,60 @@ func applyAnimatedProperty(cs *style.ComputedStyle, property, value string) bool
 		cs.EnsureRare().CounterSetRaw = v
 		cs.CounterSet = style.ParseCounterDecls(v, 0)
 		return true
+	case "font-family":
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return false
+		}
+		cs.FontFamilyRaw = v
+		cs.CustomFamily = ""
+		return true
+	case "font-kerning":
+		cs.EnsureRare().FontKerning = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-optical-sizing":
+		cs.EnsureRare().FontOpticalSizing = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-feature-settings":
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return false
+		}
+		cs.EnsureRare().FontFeatureSettings = v
+		return true
+	case "font-synthesis":
+		cs.EnsureRare().FontSynthesis = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-synthesis-weight":
+		cs.EnsureRare().FontSynthesisWeight = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-synthesis-style":
+		cs.EnsureRare().FontSynthesisStyle = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-synthesis-small-caps":
+		cs.EnsureRare().FontSynthesisSmallCaps = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-synthesis-position":
+		cs.EnsureRare().FontSynthesisPosition = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-caps":
+		cs.EnsureRare().FontVariantCaps = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-ligatures":
+		cs.EnsureRare().FontVariantLigatures = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-east-asian":
+		cs.EnsureRare().FontVariantEastAsian = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-alternates":
+		cs.EnsureRare().FontVariantAlternates = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-position":
+		cs.EnsureRare().FontVariantPosition = strings.ToLower(strings.TrimSpace(value))
+		return true
+	case "font-variant-numeric":
+		cs.FontVariantNumeric = strings.ToLower(strings.TrimSpace(value))
+		return true
 	}
 	return false
 }

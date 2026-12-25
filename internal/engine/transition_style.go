@@ -55,6 +55,10 @@ func (s *Session) syncTransitions(previous, next map[dom.NodeID]*style.ComputedS
 var discreteTransitionProperties = []string{
 	"counter-increment", "counter-reset", "counter-set",
 	"list-style-position", "list-style-type",
+	"font-family", "font-kerning", "font-optical-sizing", "font-feature-settings",
+	"font-synthesis", "font-synthesis-small-caps", "font-synthesis-style", "font-synthesis-weight", "font-synthesis-position",
+	"font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
+	"font-variant-ligatures", "font-variant-numeric", "font-variant-position",
 }
 
 func (s *Session) syncDiscreteTransitions(id dom.NodeID, oldCS, newCS *style.ComputedStyle, now time.Time) {
@@ -171,6 +175,10 @@ func (s *Session) inFlightStyle(id dom.NodeID, cs *style.ComputedStyle, now time
 	ensure := func() *style.ComputedStyle {
 		if clone == nil {
 			c := *cs
+			if cs.Rare != nil {
+				rare := *cs.Rare
+				c.Rare = &rare
+			}
 			clone = &c
 		}
 		return clone
