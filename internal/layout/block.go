@@ -1174,6 +1174,42 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 	return false
 }
 
+func flexPctFixedTableW(a *Arena, id ObjectID, containerW float32) float32 {
+	best := float32(-1)
+	var walk func(cid ObjectID, trail float32)
+	walk = func(cid ObjectID, trail float32) {
+		for kid := a.Get(cid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+			k := a.Get(kid)
+			if k.Style == nil || k.Style.Display == style.DisplayNone || isOutOfFlow(k.Style) || k.Style.Float != style.FloatNone {
+				continue
+			}
+			if (k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable) && k.Style.TableLayout == "fixed" && isPctLength(k.Style.Width) {
+				w := resolvePct(k.Style.Width, containerW)
+				if w < 0 {
+					continue
+				}
+				outer := w
+				if k.Style.BoxSizing != style.BoxSizingBorderBox {
+					outer += k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
+				}
+				if total := trail + k.MarginLeft + k.MarginRight + outer; total > best {
+					best = total
+				}
+				continue
+			}
+			if !isBlock(k) || atomicInlineLevel(k.Style) || blockifiesChildren(k.Style) {
+				continue
+			}
+			if k.Style.WidthCalc.Set || k.Style.Width >= 0 || isPctLength(k.Style.Width) {
+				continue
+			}
+			walk(kid, trail+k.MarginLeft+k.BorderLeft+k.PaddingLeft+k.MarginRight+k.BorderRight+k.PaddingRight)
+		}
+	}
+	walk(id, 0)
+	return best
+}
+
 func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 	obj := a.Get(id)
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
@@ -1364,6 +1400,10 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 					items[i].blockKids = true
 				}
 			}
+		}
+		if candidate := flexPctFixedTableW(a, items[i].id, contentW); candidate > contentWidth {
+			contentWidth = candidate
+			items[i].blockKids = true
 		}
 		if flexWritingVertical(it.Style) && inlineVerticalEligible(a, items[i].id) && it.Style.Width < 0 && !isPctLength(it.Style.Width) && !it.Style.WidthCalc.Set {
 			if w := verticalLineBlockExtent(a, items[i].id); w > 0 {

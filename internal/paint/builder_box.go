@@ -84,6 +84,9 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if isViewportFixed {
 		inheritedClip = nil
 	}
+	if inheritedClip != nil && inheritedClip.Empty() {
+		return
+	}
 
 	effective := inheritedOpacity
 	groupOpacity := float32(0)

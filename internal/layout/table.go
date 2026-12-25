@@ -155,6 +155,15 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		obj = a.Get(id)
 		obj.W = contentW
+	} else if captionContent > 0 && pctLen(a, s.Width, containingW) < 0 && !tableHasRows(a, id) {
+		if shrunk := captionContent - contentExtra; shrunk < contentW {
+			contentW = shrunk
+			if contentW < 0 {
+				contentW = 0
+			}
+			obj = a.Get(id)
+			obj.W = contentW
+		}
 	}
 	captionInlineBase := float32(-1)
 	if verticalTable {
@@ -261,6 +270,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	if colCount == 0 || len(rows) == 0 {
 		emptyTableSize(a, id, s, containingW, captionH)
+		if captionContent > 0 && pctLen(a, s.Width, containingW) < 0 {
+			a.Get(id).W = contentW
+		}
 		return a.Get(id).H
 	}
 
@@ -313,6 +325,16 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if min := sumOf(colMin); min > available {
 			available = min
+		}
+	} else if s.TableLayout == "fixed" {
+		fixedSum := float32(0)
+		for i := range colFixed {
+			if colFixed[i] {
+				fixedSum += colMax[i]
+			}
+		}
+		if fixedSum > available {
+			available = fixedSum
 		}
 	} else if min := sumOf(colMin); min > available {
 		available = min
@@ -991,6 +1013,28 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	obj.H = height
 	return height
+}
+
+func tableHasRows(a *Arena, id ObjectID) bool {
+	for kid := a.Get(id).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		k := a.Get(kid)
+		if k.Style == nil || k.Style.Display == style.DisplayNone {
+			continue
+		}
+		switch k.Style.Display {
+		case style.DisplayTableRow:
+			return true
+		case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+			if tableHasRows(a, kid) {
+				return true
+			}
+		default:
+			if k.flags&flagAnonymous != 0 && tableHasRows(a, kid) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func emptyTableSize(a *Arena, id ObjectID, s *style.ComputedStyle, containingW, captionH float32) {
