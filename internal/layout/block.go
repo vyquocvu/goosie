@@ -684,8 +684,27 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 						if h <= 0 {
 							h = 1
 						}
-						if l, av := bc.spanAt(contentY+y+topMargin.value(), h); av > 0 && (l > 0 || av < contentW) {
+						top := contentY + y + topMargin.value()
+						if l, av := bc.spanAt(top, h); av > 0 && (l > 0 || av < contentW) {
 							lead, avail = l, av
+						}
+						if resolveBoxWidth(a, k.Style, contentW) >= 0 {
+							outer := k.MarginLeft + k.MarginRight + k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
+							for outer > avail+0.5 {
+								bottom := float32(0)
+								for _, f := range intrs {
+									if f.y1 > top && f.y0 < top+h && (bottom == 0 || f.y1 < bottom) {
+										bottom = f.y1
+									}
+								}
+								if bottom <= top {
+									break
+								}
+								y = bottom - contentY - topMargin.value()
+								top = bottom
+								l, av := bc.spanAt(top, h)
+								lead, avail = l, av
+							}
 						}
 					}
 					releaseFloatIntrusions(intrBuf)
@@ -1348,7 +1367,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		k.DefiniteH = -1
 		k.flags &^= flagFlexSized
-		if k.Style.Visibility == "collapse" && obj.Style.FlexWrap == style.FlexNowrap {
+		if k.Style.Visibility == "collapse" {
 			collapsedIDs = append(collapsedIDs, kid)
 			continue
 		}
@@ -1520,6 +1539,15 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		it.W = contentWidth
 		items[i].basis = contentWidth + it.PaddingLeft + it.PaddingRight + it.BorderLeft + it.BorderRight
+		if it.Style != nil {
+			switch it.Style.Display {
+			case style.DisplayFlex, style.DisplayInlineFlex, style.DisplayGrid, style.DisplayInlineGrid, style.DisplayTable, style.DisplayInlineTable:
+				items[i].blockKids = true
+			}
+		}
+		if hasBlockChild(a, items[i].id) {
+			items[i].blockKids = true
+		}
 		items[i].measured = !items[i].blockKids
 		items[i].srcX = srcX
 		items[i].contentW = contentWidth

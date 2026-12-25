@@ -3498,7 +3498,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 				}
 			}
 			if own := declaredOuterW(k.Style); own >= 0 {
-				if k.Style.Width > 0 || k.Style.WidthCalc.Set {
+				if k.Style.Width >= 0 || k.Style.WidthCalc.Set {
 					subMax = own
 					subMin = own
 				} else {
