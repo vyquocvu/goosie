@@ -326,9 +326,9 @@ func srgbFloatToOklabU(r, g, b float64) (float64, float64, float64) {
 	l_ := math.Cbrt(l)
 	m_ := math.Cbrt(m)
 	s_ := math.Cbrt(s)
-	return 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_,
-		1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_,
-		0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
+	return 0.21045426827458127*l_ + 0.7936177747300267*m_ - 0.0040720430046080345*s_,
+		1.977998532388508*l_ - 2.428592241936286*m_ + 0.45059370954777794*s_,
+		0.025904042487658187*l_ + 0.7827717124269178*m_ - 0.808675754914576*s_
 }
 
 func polarFromRect(L, a, b float64) (float64, float64, float64) {
@@ -526,9 +526,9 @@ func linearSRGBToOklabU(lr, lg, lb float64) (float64, float64, float64) {
 	l_ := math.Cbrt(l)
 	m_ := math.Cbrt(m)
 	s_ := math.Cbrt(s)
-	return 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_,
-		1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_,
-		0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
+	return 0.21045426827458127*l_ + 0.7936177747300267*m_ - 0.0040720430046080345*s_,
+		1.977998532388508*l_ - 2.428592241936286*m_ + 0.45059370954777794*s_,
+		0.025904042487658187*l_ + 0.7827717124269178*m_ - 0.808675754914576*s_
 }
 
 func floatColorToXYZ65(fc floatColor) ([3]float64, bool) {
@@ -973,7 +973,7 @@ func parseFloatColor(value string) (floatColor, bool) {
 			return floatColor{}, false
 		}
 		if !lm {
-			l = clampRange(l, 0, 100)
+			l = clampLightness(l, 100, -1)
 		}
 		fc.v = [3]float64{l, av, bv}
 		fc.missing = [3]bool{lm, am, bm}
@@ -989,7 +989,7 @@ func parseFloatColor(value string) (floatColor, bool) {
 			return floatColor{}, false
 		}
 		if !lm {
-			l = clampRange(l, 0, 100)
+			l = clampLightness(l, 100, -1)
 		}
 		if !cm && cv < 0 {
 			cv = 0
@@ -1008,7 +1008,7 @@ func parseFloatColor(value string) (floatColor, bool) {
 			return floatColor{}, false
 		}
 		if !lm {
-			l = clampRange(l, 0, 1)
+			l = clampLightness(l, 1, -0.1)
 		}
 		fc.v = [3]float64{l, av, bv}
 		fc.missing = [3]bool{lm, am, bm}
@@ -1024,7 +1024,7 @@ func parseFloatColor(value string) (floatColor, bool) {
 			return floatColor{}, false
 		}
 		if !lm {
-			l = clampRange(l, 0, 1)
+			l = clampLightness(l, 1, -0.1)
 		}
 		if !cm && cv < 0 {
 			cv = 0
@@ -1463,6 +1463,14 @@ func anyMissing(m [3]bool) bool {
 }
 
 func serializeFloatColor(fc floatColor) string {
+	return serializeFloatColorFmt(fc, formatColorNumber)
+}
+
+func serializePreciseFloatColor(fc floatColor) string {
+	return serializeFloatColorFmt(fc, formatPreciseColorNumber)
+}
+
+func serializeFloatColorFmt(fc floatColor, formatColorNumber func(float64) string) string {
 	suffix := ""
 	if fc.aMissing {
 		suffix = " / none"
@@ -1898,6 +1906,11 @@ func specifiedColorComponentMode(value string, preserveDecimal bool) (string, bo
 		}
 	}
 	if strings.HasPrefix(lower, "lab(") || strings.HasPrefix(lower, "lch(") || strings.HasPrefix(lower, "oklab(") || strings.HasPrefix(lower, "oklch(") || strings.HasPrefix(lower, "color(") {
+		if preserveDecimal && !strings.Contains(lower, "calc(") {
+			if fc, ok := parseFloatColor(s); ok {
+				return serializePreciseFloatColor(fc), true
+			}
+		}
 		if canon, ok := CanonicalSpecifiedColor(s); ok {
 			return canon, true
 		}

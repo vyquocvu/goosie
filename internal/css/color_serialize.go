@@ -37,6 +37,39 @@ func formatColorNumber(v float64) string {
 	return s
 }
 
+func clampLightness(v, max, neg float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	if v < neg {
+		return 0
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+func formatPreciseColorNumber(v float64) string {
+	if math.IsNaN(v) {
+		return "0"
+	}
+	if math.IsInf(v, 1) {
+		return "calc(infinity)"
+	}
+	if math.IsInf(v, -1) {
+		return "calc(-infinity)"
+	}
+	if parsed, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 15, 64), 64); err == nil {
+		v = parsed
+	}
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	if s == "-0" {
+		return "0"
+	}
+	return s
+}
+
 func evalNumericToken(token string) (float64, bool) {
 	token = strings.TrimSpace(token)
 	if token == "none" {
@@ -514,7 +547,7 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 				v = 0
 			}
 			if v < min {
-				v = min
+				v = 0
 			}
 			if v > max {
 				v = max
@@ -546,7 +579,7 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := spec(fields[0], 100, 0, 100, true)
+		l, ok1 := spec(fields[0], 100, -1, 100, true)
 		a, ok2 := spec(fields[1], 125, 0, 0, false)
 		b, ok3 := spec(fields[2], 125, 0, 0, false)
 		if !ok1 || !ok2 || !ok3 {
@@ -557,7 +590,7 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := spec(fields[0], 100, 0, 100, true)
+		l, ok1 := spec(fields[0], 100, -1, 100, true)
 		c, ok2 := spec(fields[1], 150, 0, math.MaxFloat64, true)
 		h, ok3 := specHue(fields[2])
 		if !ok1 || !ok2 || !ok3 {
@@ -568,7 +601,7 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := spec(fields[0], 1, 0, 1, true)
+		l, ok1 := spec(fields[0], 1, -0.1, 1, true)
 		a, ok2 := spec(fields[1], 0.4, 0, 0, false)
 		b, ok3 := spec(fields[2], 0.4, 0, 0, false)
 		if !ok1 || !ok2 || !ok3 {
@@ -579,7 +612,7 @@ func CanonicalSpecifiedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := spec(fields[0], 1, 0, 1, true)
+		l, ok1 := spec(fields[0], 1, -0.1, 1, true)
 		c, ok2 := spec(fields[1], 0.4, 0, math.MaxFloat64, true)
 		h, ok3 := specHue(fields[2])
 		if !ok1 || !ok2 || !ok3 {
@@ -1106,7 +1139,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 			return "calc(infinity)", true
 		}
 		if v < min || math.IsInf(v, -1) {
-			v = min
+			v = 0
 		}
 		if v > max {
 			v = max
@@ -1183,7 +1216,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := clamped(fields[0], 0, 100, 100)
+		l, ok1 := clamped(fields[0], -1, 100, 100)
 		a, ok2 := channel(fields[1], 125)
 		b, ok3 := channel(fields[2], 125)
 		if !ok1 || !ok2 || !ok3 {
@@ -1194,7 +1227,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := clamped(fields[0], 0, 100, 100)
+		l, ok1 := clamped(fields[0], -1, 100, 100)
 		c, ok2 := clamped(fields[1], 0, math.MaxFloat64, 150)
 		h, ok3 := hue(fields[2])
 		if !ok1 || !ok2 || !ok3 {
@@ -1205,7 +1238,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := clamped(fields[0], 0, 1, 1)
+		l, ok1 := clamped(fields[0], -0.1, 1, 1)
 		a, ok2 := channel(fields[1], 0.4)
 		b, ok3 := channel(fields[2], 0.4)
 		if !ok1 || !ok2 || !ok3 {
@@ -1216,7 +1249,7 @@ func CanonicalComputedColor(value string) (string, bool) {
 		if len(fields) != 3 {
 			return "", false
 		}
-		l, ok1 := clamped(fields[0], 0, 1, 1)
+		l, ok1 := clamped(fields[0], -0.1, 1, 1)
 		c, ok2 := clamped(fields[1], 0, math.MaxFloat64, 0.4)
 		h, ok3 := hue(fields[2])
 		if !ok1 || !ok2 || !ok3 {
