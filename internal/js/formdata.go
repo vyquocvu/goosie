@@ -68,7 +68,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 2 {
 			return goja.Undefined()
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		filename := ""
 		if len(call.Arguments) > 2 && !goja.IsUndefined(call.Argument(2)) {
 			filename = call.Argument(2).String()
@@ -82,7 +82,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 2 {
 			return goja.Undefined()
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		entry := r.makeFormDataEntry(name, call.Argument(1), "")
 		if len(call.Arguments) > 2 && !goja.IsUndefined(call.Argument(2)) {
 			entry = r.makeFormDataEntry(name, call.Argument(1), call.Argument(2).String())
@@ -103,7 +103,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 1 {
 			return goja.Null()
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		for _, e := range list.entries {
 			if e.name == name {
 				return r.formDataValue(e)
@@ -116,7 +116,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 1 {
 			return r.vm.NewArray()
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		arr := r.vm.NewArray()
 		i := 0
 		for _, e := range list.entries {
@@ -132,7 +132,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 1 {
 			return r.vm.ToValue(false)
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		for _, e := range list.entries {
 			if e.name == name {
 				return r.vm.ToValue(true)
@@ -145,7 +145,7 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 		if len(call.Arguments) < 1 {
 			return goja.Undefined()
 		}
-		name := call.Arguments[0].String()
+		name := toUSVString(call.Arguments[0].String())
 		filtered := make([]formDataEntry, 0, len(list.entries))
 		for _, e := range list.entries {
 			if e.name != name {
@@ -227,6 +227,8 @@ func (r *Runtime) newFormDataObject(list *formDataList) *goja.Object {
 }
 
 func (r *Runtime) makeFormDataEntry(name string, value goja.Value, filename string) formDataEntry {
+	name = toUSVString(name)
+	filename = toUSVString(filename)
 	if object, ok := value.(*goja.Object); ok {
 		if file := r.fileValues[object]; file != nil {
 			if file.isFile && filename == "" {
@@ -238,7 +240,7 @@ func (r *Runtime) makeFormDataEntry(name string, value goja.Value, filename stri
 			return formDataEntry{name: name, file: r.makeBlob(r.vm.NewObject(), file.data, file.typeValue, true, filename, timeNowMillis())}
 		}
 	}
-	return formDataEntry{name: name, value: value.String()}
+	return formDataEntry{name: name, value: toUSVString(value.String())}
 }
 
 func (r *Runtime) formDataValue(entry formDataEntry) goja.Value {
@@ -484,6 +486,12 @@ func (r *Runtime) formDataEntries(form, submitter *dom.Node) []formDataEntry {
 			formDataEntry{name: name + ".x", value: "0"},
 			formDataEntry{name: name + ".y", value: "0"},
 		)
+	}
+	for i := range entries {
+		entries[i].name = toUSVString(entries[i].name)
+		if entries[i].file == nil {
+			entries[i].value = toUSVString(entries[i].value)
+		}
 	}
 	return entries
 }

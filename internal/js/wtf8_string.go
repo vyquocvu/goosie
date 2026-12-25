@@ -53,6 +53,29 @@ func encodeWTF8(units []uint16) string {
 	return string(buf)
 }
 
+func toUSVString(s string) string {
+	if !wtf8HasSurrogate(s) && utf8.ValidString(s) {
+		return s
+	}
+	buf := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if i+2 < len(s) && s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+			buf = utf8.AppendRune(buf, '\uFFFD')
+			i += 3
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size <= 1 {
+			buf = utf8.AppendRune(buf, '\uFFFD')
+			i++
+			continue
+		}
+		buf = append(buf, s[i:i+size]...)
+		i += size
+	}
+	return string(buf)
+}
+
 func (r *Runtime) wtf8StringValue(s string) goja.Value {
 	if !wtf8HasSurrogate(s) {
 		return r.vm.ToValue(s)

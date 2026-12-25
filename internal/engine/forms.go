@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 )
@@ -40,7 +41,44 @@ func collectFormData(form, submitter *dom.Node, files FileSource) []FormData {
 	}
 	var data []FormData
 	collectFromNode(formTreeRoot(form), form, submitter, files, &data)
+	for i := range data {
+		data[i].Name = toUSVString(data[i].Name)
+		data[i].Value = toUSVString(data[i].Value)
+		if data[i].File != nil {
+			data[i].File.Filename = toUSVString(data[i].File.Filename)
+		}
+	}
 	return data
+}
+
+func toUSVString(s string) string {
+	hasSurrogate := false
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+			hasSurrogate = true
+			break
+		}
+	}
+	if !hasSurrogate && utf8.ValidString(s) {
+		return s
+	}
+	buf := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if i+2 < len(s) && s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+			buf = utf8.AppendRune(buf, '\uFFFD')
+			i += 3
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size <= 1 {
+			buf = utf8.AppendRune(buf, '\uFFFD')
+			i++
+			continue
+		}
+		buf = append(buf, s[i:i+size]...)
+		i += size
+	}
+	return string(buf)
 }
 
 func formTreeRoot(form *dom.Node) *dom.Node {
