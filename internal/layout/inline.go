@@ -2107,6 +2107,19 @@ func boxOfAtomic(a *Arena, id ObjectID, sm strutMetrics) atomicBox {
 		b.below = k.MarginBottom
 		return b
 	}
+	if b.align == atomicOnBaseline {
+		if base, ok := objectBaseline(a, id, true); ok {
+			below := b.extent - (k.MarginTop + base)
+			if below < 0 {
+				below = 0
+			}
+			if below > b.extent {
+				below = b.extent
+			}
+			b.below = below
+			return b
+		}
+	}
 	asc, desc, lineH := fontHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
 	_, below := strutSplit(asc, desc, lineH)
 	b.below = below + k.PaddingBottom + k.BorderBottom + k.MarginBottom

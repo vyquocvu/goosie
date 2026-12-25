@@ -505,7 +505,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 					}
 					continue
 				}
-				if atomicInlineLevel(k.Style) && k.Style.Display != style.DisplayInlineTable {
+				if atomicInlineLevel(k.Style) {
 					if hasInlineRuns {
 						closeRow()
 						continue
@@ -3343,6 +3343,9 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				items[i].baseBS = off
 				items[i].vertBase = true
+				if bw := it.BorderW(); bw > items[i].crossW {
+					items[i].crossW = bw
+				}
 			}
 		} else if flexWritingVertical(obj.Style) {
 			if kind := flexBaselineKind(items[i].align); kind != flexBaselineNone {
@@ -3589,6 +3592,56 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 			lastGroups[lineOf[i]].add(asc, desc)
 		} else {
 			firstGroups[lineOf[i]].add(asc, desc)
+		}
+	}
+
+	if resolveBoxWidth(a, obj.Style, containingW) < 0 {
+		expanded := false
+		for l := 0; l < lineCount; l++ {
+			for _, g := range []baselineGroup{vertFirstGroups[l][0], vertFirstGroups[l][1], vertLastGroups[l][0], vertLastGroups[l][1]} {
+				if g.any && g.ascent+g.descent > lineCross[l] {
+					lineCross[l] = g.ascent + g.descent
+					expanded = true
+				}
+			}
+		}
+		if expanded {
+			crossUsed = 0
+			for _, h := range lineCross {
+				crossUsed += h
+			}
+			if lineCount > 1 {
+				crossUsed += crossGap * float32(lineCount-1)
+			}
+			if crossUsed > contentW {
+				contentW = crossUsed
+				if a.Get(id).flags&flagFlexSized == 0 {
+					a.Get(id).W = contentW
+					clampWidth(a, a.Get(id), containingW)
+					contentW = a.Get(id).W
+				}
+			}
+			crossUsed = 0
+			for _, h := range lineCross {
+				crossUsed += h
+			}
+			if lineCount > 1 {
+				crossUsed += crossGap * float32(lineCount-1)
+			}
+			crossRemaining = contentW - crossUsed
+			if crossRemaining < 0 {
+				crossRemaining = 0
+			}
+			crossLead, crossTrackGap = distributeFlex(alignContentMode(obj.Style.AlignContent, wrapReverse), linesFromRight, crossRemaining, crossGap, lineCount)
+			x = contentX + crossLead
+			for order := 0; order < lineCount; order++ {
+				l := order
+				if linesFromRight {
+					l = lineCount - 1 - order
+				}
+				lineX[l] = x
+				x += lineCross[l] + crossTrackGap
+			}
 		}
 	}
 

@@ -606,6 +606,12 @@ func dominantBlockBaseline(a *Arena, o *Object, last bool) float32 {
 func synthesizedBlockBaseline(s *style.ComputedStyle, boxW float32, last bool) float32 {
 	if writingSide(s) != 0 {
 		if s.TextOrientation == "sideways" || s.WritingMode == "sideways-rl" || s.WritingMode == "sideways-lr" {
+			if writingSide(s) == 2 {
+				if last {
+					return 0
+				}
+				return boxW
+			}
 			if last {
 				return boxW
 			}
@@ -760,17 +766,27 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		return 0, false
 	}
 	side := writingSide(k.Style)
-	if k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible {
-		if side == 0 {
-			return 0, false
+	overflow := k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible
+	if overflow && side == 0 {
+		return 0, false
+	}
+	clampOff := func(v float32) float32 {
+		if !overflow {
+			return v
 		}
-		if last {
-			return 0, true
+		if v < 0 {
+			return 0
 		}
-		return k.BorderW(), true
+		if v > k.BorderW() {
+			return k.BorderW()
+		}
+		return v
 	}
 	if side != 0 && (k.Style.Display == style.DisplayTable || k.Style.Display == style.DisplayInlineTable) {
 		if v, ok := tableBlockBaselineOffset(a, id, last); ok {
+			if overflow {
+				return clampOff(v), true
+			}
 			return v, true
 		}
 	}
@@ -786,10 +802,10 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		}
 		if hasInFlowLineBoxes(a, id) {
 			if last && k.flags&flagHasLastBaseline != 0 {
-				return edge + dominantBlockBaseline(a, k, true), true
+				return clampOff(edge + dominantBlockBaseline(a, k, true)), true
 			}
 			if !last && k.flags&flagHasBaseline != 0 {
-				return edge + dominantBlockBaseline(a, k, false), true
+				return clampOff(edge + dominantBlockBaseline(a, k, false)), true
 			}
 		}
 	}
@@ -824,9 +840,13 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		nodeBSEdge := k.X
 		if side == 2 {
 			nodeBSEdge = k.X + k.BorderW()
-			return nodeBSEdge - baseX
+			off = nodeBSEdge - baseX + c.MarginTop
+		} else if side == 1 {
+			off = baseX - nodeBSEdge + c.MarginTop
+		} else {
+			off = baseX - nodeBSEdge
 		}
-		return baseX - nodeBSEdge
+		return off
 	}
 	if k.Style.Display == style.DisplayFlex || k.Style.Display == style.DisplayInlineFlex {
 		if k.Style.FlexDirection == style.FlexRow || k.Style.FlexDirection == style.FlexRowReverse {
@@ -846,6 +866,15 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		if !last {
 			break
 		}
+	}
+	if overflow && side != 0 {
+		if !found {
+			if last {
+				return 0, true
+			}
+			return k.BorderW(), true
+		}
+		return clampOff(off), true
 	}
 	if !found && !hasKids {
 		if side == 0 || (k.W == 0 && k.H == 0) {
