@@ -52,6 +52,7 @@ type ActiveAnimation struct {
 	hasHold   bool
 	hold      time.Duration
 	started   bool
+	pinned    bool
 }
 
 type AnimationController struct {
@@ -155,6 +156,25 @@ func (ac *AnimationController) CancelExcept(nodeID dom.NodeID, keep map[string]b
 		kept = append(kept, a)
 	}
 	ac.active = kept
+}
+
+func (ac *AnimationController) HasUnpinnedNode(nodeID dom.NodeID) bool {
+	for i := range ac.active {
+		if ac.active[i].NodeID == nodeID && !ac.active[i].pinned {
+			return true
+		}
+	}
+	return false
+}
+
+func (ac *AnimationController) PinUnpinned(now time.Time) {
+	for i := range ac.active {
+		a := &ac.active[i]
+		if !a.pinned {
+			a.StartTime = now
+			a.pinned = true
+		}
+	}
 }
 
 func (ac *AnimationController) SetPlayState(nodeID dom.NodeID, name, state string) {

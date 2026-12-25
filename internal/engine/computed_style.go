@@ -103,7 +103,8 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	}
 	now := time.Now()
 	s.syncNodeAnimations(n.ID, cs, now)
-	if s.Animations != nil {
+	if s.Animations != nil && s.Animations.HasUnpinnedNode(n.ID) {
+		s.Animations.PinUnpinned(now)
 		s.Animations.Update(now)
 	}
 	if display, applied := s.inFlightStyle(n.ID, cs, now); applied {

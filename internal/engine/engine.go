@@ -4575,6 +4575,7 @@ func (s *Session) TickAnimations(now time.Time) bool {
 	if s.Animations == nil {
 		return false
 	}
+	s.Animations.PinUnpinned(now)
 	active := s.Animations.Update(now)
 	return active
 }
