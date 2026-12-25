@@ -1044,18 +1044,23 @@ func placeVerticalLines(a *Arena, id ObjectID, lines []lineBox, sm strutMetrics,
 }
 
 func verticalMaxContentBlock(a *Arena, id ObjectID) float32 {
-	block, _ := verticalContentExtents(a, id)
+	block, _ := verticalContentExtents(a, id, false)
 	return block
 }
 
 func verticalMaxContentInline(a *Arena, id ObjectID) float32 {
-	_, inline := verticalContentExtents(a, id)
+	_, inline := verticalContentExtents(a, id, false)
 	return inline
 }
 
-func verticalContentExtents(a *Arena, id ObjectID) (float32, float32) {
+func verticalLineBlockExtent(a *Arena, id ObjectID) float32 {
+	block, _ := verticalContentExtents(a, id, true)
+	return block
+}
+
+func verticalContentExtents(a *Arena, id ObjectID, genericOnly bool) (float32, float32) {
 	obj := a.Get(id)
-	if inlineVerticalEligible(a, id) {
+	if !genericOnly && inlineVerticalEligible(a, id) {
 		if srcX, right, ok := inlineExtent(a, id); ok && right > srcX {
 			return right - srcX, obj.H
 		}
