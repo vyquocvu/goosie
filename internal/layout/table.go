@@ -750,6 +750,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		case style.IntrinsicSizeMinContent:
 			natural = sumOf(colMin)
 		case style.IntrinsicSizeMaxContent:
+			if floor := captionContent - contentExtra; floor > natural {
+				natural = floor
+			}
 		default:
 			if percentSum >= 1 && intrinsic == style.IntrinsicSizeNone && !s.WidthStretch && !verticalTable {
 				natural = available
@@ -803,6 +806,12 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			if natural > capW {
 				natural = capW
+			}
+			if floor := captionContent - contentExtra; floor > natural {
+				natural = floor
+				if natural > capW {
+					natural = capW
+				}
 			}
 		}
 		available = natural
@@ -1071,13 +1080,62 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			if s.BorderCollapse {
 				cellW += cell.Style.UsedBorderWidths()[1]
 			}
+			cellPctBase := available + gaps
+			if !s.BorderCollapse {
+				cellPctBase -= 2 * spacingH
+			}
+			if cellPctBase < 0 {
+				cellPctBase = 0
+			}
 			resolveBoxSizes(a, cell, cellW, definiteH(a, cell.Parent))
+			if cell.Style != nil {
+				oldPadT, oldPadB := cell.PaddingTop, cell.PaddingBottom
+				cell.PaddingLeft = pctLen(a, cell.Style.PaddingLeft, cellPctBase)
+				cell.PaddingRight = pctLen(a, cell.Style.PaddingRight, cellPctBase)
+				cell.PaddingTop = pctLen(a, cell.Style.PaddingTop, cellPctBase)
+				cell.PaddingBottom = pctLen(a, cell.Style.PaddingBottom, cellPctBase)
+				if cell.DefiniteH >= 0 && borderBoxHeight(a, cell.Style) {
+					cell.DefiniteH -= (cell.PaddingTop + cell.PaddingBottom) - (oldPadT + oldPadB)
+					if cell.DefiniteH < 0 {
+						cell.DefiniteH = 0
+					}
+					cell.H = cell.DefiniteH
+				}
+			}
 			if cell.DefiniteH >= 0 {
 				rowAuto[ri] = false
 			}
 			cell.W = cellW - (cell.BorderLeft + cell.PaddingLeft + cell.PaddingRight + cell.BorderRight)
 			if cell.W < 0 {
 				cell.W = 0
+				excess := cell.BorderLeft + cell.PaddingLeft + cell.PaddingRight + cell.BorderRight - cellW
+				if excess > 0 {
+					if cell.Style != nil && cell.Style.Direction == "rtl" {
+						cut := excess
+						if cut > cell.PaddingLeft {
+							cut = cell.PaddingLeft
+						}
+						cell.PaddingLeft -= cut
+						excess -= cut
+						if excess > cell.PaddingRight {
+							cell.PaddingRight = 0
+						} else {
+							cell.PaddingRight -= excess
+						}
+					} else {
+						cut := excess
+						if cut > cell.PaddingRight {
+							cut = cell.PaddingRight
+						}
+						cell.PaddingRight -= cut
+						excess -= cut
+						if excess > cell.PaddingLeft {
+							cell.PaddingLeft = 0
+						} else {
+							cell.PaddingLeft -= excess
+						}
+					}
+				}
 			}
 			minCellH := float32(-1)
 			if cell.DefiniteH >= 0 {
@@ -1555,6 +1613,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 
 	obj = a.Get(id)
 	obj.W = available + gaps
+	obj.H = height
 	if s.BorderCollapse {
 		obj.BorderRight, obj.CollapsedBorderRight = outerBorder(a, id, cells, colCount)
 		if colRightBorder > obj.BorderRight {
@@ -1566,8 +1625,47 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		if obj.W < 0 {
 			obj.W = 0
 		}
+		if specW := resolveBoxWidth(a, s, containingW); specW >= 0 && !verticalTable {
+			ubw := s.UsedBorderWidths()
+			padH := obj.PaddingLeft + obj.PaddingRight
+			initialW := specW
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				initialW = specW - padH - ubw[3] - ubw[1]
+			}
+			deltaW := available - initialW
+			if deltaW < 0 {
+				deltaW = 0
+			}
+			targetW := specW + deltaW
+			if s.BoxSizing != style.BoxSizingBorderBox {
+				targetW += (leftOuterBorder(a, id, cells) + obj.BorderRight) / 2
+			}
+			obj.W = targetW - padH - obj.BorderLeft - obj.BorderRight
+			if obj.W < 0 {
+				obj.W = 0
+			}
+		}
+		if specH := resolveBoxHeight(a, s, definiteH(a, obj.Parent)); specH >= 0 && !verticalTable {
+			ubw := s.UsedBorderWidths()
+			padV := obj.PaddingTop + obj.PaddingBottom
+			initialH := specH
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				initialH = specH - padV - ubw[0] - ubw[2]
+			}
+			deltaH := height - initialH
+			if deltaH < 0 {
+				deltaH = 0
+			}
+			targetH := specH + deltaH
+			if s.BoxSizing != style.BoxSizingBorderBox {
+				targetH += (topOuterBorder(a, id, cells) + obj.BorderBottom) / 2
+			}
+			obj.H = targetH - padV - obj.BorderTop - obj.BorderBottom
+			if obj.H < 0 {
+				obj.H = 0
+			}
+		}
 	}
-	obj.H = height
 	return height
 }
 
@@ -2680,6 +2778,20 @@ func fixedColumnSpecs(a *Arena, id ObjectID, cells []tableCell, colCount int, fi
 		}
 		if c.colSpan == 1 {
 			if hasSpec && spec1[c.col] < 0 {
+				floor := cellChrome(a, c.id, collapse)
+				if obj := a.Get(c.id); obj != nil {
+					if v := resolveMinWidthFor(a, obj, containingW); v > floor {
+						if obj.Style != nil && obj.Style.BoxSizing != style.BoxSizingBorderBox {
+							v += floor
+						}
+						if v > floor {
+							floor = v
+						}
+					}
+				}
+				if specW < floor {
+					specW = floor
+				}
 				spec1[c.col] = specW
 			}
 			if hasPct && pctVal > pct1[c.col] {
@@ -3194,6 +3306,42 @@ func outerBorder(a *Arena, id ObjectID, cells []tableCell, colCount int) (float3
 		}
 	}
 	return best, bestStyle
+}
+
+func leftOuterBorder(a *Arena, id ObjectID, cells []tableCell) float32 {
+	best := float32(0)
+	if s := a.Get(id).Style; s != nil {
+		best = s.UsedBorderWidths()[3]
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.col != 0 || c.id == 0 {
+			continue
+		}
+		obj := a.Get(c.id)
+		if obj.Style != nil && obj.Style.UsedBorderWidths()[3] > best {
+			best = obj.Style.UsedBorderWidths()[3]
+		}
+	}
+	return best
+}
+
+func topOuterBorder(a *Arena, id ObjectID, cells []tableCell) float32 {
+	best := float32(0)
+	if s := a.Get(id).Style; s != nil {
+		best = s.UsedBorderWidths()[0]
+	}
+	for i := range cells {
+		c := &cells[i]
+		if c.row != 0 || c.id == 0 {
+			continue
+		}
+		obj := a.Get(c.id)
+		if obj.Style != nil && obj.Style.UsedBorderWidths()[0] > best {
+			best = obj.Style.UsedBorderWidths()[0]
+		}
+	}
+	return best
 }
 
 func lastRowBorder(a *Arena, id ObjectID, cells []tableCell, rowCount int) (float32, *style.ComputedStyle) {
