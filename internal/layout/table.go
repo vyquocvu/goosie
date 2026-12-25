@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -116,6 +117,175 @@ func fixVerticalCaptionBox(a *Arena, id ObjectID, inlineBase, containingW float3
 	}
 	if s.MarginRightAuto {
 		k.MarginRight = 0
+	}
+}
+
+type rowDistInfo struct {
+	constrained bool
+	pctExact    bool
+	fixedSpec   bool
+	tbodyGroup  bool
+	hasContent  bool
+	origin      bool
+	groupSpec   bool
+	pctTarget   float32
+	baseH       float32
+}
+
+func hasPctHeight(s *style.ComputedStyle) bool {
+	if s == nil {
+		return false
+	}
+	return isPctLength(s.Height) || (s.HeightCalc.Set && s.HeightCalc.FuncHasPercent())
+}
+
+func cellOuterH(a *Arena, id ObjectID) float32 {
+	cell := a.Get(id)
+	if cell == nil {
+		return 0
+	}
+	return cell.MarginTop + cell.BorderH() + cell.MarginBottom
+}
+
+func distributeRowDeficit(heights []float32, idx []int, deficit float32, infos []rowDistInfo, startRow int, useOrigin, lastOnly, preferTbodyFixed, proportionalContent, proportionalConstrained bool) {
+	if deficit <= 0 || len(idx) == 0 {
+		return
+	}
+	applyEven := func(cands []int) {
+		if deficit <= 0 || len(cands) == 0 {
+			return
+		}
+		share := deficit / float32(len(cands))
+		for _, i := range cands {
+			heights[i] += share
+		}
+		deficit = 0
+	}
+	applyProportional := func(cands []int) {
+		if deficit <= 0 || len(cands) == 0 {
+			return
+		}
+		total := float32(0)
+		for _, i := range cands {
+			total += heights[i]
+		}
+		if total <= 0 {
+			applyEven(cands)
+			return
+		}
+		d := deficit
+		for _, i := range cands {
+			heights[i] += d * heights[i] / total
+		}
+		deficit = 0
+	}
+	apply := func(cands []int, proportional bool) {
+		if proportional {
+			applyProportional(cands)
+		} else {
+			applyEven(cands)
+		}
+	}
+	var pctCands []int
+	headroom := float32(0)
+	for _, i := range idx {
+		if infos[i].pctTarget > heights[i] {
+			pctCands = append(pctCands, i)
+			headroom += infos[i].pctTarget - heights[i]
+		}
+	}
+	if len(pctCands) > 0 && headroom > 0 {
+		if deficit >= headroom {
+			for _, i := range pctCands {
+				heights[i] += infos[i].pctTarget - heights[i]
+			}
+			deficit -= headroom
+		} else {
+			d := deficit
+			for _, i := range pctCands {
+				heights[i] += d * (infos[i].pctTarget - heights[i]) / headroom
+			}
+			deficit = 0
+		}
+	}
+	var contentCands []int
+	for _, i := range idx {
+		if !infos[i].constrained && infos[i].hasContent {
+			contentCands = append(contentCands, i)
+		}
+	}
+	apply(contentCands, proportionalContent)
+	if useOrigin {
+		var originCands []int
+		for _, i := range idx {
+			if infos[i].origin && i != startRow {
+				originCands = append(originCands, i)
+			}
+		}
+		applyEven(originCands)
+	}
+	var sizedCands []int
+	for _, i := range idx {
+		if !infos[i].constrained && heights[i] > 0 {
+			sizedCands = append(sizedCands, i)
+		}
+	}
+	apply(sizedCands, proportionalContent)
+	if !lastOnly {
+		var autoCands []int
+		for _, i := range idx {
+			if !infos[i].constrained {
+				autoCands = append(autoCands, i)
+			}
+		}
+		if preferTbodyFixed {
+			var tbodyCands []int
+			for _, i := range autoCands {
+				if infos[i].tbodyGroup {
+					tbodyCands = append(tbodyCands, i)
+				}
+			}
+			if len(tbodyCands) > 0 {
+				applyEven(tbodyCands)
+			} else {
+				applyEven(autoCands)
+			}
+		} else {
+			applyEven(autoCands)
+		}
+	}
+	if preferTbodyFixed {
+		var prefCands []int
+		for _, i := range idx {
+			if infos[i].tbodyGroup && infos[i].fixedSpec && !infos[i].pctExact {
+				prefCands = append(prefCands, i)
+			}
+		}
+		applyEven(prefCands)
+	}
+	var constrainedCands []int
+	for _, i := range idx {
+		if infos[i].constrained && !infos[i].pctExact {
+			constrainedCands = append(constrainedCands, i)
+		}
+	}
+	apply(constrainedCands, proportionalConstrained)
+	if deficit > 0 {
+		var anyConstrained []int
+		for _, i := range idx {
+			if infos[i].constrained {
+				anyConstrained = append(anyConstrained, i)
+			}
+		}
+		apply(anyConstrained, proportionalConstrained)
+	}
+	if deficit > 0 {
+		if lastOnly {
+			heights[idx[len(idx)-1]] += deficit
+			deficit = 0
+		} else {
+			applyEven(idx)
+		}
 	}
 }
 
@@ -268,7 +438,119 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			colRightStyle = lineStyles[colCount]
 		}
 	}
-	if colCount == 0 || len(rows) == 0 {
+	minH := resolveBoxMinHeight(a, s, definiteH(a, obj.Parent))
+	maxH := resolveBoxMaxHeight(a, s, definiteH(a, obj.Parent))
+	if s.BoxSizing == style.BoxSizingBorderBox {
+		extra := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
+		if minH >= 0 {
+			minH -= extra
+		}
+		if maxH >= 0 {
+			maxH -= extra
+		}
+	}
+	effectiveH := obj.DefiniteH
+	if minH > 0 && (effectiveH < 0 || minH > effectiveH) {
+		effectiveH = minH
+	}
+	if maxH >= 0 && effectiveH > maxH {
+		effectiveH = maxH
+	}
+	tableBaseH := effectiveH
+	if len(rows) == 0 {
+		var emptyGroups []ObjectID
+		var collectEmptyGroups func(ObjectID)
+		collectEmptyGroups = func(pid ObjectID) {
+			for kid := a.Get(pid).FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+				k := a.Get(kid)
+				if k.Style == nil || k.Style.Display == style.DisplayNone {
+					continue
+				}
+				switch k.Style.Display {
+				case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+					emptyGroups = append(emptyGroups, kid)
+				default:
+					if k.flags&flagAnonymous != 0 {
+						collectEmptyGroups(kid)
+					}
+				}
+			}
+		}
+		collectEmptyGroups(id)
+		if len(emptyGroups) > 0 {
+			groupHs := make([]float32, len(emptyGroups))
+			groupSpec := make([]bool, len(emptyGroups))
+			totalSpec := float32(0)
+			for gi, gid := range emptyGroups {
+				gs := a.Get(gid).Style
+				resolved := resolveBoxHeight(a, gs, tableBaseH)
+				if resolved >= 0 {
+					if hasPctHeight(gs) && tableBaseH >= 0 && resolved > tableBaseH {
+						resolved = tableBaseH
+					}
+					groupHs[gi] = resolved
+					groupSpec[gi] = true
+					totalSpec += resolved
+				}
+			}
+			avail := effectiveH - captionH
+			if !s.BorderCollapse {
+				avail -= spacingV * float32(len(emptyGroups)+1)
+			}
+			remaining := avail - totalSpec
+			if remaining > 0 {
+				var cands []int
+				for gi := range groupHs {
+					if !groupSpec[gi] {
+						cands = append(cands, gi)
+					}
+				}
+				if len(cands) == 0 {
+					for gi := range groupHs {
+						cands = append(cands, gi)
+					}
+				}
+				for _, gi := range cands {
+					groupHs[gi] += remaining / float32(len(cands))
+				}
+			}
+			gy := contentY + captionH
+			if !s.BorderCollapse {
+				gy += spacingV
+			}
+			groupsH := float32(0)
+			for gi, gid := range emptyGroups {
+				g := a.Get(gid)
+				g.X = contentX
+				g.W = contentW
+				if !s.BorderCollapse {
+					g.X += spacingH
+					g.W -= 2 * spacingH
+					if g.W < 0 {
+						g.W = 0
+					}
+				}
+				g.Y = gy
+				g.H = groupHs[gi]
+				gy += groupHs[gi]
+				groupsH += groupHs[gi]
+				if !s.BorderCollapse {
+					gy += spacingV
+				}
+			}
+			emptyTableSize(a, id, s, containingW, captionH)
+			if captionContent > 0 && pctLen(a, s.Width, containingW) < 0 {
+				a.Get(id).W = contentW
+			}
+			tableContentH := captionH + groupsH
+			if !s.BorderCollapse {
+				tableContentH += spacingV * float32(len(emptyGroups)+1)
+			}
+			if a.Get(id).H < tableContentH {
+				a.Get(id).H = tableContentH
+			}
+			return a.Get(id).H
+		}
 		emptyTableSize(a, id, s, containingW, captionH)
 		if captionContent > 0 && pctLen(a, s.Width, containingW) < 0 {
 			a.Get(id).W = contentW
@@ -523,6 +805,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	placed := make([]rowBox, len(rows))
 	reserved := make([]float32, len(rows))
 	rowAuto := make([]bool, len(rows))
+	rowHasContent := make([]bool, len(rows))
 	cursor := contentY + captionH
 	if !s.BorderCollapse {
 		cursor += spacingV
@@ -567,7 +850,18 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			continue
 		}
 		if rs := rowObj.Style; rs != nil && rs.Height >= 0 && rs.Height > rowH {
-			rowH = rs.Height
+			rowInGroup := false
+			if rowObj.Parent != 0 {
+				if ps := a.Get(rowObj.Parent).Style; ps != nil {
+					switch ps.Display {
+					case style.DisplayTableRowGroup, style.DisplayTableHeaderGroup, style.DisplayTableFooterGroup:
+						rowInGroup = true
+					}
+				}
+			}
+			if colCount > 0 || rowInGroup {
+				rowH = rs.Height
+			}
 		}
 		rowAuto[ri] = rowObj.Style == nil || rowObj.Style.Height < 0
 		for _, cid := range rows[ri].cells {
@@ -633,6 +927,9 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 					cell.DefiniteH = minCellH
 				}
 			}
+			if c.rowSpan == 1 && cell.H > 0 {
+				rowHasContent[ri] = true
+			}
 			c.usedH = cell.H
 			if s.BorderCollapse {
 				cell.BorderRight = 0
@@ -664,47 +961,8 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	for i := range rows {
 		rowHeights[i] = placed[i].h
 	}
-	for i := range cells {
-		c := &cells[i]
-		if c.rowSpan <= 1 {
-			continue
-		}
-		end := c.row + c.rowSpan
-		if end > len(rows) {
-			end = len(rows)
-		}
-		if end <= c.row {
-			continue
-		}
-		spanHasCollapsed := false
-		for r := c.row; r < end; r++ {
-			if collapsedRows[r] {
-				spanHasCollapsed = true
-			}
-		}
-		if spanHasCollapsed {
-			continue
-		}
-		cell := a.Get(c.id)
-		need := cell.MarginTop + cell.BorderH() + cell.MarginBottom
-		have := spacingV * float32(end-c.row-1)
-		base := float32(0)
-		for r := c.row; r < end; r++ {
-			have += rowHeights[r]
-			base += rowHeights[r]
-		}
-		if need <= have {
-			continue
-		}
-		deficit := need - have
-		for r := c.row; r < end; r++ {
-			if base > 0 {
-				rowHeights[r] += deficit * rowHeights[r] / base
-			} else {
-				rowHeights[r] += deficit / float32(end-c.row)
-			}
-		}
-	}
+	baseHeights := make([]float32, len(rowHeights))
+	copy(baseHeights, rowHeights)
 	groupStart := make(map[ObjectID]int)
 	groupEnd := make(map[ObjectID]int)
 	for i := range rows {
@@ -724,45 +982,159 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			groupEnd[parent] = i
 		}
 	}
+	groupResolved := make(map[ObjectID]float32)
+	for gid := range groupStart {
+		resolved := resolveBoxHeight(a, a.Get(gid).Style, tableBaseH)
+		if resolved >= 0 && hasPctHeight(a.Get(gid).Style) && tableBaseH >= 0 && resolved > tableBaseH {
+			resolved = tableBaseH
+		}
+		groupResolved[gid] = resolved
+	}
+	rowInfos := make([]rowDistInfo, len(rows))
+	for i := range rows {
+		parent := a.Get(rows[i].id).Parent
+		base := tableBaseH
+		if gr, ok := groupResolved[parent]; ok && gr >= 0 {
+			base = gr
+		}
+		trStyle := a.Get(rows[i].id).Style
+		trResolved := resolveBoxHeight(a, trStyle, base)
+		info := rowDistInfo{baseH: baseHeights[i], hasContent: rowHasContent[i], pctTarget: -1, tbodyGroup: true}
+		if trResolved >= 0 {
+			if hasPctHeight(trStyle) {
+				info.pctTarget = trResolved
+				info.pctExact = true
+			} else {
+				info.fixedSpec = true
+			}
+		}
+		if gr, ok := groupResolved[parent]; ok && gr >= 0 {
+			info.groupSpec = true
+			if hasPctHeight(a.Get(parent).Style) {
+				info.pctExact = true
+			} else {
+				info.fixedSpec = true
+			}
+		}
+		info.constrained = !rowAuto[i] || trResolved >= 0
+		for _, cid := range rows[i].cells {
+			cc := cellByRef(cells, cid)
+			if cc == nil || cc.rowSpan != 1 {
+				continue
+			}
+			cs := a.Get(cid).Style
+			if cs == nil {
+				continue
+			}
+			if a.Get(cid).DefiniteH >= 0 {
+				if hasPctHeight(cs) {
+					info.pctExact = true
+					if info.pctTarget < 0 {
+						info.pctTarget = a.Get(cid).DefiniteH
+					}
+				} else {
+					info.fixedSpec = true
+				}
+			}
+		}
+		for pid := parent; pid != 0; pid = a.Get(pid).Parent {
+			if ps := a.Get(pid).Style; ps != nil {
+				if ps.Display == style.DisplayTableHeaderGroup || ps.Display == style.DisplayTableFooterGroup {
+					info.tbodyGroup = false
+					break
+				}
+				if ps.Display == style.DisplayTableRowGroup {
+					break
+				}
+			}
+		}
+		rowInfos[i] = info
+	}
+	for i := range cells {
+		if cells[i].rowSpan > 1 && cells[i].row >= 0 && cells[i].row < len(rowInfos) {
+			rowInfos[cells[i].row].origin = true
+		}
+	}
+	constrainedInfos := make([]rowDistInfo, len(rowInfos))
+	for i := range rowInfos {
+		constrainedInfos[i] = rowInfos[i]
+		if rowInfos[i].groupSpec {
+			constrainedInfos[i].constrained = true
+		}
+	}
+	spanOrder := make([]int, 0, len(cells))
+	for i := range cells {
+		if cells[i].rowSpan > 1 {
+			spanOrder = append(spanOrder, i)
+		}
+	}
+	sort.SliceStable(spanOrder, func(x, y int) bool {
+		cx, cy := &cells[spanOrder[x]], &cells[spanOrder[y]]
+		ex, ey := cx.row+cx.rowSpan, cy.row+cy.rowSpan
+		xInY := cx.row >= cy.row && ex <= ey && (cx.row != cy.row || ex != ey)
+		yInX := cy.row >= cx.row && ey <= ex && (cx.row != cy.row || ex != ey)
+		if xInY != yInX {
+			return xInY
+		}
+		if cx.row != cy.row {
+			return cx.row < cy.row
+		}
+		return cellOuterH(a, cx.id) > cellOuterH(a, cy.id)
+	})
+	for _, ci := range spanOrder {
+		c := &cells[ci]
+		end := c.row + c.rowSpan
+		if end > len(rows) {
+			end = len(rows)
+		}
+		if ge, ok := groupEnd[a.Get(rows[c.row].id).Parent]; ok && ge+1 < end {
+			end = ge + 1
+		}
+		if end <= c.row {
+			continue
+		}
+		spanHasCollapsed := false
+		for r := c.row; r < end; r++ {
+			if collapsedRows[r] {
+				spanHasCollapsed = true
+			}
+		}
+		if spanHasCollapsed {
+			continue
+		}
+		need := cellOuterH(a, c.id)
+		have := spacingV * float32(end-c.row-1)
+		for r := c.row; r < end; r++ {
+			have += rowHeights[r]
+		}
+		if need <= have {
+			continue
+		}
+		idx := make([]int, 0, end-c.row)
+		for r := c.row; r < end; r++ {
+			idx = append(idx, r)
+		}
+		distributeRowDeficit(rowHeights, idx, need-have, constrainedInfos, c.row, true, a.Get(c.id).H > 0, false, true, true)
+	}
 	for gid, start := range groupStart {
 		end := groupEnd[gid]
-		gs := a.Get(gid).Style
-		if gs == nil || gs.Height <= 0 {
+		target := groupResolved[gid]
+		if target < 0 {
 			continue
 		}
 		total := float32(0)
+		var idx []int
 		for i := start; i <= end; i++ {
+			if collapsedRows[i] {
+				continue
+			}
 			total += rowHeights[i]
+			idx = append(idx, i)
 		}
-		if gs.Height <= total {
+		if target <= total {
 			continue
 		}
-		deficit := gs.Height - total
-		for i := start; i <= end; i++ {
-			if total > 0 {
-				rowHeights[i] += deficit * rowHeights[i] / total
-			} else {
-				rowHeights[i] += deficit / float32(end-start+1)
-			}
-		}
-	}
-	minH := resolveBoxMinHeight(a, s, definiteH(a, obj.Parent))
-	maxH := resolveBoxMaxHeight(a, s, definiteH(a, obj.Parent))
-	if s.BoxSizing == style.BoxSizingBorderBox {
-		extra := obj.PaddingTop + obj.PaddingBottom + obj.BorderTop + obj.BorderBottom
-		if minH >= 0 {
-			minH -= extra
-		}
-		if maxH >= 0 {
-			maxH -= extra
-		}
-	}
-	effectiveH := obj.DefiniteH
-	if minH > 0 && (effectiveH < 0 || minH > effectiveH) {
-		effectiveH = minH
-	}
-	if maxH >= 0 && effectiveH > maxH {
-		effectiveH = maxH
+		distributeRowDeficit(rowHeights, idx, target-total, rowInfos, -1, false, false, false, false, true)
 	}
 	if effectiveH > 0 && len(rows) > 0 {
 		target := effectiveH - captionH
@@ -786,46 +1158,13 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			rowTotal += h
 		}
 		if live > 0 && target > rowTotal {
-			deficit := target - rowTotal
-			autoTotal := float32(0)
-			autoCount := 0
+			var idx []int
 			for i := range rowHeights {
-				if collapsedRows[i] || !rowAuto[i] {
-					continue
-				}
-				autoTotal += rowHeights[i]
-				autoCount++
-			}
-			switch {
-			case autoCount > 0 && autoTotal > 0:
-				for i := range rowHeights {
-					if collapsedRows[i] || !rowAuto[i] {
-						continue
-					}
-					rowHeights[i] += deficit * rowHeights[i] / autoTotal
-				}
-			case autoCount > 0:
-				for i := range rowHeights {
-					if collapsedRows[i] || !rowAuto[i] {
-						continue
-					}
-					rowHeights[i] += deficit / float32(autoCount)
-				}
-			case rowTotal > 0:
-				for i := range rowHeights {
-					if collapsedRows[i] {
-						continue
-					}
-					rowHeights[i] += deficit * rowHeights[i] / rowTotal
-				}
-			default:
-				for i := range rowHeights {
-					if collapsedRows[i] {
-						continue
-					}
-					rowHeights[i] += deficit / float32(live)
+				if !collapsedRows[i] {
+					idx = append(idx, i)
 				}
 			}
+			distributeRowDeficit(rowHeights, idx, target-rowTotal, constrainedInfos, -1, false, false, true, false, false)
 		}
 	}
 	rowY := contentY + captionH
@@ -912,6 +1251,11 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		last := c.row + c.rowSpan
 		if last > len(rows) {
 			last = len(rows)
+		}
+		if c.row >= 0 && c.row < len(rows) {
+			if ge, ok := groupEnd[a.Get(rows[c.row].id).Parent]; ok && ge+1 < last {
+				last = ge + 1
+			}
 		}
 		if last <= c.row {
 			continue
