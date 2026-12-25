@@ -931,7 +931,7 @@ func (r *Runtime) isBufferSource(obj *goja.Object) bool {
 	if obj == nil {
 		return false
 	}
-	names := []string{"ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"}
+	names := []string{"ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"}
 	for proto := obj.Prototype(); proto != nil; proto = proto.Prototype() {
 		for _, name := range names {
 			constructor := r.vm.Get(name)
