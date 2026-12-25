@@ -2,6 +2,7 @@ package js
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -607,6 +608,46 @@ func (r *Runtime) jsWindowDispatchEvent(call goja.FunctionCall) goja.Value {
 		ev.StopPropagation()
 	}
 	defer ev.ClearPropagationFlags()
+	if r.activeEventObjects == nil {
+		r.activeEventObjects = make(map[*dom.Event]goja.Value)
+	}
+	win := r.vm.GlobalObject()
+	_ = object.Set("target", win)
+	_ = object.Set("currentTarget", goja.Null())
+	_ = object.Set("stopPropagation", func() { ev.StopPropagation() })
+	_ = object.Set("stopImmediatePropagation", func() { ev.StopImmediatePropagation() })
+	_ = object.Set("preventDefault", func() { ev.PreventDefault() })
+	_ = object.DefineAccessorProperty("defaultPrevented", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(ev.DefaultPrevented())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = object.DefineAccessorProperty("returnValue", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(!ev.DefaultPrevented())
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if !call.Argument(0).ToBoolean() {
+			ev.PreventDefault()
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	if value := object.Get("composedPath"); value == nil || goja.IsUndefined(value) {
+		_ = object.Set("composedPath", func() goja.Value {
+			if !object.Get("__dispatching").ToBoolean() {
+				return r.vm.NewArray()
+			}
+			path, _ := object.Get("__composedPath").(*goja.Object)
+			if path == nil {
+				return r.vm.NewArray()
+			}
+			length := path.Get("length").ToInteger()
+			values := make([]interface{}, length)
+			for i := int64(0); i < length; i++ {
+				values[i] = path.Get(strconv.FormatInt(i, 10))
+			}
+			return r.vm.NewArray(values...)
+		})
+	}
+	r.activeEventObjects[ev] = eventObj
+	defer delete(r.activeEventObjects, ev)
+	_ = object.Set("__composedPath", r.vm.NewArray(win))
 	if r.isFullyActiveBrowsingContext() && !ev.PropagationStopped() {
 		r.fireWindowListeners(ev, true)
 		if r.isFullyActiveBrowsingContext() && !ev.PropagationStopped() {
@@ -616,6 +657,11 @@ func (r *Runtime) jsWindowDispatchEvent(call goja.FunctionCall) goja.Value {
 	_ = object.Set("defaultPrevented", ev.DefaultPrevented())
 	_ = object.Set("__propagationStopped", false)
 	_ = object.Set("__immediateStopped", false)
+	_ = object.Set("stopPropagation", func() { _ = object.Set("__propagationStopped", true) })
+	_ = object.Set("stopImmediatePropagation", func() { _ = object.Set("__propagationStopped", true); _ = object.Set("__immediateStopped", true) })
+	_ = object.Set("__composedPath", r.vm.NewArray())
+	_ = object.Set("currentTarget", goja.Null())
+	_ = object.Set("eventPhase", 0)
 	return r.vm.ToValue(!ev.DefaultPrevented())
 }
 
