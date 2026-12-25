@@ -644,6 +644,14 @@ func clampAbsPosGeometry(a *Arena, id ObjectID) {
 	}
 }
 
+func selfAlignStretches(v string) bool {
+	switch strings.TrimSpace(strings.ToLower(v)) {
+	case "", "normal", "stretch", "auto":
+		return true
+	}
+	return false
+}
+
 func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
 	obj := a.Get(id)
 	s := obj.Style
@@ -663,18 +671,39 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 
 	x := obj.StaticX
 	w := obj.W
+	cbVertical := false
+	if s.Position == style.PositionAbsolute {
+		for pid := obj.Parent; pid != 0; {
+			p := a.Get(pid)
+			if p == nil {
+				break
+			}
+			if p.Style != nil && p.Style.Position != style.PositionStatic {
+				cbVertical = flexWritingVertical(p.Style)
+				break
+			}
+			pid = p.Parent
+		}
+	}
+	physXSelf, physYSelf := s.JustifySelf, s.AlignSelf
+	if cbVertical {
+		physXSelf, physYSelf = s.AlignSelf, s.JustifySelf
+	}
+	tableWrapper := s.Display == style.DisplayTable || s.Display == style.DisplayInlineTable
+	stretchX := !tableWrapper && selfAlignStretches(physXSelf)
+	stretchY := !tableWrapper && selfAlignStretches(physYSelf)
 	shrinkW := resolveBoxWidth(a, s, cb.w) < 0
 	if shrinkW {
 		if rw, _, replaced := replacedSize(a, obj, cb.w); replaced {
 			stretchReplaced := (isIntrinsicSizedControl(obj.Node) || ratioOnlyReplaced(a, obj)) && s.HasLeft && s.HasRight &&
-				!(normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight)
+				!(normalizeAxis(physXSelf) == "center" && s.HasLeft && s.HasRight)
 			if !stretchReplaced {
 				w = rw
 				shrinkW = false
 			}
 		}
 	}
-	centerX := normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight
+	centerX := normalizeAxis(physXSelf) == "center" && s.HasLeft && s.HasRight
 	stretched := false
 	ltr := s.Direction != "rtl"
 	if !shrinkW {
@@ -714,7 +743,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		case s.HasRight:
 			x = cb.x0 + cb.w - obj.MarginRight - insetR - (w + extra)
 		}
-	} else if s.HasLeft && s.HasRight && !centerX && !s.MarginLeftAuto && !s.MarginRightAuto {
+	} else if s.HasLeft && s.HasRight && !centerX && stretchX {
 		ml, mr := float32(0), float32(0)
 		if !s.MarginLeftAuto {
 			ml = obj.MarginLeft
@@ -767,7 +796,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 	h := obj.H
 	explicitH := resolveBoxHeight(a, s, sizeH) >= 0
-	centerY := normalizeAxis(s.AlignSelf) == "center" && s.HasTop && s.HasBottom
+	centerY := normalizeAxis(physYSelf) == "center" && s.HasTop && s.HasBottom
 	if explicitH {
 		mt, mb := obj.MarginTop, obj.MarginBottom
 		if s.HasTop && s.HasBottom {
@@ -797,7 +826,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		case s.HasBottom:
 			y = cb.y0 + cb.h - obj.MarginBottom - insetB - (h + vExtra)
 		}
-	} else if s.HasTop && s.HasBottom && !centerY && !s.MarginTopAuto && !s.MarginBottomAuto {
+	} else if s.HasTop && s.HasBottom && !centerY && stretchY {
 		mt, mb := float32(0), float32(0)
 		if !s.MarginTopAuto {
 			mt = obj.MarginTop
