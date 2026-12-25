@@ -821,15 +821,15 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 	if s.jsRT != nil {
 		s.jsRT.ResolveFontsReady()
 	}
-	startupTaskRan := s.jsRT != nil && s.jsRT.TickDeferredTimer()
 	lifecycleMutated := false
 	if s.jsRT != nil {
 		s.jsRT.AutofocusDocument()
 		lifecycleMutated = s.jsRT.FireDocumentDOMContentLoaded()
 		s.jsRT.FlushIFrameLoads()
-		lifecycleMutated = s.jsRT.FireDocumentLoad() || lifecycleMutated
+		startupTaskRan := s.jsRT.TickDeferredTimer()
+		lifecycleMutated = s.jsRT.FireDocumentLoad() || lifecycleMutated || startupTaskRan
 	}
-	if startupTaskRan || lifecycleMutated {
+	if lifecycleMutated {
 		if err := s.RestyleAndReflow(viewportW); err != nil {
 			return nil, err
 		}
