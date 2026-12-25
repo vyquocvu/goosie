@@ -67,17 +67,17 @@ func colorArgMissingAlpha(arg string) bool {
 
 func parseColorMix(body string) (Color, bool) {
 	parts := splitArgs(body)
-	singleArg := false
-	if len(parts) == 2 {
-		first := strings.TrimSpace(parts[0])
-		lowerFirst := strings.ToLower(first)
-		if !strings.HasPrefix(lowerFirst, "in ") && !strings.HasPrefix(lowerFirst, "in\t") {
-			parts = []string{"in srgb", parts[0], parts[1]}
-		} else {
-			singleArg = true
-		}
+	if len(parts) == 0 {
+		return Color{}, false
 	}
-	if len(parts) != 3 && !singleArg {
+	first := strings.TrimSpace(parts[0])
+	lowerFirst := strings.ToLower(first)
+	hasIn := strings.HasPrefix(lowerFirst, "in ") || strings.HasPrefix(lowerFirst, "in\t")
+	singleArg := hasIn && len(parts) == 2
+	if !hasIn {
+		parts = append([]string{"in oklab"}, parts...)
+	}
+	if len(parts) < 2 {
 		return Color{}, false
 	}
 
@@ -123,29 +123,56 @@ func parseColorMix(body string) (Color, bool) {
 		return mixInColorSpace(space, hueMethod, c1, c1, 1, 0, alphaScale)
 	}
 
-	c1, p1, hasP1, ok1 := parseColorPercentage(parts[1])
-	c2, p2, hasP2, ok2 := parseColorPercentage(parts[2])
-	if !ok1 || !ok2 {
+	type mixPart struct {
+		col     Color
+		pct     float64
+		hasPct  bool
+		missA   bool
+		rawPart string
+	}
+	mixParts := make([]mixPart, 0, len(parts)-1)
+	for _, part := range parts[1:] {
+		c, pct, hasPct, okP := parseColorPercentage(part)
+		if !okP {
+			return Color{}, false
+		}
+		if hasPct && (pct < 0 || pct > 100) {
+			return Color{}, false
+		}
+		mixParts = append(mixParts, mixPart{col: c, pct: pct, hasPct: hasPct, missA: colorArgMissingAlpha(part), rawPart: part})
+	}
+	if len(mixParts) == 0 {
 		return Color{}, false
 	}
-	if (hasP1 && (p1 < 0 || p1 > 100)) || (hasP2 && (p2 < 0 || p2 > 100)) {
-		return Color{}, false
+	acc := mixParts[0]
+	accPct := acc.pct
+	accHas := acc.hasPct
+	for _, next := range mixParts[1:] {
+		c1, c2 := acc.col, next.col
+		if acc.missA && !next.missA {
+			c1.A = c2.A
+		} else if next.missA && !acc.missA {
+			c2.A = c1.A
+		} else if acc.missA && next.missA {
+			c1.A = 0
+			c2.A = 0
+		}
+		normP1, normP2, alphaScale, ok := normalizePercentages(accPct, next.pct, accHas, next.hasPct)
+		if !ok {
+			return Color{}, false
+		}
+		merged, okM := mixInColorSpace(space, hueMethod, c1, c2, normP1, normP2, alphaScale)
+		if !okM {
+			return Color{}, false
+		}
+		accPct += next.pct
+		if next.hasPct {
+			accHas = true
+		}
+		accMiss := acc.missA && next.missA
+		acc = mixPart{col: merged, pct: accPct, hasPct: accHas, missA: accMiss}
 	}
-	if colorArgMissingAlpha(parts[1]) && !colorArgMissingAlpha(parts[2]) {
-		c1.A = c2.A
-	} else if colorArgMissingAlpha(parts[2]) && !colorArgMissingAlpha(parts[1]) {
-		c2.A = c1.A
-	} else if colorArgMissingAlpha(parts[1]) && colorArgMissingAlpha(parts[2]) {
-		c1.A = 0
-		c2.A = 0
-	}
-
-	normP1, normP2, alphaScale, ok := normalizePercentages(p1, p2, hasP1, hasP2)
-	if !ok {
-		return Color{}, false
-	}
-
-	return mixInColorSpace(space, hueMethod, c1, c2, normP1, normP2, alphaScale)
+	return acc.col, true
 }
 
 func knownInterpolationSpace(space string) bool {
@@ -733,7 +760,19 @@ func relativeTokenKindOf(expr string, keywords map[string]bool) (relativeTokenKi
 	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(lower, ")") {
 		return relativeCalcKind(lower[5:len(lower)-1], keywords)
 	}
+	if isRelativeMathFuncExpr(lower) {
+		return relativeCalcKind(lower, keywords)
+	}
 	return relativeNumber, false
+}
+
+func isRelativeMathFuncExpr(lower string) bool {
+	for _, fn := range []string{"pow(", "sqrt(", "hypot(", "log(", "exp(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "abs(", "sign(", "min(", "max(", "clamp("} {
+		if strings.HasPrefix(lower, fn) {
+			return true
+		}
+	}
+	return false
 }
 
 type relativeKindParser struct {
@@ -831,6 +870,18 @@ func (p *relativeKindParser) parseFactor() (relativeTokenKind, bool) {
 	if p.keywords[lower] {
 		return relativeNumber, true
 	}
+	if lower == "pi" || lower == "e" || lower == "infinity" || lower == "nan" {
+		return relativeNumber, true
+	}
+	if lower == "calc" && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		kind, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return relativeNumber, false
+		}
+		p.pos++
+		return kind, true
+	}
 	if (lower == "clamp" || lower == "min" || lower == "max") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
 		p.pos++
 		for {
@@ -847,6 +898,34 @@ func (p *relativeKindParser) parseFactor() (relativeTokenKind, bool) {
 			return relativeNumber, false
 		}
 		p.pos++
+		return relativeNumber, true
+	}
+	if (lower == "pow" || lower == "hypot" || lower == "atan2" || lower == "sqrt" || lower == "exp" || lower == "log") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		firstKind := relativeNumber
+		first := true
+		for {
+			kind, ok := p.parseExpr()
+			if !ok {
+				return relativeNumber, false
+			}
+			if first {
+				firstKind = kind
+				first = false
+			}
+			if p.pos < len(p.tokens) && p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return relativeNumber, false
+		}
+		p.pos++
+		if lower == "pow" {
+			return firstKind, true
+		}
 		return relativeNumber, true
 	}
 	if (lower == "sin" || lower == "cos" || lower == "tan" || lower == "asin" || lower == "acos" || lower == "atan" || lower == "sign" || lower == "abs" || lower == "sinh" || lower == "cosh" || lower == "tanh") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
@@ -1148,10 +1227,26 @@ func parseRelativeColor(fn, body, colorScheme string) (Color, bool) {
 			return Color{}, false
 		}
 		space := strings.ToLower(chanExprs[0])
-		p1, p2, p3 := srgbToDisplayP3(originColor)
-		vars["r"] = p1
-		vars["g"] = p2
-		vars["b"] = p3
+		if fc, okF := parseFloatColor(originColorStr); okF {
+			if conv, okC := convertFloatColor(fc, normalizeColorSpace(space)); okC {
+				for k, v := range relativeVars(conv) {
+					vars[k] = v
+				}
+				if normalizeColorSpace(space) == "srgb" {
+					vars["r"] = conv.v[0]
+					vars["g"] = conv.v[1]
+					vars["b"] = conv.v[2]
+				}
+			}
+		}
+		if _, hasR := vars["r"]; !hasR {
+			if _, hasX := vars["x"]; !hasX {
+				p1, p2, p3 := srgbToDisplayP3(originColor)
+				vars["r"] = p1
+				vars["g"] = p2
+				vars["b"] = p3
+			}
+		}
 		v1, ok1 := evalChannelExpr(chanExprs[1], vars)
 		v2, ok2 := evalChannelExpr(chanExprs[2], vars)
 		v3, ok3 := evalChannelExpr(chanExprs[3], vars)
@@ -1194,10 +1289,29 @@ func evalChannelExpr(expr string, vars map[string]float64) (float64, bool) {
 			return f, true
 		}
 	}
-	if strings.HasSuffix(expr, "deg") {
-		f, err := strconv.ParseFloat(strings.TrimSuffix(expr, "deg"), 64)
+	lowerPlain := strings.ToLower(expr)
+	if strings.HasSuffix(lowerPlain, "deg") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(lowerPlain, "deg"), 64)
 		if err == nil {
 			return f, true
+		}
+	}
+	if strings.HasSuffix(lowerPlain, "turn") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(lowerPlain, "turn"), 64)
+		if err == nil {
+			return f * 360, true
+		}
+	}
+	if strings.HasSuffix(lowerPlain, "rad") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(lowerPlain, "rad"), 64)
+		if err == nil {
+			return f * 180 / math.Pi, true
+		}
+	}
+	if strings.HasSuffix(lowerPlain, "grad") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(lowerPlain, "grad"), 64)
+		if err == nil {
+			return f * 0.9, true
 		}
 	}
 	if f, err := strconv.ParseFloat(expr, 64); err == nil {
@@ -1212,6 +1326,9 @@ func evalChannelExpr(expr string, vars map[string]float64) (float64, bool) {
 		inner := strings.TrimSpace(expr[5 : len(expr)-1])
 		return evalCalcExpr(inner, vars)
 	}
+	if isRelativeMathFuncExpr(lowerExpr) && strings.HasSuffix(expr, ")") {
+		return evalCalcExpr(expr, vars)
+	}
 
 	return 0, false
 }
@@ -1222,6 +1339,9 @@ func evalChannelExprScaled(expr string, vars map[string]float64, pctScale float6
 	if strings.HasPrefix(lowerExpr, "calc(") && strings.HasSuffix(trimmed, ")") {
 		inner := strings.TrimSpace(trimmed[5 : len(trimmed)-1])
 		return evalCalcExprScaled(inner, vars, pctScale)
+	}
+	if isRelativeMathFuncExpr(lowerExpr) && strings.HasSuffix(trimmed, ")") {
+		return evalCalcExprScaled(trimmed, vars, pctScale)
 	}
 	return evalChannelExpr(expr, vars)
 }
@@ -1240,7 +1360,20 @@ func evalCalcExprScaled(s string, vars map[string]float64, pctScale float64) (fl
 	if !ok || p.pos < len(tokens) {
 		return 0, false
 	}
+	if len(vars) > 0 {
+		keywords := make(map[string]bool, len(vars))
+		for k := range vars {
+			keywords[k] = true
+		}
+		if kind, okKind := relativeCalcKind(s, keywords); okKind && kind == relativeAngle {
+			val = val * 180 / math.Pi
+		}
+	}
 	return val, true
+}
+
+func isCalcIdentChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
 func tokenizeCalc(s string) []string {
@@ -1252,7 +1385,8 @@ func tokenizeCalc(s string) []string {
 			i++
 			continue
 		}
-		if ch == '(' || ch == ')' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == ',' {
+		if ch == '-' && i > 0 && i+1 < len(s) && isCalcIdentChar(s[i-1]) && isCalcIdentChar(s[i+1]) {
+		} else if ch == '(' || ch == ')' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == ',' {
 			tokens = append(tokens, string(ch))
 			i++
 			continue
@@ -1260,6 +1394,10 @@ func tokenizeCalc(s string) []string {
 		start := i
 		for i < len(s) {
 			c := s[i]
+			if c == '-' && i > start && i+1 < len(s) && isCalcIdentChar(s[i-1]) && isCalcIdentChar(s[i+1]) {
+				i++
+				continue
+			}
 			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' || c == ',' {
 				break
 			}
@@ -1425,6 +1563,102 @@ func (p *calcParser) parseFactor() (float64, bool) {
 			return math.Atan(v), true
 		}
 	}
+	if lower == "calc" && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		return v, true
+	}
+	if (lower == "pow" || lower == "hypot" || lower == "atan2") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		var vals []float64
+		for {
+			v, ok := p.parseExpr()
+			if !ok {
+				return 0, false
+			}
+			vals = append(vals, v)
+			if p.pos < len(p.tokens) && p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		switch lower {
+		case "pow":
+			if len(vals) != 2 {
+				return 0, false
+			}
+			return math.Pow(vals[0], vals[1]), true
+		case "hypot":
+			sum := 0.0
+			for _, v := range vals {
+				sum += v * v
+			}
+			return math.Sqrt(sum), true
+		default:
+			if len(vals) != 2 {
+				return 0, false
+			}
+			return math.Atan2(vals[0], vals[1]), true
+		}
+	}
+	if (lower == "sqrt" || lower == "exp" || lower == "log") && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		var vals []float64
+		for {
+			v, ok := p.parseExpr()
+			if !ok {
+				return 0, false
+			}
+			vals = append(vals, v)
+			if p.pos < len(p.tokens) && p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		switch lower {
+		case "sqrt":
+			if len(vals) != 1 {
+				return 0, false
+			}
+			return math.Sqrt(vals[0]), true
+		case "exp":
+			if len(vals) != 1 {
+				return 0, false
+			}
+			return math.Exp(vals[0]), true
+		default:
+			if len(vals) == 1 {
+				return math.Log(vals[0]), true
+			}
+			if len(vals) == 2 {
+				return math.Log(vals[0]) / math.Log(vals[1]), true
+			}
+			return 0, false
+		}
+	}
+	if lower == "abs" && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, false
+		}
+		p.pos++
+		return math.Abs(v), true
+	}
 	if lower == "sign" && p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
 		p.pos++
 		v, ok := p.parseExpr()
@@ -1461,8 +1695,24 @@ func (p *calcParser) parseFactor() (float64, bool) {
 		}
 		return 0, false
 	}
-	if strings.HasSuffix(clean, "deg") {
-		clean = strings.TrimSuffix(clean, "deg")
+	lowerClean := strings.ToLower(clean)
+	for _, unit := range []string{"turn", "grad", "rad", "deg"} {
+		if strings.HasSuffix(lowerClean, unit) {
+			fu, erru := strconv.ParseFloat(strings.TrimSuffix(lowerClean, unit), 64)
+			if erru != nil {
+				return 0, false
+			}
+			switch unit {
+			case "turn":
+				return fu * 2 * math.Pi, true
+			case "rad":
+				return fu, true
+			case "grad":
+				return fu * math.Pi / 200, true
+			default:
+				return fu * math.Pi / 180, true
+			}
+		}
 	}
 	f, err := strconv.ParseFloat(clean, 64)
 	if err == nil {

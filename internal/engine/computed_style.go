@@ -652,13 +652,13 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else {
 		put("line-height", "normal")
 	}
+	colorComputed := cssColor(cs.Color)
 	if cs.ColorRaw != "" {
-		put("color", computedColorFunction(cs.ColorRaw, cs.Color))
-	} else {
-		put("color", cssColor(cs.Color))
+		colorComputed = computedColorFunction(cs.ColorRaw, cs.Color)
 	}
+	put("color", colorComputed)
 	if cs.BackgroundColorRaw != "" {
-		put("background-color", computedColorFunction(cs.BackgroundColorRaw, cs.Color))
+		put("background-color", computedColorFunctionWithCurrent(cs.BackgroundColorRaw, cs.Color, colorComputed))
 	} else {
 		put("background-color", cssColor(cs.BackgroundColor))
 	}
@@ -4378,14 +4378,26 @@ func validContrastColor(value string) bool {
 }
 
 func resolveCurrentColorToken(raw string, current css.Color) string {
+	return resolveCurrentColorTokenWithString(raw, current, "")
+}
+
+func resolveCurrentColorTokenWithString(raw string, current css.Color, currentStr string) string {
 	if !strings.Contains(strings.ToLower(raw), "currentcolor") {
 		return raw
 	}
-	return strings.Replace(strings.ToLower(strings.TrimSpace(raw)), "currentcolor", cssColor(current), 1)
+	repl := currentStr
+	if repl == "" {
+		repl = cssColor(current)
+	}
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "currentcolor", repl)
 }
 
 func computedColorFunction(raw string, current css.Color) string {
-	raw = resolveCurrentColorToken(raw, current)
+	return computedColorFunctionWithCurrent(raw, current, "")
+}
+
+func computedColorFunctionWithCurrent(raw string, current css.Color, currentStr string) string {
+	raw = resolveCurrentColorTokenWithString(raw, current, currentStr)
 	resolved := resolveContrastColorFunctions(raw, current)
 	hadContrast := resolved != raw
 	if hadContrast {
@@ -4396,7 +4408,7 @@ func computedColorFunction(raw string, current css.Color) string {
 		inner := strings.TrimSpace(raw)[len("light-dark(") : len(strings.TrimSpace(raw))-1]
 		args := splitTopLevelComma(inner)
 		if len(args) == 2 {
-			return computedColorFunction(strings.TrimSpace(args[0]), current)
+			return computedColorFunctionWithCurrent(strings.TrimSpace(args[0]), current, currentStr)
 		}
 	}
 	if canon, canonOK := css.CanonicalComputedColor(strings.TrimSpace(raw)); canonOK {

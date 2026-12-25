@@ -182,15 +182,15 @@ func xyzd65ToPredefinedU(space string, x, y, z float64) (float64, float64, float
 		}
 		return srgbEncodeU(lr), srgbEncodeU(lg), srgbEncodeU(lb), true
 	case "a98-rgb":
-		lr := 2.9733369*x - 1.6554946*y - 0.0738103*z
-		lg := -1.3047289*x + 2.1753238*y + 0.0963390*z
-		lb := 0.2308125*x - 0.1129821*y + 1.2088635*z
+		lr := 2.041586392698668*x - 0.5649964284684881*y - 0.34481214252313325*z
+		lg := -0.9692433766256783*x + 1.8759657802576128*y + 0.04156529003981612*z
+		lb := 0.013447876435337182*x - 0.11839060231743165*y + 1.0154110305455992*z
 		return signedPow(lr, 256.0/563.0), signedPow(lg, 256.0/563.0), signedPow(lb, 256.0/563.0), true
 	case "prophoto-rgb":
 		dx, dy, dz := bradfordD65ToD50(x, y, z)
-		lr := 1.3457863*dx - 0.2555723*dy - 0.0511118*dz
-		lg := -0.5434934*dx + 1.9853431*dy + 0.0259854*dz
-		lb := 0.0000000*dx + 0.0000000*dy + 1.2124969*dz
+		lr := 1.3459433669363314*dx - 0.2556075180707466*dy - 0.05111183237794368*dz
+		lg := -0.5445988224617447*dx + 1.5081673018116568*dy + 0.020535105951705396*dz
+		lb := 0.0000000*dx + 0.0000000*dy + 1.2118127506937628*dz
 		enc := func(v float64) float64 {
 			if v < 1.0/512.0 {
 				return v * 16
@@ -221,6 +221,9 @@ func hslFromSRGBU(r, g, b float64) (h, s, l float64) {
 		return 0, 0, l
 	}
 	d := max - min
+	if d < 1e-3 {
+		return 0, 0, l
+	}
 	if l > 0.5 {
 		s = d / (2 - max - min)
 	} else {
@@ -369,6 +372,10 @@ func srgbToFloatSpace(srgb [3]float64, target string) ([3]float64, bool) {
 	case "oklch":
 		L, a, bv := srgbFloatToOklabU(r, g, b)
 		L2, C, h := polarFromRect(L, a, bv)
+		if C < 1e-3 {
+			C = 0
+			h = 0
+		}
 		return [3]float64{L2, C, h}, true
 	default:
 		x, y, z := srgbToXYZd65U(r, g, b)
@@ -394,7 +401,7 @@ func convertMissing(src floatColor, target string, vals [3]float64) [3]bool {
 	case (s == "lab" && target == "lch") || (s == "oklab" && target == "oklch"):
 		out = [3]bool{m[0], m[1] && m[2], m[1] && m[2]}
 	case (s == "lch" && target == "lab") || (s == "oklch" && target == "oklab"):
-		both := m[1] || m[2]
+		both := m[1] && m[2]
 		out = [3]bool{m[0], both, both}
 	case (s == "lch" && target == "oklch") || (s == "oklch" && target == "lch"):
 		out = [3]bool{m[0], m[1], m[2] || m[1]}
@@ -427,7 +434,7 @@ func convertMissing(src floatColor, target string, vals [3]float64) [3]bool {
 		case "lab", "oklab":
 			out = m
 		case "lch", "oklch":
-			both := m[1] || m[2]
+			both := m[1] && m[2]
 			out = [3]bool{m[0], both, both}
 		case "hsl":
 			out = [3]bool{m[2], m[1], m[1]}
@@ -1215,9 +1222,7 @@ func channelPercentScale(fn, space string, idx int) float64 {
 		if idx == 0 {
 			return 0.01
 		}
-		if idx == 1 {
-			return 0.004
-		}
+		return 0.004
 	case space == "lab":
 		if idx > 0 {
 			return 1.25
@@ -1391,6 +1396,11 @@ func normalizeRelativeValues(fc *floatColor, fn, space string, derived []bool) {
 		}
 		if fc.missing[2] {
 			fc.v[2] = 0
+		} else {
+			fc.v[2] = math.Mod(fc.v[2], 360)
+			if fc.v[2] < 0 {
+				fc.v[2] += 360
+			}
 		}
 	case "oklab":
 		if !fc.missing[0] {
@@ -1405,6 +1415,11 @@ func normalizeRelativeValues(fc *floatColor, fn, space string, derived []bool) {
 		}
 		if fc.missing[2] {
 			fc.v[2] = 0
+		} else {
+			fc.v[2] = math.Mod(fc.v[2], 360)
+			if fc.v[2] < 0 {
+				fc.v[2] += 360
+			}
 		}
 	}
 }
@@ -1586,24 +1601,23 @@ func evalColorMixFloat(value string) (floatColor, bool) {
 	}
 	body := trimmed[openIdx+1 : len(trimmed)-1]
 	parts := splitArgs(body)
-	if len(parts) != 3 && len(parts) != 2 {
+	if len(parts) == 0 {
 		return floatColor{}, false
 	}
 	inMethod := strings.TrimSpace(parts[0])
 	lowerIn := strings.ToLower(inMethod)
-	space := "srgb"
+	space := "oklab"
 	specFields := []string{}
 	if strings.HasPrefix(lowerIn, "in ") || strings.HasPrefix(lowerIn, "in\t") {
+		if len(parts) < 2 {
+			return floatColor{}, false
+		}
 		specFields = strings.Fields(strings.TrimSpace(inMethod[3:]))
 		if len(specFields) == 0 {
 			return floatColor{}, false
 		}
 		space = normalizeColorSpace(specFields[0])
-	} else {
-		if len(parts) != 2 {
-			return floatColor{}, false
-		}
-		parts = []string{"in srgb", parts[0], parts[1]}
+		parts = parts[1:]
 	}
 	hueMethod := "shorter"
 	if len(specFields) >= 2 {
@@ -1618,8 +1632,8 @@ func evalColorMixFloat(value string) (floatColor, bool) {
 		pct    float64
 		hasPct bool
 	}
-	args := make([]argInfo, 0, len(parts)-1)
-	for _, a := range parts[1:] {
+	args := make([]argInfo, 0, len(parts))
+	for _, a := range parts {
 		colorStr, pct, hasPct, ok := splitColorPercentage(a)
 		if !ok {
 			pct = 50
@@ -1640,62 +1654,185 @@ func evalColorMixFloat(value string) (floatColor, bool) {
 		}
 		return conv, true
 	}
-	normP1, normP2, alphaScale, ok := normalizePercentages(args[0].pct, args[1].pct, args[0].hasPct, args[1].hasPct)
-	if !ok {
-		return floatColor{}, false
-	}
-	c1, ok1 := convertFloatColor(args[0].fc, space)
-	c2, ok2 := convertFloatColor(args[1].fc, space)
-	if !ok1 || !ok2 {
-		return floatColor{}, false
-	}
-	for i := 0; i < 3; i++ {
-		if c1.missing[i] && !c2.missing[i] {
-			c1.v[i] = c2.v[i]
-			c1.missing[i] = false
-		} else if c2.missing[i] && !c1.missing[i] {
-			c2.v[i] = c1.v[i]
-			c2.missing[i] = false
+	eff := make([]float64, len(args))
+	specifiedSum := 0.0
+	unspecified := 0
+	for _, a := range args {
+		if a.hasPct {
+			specifiedSum += a.pct
+		} else {
+			unspecified++
 		}
 	}
-	if c1.aMissing && !c2.aMissing {
-		c1.a = c2.a
-		c1.aMissing = false
-	} else if c2.aMissing && !c1.aMissing {
-		c2.a = c1.a
-		c2.aMissing = false
+	alphaScale := 1.0
+	if unspecified > 0 {
+		share := 0.0
+		if specifiedSum < 100 {
+			share = (100 - specifiedSum) / float64(unspecified)
+		}
+		for i, a := range args {
+			if a.hasPct {
+				eff[i] = a.pct
+			} else {
+				eff[i] = share
+			}
+		}
+	} else {
+		for i, a := range args {
+			eff[i] = a.pct
+		}
+	}
+	total := 0.0
+	for _, e := range eff {
+		total += e
+	}
+	weights := make([]float64, len(args))
+	if total > 0 {
+		for i := range eff {
+			weights[i] = eff[i] / total
+		}
+		if total < 100 {
+			alphaScale = total / 100
+		}
+	} else {
+		alphaScale = 0
+		weights[0] = 0.5
+		weights[1] = 0.5
+		for i := 2; i < len(weights); i++ {
+			for j := range weights[:i] {
+				weights[j] /= 2
+			}
+			weights[i] = 0.5
+		}
+	}
+	convs := make([]floatColor, len(args))
+	for i, a := range args {
+		c, okC := convertFloatColor(a.fc, space)
+		if !okC {
+			return floatColor{}, false
+		}
+		convs[i] = c
+	}
+	if hi := hueIndex(space); hi >= 0 {
+		anyPowerful := false
+		for _, c := range convs {
+			if !c.missing[hi] && !fcPowerlessHue(c, space) {
+				anyPowerful = true
+			}
+		}
+		if anyPowerful {
+			for i := range convs {
+				if normalizeColorSpace(args[i].fc.space) == space {
+					continue
+				}
+				if !convs[i].missing[hi] && fcPowerlessHue(convs[i], space) {
+					convs[i].missing[hi] = true
+				}
+			}
+		}
+	}
+	for comp := 0; comp < 3; comp++ {
+		found := false
+		var fv float64
+		for _, c := range convs {
+			if !c.missing[comp] {
+				fv = c.v[comp]
+				found = true
+				break
+			}
+		}
+		if found {
+			for i := range convs {
+				if convs[i].missing[comp] {
+					convs[i].v[comp] = fv
+					convs[i].missing[comp] = false
+				}
+			}
+		}
+	}
+	aFound := false
+	var fa float64
+	for _, c := range convs {
+		if !c.aMissing {
+			fa = c.a
+			aFound = true
+			break
+		}
+	}
+	if aFound {
+		for i := range convs {
+			if convs[i].aMissing {
+				convs[i].a = fa
+				convs[i].aMissing = false
+			}
+		}
 	}
 	hi := hueIndex(space)
 	out := floatColor{space: space}
-	outA := c1.a*normP1 + c2.a*normP2
-	for i := 0; i < 3; i++ {
-		if i == hi {
+	outA := 0.0
+	allAMissing := true
+	for i, c := range convs {
+		outA += weights[i] * c.a
+		if !c.aMissing {
+			allAMissing = false
+		}
+	}
+	for comp := 0; comp < 3; comp++ {
+		if comp == hi {
 			continue
 		}
-		if outA <= 1e-9 {
-			out.v[i] = c1.v[i]*normP1 + c2.v[i]*normP2
-		} else {
-			out.v[i] = mixPremul(c1.v[i], c1.a, c2.v[i], c2.a, normP1, normP2, outA)
+		allMissing := true
+		for _, c := range convs {
+			if !c.missing[comp] {
+				allMissing = false
+			}
 		}
-		out.missing[i] = c1.missing[i] && c2.missing[i]
+		out.missing[comp] = allMissing
+		if outA <= 1e-9 {
+			if allAMissing {
+				v := 0.0
+				for i, c := range convs {
+					v += weights[i] * c.v[comp]
+				}
+				out.v[comp] = v
+			} else {
+				out.v[comp] = 0
+			}
+		} else {
+			v := 0.0
+			for i, c := range convs {
+				v += weights[i] * c.a * c.v[comp]
+			}
+			out.v[comp] = v / outA
+		}
 	}
 	if hi >= 0 {
-		h1, h2 := c1.v[hi], c2.v[hi]
-		if c1.missing[hi] && c2.missing[hi] {
+		allMissing := true
+		for _, c := range convs {
+			if !c.missing[hi] {
+				allMissing = false
+			}
+		}
+		if allMissing {
 			out.missing[hi] = true
 			out.v[hi] = 0
 		} else {
-			if c1.missing[hi] {
-				h1 = h2
+			accH := convs[0].v[hi]
+			accW := weights[0]
+			for i := 1; i < len(convs); i++ {
+				sumW := accW + weights[i]
+				if sumW <= 0 {
+					accH = interpolateHue(accH, convs[i].v[hi], 0.5, 0.5, hueMethod)
+				} else {
+					accH = interpolateHue(accH, convs[i].v[hi], accW/sumW, weights[i]/sumW, hueMethod)
+				}
+				accW = sumW
 			}
-			if c2.missing[hi] {
-				h2 = h1
-			}
-			out.v[hi] = interpolateHue(h1, h2, normP1, normP2, hueMethod)
+			out.v[hi] = accH
 		}
 	}
 	out.a = clampRange(outA*alphaScale, 0, 1)
-	out.aMissing = c1.aMissing && c2.aMissing
+	out.aMissing = allAMissing
 	return out, true
 }
 
@@ -1765,6 +1902,14 @@ func specifiedColorComponentMode(value string, preserveDecimal bool) (string, bo
 	if fc.space == "hwb" && !fc.missing[1] && !fc.missing[2] && fc.v[1]+fc.v[2] >= 0.999 {
 		return serializeFloatColor(fc), true
 	}
+	if fc.space == "hsl" && fc.v[1] > 0 {
+		if srgb, okS := floatColorToSRGB(fc); okS && srgb[0] == srgb[1] && srgb[1] == srgb[2] {
+			return serializeFloatColor(fc), true
+		}
+	}
+	if fc.space == "hwb" && fc.v[1]+fc.v[2] >= 1 {
+		return serializeFloatColor(fc), true
+	}
 	srgb, ok := floatColorToSRGB(fc)
 	if !ok {
 		return lower, true
@@ -1819,7 +1964,7 @@ func SpecifiedColorMixString(value string) (string, bool) {
 	}
 	body := trimmed[openIdx+1 : len(trimmed)-1]
 	parts := splitArgs(body)
-	if len(parts) < 2 {
+	if len(parts) < 1 {
 		return "", false
 	}
 	inMethod := strings.TrimSpace(parts[0])
@@ -1832,9 +1977,6 @@ func SpecifiedColorMixString(value string) (string, bool) {
 			return "", false
 		}
 	} else {
-		if len(parts) != 2 {
-			return "", false
-		}
 		parts = append([]string{"in srgb"}, parts...)
 		specFields = []string{"srgb"}
 	}
@@ -1906,6 +2048,35 @@ func SpecifiedColorMixString(value string) (string, bool) {
 			useEff = true
 		}
 	}
+	if len(args) > 2 {
+		hasCalc := false
+		anyPct := false
+		sum := 0.0
+		unspecified := 0
+		for _, a := range args {
+			if a.calc {
+				hasCalc = true
+			}
+			if a.hasPct {
+				anyPct = true
+				sum += a.pct
+			} else {
+				unspecified++
+			}
+		}
+		if !hasCalc && anyPct {
+			useEff = true
+			for i, a := range args {
+				if a.hasPct {
+					eff[i] = a.pct
+				} else if sum < 100 && unspecified > 0 {
+					eff[i] = (100 - sum) / float64(unspecified)
+				} else {
+					eff[i] = 0
+				}
+			}
+		}
+	}
 	omitBoth := useEff && len(args) == 2 && eff[0] == 50 && eff[1] == 50
 	outParts := []string{}
 	if inStr != "" {
@@ -1915,7 +2086,8 @@ func SpecifiedColorMixString(value string) (string, bool) {
 		part := a.color
 		if a.calc {
 			part += " " + a.pctText
-		} else if useEff && len(args) == 2 {
+		} else if len(args) == 1 && a.hasPct && a.pct == 100 {
+		} else if useEff {
 			if !omitBoth {
 				part += " " + formatColorNumber(eff[i]) + "%"
 			}
