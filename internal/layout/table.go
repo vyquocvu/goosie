@@ -1164,6 +1164,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			if minCellH >= 0 {
 				contentBottom := cellContentBottom(a, cid)
+				clampedBelowDefinite := cell.H < minCellH
 				if contentBottom > cell.H {
 					savedH := cell.Style.Height
 					savedCalcSet := cell.Style.HeightCalc.Set
@@ -1176,7 +1177,7 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 					cell = a.Get(cid)
 					cell.Style.Height = savedH
 					cell.Style.HeightCalc.Set = savedCalcSet
-					if cell.H < contentBottom {
+					if clampedBelowDefinite && cell.H < contentBottom {
 						cell.H = contentBottom
 					}
 					if cell.H < minCellH {
@@ -2922,7 +2923,7 @@ func fixedColumnSpecs(a *Arena, id ObjectID, cells []tableCell, colCount int, fi
 			for col := c.col; col < end; col++ {
 				if pctSpan[col] == 0 {
 					pctSpan[col] = per
-					chromeSpan[col] = cellPctChrome / float32(covered)
+					chromeSpan[col] = 0
 				}
 			}
 		}
@@ -3035,9 +3036,23 @@ func assignFixedColumns(spec []float32, percent []float32, pctChrome []float32, 
 			}
 		}
 	case pctTotal > 0:
+		weightSum := float32(0)
 		for i := range spec {
 			if spec[i] < 0 && percent[i] > 0 {
-				widths[i] += excess * percent[i] / pctTotal
+				weightSum += widths[i]
+			}
+		}
+		if weightSum > 0 {
+			for i := range spec {
+				if spec[i] < 0 && percent[i] > 0 {
+					widths[i] += excess * widths[i] / weightSum
+				}
+			}
+		} else {
+			for i := range spec {
+				if spec[i] < 0 && percent[i] > 0 {
+					widths[i] += excess * percent[i] / pctTotal
+				}
 			}
 		}
 	case zeroSpecCount > 0:
