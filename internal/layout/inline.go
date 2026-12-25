@@ -1082,8 +1082,8 @@ func verticalContentExtents(a *Arena, id ObjectID, genericOnly bool) (float32, f
 	s := obj.Style
 	cap := float32(0)
 	definite := false
-	if obj.H > 0 {
-		cap, definite = obj.H, true
+	if obj.DefiniteH >= 0 {
+		cap, definite = obj.DefiniteH, true
 	} else if s != nil && s.Height >= 0 {
 		cap, definite = s.Height, true
 		if s.BoxSizing == style.BoxSizingBorderBox {
@@ -1295,8 +1295,8 @@ func inlineInto(a *Arena, id ObjectID) {
 	inlineCap := contentW
 	inlineDefinite := false
 	if vertical {
-		if obj.H > 0 || obj.DefiniteH >= 0 {
-			inlineCap = obj.H
+		if obj.DefiniteH >= 0 {
+			inlineCap = obj.DefiniteH
 			inlineDefinite = true
 		} else {
 			inlineCap = float32(1 << 20)
@@ -2417,6 +2417,9 @@ func atomicInlineBlock(a *Arena, id ObjectID, lines *[]lineBox, current *lineBox
 	boxW := k.W + k.PaddingLeft + k.PaddingRight + k.BorderLeft + k.BorderRight
 	lineW := boxW + k.MarginLeft + k.MarginRight
 	lineH := k.BorderH() + k.MarginTop + k.MarginBottom
+	if bc.vertical {
+		lineW, lineH = lineH, lineW
+	}
 	if !bc.nowrap && !noWrapStyle(k.Style) && len(current.runs) > 0 && current.w+lineW > bc.avail {
 		trimTrailingSpaces(a, current)
 		if len(current.runs) > 0 {

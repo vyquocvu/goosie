@@ -1745,9 +1745,9 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 			}
 			if writingSide(it.Style) != 0 {
 				if writingSide(obj.Style) == 0 {
-					items[i].lastBase, items[i].hasLast = it.BorderH()/2, true
+					items[i].lastBase, items[i].hasLast = it.BorderH(), true
 				} else {
-					items[i].lastBase, items[i].hasLast = it.BorderW()/2, true
+					items[i].lastBase, items[i].hasLast = it.BorderH()/2, true
 				}
 			}
 		}
@@ -1756,7 +1756,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				items[i].base = it.BorderH() / 2
 			}
 			if items[i].hasLast {
-				items[i].lastBase = it.BorderW() / 2
+				items[i].lastBase = it.BorderH() / 2
 			}
 		}
 	}
