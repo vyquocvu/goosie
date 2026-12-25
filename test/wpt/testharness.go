@@ -1361,10 +1361,11 @@ const wptTestDriverInputShim = `(function () {
             }
             const isEditingKey = key === "Backspace" || key === "Delete" || key === "Enter";
             const isWordDeletion = alt && (key === "Backspace" || key === "Delete");
+            const isAccessKey = alt && (ctrl || shift) && Array.from(key).length === 1;
             const isEditableCaretKey = (key === "ArrowLeft" || key === "ArrowRight") &&
               (target.isContentEditable || target.localName === "input" || target.localName === "textarea");
             const isScrollKey = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(key);
-            if ((isWordDeletion || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || isScrollKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
+            if ((isWordDeletion || isAccessKey || !alt && ((ctrl || meta) || isEditingKey || isEditableCaretKey || isScrollKey || (key.length === 1 && key.charCodeAt(0) >= 0x20))) &&
                 typeof window.__goosieTestDriverKeyDefault === "function") {
               window.__goosieTestDriverKeyDefault(eventKey, shift, ctrl, alt, meta);
             }

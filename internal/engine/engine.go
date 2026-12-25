@@ -827,6 +827,9 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		var testDriverClipboardText, testDriverClipboardHTML string
 		s.jsRT.ChainOnTestDriverKeyDefault(func(key string, shift, ctrl, alt, meta bool) {
+			if s.accessKeyAction(key, shift, ctrl, alt, meta) {
+				return
+			}
 			if meta && !ctrl && !alt && key == "Delete" && s.FocusedEditable() {
 				s.deleteContentEditableSoftLineForward()
 				return

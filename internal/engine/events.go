@@ -88,6 +88,9 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 	if s.KeyPressCancelled(key, shift, ctrl, alt, meta) {
 		return false
 	}
+	if s.accessKeyAction(key, shift, ctrl, alt, meta) {
+		return true
+	}
 	return s.keyDefaultAction(key, shift)
 }
 
@@ -256,6 +259,67 @@ func (s *Session) PressKey(key string, shift, ctrl, alt, meta bool) bool {
 	down := s.KeyDown(key, shift, ctrl, alt, meta)
 	up := s.KeyUp(key, shift, ctrl, alt, meta)
 	return down || up
+}
+
+func (s *Session) accessKeyAction(key string, shift, ctrl, alt, meta bool) bool {
+	if s == nil || s.Doc == nil || meta || !alt || !(ctrl || shift) {
+		return false
+	}
+	if len([]rune(key)) != 1 {
+		return false
+	}
+	target := accessKeyTarget(s.Doc, key)
+	if target == nil {
+		return false
+	}
+	s.SetKeyboardFocusModality(true)
+	s.FocusNode(target)
+	if IsActivatable(target) {
+		s.activateKeyboardTarget(target)
+	}
+	return true
+}
+
+func accessKeyTarget(doc *dom.Document, key string) *dom.Node {
+	var found *dom.Node
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		if n == nil || found != nil {
+			return
+		}
+		if n.Element() && accessKeyMatches(n, key) && programmaticallyFocusable(n) {
+			found = n
+			return
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+			if found != nil {
+				return
+			}
+		}
+		if n.ShadowRoot != nil {
+			for child := n.ShadowRoot.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+				if found != nil {
+					return
+				}
+			}
+		}
+	}
+	walk(&doc.Node)
+	return found
+}
+
+func accessKeyMatches(n *dom.Node, key string) bool {
+	if n == nil || !n.HasAttribute("accesskey") {
+		return false
+	}
+	for _, token := range strings.Fields(n.GetAttribute("accesskey")) {
+		if len([]rune(token)) == 1 && strings.EqualFold(token, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) keyDefaultAction(key string, shift bool) bool {
