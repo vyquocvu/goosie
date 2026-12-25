@@ -37,6 +37,18 @@ func (r *Runtime) SetComputedStyleProvider(fn ComputedStyleFunc) {
 	r.computedStyle = fn
 }
 
+func (r *Runtime) SetComputedStyleMapProvider(fn ComputedStyleFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.computedStyleMap = fn
+}
+
+func (r *Runtime) computedStyleMapProvider() ComputedStyleFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.computedStyleMap
+}
+
 func (r *Runtime) SetStaticComputedStyleProvider(fn ComputedStyleFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

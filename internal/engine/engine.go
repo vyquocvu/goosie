@@ -790,6 +790,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			s.runModuleScripts(runtime, root, documentURL, maxExternalScripts, time.Now().Add(ScriptFetchBudget))
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
+		s.jsRT.SetComputedStyleMapProvider(s.computedStyleMapValues)
 		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
 		s.jsRT.SetScrollSnapTypeProvider(s.staticScrollSnapType)
 		s.jsRT.SetComputedStyleAuthoritative(func(n *dom.Node) bool { return n != nil && n.Doc == s.Doc })

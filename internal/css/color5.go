@@ -670,6 +670,9 @@ func relativeTokenKindOf(expr string, keywords map[string]bool) (relativeTokenKi
 	if lower == "none" || keywords[lower] {
 		return relativeNumber, true
 	}
+	if lower == "sibling-index()" || lower == "sibling-count()" {
+		return relativeNumber, true
+	}
 	if strings.HasSuffix(lower, "%") {
 		if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, "%"), 64); err == nil {
 			return relativePercent, true
@@ -787,6 +790,13 @@ func (p *relativeKindParser) parseFactor() (relativeTokenKind, bool) {
 	lower := strings.ToLower(tok)
 	if p.keywords[lower] {
 		return relativeNumber, true
+	}
+	if lower == "sibling-index" || lower == "sibling-count" {
+		if p.pos+1 < len(p.tokens) && p.tokens[p.pos] == "(" && p.tokens[p.pos+1] == ")" {
+			p.pos += 2
+			return relativeNumber, true
+		}
+		return relativeNumber, false
 	}
 	if strings.HasSuffix(lower, "%") {
 		if _, err := strconv.ParseFloat(strings.TrimSuffix(lower, "%"), 64); err == nil {
@@ -1124,8 +1134,12 @@ func evalChannelExpr(expr string, vars map[string]float64) (float64, bool) {
 	if f, err := strconv.ParseFloat(expr, 64); err == nil {
 		return f, true
 	}
+	lowerExpr := strings.ToLower(expr)
+	if lowerExpr == "sibling-index()" || lowerExpr == "sibling-count()" {
+		return 1, true
+	}
 
-	if strings.HasPrefix(strings.ToLower(expr), "calc(") && strings.HasSuffix(expr, ")") {
+	if strings.HasPrefix(lowerExpr, "calc(") && strings.HasSuffix(expr, ")") {
 		inner := strings.TrimSpace(expr[5 : len(expr)-1])
 		return evalCalcExpr(inner, vars)
 	}
@@ -1256,8 +1270,16 @@ func (p *calcParser) parseFactor() (float64, bool) {
 		return p.parseFactor()
 	}
 
-	if v, ok := p.vars[strings.ToLower(tok)]; ok {
+	lower := strings.ToLower(tok)
+	if v, ok := p.vars[lower]; ok {
 		return v, true
+	}
+	if lower == "sibling-index" || lower == "sibling-count" {
+		if p.pos+1 < len(p.tokens) && p.tokens[p.pos] == "(" && p.tokens[p.pos+1] == ")" {
+			p.pos += 2
+			return 1, true
+		}
+		return 0, false
 	}
 
 	clean := tok

@@ -557,6 +557,7 @@ type Runtime struct {
 	subBudget SubresourceBudget
 
 	computedStyle              ComputedStyleFunc
+	computedStyleMap           ComputedStyleFunc
 	staticComputedStyle        ComputedStyleFunc
 	scrollSnapType             ScrollSnapTypeFunc
 	baseURLCache               *url.URL

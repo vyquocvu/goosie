@@ -492,6 +492,11 @@ func (r *Runtime) installElementGeometryMethods() {
 			}
 			name := strings.ToLower(strings.TrimSpace(getCall.Argument(0).String()))
 			values := r.computedValues(node)
+			if provider := r.computedStyleMapProvider(); provider != nil {
+				for key, override := range provider(node) {
+					values[key] = override
+				}
+			}
 			return r.vm.ToValue(values[name])
 		})
 		return styleMap

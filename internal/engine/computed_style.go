@@ -147,6 +147,75 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	return values
 }
 
+func (s *Session) computedStyleMapValues(n *dom.Node) map[string]string {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return nil
+	}
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return nil
+	}
+	var overrides map[string]string
+	put := func(prop, value string) {
+		if overrides == nil {
+			overrides = map[string]string{}
+		}
+		overrides[prop] = value
+	}
+	scheme := cs.UsedColorScheme()
+	if relative, ok := computedRelativeCurrentColorValue(cs.BackgroundColorRaw, scheme); ok {
+		put("background-color", relative)
+	}
+	if relative, ok := computedRelativeCurrentColorValue(cs.ColorRaw, scheme); ok {
+		put("color", relative)
+	}
+	return overrides
+}
+
+func computedRelativeCurrentColorValue(value, colorScheme string) (string, bool) {
+	if !strings.Contains(strings.ToLower(value), "currentcolor") {
+		return "", false
+	}
+	resolved := strings.TrimSpace(resolveLightDark(value, colorScheme))
+	lower := strings.ToLower(resolved)
+	open := strings.IndexByte(lower, '(')
+	if open < 1 || !strings.HasSuffix(lower, ")") {
+		return "", false
+	}
+	inner := strings.TrimSpace(lower[open+1 : len(lower)-1])
+	if !strings.HasPrefix(inner, "from ") && !strings.HasPrefix(inner, "from\t") {
+		return "", false
+	}
+	rest := strings.TrimSpace(inner[4:])
+	depth := 0
+	originEnd := -1
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t', '\n', '\r':
+			if depth == 0 {
+				originEnd = i
+			}
+		}
+		if originEnd >= 0 {
+			break
+		}
+	}
+	if originEnd < 0 || strings.TrimSpace(rest[:originEnd]) != "currentcolor" {
+		return "", false
+	}
+	out := strings.ReplaceAll(lower, "sibling-index()", "1")
+	out = strings.ReplaceAll(out, "sibling-count()", "1")
+	return out, true
+}
+
 func (s *Session) resolveStickyInsetUsedValues(n *dom.Node, cs *style.ComputedStyle, values map[string]string) {
 	if s == nil || n == nil || cs == nil {
 		return
@@ -4502,6 +4571,9 @@ func invalidLegacyColorSyntax(value string) bool {
 	}
 	name := trimmed[:open]
 	inner := trimmed[open+1 : len(trimmed)-1]
+	if strings.HasPrefix(strings.TrimSpace(strings.ToLower(inner)), "from ") {
+		return false
+	}
 	switch name {
 	case "rgb", "rgba":
 		return invalidLegacyRGB(inner, name == "rgba")
@@ -6198,6 +6270,11 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		}
 		if strings.HasPrefix(normalized, "color-mix(") && strings.Contains(normalized, "currentcolor") {
 			return true
+		}
+		if strings.Contains(normalized, "from ") && strings.Contains(normalized, "currentcolor") {
+			if _, ok := css.ParseColor(strings.ReplaceAll(normalized, "currentcolor", "red")); ok {
+				return true
+			}
 		}
 		_, ok := css.ParseColor(value)
 		return ok
