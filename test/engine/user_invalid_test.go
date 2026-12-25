@@ -104,6 +104,9 @@ func TestUserInvalidFollowsBlur(t *testing.T) {
 	if !s.FocusNode(q) {
 		t.Fatal("the required control should accept focus")
 	}
+	if !s.Edit(engine.EditRune, 'r') || !s.Edit(engine.EditBackspace, 0) {
+		t.Fatal("typing and deleting should edit the focused control")
+	}
 	if matchesPseudo(t, s, "q", ":user-invalid") {
 		t.Fatal("a still-focused control must not become :user-invalid")
 	}
@@ -127,8 +130,8 @@ func TestUserValidFollowsBlur(t *testing.T) {
 	s := newUserInvalidSession(t, `<input id="q" name="q" required value="filled">`)
 	q := s.Doc.ElementByID("q")
 
-	if !s.FocusNode(q) || !s.BlurNode(q) {
-		t.Fatal("the control should focus and blur")
+	if !s.FocusNode(q) || !s.Edit(engine.EditRune, 'x') || !s.BlurNode(q) {
+		t.Fatal("the control should focus, accept input, and blur")
 	}
 	if !matchesPseudo(t, s, "q", ":user-valid") {
 		t.Fatal("leaving a satisfied control should mark it :user-valid")
@@ -143,8 +146,8 @@ func TestBlurMarksOnlyTheBlurredControlsForm(t *testing.T) {
 	s := newUserInvalidSession(t, `<form id="one" action="/one"><input id="a" name="a" required></form>
 		<form id="two" action="/two"><input id="b" name="b" required></form>`)
 
-	if !s.FocusNode(s.Doc.ElementByID("a")) {
-		t.Fatal("the first form's control should accept focus")
+	if !s.FocusNode(s.Doc.ElementByID("a")) || !s.Edit(engine.EditRune, 'a') || !s.Edit(engine.EditBackspace, 0) {
+		t.Fatal("the first form's control should accept focus and input")
 	}
 	if !s.FocusNode(s.Doc.ElementByID("b")) {
 		t.Fatal("the second form's control should accept focus")
@@ -161,8 +164,9 @@ func TestBlurMarksOnlyTheBlurredControlsForm(t *testing.T) {
 func TestBlurOfValidControlDoesNotMarkUntouchedErrorInSameForm(t *testing.T) {
 	s := newUserInvalidSession(t, `<form id="f" action="/send"><input id="empty" name="empty" required><input id="ok" name="ok" value="ready"></form>`)
 
-	if !s.FocusNode(s.Doc.ElementByID("ok")) || !s.BlurNode(s.Doc.ElementByID("ok")) {
-		t.Fatal("the satisfied control should focus and blur")
+	ok := s.Doc.ElementByID("ok")
+	if !s.FocusNode(ok) || !s.Edit(engine.EditRune, 'x') || !s.BlurNode(ok) {
+		t.Fatal("the satisfied control should focus, accept input, and blur")
 	}
 	if !matchesPseudo(t, s, "ok", ":user-valid") {
 		t.Fatal("the satisfied control should be :user-valid after blur")
@@ -179,8 +183,8 @@ func TestBlurOfValidControlDoesNotMarkUntouchedErrorInSameForm(t *testing.T) {
 func TestTabNavigationMarksUserInvalidOnBlur(t *testing.T) {
 	s := newUserInvalidSession(t, `<form id="f" action="/send"><input id="q" name="q" required><input id="other" name="other"></form>`)
 
-	if !s.FocusNode(s.Doc.ElementByID("q")) {
-		t.Fatal("the required control should accept focus")
+	if !s.FocusNode(s.Doc.ElementByID("q")) || !s.Edit(engine.EditRune, 'q') || !s.Edit(engine.EditBackspace, 0) {
+		t.Fatal("the required control should accept focus and input")
 	}
 	s.FocusNext()
 	if !matchesPseudo(t, s, "q", ":user-invalid") {
@@ -192,8 +196,8 @@ func TestTabNavigationMarksUserInvalidOnBlur(t *testing.T) {
 func TestShiftTabNavigationMarksUserInvalidOnBlur(t *testing.T) {
 	s := newUserInvalidSession(t, `<form id="f" action="/send"><input id="q" name="q" required><input id="other" name="other"></form>`)
 
-	if !s.FocusNode(s.Doc.ElementByID("q")) {
-		t.Fatal("the required control should accept focus")
+	if !s.FocusNode(s.Doc.ElementByID("q")) || !s.Edit(engine.EditRune, 'q') || !s.Edit(engine.EditBackspace, 0) {
+		t.Fatal("the required control should accept focus and input")
 	}
 	s.FocusPrev()
 	if !matchesPseudo(t, s, "q", ":user-invalid") {

@@ -1124,6 +1124,7 @@ const wptTestDriverInputShim = `(function () {
     win = win || window;
     doc = doc || document;
     const before = doc.activeElement;
+    if (typeof win.__goosieSegmentTabNavigation === "function" && win.__goosieSegmentTabNavigation(backwards)) return;
     if (navigationAnchor && typeof win.__goosieTabNavigationFrom === "function") {
       win.__goosieTabNavigationFrom(navigationAnchor, backwards);
       navigationAnchor = null;

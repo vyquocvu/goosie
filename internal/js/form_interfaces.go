@@ -238,6 +238,9 @@ func (r *Runtime) resetFormWithCallbackTiming(form *dom.Node, deferCallbacks boo
 		return
 	}
 	for _, control := range r.listedFormControls(form) {
+		control.UserInteracted = false
+		control.ValueChangedByUser = false
+		control.MarkStyleDirty()
 		switch control.Data {
 		case "input":
 			typ := strings.ToLower(control.GetAttribute("type"))
@@ -312,8 +315,11 @@ func (r *Runtime) requestSubmitWithBeforeNavigation(form, submitter *dom.Node, b
 		return false
 	}
 	noValidate := form.HasAttribute("novalidate") || submitter != nil && submitter.HasAttribute("formnovalidate") || (submitter != nil && r.submitBehaviorBool(submitter, "formNoValidate"))
-	if !noValidate && !r.checkFormValidityWithReport(form, true) {
-		return false
+	if !noValidate {
+		r.markFormControlsUserInteracted(form)
+		if !r.checkFormValidityWithReport(form, true) {
+			return false
+		}
 	}
 	event := dom.NewTrustedSubmitEvent("submit", true, true, submitter)
 	if !dom.DispatchEvent(form, &event.Event) {
@@ -1353,6 +1359,10 @@ func (r *Runtime) dispatchClickWithActivation(node *dom.Node, event *dom.Event, 
 		}
 	}
 	if changed && allowed && activation.IsConnected() {
+		if checkbox || radio {
+			activation.UserInteracted = true
+			activation.MarkStyleDirty()
+		}
 		r.dispatchWithWindowStep(activation, dom.NewTrustedEvent("input", true, false))
 		r.dispatchWithWindowStep(activation, dom.NewTrustedEvent("change", true, false))
 	}
@@ -1589,6 +1599,16 @@ func isLabelableElement(node *dom.Node) bool {
 		return !strings.EqualFold(node.GetAttribute("type"), "hidden")
 	default:
 		return false
+	}
+}
+
+func (r *Runtime) markFormControlsUserInteracted(form *dom.Node) {
+	if form == nil {
+		return
+	}
+	for _, control := range r.listedFormControls(form) {
+		control.UserInteracted = true
+		control.MarkStyleDirty()
 	}
 }
 

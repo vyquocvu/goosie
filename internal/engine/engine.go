@@ -142,6 +142,7 @@ type Session struct {
 	focusValue             string
 	focusUserChanged       bool
 	focusStylePending      bool
+	segmentedFocus         *segmentedInputState
 	lastRestyleStart       time.Time
 	lastRestyleDuration    time.Duration
 	restyleDeferredAt      time.Time
@@ -826,6 +827,11 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 		})
 		s.jsRT.ChainOnFocusRestore(func(node *dom.Node) {
 			s.RestoreFocusNode(node)
+		})
+		s.jsRT.SetSegmentTabNavigation(func(backwards bool) bool {
+			s.opMu.Lock()
+			defer s.opMu.Unlock()
+			return s.advanceSegmentedFocusLocked(backwards)
 		})
 		var testDriverClipboardText, testDriverClipboardHTML string
 		s.jsRT.ChainOnTestDriverKeyDefault(func(key string, shift, ctrl, alt, meta bool) {
@@ -2793,6 +2799,19 @@ func (s *Session) queueDialogClose(node *dom.Node) {
 	})
 }
 
+func markFormControlsUserInteracted(form *dom.Node) {
+	if form == nil {
+		return
+	}
+	form.Walk(func(n *dom.Node) bool {
+		if n.Element() && isConstraintControl(n) && formForControl(n) == form && !isBarredFromConstraintValidation(n) {
+			n.UserInteracted = true
+			n.MarkStyleDirty()
+		}
+		return true
+	})
+}
+
 func (s *Session) submitForm(form, submitter *dom.Node) {
 	if form == nil {
 		return
@@ -2800,13 +2819,15 @@ func (s *Session) submitForm(form, submitter *dom.Node) {
 	s.opMu.Lock()
 	s.clearValidationBubbleLocked()
 	var invalid []*dom.Node
-	if !SubmitterNoValidate(submitter) {
+	if !form.HasAttribute("novalidate") && !SubmitterNoValidate(submitter) {
 		invalid = s.validateForm(form)
+		markFormControlsUserInteracted(form)
 	}
 	if len(invalid) > 0 {
 		form.UserInteracted = true
 		for _, control := range invalid {
 			control.UserInteracted = true
+			control.MarkStyleDirty()
 		}
 	}
 	s.opMu.Unlock()
@@ -2911,6 +2932,11 @@ func (s *Session) ResetForm(form *dom.Node) {
 			return
 		}
 		if n.Element() {
+			if n.Data == "input" || n.Data == "textarea" || n.Data == "select" {
+				n.UserInteracted = false
+				n.ValueChangedByUser = false
+				n.MarkStyleDirty()
+			}
 			switch n.Data {
 			case "input":
 				typ := strings.ToLower(n.GetAttribute("type"))

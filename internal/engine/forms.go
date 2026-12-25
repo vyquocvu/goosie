@@ -628,7 +628,11 @@ func (s *Session) noteControlBlur(n *dom.Node) {
 	default:
 		return
 	}
+	if !n.ValueChangedByUser {
+		return
+	}
 	n.UserInteracted = true
+	n.MarkStyleDirty()
 	form := formForControl(n)
 	if form == nil {
 		return

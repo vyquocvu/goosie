@@ -7074,6 +7074,15 @@ func (r *Runtime) ChainOnViewportScroll(fn func(x, y float64)) {
 	}
 }
 
+func (r *Runtime) SetSegmentTabNavigation(fn func(backwards bool) bool) {
+	if r == nil || fn == nil {
+		return
+	}
+	_ = r.vm.Set("__goosieSegmentTabNavigation", func(call goja.FunctionCall) goja.Value {
+		return r.vm.ToValue(fn(call.Argument(0).ToBoolean()))
+	})
+}
+
 func (r *Runtime) ChainOnTestDriverKeyDefault(fn func(key string, shift, ctrl, alt, meta bool)) {
 	if r == nil || fn == nil {
 		return

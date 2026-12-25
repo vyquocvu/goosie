@@ -487,6 +487,7 @@ func (s *Session) focusBlurEventsLocked(related *dom.Node) []trustedEvent {
 	}
 	var events []trustedEvent
 	s.noteControlBlur(prev)
+	s.segmentedFocus = nil
 	previousHost := s.delegatesFocusHost(prev)
 	css.SetFocus(prev, false)
 	css.SetFocusVisible(prev, false)
@@ -524,6 +525,7 @@ func (s *Session) applyFocusLocked(n, related *dom.Node) []trustedEvent {
 		s.controlSelectionAnchor = 0
 		s.focusValue = ""
 	}
+	s.segmentedFocus = newSegmentedInputState(n, segmentedInputType(n))
 	if n == nil {
 		return nil
 	}
@@ -1279,6 +1281,16 @@ func (s *Session) EditWithShift(action EditAction, r rune, shift bool) bool {
 			}
 		}
 	}
+	if action == EditRune || action == EditBackspace || action == EditDelete {
+		s.opMu.Lock()
+		if segmentedInputType(s.focus) != "" {
+			changed, events := s.editSegmentedControlLocked(action, r)
+			s.opMu.Unlock()
+			dispatchTrustedEvents(events)
+			return changed
+		}
+		s.opMu.Unlock()
+	}
 	if action == EditEnter {
 		s.opMu.Lock()
 		s.syncControlSelectionFromRuntimeLocked()
@@ -1356,6 +1368,7 @@ func (s *Session) editEscape() bool {
 	s.marked = ""
 	s.markedHasNode = false
 	s.imeComposing = false
+	s.segmentedFocus = nil
 	s.noteControlBlur(prev)
 	css.SetFocus(prev, false)
 	css.SetFocusVisible(prev, false)
@@ -2951,6 +2964,8 @@ func (s *Session) ToggleControl(n *dom.Node) bool {
 	switch typ {
 	case "checkbox":
 		SetChecked(n, !IsChecked(n))
+		n.UserInteracted = true
+		n.MarkStyleDirty()
 		dom.DispatchEvent(n, dom.NewTrustedEvent("change", true, true))
 		dom.DispatchEvent(n, dom.NewTrustedEvent("input", true, true))
 		return true
@@ -2966,6 +2981,8 @@ func (s *Session) ToggleControl(n *dom.Node) bool {
 		}
 		uncheckRadioGroup(root, name, n)
 		SetChecked(n, true)
+		n.UserInteracted = true
+		n.MarkStyleDirty()
 		dom.DispatchEvent(n, dom.NewTrustedEvent("change", true, true))
 		dom.DispatchEvent(n, dom.NewTrustedEvent("input", true, true))
 		return true
@@ -3007,6 +3024,9 @@ func (s *Session) FocusFrom(from *dom.Node, backwards bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if s.Doc == nil {
+		return
+	}
+	if s.advanceSegmentedFocusLocked(backwards) {
 		return
 	}
 	controls := tabbableControls(s.Doc)
@@ -3057,6 +3077,7 @@ func (s *Session) FocusFrom(from *dom.Node, backwards bool) {
 	s.clearKeyboardActiveLocked()
 	if s.focus != nil {
 		s.noteControlBlur(s.focus)
+		s.segmentedFocus = nil
 		css.SetFocus(s.focus, false)
 		css.SetFocusVisible(s.focus, false)
 		dom.DispatchEvent(s.focus, dom.NewTrustedEvent("blur", false, false))
@@ -3074,6 +3095,7 @@ func (s *Session) FocusFrom(from *dom.Node, backwards bool) {
 	s.syncControlSelectionLocked()
 	s.focusValue = s.controlValue(next)
 	s.focusUserChanged = false
+	s.segmentedFocus = newSegmentedInputState(next, segmentedInputType(next))
 	css.SetFocus(next, true)
 	css.SetFocusVisible(next, true)
 	dom.DispatchEvent(next, dom.NewTrustedEvent("focus", false, false))
@@ -3112,6 +3134,9 @@ func (s *Session) FocusPrev() {
 	if s.Doc == nil {
 		return
 	}
+	if s.advanceSegmentedFocusLocked(true) {
+		return
+	}
 	controls := tabbableControls(s.Doc)
 	if len(controls) == 0 {
 		return
@@ -3132,6 +3157,7 @@ func (s *Session) FocusPrev() {
 	s.clearKeyboardActiveLocked()
 	if s.focus != nil {
 		s.noteControlBlur(s.focus)
+		s.segmentedFocus = nil
 		css.SetFocus(s.focus, false)
 		css.SetFocusVisible(s.focus, false)
 		dom.DispatchEvent(s.focus, dom.NewTrustedEvent("blur", false, false))
@@ -3149,6 +3175,7 @@ func (s *Session) FocusPrev() {
 	s.syncControlSelectionLocked()
 	s.focusValue = s.controlValue(prev)
 	s.focusUserChanged = false
+	s.segmentedFocus = newSegmentedInputState(prev, segmentedInputType(prev))
 	css.SetFocus(prev, true)
 	css.SetFocusVisible(prev, true)
 	dom.DispatchEvent(prev, dom.NewTrustedEvent("focus", false, false))
