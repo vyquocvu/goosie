@@ -4665,8 +4665,148 @@ func clampFlexIntrinsicInner(val, minMain, maxMain float32) float32 {
 	return val
 }
 
+func flexIntrinsicExtraY(a *Arena, s *style.ComputedStyle) float32 {
+	if s == nil {
+		return 0
+	}
+	ubw := s.UsedBorderWidths()
+	return pctLen(a, s.PaddingTop, a.ViewportW) + pctLen(a, s.PaddingBottom, a.ViewportW) + ubw[0] + ubw[2]
+}
+
+func columnFlexDefiniteContentH(a *Arena, id ObjectID) float32 {
+	obj := a.Get(id)
+	if obj == nil || obj.Style == nil {
+		return -1
+	}
+	if obj.DefiniteH >= 0 {
+		return obj.DefiniteH
+	}
+	h := resolveBoxHeight(a, obj.Style, definiteH(a, obj.Parent))
+	if h < 0 {
+		return -1
+	}
+	if obj.Style.BoxSizing == style.BoxSizingBorderBox {
+		h -= flexIntrinsicExtraY(a, obj.Style)
+	}
+	if h < 0 {
+		h = 0
+	}
+	return h
+}
+
+func probeIntrinsicContentH(a *Arena, id ObjectID, containingW float32) float32 {
+	state := setPctBase(a, -1, -1)
+	defer restorePctBase(a, state)
+	saved := saveSubtreePositions(a, id)
+	defer restoreSubtreePositions(a, saved)
+	blockInto(a, id, containingW)
+	if !blockifiesChildren(a.Get(id).Style) {
+		clearInlineLaidOut(a, id)
+		inlineInto(a, id)
+	}
+	h := a.Get(id).H
+	clearInlineLaidOut(a, id)
+	return h
+}
+
+func columnFlexIntrinsicMainOuterH(a *Arena, kid ObjectID, k *Object, crossInner, containerH float32) float32 {
+	s := k.Style
+	if s == nil {
+		return 0
+	}
+	extraY := flexIntrinsicExtraY(a, s)
+	margins := flexMarginTop(a, s, a.ViewportW) + flexMarginBottom(a, s, a.ViewportW)
+	var content float32 = -1
+	borderBox := s.BoxSizing == style.BoxSizingBorderBox
+	if k.Node != nil && k.Node.Text() {
+		lineH, _ := runHeights(a.Metrics, s.FontSize, s.FontSlot(), s.LineHeight)
+		content = lineH
+	} else {
+		basisContent := strings.EqualFold(strings.TrimSpace(s.FlexBasisRaw), "content")
+		switch {
+		case s.FlexBasisIntrinsic != style.IntrinsicSizeNone:
+		case s.FlexBasis >= 0:
+			content = s.FlexBasis
+			if borderBox {
+				content -= extraY
+			}
+		case isPctLength(s.FlexBasis):
+			content = pctLenV(a, s.FlexBasis, containerH)
+			if content >= 0 && borderBox {
+				content -= extraY
+			}
+		case basisContent:
+		case !flexWritingVertical(s):
+			if v := resolveBoxHeight(a, s, containerH); v >= 0 {
+				content = v
+				if borderBox {
+					content -= extraY
+				}
+			}
+		}
+		if content < 0 && s.FlexBasisIntrinsic == style.IntrinsicSizeNone && !flexWritingVertical(s) {
+			if ratio := flexRatio(a, k); ratio > 0 {
+				cross := crossInner
+				if w := resolveBoxWidth(a, s, -1); w >= 0 {
+					cross = w
+					if borderBox {
+						cross -= flexIntrinsicPaddingBorderW(a, s)
+					}
+				} else if s.WidthIntrinsic != style.IntrinsicSizeNone {
+					cross = intrinsicSizeWidth(a, k, s.WidthIntrinsic, -1)
+				}
+				cross = flexClampContentW(a, k, cross, -1)
+				if cross >= 0 {
+					content = cross / ratio
+				}
+			}
+		}
+		if content < 0 {
+			lead, trail := intrinsicHorizontalEdges(a, k)
+			content = probeIntrinsicContentH(a, kid, crossInner+lead+trail)
+			if content <= 0 {
+				if nat := flexIntrinsicContentH(a, k); nat > 0 {
+					content = nat
+				}
+			}
+		}
+	}
+	if content < 0 {
+		content = 0
+	}
+	outer := content + extraY
+	if maxH := resolveBoxMaxHeight(a, s, containerH); maxH >= 0 {
+		if !borderBox {
+			maxH += extraY
+		}
+		if outer > maxH {
+			outer = maxH
+		}
+	}
+	if minH := resolveBoxMinHeight(a, s, containerH); minH > 0 {
+		if !borderBox {
+			minH += extraY
+		}
+		if outer < minH {
+			outer = minH
+		}
+	}
+	if outer < 0 {
+		outer = 0
+	}
+	return outer + margins
+}
+
 func columnFlexMaxContentW(a *Arena, id ObjectID) float32 {
 	obj := a.Get(id)
+	type columnIntrinsicItem struct {
+		kid        ObjectID
+		inner      float32
+		crossOuter float32
+		mainOuter  float32
+		order      int
+	}
+	var items []columnIntrinsicItem
 	maxW := float32(0)
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
 		k := a.Get(kid)
@@ -4696,11 +4836,63 @@ func columnFlexMaxContentW(a *Arena, id ObjectID) float32 {
 			}
 		}
 		lead, trail := intrinsicHorizontalEdges(a, k)
-		if w := lead + inner + trail; w > maxW {
-			maxW = w
+		crossOuter := lead + inner + trail
+		items = append(items, columnIntrinsicItem{kid: kid, inner: inner, crossOuter: crossOuter, order: k.Style.Order})
+		if crossOuter > maxW {
+			maxW = crossOuter
 		}
 	}
-	return maxW
+	wrap := obj.Style.FlexWrap == style.FlexWrapValue || obj.Style.FlexWrap == style.FlexWrapReverse
+	containerH := float32(-1)
+	if wrap {
+		containerH = columnFlexDefiniteContentH(a, id)
+	}
+	if !wrap || containerH < 0 || len(items) == 0 {
+		return maxW
+	}
+	for i := range items {
+		items[i].mainOuter = columnFlexIntrinsicMainOuterH(a, items[i].kid, a.Get(items[i].kid), items[i].inner, containerH)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].order < items[j].order })
+	if obj.Style.FlexDirection == style.FlexColumnReverse {
+		for l, r := 0, len(items)-1; l < r; l, r = l+1, r-1 {
+			items[l], items[r] = items[r], items[l]
+		}
+	}
+	mainGap := resolveGapV(a, obj.Style.RowGap, containerH, true)
+	crossGap := resolveGap(a, obj.Style.ColumnGap, 0, false)
+	total := float32(0)
+	used := float32(0)
+	lineCross := float32(0)
+	lineOpen := false
+	lineCount := 0
+	for i := range items {
+		outer := items[i].mainOuter
+		if lineOpen && used+mainGap+outer > containerH {
+			total += lineCross
+			lineCount++
+			lineOpen = false
+			used = 0
+			lineCross = 0
+		}
+		if lineOpen {
+			used += mainGap
+		} else {
+			lineOpen = true
+		}
+		used += outer
+		if items[i].crossOuter > lineCross {
+			lineCross = items[i].crossOuter
+		}
+	}
+	if lineOpen {
+		total += lineCross
+		lineCount++
+	}
+	if lineCount > 1 {
+		total += crossGap * float32(lineCount-1)
+	}
+	return total
 }
 
 func rowFlexMaxContent(a *Arena, id ObjectID) float32 {
