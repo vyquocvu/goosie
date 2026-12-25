@@ -685,6 +685,10 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 	if s.BorderCollapse {
 		available = contentW
 	}
+	flexSizedAvail := float32(-1)
+	if !verticalTable && obj.flags&flagFlexSized != 0 && obj.W > 0 {
+		flexSizedAvail = available
+	}
 	percent := tableColumnPercents(a, id, cells, colCount)
 	for i := range percent {
 		if i < len(mergedCols) && mergedCols[i] {
@@ -843,6 +847,30 @@ func layoutTable(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 	} else if min := sumOf(colMin); min > available {
 		available = min
+	}
+	if flexSizedAvail > available {
+		available = flexSizedAvail
+	}
+	if autoWidth && !verticalTable {
+		if minW := resolveMinWidthFor(a, obj, containingW); minW > 0 {
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				minW -= contentExtra
+			}
+			if minW > available {
+				available = minW
+			}
+		}
+		if maxW := resolveMaxWidthFor(a, obj, containingW); maxW >= 0 {
+			if s.BoxSizing == style.BoxSizingBorderBox {
+				maxW -= contentExtra
+			}
+			if maxW < 0 {
+				maxW = 0
+			}
+			if available > maxW && flexSizedAvail < 0 {
+				available = maxW
+			}
+		}
 	}
 	if autoWidth && !verticalTable && captionMinW > 0 {
 		if floor := captionMinW - gaps; floor > available {

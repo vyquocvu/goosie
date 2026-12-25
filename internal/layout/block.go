@@ -1392,6 +1392,15 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				maxH = h
 			}
 		}
+		if len(collapsedIDs) == 0 {
+			container := a.Get(id)
+			if container.Style != nil && flexWritingVertical(container.Style) && container.Node != nil && dom.IsContentEditable(container.Node) && container.flags&flagFlexSized == 0 && resolveBoxWidth(a, container.Style, containingW) < 0 {
+				if lh, _ := runHeights(a.Metrics, container.Style.FontSize, container.Style.FontSlot(), container.Style.LineHeight); lh > 0 && container.W > lh {
+					container.W = lh
+					clampWidth(a, container, containingW)
+				}
+			}
+		}
 		return maxH
 	}
 	for i := range items {
@@ -3259,6 +3268,12 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].order < items[j].order })
 	n := len(items)
 	if n == 0 {
+		if flexWritingVertical(obj.Style) && obj.Node != nil && dom.IsContentEditable(obj.Node) && obj.flags&flagFlexSized == 0 && resolveBoxWidth(a, obj.Style, containingW) < 0 {
+			if lh, _ := runHeights(a.Metrics, obj.Style.FontSize, obj.Style.FontSlot(), obj.Style.LineHeight); lh > 0 && obj.W > lh {
+				obj.W = lh
+				clampWidth(a, obj, containingW)
+			}
+		}
 		return 0
 	}
 	availForItems := contentH - flexMainScrollbarGutter(obj.Style, true) - vMargins - gap*float32(n-1)
@@ -4346,6 +4361,9 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 	vertical := flexWritingVertical(a.Get(id).Style)
 	if obj := a.Get(id); obj != nil && obj.Style != nil && isReplacedElement(obj) &&
 		obj.Style.Width < 0 && !obj.Style.WidthCalc.Set {
+		if !vertical && (isPctLength(obj.Style.MaxWidth) || (obj.Style.MaxWidthCalc.Set && obj.Style.MaxWidthCalc.FuncHasPercent())) {
+			return 0
+		}
 		if w, _, ok := replacedSize(a, obj, containingW); ok && w > 0 {
 			return w
 		}
@@ -4403,7 +4421,9 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 					extent = k.H
 				}
 				hasPctHeight := isPctLength(k.Style.Height) || k.Style.HeightCalc.FuncHasPercent()
-				if isReplacedElement(k) && k.Style.Width < 0 && !(hasPctHeight && k.W > 0 && hasIntrinsicRatio(k)) {
+				if !vertical && isReplacedElement(k) && k.Style.Width < 0 && (isPctLength(k.Style.MaxWidth) || (k.Style.MaxWidthCalc.Set && k.Style.MaxWidthCalc.FuncHasPercent())) {
+					extent = 0
+				} else if isReplacedElement(k) && k.Style.Width < 0 && !(hasPctHeight && k.W > 0 && hasIntrinsicRatio(k)) {
 					if intrinsicW, _, ok := replacedSize(a, k, a.ViewportW); ok {
 						extent = intrinsicW
 					}
