@@ -24,18 +24,53 @@ func convertStops(stops []style.GradientStop, opacity float32) []frame.GradientS
 	return out
 }
 
+func convertStopsInSpace(stops []style.GradientStop, space, hue string, opacity float32) []frame.GradientStop {
+	if space == "" || space == "srgb" {
+		return convertStops(stops, opacity)
+	}
+	const segments = 64
+	out := make([]frame.GradientStop, 0, len(stops)*segments)
+	push := func(at float32, c frame.Color) {
+		if opacity > 0 && opacity < 1 {
+			c = frame.ScaleColor(c, opacity)
+		}
+		out = append(out, frame.GradientStop{At: at, Color: c})
+	}
+	for i, s := range stops {
+		if i == 0 {
+			push(s.At, convertColor(s.Color))
+			continue
+		}
+		prev := stops[i-1]
+		for k := 1; k <= segments; k++ {
+			at := prev.At + (s.At-prev.At)*float32(k)/segments
+			if k == segments {
+				push(at, convertColor(s.Color))
+				continue
+			}
+			mixed, ok := css.InterpolateColor(prev.Color, s.Color, float64(k)/segments, space, hue)
+			if !ok {
+				push(at, convertColor(s.Color))
+				continue
+			}
+			push(at, convertColor(mixed))
+		}
+	}
+	return out
+}
+
 func gradient(g style.Gradient, lineLen float32, opacity float32) frame.LinearGradient {
 	if g.Empty() {
 		return frame.LinearGradient{}
 	}
-	return frame.LinearGradient{Angle: g.Angle, Stops: convertStops(style.StopsAlong(g.Stops, lineLen), opacity)}
+	return frame.LinearGradient{Angle: g.Angle, Stops: convertStopsInSpace(style.StopsAlong(g.Stops, lineLen), g.Space, g.HueMethod, opacity)}
 }
 
 func radialGradient(g style.RadialGradient, rx, ry, cx, cy float32, opacity float32) frame.RadialGradient {
 	if g.Empty() {
 		return frame.RadialGradient{}
 	}
-	return frame.RadialGradient{Cx: cx, Cy: cy, Rx: rx, Ry: ry, Stops: convertStops(style.StopsAlong(g.Stops, rx), opacity)}
+	return frame.RadialGradient{Cx: cx, Cy: cy, Rx: rx, Ry: ry, Stops: convertStopsInSpace(style.StopsAlong(g.Stops, rx), g.Space, g.HueMethod, opacity)}
 }
 
 func gradientLineLength(angle, tw, th float32) float32 {

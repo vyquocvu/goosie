@@ -159,10 +159,15 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 			Media:   owner.GetAttribute("media"),
 			Apply:   true,
 		}
+		hasDynamicText := false
 		if owner.Element() && owner.Data == "link" {
 			sheet.Linked = true
 			if href, ok := r.linkedSheetHref(owner); ok {
 				sheet.BaseURL = href
+			}
+			_, hasDynamicText = r.dynamicLinkCSSText(owner)
+			if hasDynamicText && !strings.HasPrefix(strings.ToLower(sheet.BaseURL), "data:") {
+				hasDynamicText = false
 			}
 			sheet.Disabled = owner.HasAttribute("disabled")
 			sheet.Apply = !sheet.Disabled && !alternateStyleSheet(owner) && r.allowsStyleSheetURL(sheet.BaseURL)
@@ -170,7 +175,7 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 			sheet.Apply = r.allowsInlineStyleSheet(owner)
 		}
 		sheet.Disabled = sheet.Disabled || r.sheetDisabled[owner] || view.disabled
-		sheet.Overlay = view.effective != view.text
+		sheet.Overlay = view.effective != view.text || hasDynamicText
 		out.Sheets = append(out.Sheets, sheet)
 	}
 	for _, object := range adopted[doc] {

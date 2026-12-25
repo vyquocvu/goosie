@@ -106,6 +106,43 @@ func (b *Bitmap) fillLinearGradient(r Rect, rad Corners, g LinearGradient, write
 	}
 }
 
+func (g LinearGradient) ColorAt(r Rect, x, y float64) Color {
+	if g.Empty() {
+		return TransparentBlack
+	}
+	a := float64(g.Angle) * math.Pi / 180
+	dirX, dirY := math.Sin(a), -math.Cos(a)
+	length := math.Abs(float64(r.W())*dirX) + math.Abs(float64(r.H())*dirY)
+	if length <= 0 {
+		return TransparentBlack
+	}
+	cx := (float64(r.X0) + float64(r.X1)) / 2
+	cy := (float64(r.Y0) + float64(r.Y1)) / 2
+	t := ((x+0.5-cx)*dirX + (y+0.5-cy)*dirY + length/2) / length
+	if stopsSorted(g.Stops) {
+		return sampleGradientSorted(g.Stops, t)
+	}
+	return sampleGradient(g.Stops, t)
+}
+
+func (g RadialGradient) ColorAt(r Rect, x, y float64) Color {
+	if g.Empty() || g.Rx <= 0 || g.Ry <= 0 {
+		return TransparentBlack
+	}
+	cx := float64(r.X0) + float64(g.Cx)*float64(r.W())
+	cy := float64(r.Y0) + float64(g.Cy)*float64(r.H())
+	ux := (x + 0.5 - cx) / float64(g.Rx)
+	uy := (y + 0.5 - cy) / float64(g.Ry)
+	t := math.Sqrt(ux*ux + uy*uy)
+	if t > 1 {
+		t = 1
+	}
+	if stopsSorted(g.Stops) {
+		return sampleGradientSorted(g.Stops, t)
+	}
+	return sampleGradient(g.Stops, t)
+}
+
 func stopsSorted(stops []GradientStop) bool {
 	for i := 1; i < len(stops); i++ {
 		if stops[i].At < stops[i-1].At {

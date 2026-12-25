@@ -6976,6 +6976,10 @@ func (s *Session) collectCSSOMSheets(overlay js.CSSOMOverlay) ([]*css.Stylesheet
 		}
 		if sheet.Linked {
 			abs, resolved := resolveSubresourceURL(s.linkBase, base)
+			if !resolved && strings.HasPrefix(strings.ToLower(base), "data:") && strings.TrimSpace(sheet.Text) != "" {
+				abs, resolved = base, true
+				sheet.Overlay = true
+			}
 			if !resolved {
 				if bad, mixed := mixedContentURL(s.linkBase, base); mixed {
 					s.reportMixed(MixedContentStylesheet, bad)

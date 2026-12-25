@@ -833,9 +833,59 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 			mr := glyph.Mask.Bounds()
 			*ink = ink.Union(frame.RectAt(origin, frame.Size{W: int32(mr.Dx()), H: int32(mr.Dy())}))
 		}
+		if c.Text.HasGradientRect && (!c.Text.Gradient.Empty() || !c.Text.RadialGradient.Empty()) {
+			blitGradientMask(out, glyph.Mask, origin, c.Text.GradientRect.Translate(dx, dy), &c.Text.Gradient, &c.Text.RadialGradient, clip, c.Opacity)
+			continue
+		}
 		out.BlitMask(glyph.Mask, origin, col, clip, nil)
 	}
 	return nil
+}
+
+func blitGradientMask(out *frame.Bitmap, mask *image.Alpha, origin frame.Point, gradRect frame.Rect, lg *frame.LinearGradient, rg *frame.RadialGradient, clip frame.Rect, opacity float32) {
+	if mask == nil || mask.Bounds().Empty() || gradRect.Empty() {
+		return
+	}
+	mr := mask.Bounds()
+	dr := frame.RectAt(origin, frame.Size{W: int32(mr.Dx()), H: int32(mr.Dy())}).Intersection(clip).Intersection(out.Bounds())
+	if dr.Empty() {
+		return
+	}
+	mx0 := int(dr.X0) - int(origin.X) + mr.Min.X
+	my0 := int(dr.Y0) - int(origin.Y) + mr.Min.Y
+	for y, my := int(dr.Y0), my0; y < int(dr.Y1); y, my = y+1, my+1 {
+		row := my*mask.Stride + mx0
+		drowBase := y*out.Stride + int(dr.X0)*4
+		drow := out.RGBA[drowBase : drowBase+int(dr.X1-dr.X0)*4]
+		for x := int(dr.X0); x < int(dr.X1); x, row = x+1, row+1 {
+			cov := mask.Pix[row]
+			if cov == 0 {
+				continue
+			}
+			var gc frame.Color
+			if !rg.Empty() {
+				gc = rg.ColorAt(gradRect, float64(x), float64(y))
+			} else {
+				gc = lg.ColorAt(gradRect, float64(x), float64(y))
+			}
+			if gc.A() == 0 {
+				continue
+			}
+			covF := float32(cov) / 255
+			if opacity > 0 && opacity < 1 {
+				covF *= opacity
+			}
+			scaled := frame.ScaleAlpha(gc, uint8(covF*255+0.5))
+			ox := (x - int(dr.X0)) * 4
+			p := drow[ox : ox+4 : ox+4]
+			dst := frame.Color(uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3]))
+			oc := frame.BlendOver(dst, scaled)
+			p[0] = byte(oc >> 24)
+			p[1] = byte(oc >> 16)
+			p[2] = byte(oc >> 8)
+			p[3] = byte(oc)
+		}
+	}
 }
 
 func drawImage(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.Rect) {

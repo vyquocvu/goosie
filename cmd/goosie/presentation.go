@@ -177,6 +177,7 @@ func (f *framePath) pumpJS() bool {
 		changed = f.windowContexts.flushAll() || changed
 	}
 	changed = sess.PumpJS(float32(f.contentWidth())) || changed
+	f.kickDeferredImages(tab, sess)
 	if sess.Focused() != focusedBefore {
 		f.syncContentFocus(tab)
 		changed = true
@@ -198,6 +199,30 @@ func (f *framePath) pumpJS() bool {
 	return true
 }
 
+func (f *framePath) kickDeferredImages(tab *tabs.Tab, sess *engine.Session) {
+	if tab == nil || sess == nil || f.imgResults == nil || sess.DeferredImagesPending() == 0 {
+		return
+	}
+	if !f.deferredImgLoading.CompareAndSwap(false, true) {
+		return
+	}
+	tabID := tab.ID()
+	tab.Nav.Mu.Lock()
+	serial := tab.Nav.Serial
+	tab.Nav.Mu.Unlock()
+	f.deferredAssetWG.Add(1)
+	go func() {
+		defer f.deferredAssetWG.Done()
+		defer f.deferredImgLoading.Store(false)
+		sess.LoadDeferredImages(func(loaded int) {
+			if loaded == 0 {
+				return
+			}
+			f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
+		})
+	}()
+}
+
 func (f *framePath) pendingReveal() (time.Duration, bool) {
 	sess := f.pacedSession
 	if f.tabMgr != nil {
@@ -209,6 +234,9 @@ func (f *framePath) pendingReveal() (time.Duration, bool) {
 	}
 	if sess == nil {
 		return 0, false
+	}
+	if sess.DeferredImagesPending() > 0 || f.deferredImgLoading.Load() {
+		return 0, true
 	}
 	return sess.PendingLoadTimerDelay()
 }

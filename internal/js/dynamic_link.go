@@ -2,6 +2,9 @@ package js
 
 import (
 	"context"
+	"encoding/base64"
+	"net/url"
+	"strings"
 
 	"github.com/vyquocvu/goosie/internal/dom"
 )
@@ -53,6 +56,30 @@ func (r *Runtime) tickDynamicLinks() bool {
 		return true
 	}
 	r.dynamicLinkStarted[node] = href
+	if strings.HasPrefix(strings.ToLower(href), "data:") {
+		text, ok := decodeDataStylesheet(href)
+		if !ok || len(text) > MaxScriptBytes {
+			r.dispatchDynamicLinkEvent(node, "error")
+			return true
+		}
+		startedAt := r.performanceNow()
+		r.queueMicrotask(func() error {
+			r.mu.Lock()
+			closed := r.closed
+			r.mu.Unlock()
+			if closed {
+				return nil
+			}
+			if current, ok := r.dynamicLinkStarted[node]; !ok || current != href {
+				return nil
+			}
+			r.rememberDynamicLinkCSS(node, text)
+			r.RecordResourceTiming("link", href, startedAt, len(text), true)
+			r.dispatchDynamicLinkEvent(node, "load")
+			return nil
+		})
+		return true
+	}
 	client := r.opts.HTTPClient
 	if client == nil {
 		r.dispatchDynamicLinkEvent(node, "error")
@@ -84,6 +111,27 @@ func (r *Runtime) tickDynamicLinks() bool {
 	return true
 }
 
+func decodeDataStylesheet(href string) (string, bool) {
+	rest := href[len("data:"):]
+	comma := strings.IndexByte(rest, ',')
+	if comma < 0 {
+		return "", false
+	}
+	meta, payload := rest[:comma], rest[comma+1:]
+	if strings.HasSuffix(strings.ToLower(meta), ";base64") {
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return "", false
+		}
+		return string(decoded), true
+	}
+	decoded, err := url.PathUnescape(payload)
+	if err != nil {
+		return "", false
+	}
+	return decoded, true
+}
+
 func (r *Runtime) rememberDynamicLinkCSS(node *dom.Node, text string) {
 	if r.dynamicLinkCSS == nil {
 		r.dynamicLinkCSS = make(map[*dom.Node]string)
@@ -91,7 +139,11 @@ func (r *Runtime) rememberDynamicLinkCSS(node *dom.Node, text string) {
 	if len(r.dynamicLinkCSS) >= maxDynamicLinkCSS {
 		return
 	}
+	if existing, ok := r.dynamicLinkCSS[node]; ok && existing == text {
+		return
+	}
 	r.dynamicLinkCSS[node] = text
+	r.markCSSOMDirty()
 }
 
 func (r *Runtime) dynamicLinkCSSText(node *dom.Node) (string, bool) {

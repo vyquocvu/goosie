@@ -49,6 +49,13 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 	if clipBG, ok := b.textClipBackground(obj); ok {
 		color = compositeOverBackground(color, clipBG)
 	}
+	if tg := b.textClipGradientFor(obj); tg != nil {
+		prev := b.textGradient
+		b.textGradient = tg
+		b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
+		b.textGradient = prev
+		return
+	}
 	b.appendRunOrdered(text, rect, s, convertColor(color), opacity, order, levels)
 }
 
@@ -118,6 +125,16 @@ func positionVariantActive(slot frame.FontSlot) bool {
 	}
 	f := slot.Features
 	return strings.Contains(f, "subs") || strings.Contains(f, "sups")
+}
+
+func (b *Builder) applyTextGradient(cmd *DisplayCmd) {
+	if b.textGradient == nil {
+		return
+	}
+	cmd.Text.Gradient = b.textGradient.linear
+	cmd.Text.RadialGradient = b.textGradient.radial
+	cmd.Text.GradientRect = b.textGradient.rect
+	cmd.Text.HasGradientRect = true
 }
 
 func (b *Builder) appendRun(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32) {
@@ -193,7 +210,7 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 			return
 		}
 		if vglyphs, ok := b.verticalGlyphs(runes, rect, s, slot, fontSize, letterSpacing, wordSpacing, order, levels); ok {
-			b.list.Append(DisplayCmd{
+			cmd := DisplayCmd{
 				Kind: CmdText,
 				Rect: rect,
 				Text: TextRun{
@@ -201,7 +218,9 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 					Color:  color,
 				},
 				Opacity: opacity,
-			})
+			}
+			b.applyTextGradient(&cmd)
+			b.list.Append(cmd)
 			return
 		}
 		glyphs = b.allocGlyphs(len(runes))
@@ -267,7 +286,7 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 			}
 		}
 	}
-	b.list.Append(DisplayCmd{
+	cmd := DisplayCmd{
 		Kind: CmdText,
 		Rect: rect,
 		Text: TextRun{
@@ -275,7 +294,9 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 			Color:  color,
 		},
 		Opacity: opacity,
-	})
+	}
+	b.applyTextGradient(&cmd)
+	b.list.Append(cmd)
 	if decorate {
 		b.appendTextDecoration(text, rect, s, baseline, color, opacity, nil, true)
 	}

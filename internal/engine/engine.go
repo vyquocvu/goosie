@@ -76,6 +76,7 @@ type Session struct {
 	pseudoBgVectorRef       map[style.PseudoKey]string
 	borderImages            map[dom.NodeID]stdimage.Image
 	masks                   map[dom.NodeID]stdimage.Image
+	pseudoMasks             map[style.PseudoKey]stdimage.Image
 	bgVectorSrc             map[string][]byte
 	bgVectorRef             map[dom.NodeID]string
 	bgNoRatio               map[string]bool
@@ -1956,7 +1957,19 @@ type imgRef struct {
 	hasPseudo bool
 	border    bool
 	mask      bool
+	cors      bool
 	generated string
+}
+
+func imageFetchKey(abs string, cors bool) string {
+	if cors {
+		return abs + "\x00cors"
+	}
+	return abs
+}
+
+func (r imgRef) fetchKey() string {
+	return imageFetchKey(r.abs, r.cors)
 }
 
 func (s *Session) loadImages() {
@@ -1990,6 +2003,7 @@ func (s *Session) initImageMaps() {
 	s.pseudoBgVectorRef = make(map[style.PseudoKey]string)
 	s.borderImages = make(map[dom.NodeID]stdimage.Image)
 	s.masks = make(map[dom.NodeID]stdimage.Image)
+	s.pseudoMasks = make(map[style.PseudoKey]stdimage.Image)
 	s.bgVectorSrc = make(map[string][]byte)
 	s.bgVectorRef = make(map[dom.NodeID]string)
 	s.bgNoRatio = make(map[string]bool)
@@ -2116,15 +2130,15 @@ func (s *Session) collectImageRefs() []imgRef {
 				seenGeneratedStyles[ps.ContentRaw] = true
 				generatedRefs = s.appendGeneratedImageRefs(generatedRefs, ps, seenGeneratedURLs)
 			}
-			if ps.BackgroundImage == "" {
-				continue
+			if ps.BackgroundImage != "" {
+				for _, u := range backgroundImageURLs(ps.BackgroundImageRaw, ps.BackgroundImage) {
+					s.appendImageRef(&refs, &uniq, seen, imgRef{bg: true, pseudo: key, hasPseudo: true}, u)
+				}
 			}
-			for _, u := range backgroundImageURLs(ps.BackgroundImageRaw, ps.BackgroundImage) {
-				s.appendImageRef(&refs, &uniq, seen, imgRef{bg: true, pseudo: key, hasPseudo: true}, u)
-			}
+			s.appendImageRef(&refs, &uniq, seen, imgRef{mask: true, cors: true, pseudo: key, hasPseudo: true}, ps.MaskImage)
 		}
 		if st, ok := s.Styles[n.ID]; ok {
-			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true}, st.MaskImage)
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true, cors: true}, st.MaskImage)
 			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImage.Source)
 		}
 		return nil
@@ -2146,33 +2160,57 @@ func (s *Session) fetchImageBytes(u string) ([]byte, error) {
 	return s.imgFetch(s.imgBase, u)
 }
 
+type imageFetchUnit struct {
+	key       string
+	abs       string
+	bgOnly    bool
+	initiator string
+}
+
 func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
-	uniq := make([]string, 0, len(refs))
-	seen := make(map[string]bool)
+	uniq := make([]imageFetchUnit, 0, len(refs))
+	seen := make(map[string]int)
 	bgOnly := make(map[string]bool)
+	initiator := make(map[string]string)
 	for _, r := range refs {
-		if !seen[r.abs] {
-			seen[r.abs] = true
-			uniq = append(uniq, r.abs)
-			bgOnly[r.abs] = r.bg
-		} else if !r.bg {
-			bgOnly[r.abs] = false
+		key := r.fetchKey()
+		kind := "css"
+		if !r.bg && !r.mask && r.generated == "" {
+			kind = "img"
 		}
+		if idx, ok := seen[key]; ok {
+			if !r.bg {
+				bgOnly[key] = false
+			}
+			if initiator[key] != "img" && kind == "img" {
+				initiator[key] = kind
+				uniq[idx].initiator = kind
+			}
+			continue
+		}
+		seen[key] = len(uniq)
+		bgOnly[key] = r.bg
+		initiator[key] = kind
+		uniq = append(uniq, imageFetchUnit{key: key, abs: r.abs, bgOnly: r.bg, initiator: kind})
+	}
+	absByKey := make(map[string]string, len(uniq))
+	for _, unit := range uniq {
+		absByKey[unit.key] = unit.abs
 	}
 	byURL := make(map[string]stdimage.Image, len(uniq))
 	s.imgMu.Lock()
-	for _, u := range uniq {
-		if img, ok := s.imageCache[u]; ok {
-			byURL[u] = img
+	for _, unit := range uniq {
+		if img, ok := s.imageCache[unit.key]; ok {
+			byURL[unit.key] = img
 		}
 	}
 	s.imgMu.Unlock()
 	fresh := uniq[:0]
-	for _, u := range uniq {
-		if _, ok := byURL[u]; ok {
+	for _, unit := range uniq {
+		if _, ok := byURL[unit.key]; ok {
 			continue
 		}
-		fresh = append(fresh, u)
+		fresh = append(fresh, unit)
 	}
 	uniq = fresh
 	var mu sync.Mutex
@@ -2190,8 +2228,8 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 	}
 	reservation := s.imgReservation
 	s.imgMu.Unlock()
-	for _, u := range uniq {
-		u := u
+	for _, unit := range uniq {
+		unit := unit
 		if time.Now().After(deadline) {
 			break
 		}
@@ -2206,6 +2244,11 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 			if full {
 				return
 			}
+			u := unit.abs
+			var startedAt float64
+			if s.jsRT != nil {
+				startedAt = s.jsRT.PerformanceNow()
+			}
 			data, err := s.fetchImageBytes(u)
 			if err != nil || len(data) == 0 {
 				return
@@ -2213,7 +2256,10 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 			if !s.sub.take(len(data)) {
 				return
 			}
-			if bgOnly[u] && imgdec.IsSVG(data) {
+			if s.jsRT != nil && !strings.HasPrefix(u, "data:") {
+				s.jsRT.RecordResourceTiming(unit.initiator, u, startedAt, len(data), true)
+			}
+			if bgOnly[unit.key] && imgdec.IsSVG(data) {
 				hasDims, hasRatio := imgdec.SVGIntrinsicKind(data)
 				if (!hasDims && !hasRatio) || imgdec.SVGPreserveNone(data) {
 					mu.Lock()
@@ -2266,7 +2312,7 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 			}
 			mu.Lock()
 			loaded++
-			byURL[u] = img
+			byURL[unit.key] = img
 			if fallback {
 				s.svgFallback[u] = true
 			}
@@ -2287,8 +2333,11 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 	}
 	wg.Wait()
 	s.imgMu.Lock()
-	for u, img := range byURL {
-		s.imageCache[u] = img
+	for unitKey, img := range byURL {
+		s.imageCache[unitKey] = img
+		if abs, ok := absByKey[unitKey]; ok {
+			s.imageCache[abs] = img
+		}
 	}
 	s.imgMu.Unlock()
 	return byURL
@@ -2303,18 +2352,32 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 	pseudoBgLists := make(map[style.PseudoKey][]stdimage.Image)
 	claimedBorder := make(map[dom.NodeID]bool)
 	claimedMask := make(map[dom.NodeID]bool)
+	claimedPseudoMask := make(map[style.PseudoKey]bool)
 	for _, r := range refs {
 		if r.generated != "" {
-			if img, ok := byURL[r.abs]; ok {
+			if img, ok := byURL[r.fetchKey()]; ok {
 				s.generatedImages[r.generated] = img
 			}
 			continue
 		}
 		if r.mask {
+			if r.hasPseudo {
+				if claimedPseudoMask[r.pseudo] {
+					continue
+				}
+				if img, ok := byURL[r.fetchKey()]; ok {
+					if s.pseudoMasks == nil {
+						s.pseudoMasks = make(map[style.PseudoKey]stdimage.Image)
+					}
+					s.pseudoMasks[r.pseudo] = img
+					claimedPseudoMask[r.pseudo] = true
+				}
+				continue
+			}
 			if claimedMask[r.id] {
 				continue
 			}
-			if img, ok := byURL[r.abs]; ok {
+			if img, ok := byURL[r.fetchKey()]; ok {
 				s.masks[r.id] = img
 				claimedMask[r.id] = true
 			}
@@ -2327,7 +2390,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			if _, ok := s.bgVectorSrc[r.abs]; ok {
 				continue
 			}
-			if img, ok := byURL[r.abs]; ok {
+			if img, ok := byURL[r.fetchKey()]; ok {
 				s.borderImages[r.id] = img
 				claimedBorder[r.id] = true
 			}
@@ -2352,7 +2415,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 				}
 				continue
 			}
-			img, ok := byURL[r.abs]
+			img, ok := byURL[r.fetchKey()]
 			if !ok {
 				continue
 			}
@@ -2371,7 +2434,7 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 			}
 			continue
 		}
-		img, ok := byURL[r.abs]
+		img, ok := byURL[r.fetchKey()]
 		if !ok {
 			if nat, has := s.svgMetaNatural[r.abs]; has {
 				if s.decodedNatural == nil {
@@ -2606,6 +2669,9 @@ func (s *Session) Reflow(viewportW float32) error {
 				}
 			}
 			if key, ok := pseudoStyleKey(obj.Key); ok {
+				if img, ok := s.pseudoMasks[key]; ok {
+					obj.MaskImage = img
+				}
 				if img, ok := s.pseudoBgImages[key]; ok {
 					obj.BgImage = img
 				}

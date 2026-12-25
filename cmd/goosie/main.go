@@ -99,6 +99,7 @@ type framePath struct {
 	navDrainDone          chan struct{}
 	zoom                  float64
 	deferredAssetWG       sync.WaitGroup
+	deferredImgLoading    atomic.Bool
 	runCtx                context.Context
 	runCancel             context.CancelFunc
 	navWg                 sync.WaitGroup

@@ -28,6 +28,13 @@ type Builder struct {
 	firstLineBands map[layout.ObjectID]firstLineBand
 	glyphSlab      []GlyphRun
 	glyphSlabIdx   int
+	textGradient   *textClipGradient
+}
+
+type textClipGradient struct {
+	linear frame.LinearGradient
+	radial frame.RadialGradient
+	rect   frame.Rect
 }
 
 func (b *Builder) allocGlyphs(n int) []GlyphRun {

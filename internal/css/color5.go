@@ -304,6 +304,29 @@ func normalizePercentages(p1, p2 float64, has1, has2 bool) (float64, float64, fl
 	return norm1, norm2, alphaScale, true
 }
 
+func InterpolateColor(c1, c2 Color, t float64, space, hueMethod string) (Color, bool) {
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	if space == "" {
+		space = "srgb"
+	}
+	if !knownInterpolationSpace(space) {
+		return Color{}, false
+	}
+	if hueMethod == "" {
+		hueMethod = "shorter"
+	}
+	switch hueMethod {
+	case "shorter", "longer", "increasing", "decreasing":
+	default:
+		return Color{}, false
+	}
+	return mixInColorSpace(space, hueMethod, c1, c2, 1-t, t, 1)
+}
+
 func mixInColorSpace(space, hueMethod string, c1, c2 Color, p1, p2, alphaScale float64) (Color, bool) {
 	a1 := float64(c1.A) / 255.0
 	a2 := float64(c2.A) / 255.0

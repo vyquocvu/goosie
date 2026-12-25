@@ -16,20 +16,24 @@ type GradientStop struct {
 }
 
 type Gradient struct {
-	Angle float32
-	Stops []GradientStop
+	Angle     float32
+	Space     string
+	HueMethod string
+	Stops     []GradientStop
 }
 
 type RadialGradient struct {
-	Shape   string
-	Size    string
-	Cx      float32
-	Cy      float32
-	CxPx    float32
-	CyPx    float32
-	CxPxSet bool
-	CyPxSet bool
-	Stops   []GradientStop
+	Shape     string
+	Size      string
+	Space     string
+	HueMethod string
+	Cx        float32
+	Cy        float32
+	CxPx      float32
+	CyPx      float32
+	CxPxSet   bool
+	CyPxSet   bool
+	Stops     []GradientStop
 }
 
 func (g Gradient) Empty() bool { return len(g.Stops) < 2 }
@@ -76,6 +80,33 @@ func parseRadialGradient(v string) RadialGradient {
 	return parseRadialGradientArgs(args)
 }
 
+func splitInterpolationMethod(s string) (string, string, string, bool) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(s)))
+	for i, f := range fields {
+		if f != "in" {
+			continue
+		}
+		if i+1 >= len(fields) {
+			return s, "", "", false
+		}
+		space := fields[i+1]
+		hue := ""
+		rest := fields[i+2:]
+		if len(rest) == 2 && rest[1] == "hue" {
+			switch rest[0] {
+			case "shorter", "longer", "increasing", "decreasing":
+				hue = rest[0]
+				rest = nil
+			}
+		}
+		if len(rest) != 0 {
+			return s, "", "", false
+		}
+		return strings.Join(fields[:i], " "), space, hue, true
+	}
+	return s, "", "", true
+}
+
 func parseLinearGradientArgs(args string) Gradient {
 	parts := splitArgs(args)
 	if len(parts) == 0 {
@@ -83,9 +114,18 @@ func parseLinearGradientArgs(args string) Gradient {
 	}
 	g := Gradient{Angle: 180}
 	if len(parts) > 1 {
-		if angle, ok := parseGradientAngle(parts[0]); ok {
+		head, space, hue, ok := splitInterpolationMethod(parts[0])
+		if !ok {
+			return Gradient{}
+		}
+		g.Space, g.HueMethod = space, hue
+		if strings.TrimSpace(head) == "" {
+			parts = parts[1:]
+		} else if angle, ok := parseGradientAngle(head); ok {
 			g.Angle = angle
 			parts = parts[1:]
+		} else if space != "" {
+			return Gradient{}
 		}
 	}
 	stops := make([]GradientStop, 0, len(parts))
@@ -111,6 +151,13 @@ func parseRadialGradientArgs(args string) RadialGradient {
 		Cx:    0.5,
 		Cy:    0.5,
 	}
+	if _, space, hue, ok := splitInterpolationMethod(parts[0]); ok && space != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(parts[0])), "in ") {
+		g.Space, g.HueMethod = space, hue
+		parts = parts[1:]
+		if len(parts) == 0 {
+			return RadialGradient{}
+		}
+	}
 	header := strings.Fields(strings.ToLower(strings.TrimSpace(parts[0])))
 	if len(header) == 0 || !isRadialHeaderToken(header[0]) {
 		return radialWithStops(g, parts)
@@ -132,6 +179,22 @@ func parseRadialGradientArgs(args string) RadialGradient {
 			}
 			size = tok
 			i++
+		case tok == "in":
+			if i+1 >= len(header) {
+				return RadialGradient{}
+			}
+			g.Space = header[i+1]
+			i += 2
+			if i+1 < len(header) && header[i+1] == "hue" {
+				switch header[i] {
+				case "shorter", "longer", "increasing", "decreasing":
+					g.HueMethod = header[i]
+					i += 2
+				}
+			}
+			if i < len(header) {
+				return RadialGradient{}
+			}
 		case tok == "at":
 			n := radialPosition(header[i+1:], &g)
 			if n < 0 {
@@ -164,6 +227,12 @@ func isRadialHeaderToken(tok string) bool {
 }
 
 func radialPosition(toks []string, g *RadialGradient) int {
+	for i, tok := range toks {
+		if tok == "in" {
+			toks = toks[:i]
+			break
+		}
+	}
 	if len(toks) == 0 {
 		return -1
 	}
@@ -282,6 +351,9 @@ func radialWithStops(g RadialGradient, parts []string) RadialGradient {
 
 func parseGradientAngle(s string) (float32, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if head, _, _, ok := splitInterpolationMethod(s); ok {
+		s = head
+	}
 	if strings.HasPrefix(s, "to ") {
 		return gradientKeywordAngle(s)
 	}

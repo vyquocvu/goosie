@@ -2297,6 +2297,9 @@ func canonicalURLStringWithEncoding(u *url.URL, encoding string) string {
 		return ""
 	}
 	if u.Opaque != "" {
+		if u.ForceQuery || u.RawQuery != "" {
+			return u.Scheme + ":" + u.Opaque + "?" + percentEncodeURLQueryWithEncoding(u.RawQuery, encoding)
+		}
 		return u.Scheme + ":" + u.Opaque
 	}
 	copy := *u

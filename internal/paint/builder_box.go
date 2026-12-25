@@ -289,7 +289,7 @@ func (b *Builder) paintBoxDecoration(obj *layout.Object, paint boxPaintContext, 
 			b.paintBoxShadow(obj, paint)
 		}
 		if owns {
-			if !solidTextClip(computed) || borderAreaTextClip(computed) {
+			if (!solidTextClip(computed) || borderAreaTextClip(computed)) && (computed.BackgroundClip != style.BgBoxText || borderAreaTextClip(computed)) {
 				b.paintOwnBackground(obj, paint, id)
 			}
 			b.paintInsetBoxShadow(obj, paint)
@@ -394,6 +394,45 @@ func (b *Builder) textClipBackground(obj *layout.Object) (css.Color, bool) {
 		cur = b.arena.Get(cur.Parent)
 	}
 	return css.Color{}, false
+}
+
+func (b *Builder) textClipGradientFor(obj *layout.Object) *textClipGradient {
+	for cur := obj; cur != nil; {
+		if cur.Style != nil && cur.Style.BackgroundClip == style.BgBoxText && !borderAreaTextClip(cur.Style) {
+			s := cur.Style
+			x0, y0, x1, y1 := cur.BgAreaRect(s.BackgroundOrigin)
+			rect := frame.RectF4(x0, y0, x1, y1).ToDevice(b.scale)
+			if rect.Empty() {
+				return nil
+			}
+			if !s.BackgroundGradient.Empty() {
+				w, h := x1-x0, y1-y0
+				lineLen := gradientLineLength(s.BackgroundGradient.Angle, w, h)
+				g := gradient(s.BackgroundGradient, lineLen, 1)
+				if !g.Empty() {
+					return &textClipGradient{linear: g, rect: rect}
+				}
+				return nil
+			}
+			if !s.BackgroundRadialGradient.Empty() {
+				w, h := x1-x0, y1-y0
+				rx, ry, cx, cy := radialRadii(s.BackgroundRadialGradient, w, h)
+				rg := radialGradient(s.BackgroundRadialGradient, rx, ry, cx, cy, 1)
+				if !rg.Empty() {
+					rg.Rx = rx * b.scale
+					rg.Ry = ry * b.scale
+					return &textClipGradient{radial: rg, rect: rect}
+				}
+				return nil
+			}
+			return nil
+		}
+		if cur.Parent == 0 {
+			break
+		}
+		cur = b.arena.Get(cur.Parent)
+	}
+	return nil
 }
 
 func solidTextClip(s *style.ComputedStyle) bool {

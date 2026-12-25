@@ -79,7 +79,7 @@ func samePaintBackground(a, b *style.ComputedStyle) bool {
 }
 
 func sameGradient(a, b style.Gradient) bool {
-	if a.Angle != b.Angle || len(a.Stops) != len(b.Stops) {
+	if a.Angle != b.Angle || a.Space != b.Space || a.HueMethod != b.HueMethod || len(a.Stops) != len(b.Stops) {
 		return false
 	}
 	for i := range a.Stops {
@@ -91,7 +91,7 @@ func sameGradient(a, b style.Gradient) bool {
 }
 
 func sameRadialGradient(a, b style.RadialGradient) bool {
-	if a.Shape != b.Shape || a.Size != b.Size || a.Cx != b.Cx || a.Cy != b.Cy ||
+	if a.Shape != b.Shape || a.Size != b.Size || a.Space != b.Space || a.HueMethod != b.HueMethod || a.Cx != b.Cx || a.Cy != b.Cy ||
 		a.CxPx != b.CxPx || a.CyPx != b.CyPx || a.CxPxSet != b.CxPxSet || a.CyPxSet != b.CyPxSet ||
 		len(a.Stops) != len(b.Stops) {
 		return false
@@ -246,6 +246,11 @@ func (b *Builder) paintGradientTilesClip(obj *layout.Object, clipRect frame.Rect
 	areaW, areaH := px1-px0, py1-py0
 	if fixedAttachment(s) && b.arena != nil {
 		areaW, areaH = b.arena.ViewportW, b.arena.ViewportH
+	}
+	if b.isCanvasOwner(obj) && (areaW <= 0 || areaH <= 0) {
+		if clip := b.canvasBackgroundClip(); clip != nil {
+			areaW, areaH = clip[2]-clip[0], clip[3]-clip[1]
+		}
 	}
 	if areaW <= 0 || areaH <= 0 {
 		return
@@ -402,7 +407,19 @@ func (b *Builder) canvasBackgroundClip() *[4]float32 {
 	return &[4]float32{x0, y0, x0 + b.arena.ViewportW, y0 + b.arena.ViewportH}
 }
 
+func (b *Builder) isCanvasOwner(obj *layout.Object) bool {
+	return obj != nil && b.arena != nil && b.canvasOwner != 0 && b.arena.Get(b.canvasOwner) == obj
+}
+
 func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
+	if b.isCanvasOwner(obj) && !fixedAttachment(s) {
+		ax0, ay0, ax1, ay1 := obj.BgAreaRect(s.BackgroundOrigin)
+		if ax1-ax0 <= 0 || ay1-ay0 <= 0 {
+			if clip := b.canvasBackgroundClip(); clip != nil {
+				return bgLayerTilesInArea(s, obj, clip[0], clip[1], clip[2], clip[3], b.bgClip, natW, natH, noRatio)
+			}
+		}
+	}
 	if fixedAttachment(s) && b.arena != nil {
 		for pid := obj.Parent; pid != 0; pid = b.arena.Get(pid).Parent {
 			ancestor := b.arena.Get(pid)
@@ -419,12 +436,21 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 		sy := float32(b.scrollOffset(obj, "scrollTop"))
 		if b.scrollExtent != nil {
 			padX0, padY0, padX1, padY1 := obj.BgAreaRect(style.BgBoxPadding)
+			negX, negY := b.localOverflowNegative(obj, padX0, padY0, padX1, padY1)
 			if ew, eh := b.scrollExtent(obj); ew > 0 && eh > 0 {
 				if extra := float32(ew) - (padX1 - padX0); extra > 0 {
-					px1 += extra
+					if negX {
+						px0 -= extra
+					} else {
+						px1 += extra
+					}
 				}
 				if extra := float32(eh) - (padY1 - padY0); extra > 0 {
-					py1 += extra
+					if negY {
+						py0 -= extra
+					} else {
+						py1 += extra
+					}
 				}
 			}
 		}
@@ -434,6 +460,53 @@ func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, nat
 		py1 -= sy
 	}
 	return bgLayerTilesInArea(s, obj, px0, py0, px1, py1, b.bgClip, natW, natH, noRatio)
+}
+
+func (b *Builder) localOverflowNegative(obj *layout.Object, padX0, padY0, padX1, padY1 float32) (bool, bool) {
+	if b.arena == nil || obj == nil {
+		return false, false
+	}
+	minX, minY := padX0, padY0
+	maxX, maxY := padX1, padY1
+	stack := []layout.ObjectID{obj.FirstKid}
+	steps := 0
+	for len(stack) > 0 && steps < 8192 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		steps++
+		if id == 0 {
+			continue
+		}
+		child := b.arena.Get(id)
+		if child == nil {
+			continue
+		}
+		if child.FirstKid != 0 {
+			stack = append(stack, child.FirstKid)
+		}
+		if child.NextSibling != 0 {
+			stack = append(stack, child.NextSibling)
+		}
+		x0, y0, x1, y1 := child.BorderRect()
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		if x0 < minX {
+			minX = x0
+		}
+		if y0 < minY {
+			minY = y0
+		}
+		if x1 > maxX {
+			maxX = x1
+		}
+		if y1 > maxY {
+			maxY = y1
+		}
+	}
+	negX := minX < padX0-0.5 && maxX <= padX1+0.5
+	negY := minY < padY0-0.5 && maxY <= padY1+0.5
+	return negX, negY
 }
 
 func bgLayerTiles(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {

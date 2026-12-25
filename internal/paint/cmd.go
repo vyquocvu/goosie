@@ -73,8 +73,12 @@ type GlyphRun struct {
 }
 
 type TextRun struct {
-	Glyphs []GlyphRun
-	Color  frame.Color
+	Glyphs          []GlyphRun
+	Color           frame.Color
+	Gradient        frame.LinearGradient
+	RadialGradient  frame.RadialGradient
+	GradientRect    frame.Rect
+	HasGradientRect bool
 }
 
 func (t TextRun) Bounds(scale int32) frame.Rect {

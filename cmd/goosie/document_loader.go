@@ -389,7 +389,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		}
 		imgLoadMu.Lock()
 		defer imgLoadMu.Unlock()
-		if imgLoadCtx == nil {
+		if imgLoadCtx == nil || imgLoadCtx.Err() != nil {
 			imgLoadCtx, imgLoadCancel = context.WithTimeout(ctx, engine.ImageFetchBudget)
 		}
 		return imgLoadCtx
