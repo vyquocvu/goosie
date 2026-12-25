@@ -581,6 +581,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 				}
 				panic(r.domError("SecurityError", "Blocked a cross-origin Window property access"))
 			}
+			r.syncIFrameGlobalsIfDirty(frame)
 			if property == "length" {
 				return r.vm.ToValue(len(r.childFrameNodes(frame)))
 			}
@@ -736,6 +737,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 		},
 		GetOwnPropertyDescriptor: func(target *goja.Object, property string) goja.PropertyDescriptor {
 			if r.iframeIsSameOrigin(frame) {
+				r.syncIFrameGlobalsIfDirty(frame)
 				return r.ownPropertyDescriptor(target, property)
 			}
 			descriptor, ok := r.crossOriginWindowDescriptor(frame, proxyValue, target, property)
@@ -757,6 +759,7 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 			if !r.iframeIsSameOrigin(frame) {
 				return r.vm.NewArray(r.crossOriginWindowKeys(frame, target)...)
 			}
+			r.syncIFrameGlobalsIfDirty(frame)
 			keys := make([]interface{}, 0)
 			for _, key := range target.GetOwnPropertyNames() {
 				keys = append(keys, r.vm.ToValue(key))
@@ -2075,10 +2078,33 @@ func classicScript(node *dom.Node) bool {
 	}
 }
 
+func (r *Runtime) markIFrameGlobalsDirty(frame *dom.Node) {
+	if frame == nil {
+		return
+	}
+	if r.iframeGlobalDirty == nil {
+		r.iframeGlobalDirty = make(map[*dom.Node]bool)
+	}
+	r.iframeGlobalDirty[frame] = true
+}
+
+func (r *Runtime) syncIFrameGlobalsIfDirty(frame *dom.Node) {
+	if frame == nil || r.iframeGlobalDirty == nil || !r.iframeGlobalDirty[frame] {
+		return
+	}
+	child := r.iframeChildRuntimes[frame]
+	if child == nil {
+		delete(r.iframeGlobalDirty, frame)
+		return
+	}
+	r.syncIFrameGlobals(frame, child, r.iframeGlobalBaseline[frame])
+}
+
 func (r *Runtime) syncIFrameGlobals(frame *dom.Node, child *Runtime, baseline map[string]goja.Value) {
 	if frame == nil || child == nil {
 		return
 	}
+	delete(r.iframeGlobalDirty, frame)
 	twin := r.iframeWindowTarget(frame)
 	if twin == nil {
 		return
@@ -2580,7 +2606,7 @@ func (r *Runtime) importChildValue(child *Runtime, value goja.Value, seen map[*g
 				}
 				r.syncImportedNodePrototype(child, this)
 				if child.iframeParent == r && child.iframeParentFrame != nil {
-					r.syncIFrameGlobals(child.iframeParentFrame, child, r.iframeGlobalBaseline[child.iframeParentFrame])
+					r.markIFrameGlobalsDirty(child.iframeParentFrame)
 				}
 				return r.importChildValue(child, result, make(map[*goja.Object]*goja.Object), 0)
 			}

@@ -474,6 +474,7 @@ type Runtime struct {
 	frameConnectedContexts             map[*dom.Node]bool
 	mediaNetworkStates                 map[*dom.Node]int64
 	iframeGlobalBaseline               map[*dom.Node]map[string]goja.Value
+	iframeGlobalDirty                  map[*dom.Node]bool
 	iframeParent                       *Runtime
 	iframeParentFrame                  *dom.Node
 	iframeParentWindow                 goja.Value
@@ -2151,6 +2152,7 @@ func (r *Runtime) setupDOM() {
 	r.iframeChildObjects = make(map[*goja.Object]*goja.Object)
 	r.iframeChildRuntimes = make(map[*dom.Node]*Runtime)
 	r.iframeGlobalBaseline = make(map[*dom.Node]map[string]goja.Value)
+	r.iframeGlobalDirty = make(map[*dom.Node]bool)
 	r.onHandlers = make(map[*dom.Node]map[string]*jsEventHandler)
 	r.nextNID = 1
 
