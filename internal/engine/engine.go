@@ -78,6 +78,7 @@ type Session struct {
 	parserDataImageTried    map[string]bool
 	svgFallback             map[string]bool
 	svgNoRatio              map[string]bool
+	svgRatioOnly            map[string]bool
 	imgReservation          *imageReservation
 	bgVectorUsed            int64
 	scriptImgAttempts       int
@@ -1447,6 +1448,7 @@ func (s *Session) initImageMaps() {
 	s.parserDataImageTried = make(map[string]bool)
 	s.svgFallback = make(map[string]bool)
 	s.svgNoRatio = make(map[string]bool)
+	s.svgRatioOnly = make(map[string]bool)
 	s.imgReservation = newImageReservation(MaxDocumentDecodedPixels)
 	s.bgVectorUsed = 0
 }
@@ -1694,10 +1696,15 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 			}
 			fallback := false
 			noRatio := false
+			ratioOnly := false
 			if imgdec.IsSVG(data) {
 				hasDims, hasRatio := imgdec.SVGIntrinsicKind(data)
 				fallback = !hasDims && !hasRatio
 				noRatio = !hasDims && !hasRatio
+				if hasRatio && !hasDims {
+					_, _, hasW, hasH := imgdec.SVGAbsoluteDims(data)
+					ratioOnly = !hasW && !hasH
+				}
 			}
 			mu.Lock()
 			loaded++
@@ -1710,6 +1717,12 @@ func (s *Session) fetchImages(refs []imgRef) map[string]stdimage.Image {
 					s.svgNoRatio = make(map[string]bool)
 				}
 				s.svgNoRatio[u] = true
+			}
+			if ratioOnly {
+				if s.svgRatioOnly == nil {
+					s.svgRatioOnly = make(map[string]bool)
+				}
+				s.svgRatioOnly[u] = true
 			}
 			mu.Unlock()
 		}()
@@ -1797,7 +1810,8 @@ func (s *Session) applyImages(refs []imgRef, byURL map[string]stdimage.Image) {
 		}
 		if b := img.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
 			noRatio := s.svgNoRatio[r.abs]
-			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy()), NoRatio: noRatio}
+			ratioOnly := s.svgRatioOnly[r.abs]
+			s.decodedNatural[r.id] = layout.NaturalSize{W: float32(b.Dx()), H: float32(b.Dy()), NoRatio: noRatio, RatioOnly: ratioOnly}
 			s.syncNaturalSizeLocked(r.id)
 			s.images[r.id] = img
 		}

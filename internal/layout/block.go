@@ -4942,6 +4942,17 @@ func isIntrinsicSizedControl(n *dom.Node) bool {
 	}
 }
 
+func ratioOnlyReplaced(a *Arena, obj *Object) bool {
+	if a == nil || a.NaturalSizes == nil || obj == nil || obj.Node == nil {
+		return false
+	}
+	if obj.Node.Data != "img" && !obj.IsImageInput() {
+		return false
+	}
+	ns, ok := a.NaturalSizes[obj.Node.ID]
+	return ok && ns.RatioOnly
+}
+
 func replacedTransfersWidth(obj *Object) bool {
 	if obj == nil || obj.Node == nil || !obj.Node.Element() {
 		return false
@@ -5246,6 +5257,7 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 	natW, natH := float32(0), float32(0)
 	sourceW, sourceH := float32(0), float32(0)
 	natNoRatio := false
+	natRatioOnly := false
 	if a.NaturalSizes != nil && obj.Node != nil {
 		if ns, found := a.NaturalSizes[obj.Node.ID]; found && !ns.Fallback {
 			if ns.FromSource {
@@ -5253,6 +5265,7 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 			} else {
 				natW, natH = ns.W, ns.H
 				natNoRatio = ns.NoRatio
+				natRatioOnly = ns.RatioOnly
 			}
 		}
 	}
@@ -5311,13 +5324,19 @@ func imgContentSize(a *Arena, obj *Object, containingW, containingH float32) (w,
 		h, haveH = sourceH, true
 	case attrH > 0:
 		h, haveH = attrH, true
-	case natH > 0 && cssW < 0 && attrW <= 0 && sourceW <= 0:
+	case natH > 0 && cssW < 0 && attrW <= 0 && sourceW <= 0 && !natRatioOnly:
 		h, haveH = natH, true
 	}
 	w, haveW := float32(0), false
 	switch {
 	case cssW >= 0:
 		w, haveW = cssW, true
+	case cssW < 0 && cssH < 0 && natRatioOnly:
+		w = containingW - obj.MarginLeft - obj.MarginRight - extraX
+		if w < 0 {
+			w = 0
+		}
+		haveW = true
 	case haveH && ratio > 0:
 		w, haveW = h/ratio, true
 	case sourceW > 0:

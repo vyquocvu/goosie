@@ -651,7 +651,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	shrinkW := resolveBoxWidth(a, s, cb.w) < 0
 	if shrinkW {
 		if rw, _, replaced := replacedSize(a, obj, cb.w); replaced {
-			stretchReplaced := isIntrinsicSizedControl(obj.Node) && s.HasLeft && s.HasRight &&
+			stretchReplaced := (isIntrinsicSizedControl(obj.Node) || ratioOnlyReplaced(a, obj)) && s.HasLeft && s.HasRight &&
 				!(normalizeAxis(s.JustifySelf) == "center" && s.HasLeft && s.HasRight)
 			if !stretchReplaced {
 				w = rw
@@ -907,6 +907,10 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		state := setPctBase(a, pctBase(a, cb.w), cb.h)
 		blockIntoSized(a, id, measureW)
 		restorePctBase(a, state)
+	} else if stretched && ratioOnlyReplaced(a, obj) {
+		state := setPctBase(a, pctBase(a, cb.w), cb.h)
+		blockIntoSized(a, id, measureW)
+		restorePctBase(a, state)
 	} else {
 		blockIntoSized(a, id, measureW)
 	}
@@ -1087,7 +1091,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		}
 	}
-	if stretched && obj.W != w {
+	if stretched && obj.W != w && !ratioOnlyReplaced(a, obj) {
 		obj.W = w
 	}
 	clampAbsPosGeometry(a, id)
