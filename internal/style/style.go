@@ -901,6 +901,10 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 		Fallbacks: fontSlotFallbacks(cs.FontFamilyRaw),
 		Palette:   cs.FontPaletteUsed,
 	}
+	if cs.Rare != nil {
+		slot.Kerning = cs.Rare.FontKerning
+		slot.Features = cs.Rare.FontFeatureSettings
+	}
 	if slot.Palette == "" {
 		lower := strings.ToLower(strings.TrimSpace(cs.FontPalette))
 		switch lower {

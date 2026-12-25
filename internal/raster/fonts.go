@@ -234,6 +234,9 @@ type Fonts struct {
 	localData             map[string][]byte
 	localFaces            []scannedLocalFont
 	kernByIdx             map[uint16]kernFontData
+	paltByIdx             map[uint16]paltFontData
+	gsubByIdx             map[uint16]*gsubData
+	shapeCache            map[shapeCacheKey]shapeResult
 	pairCache             map[pairAdvanceKey]int32
 	langSystemFonts       map[string]*opentype.Font
 	langEntries           map[langFaceKey]*faceEntry
@@ -1012,6 +1015,8 @@ func (f *Fonts) Register(data []byte) (uint16, error) {
 		return 0, err
 	}
 	kern := parseKernData(decoded)
+	palt := parsePaltData(decoded)
+	gsub := parseGSUBData(decoded)
 	colorData := parseColorFontData(decoded)
 	mathScales := parseMathScriptScales(decoded)
 	f.mu.Lock()
@@ -1026,6 +1031,18 @@ func (f *Fonts) Register(data []byte) (uint16, error) {
 			f.kernByIdx = map[uint16]kernFontData{}
 		}
 		f.kernByIdx[idx] = kern
+	}
+	if !palt.empty() {
+		if f.paltByIdx == nil {
+			f.paltByIdx = map[uint16]paltFontData{}
+		}
+		f.paltByIdx[idx] = palt
+	}
+	if gsub != nil {
+		if f.gsubByIdx == nil {
+			f.gsubByIdx = map[uint16]*gsubData{}
+		}
+		f.gsubByIdx[idx] = gsub
 	}
 	if f.localByName == nil {
 		f.localByName = map[string]uint16{}
@@ -1518,8 +1535,97 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	return g
 }
 
+func isCJKScriptRune(r rune) bool {
+	return isHanRune(r) || isKanaRune(r) ||
+		(r >= 0xAC00 && r <= 0xD7AF) || (r >= 0x1100 && r <= 0x11FF) ||
+		(r >= 0x3130 && r <= 0x318F)
+}
+
+func kerningEnabled(slot frame.FontSlot, prev, curr rune) bool {
+	switch strings.ToLower(strings.TrimSpace(slot.Kerning)) {
+	case "none":
+		return false
+	case "normal":
+		return true
+	default:
+		return !isCJKScriptRune(prev) && !isCJKScriptRune(curr)
+	}
+}
+
+func featureTagEnabled(features string, tag string) (bool, bool) {
+	tokens := featureSettingTokens(features)
+	for i, tok := range tokens {
+		if tok != tag {
+			continue
+		}
+		if i+1 >= len(tokens) {
+			return true, true
+		}
+		switch strings.ToLower(tokens[i+1]) {
+		case "0", "off", "false":
+			return false, true
+		case "1", "on", "true":
+			return true, true
+		default:
+			for _, c := range tokens[i+1] {
+				if c == '-' {
+					continue
+				}
+				if c < '0' || c > '9' {
+					return true, true
+				}
+			}
+			return tokens[i+1] != "0" && tokens[i+1] != "" && tokens[i+1] != "-0", true
+		}
+	}
+	return false, false
+}
+
+func featureSettingTokens(features string) []string {
+	var tokens []string
+	i := 0
+	for i < len(features) {
+		c := features[i]
+		if c == '"' || c == '\'' {
+			j := i + 1
+			for j < len(features) && features[j] != c {
+				j++
+			}
+			tokens = append(tokens, features[i+1:j])
+			i = j + 1
+			continue
+		}
+		if c == ' ' || c == '\t' || c == ',' || c == '\n' || c == '\r' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(features) {
+			d := features[j]
+			if d == ' ' || d == '\t' || d == ',' || d == '\n' || d == '\r' || d == '"' || d == '\'' {
+				break
+			}
+			j++
+		}
+		tokens = append(tokens, features[i:j])
+		i = j
+	}
+	return tokens
+}
+
+func paltEnabled(slot frame.FontSlot) bool {
+	if enabled, found := featureTagEnabled(slot.Features, "palt"); found {
+		return enabled
+	}
+	lang := strings.ToLower(strings.TrimSpace(slot.Lang))
+	return lang == "ja" || strings.HasPrefix(lang, "ja-") || strings.HasPrefix(lang, "ja_")
+}
+
 func (f *Fonts) PairAdvanceFixed(size int32, prev, curr rune, slot frame.FontSlot) int32 {
 	if f == nil || size <= 0 || slot.CustomIdx == 0 || prev == 0 || curr == 0 {
+		return 0
+	}
+	if !kerningEnabled(slot, prev, curr) {
 		return 0
 	}
 	key := pairAdvanceKey{idx: slot.CustomIdx, size: size, prev: prev, cur: curr}
@@ -1620,6 +1726,16 @@ func (f *Fonts) GlyphAdvanceFixed(size int32, r rune, slot frame.FontSlot) int32
 		}
 	}
 	v := int32(adv)
+	if slot.CustomIdx != 0 && paltEnabled(slot) {
+		if palt, hasPalt := f.paltByIdx[slot.CustomIdx]; hasPalt && int(slot.CustomIdx-1) < len(f.custom) {
+			var buf sfnt.Buffer
+			if gid, err := f.custom[slot.CustomIdx-1].GlyphIndex(&buf, r); err == nil {
+				if units, ok := palt.adj[uint16(gid)]; ok && palt.upem > 0 {
+					v += int32(int64(units) * int64(size) * 64 / int64(palt.upem))
+				}
+			}
+		}
+	}
 	e.adv[r] = v
 	return v
 }

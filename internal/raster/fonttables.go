@@ -462,3 +462,139 @@ func parseGPOSPairFormat2(data []byte, off int, k *kernFontData) {
 func rec1Pad(format uint16) int {
 	return kernValueRecordSize(format)
 }
+
+type paltFontData struct {
+	upem int32
+	adj  map[uint16]int32
+}
+
+func (p paltFontData) empty() bool {
+	return p.upem <= 0 || len(p.adj) == 0
+}
+
+func parsePaltData(data []byte) paltFontData {
+	p := paltFontData{adj: map[uint16]int32{}}
+	for _, base := range sfntOffsets(data) {
+		if off, length, ok := sfntTableRange(data, base, "head"); ok && length >= 20 {
+			if upem := int32(sfntU16(data, off+18)); upem > 0 && p.upem == 0 {
+				p.upem = upem
+			}
+		}
+		parseGPOSPalt(data, base, &p)
+	}
+	if p.empty() {
+		return paltFontData{}
+	}
+	return p
+}
+
+func gposFeatureLookups(data []byte, base int, table string, tag string) ([]int, []int) {
+	off, length, ok := sfntTableRange(data, base, table)
+	if !ok || length < 10 {
+		return nil, nil
+	}
+	featureListOff := off + int(sfntU16(data, off+6))
+	lookupListOff := off + int(sfntU16(data, off+8))
+	if lookupListOff < 0 || lookupListOff+2 > len(data) {
+		return nil, nil
+	}
+	lookupCount := int(sfntU16(data, lookupListOff))
+	lookupOffsets := make([]int, 0, lookupCount)
+	for i := 0; i < lookupCount; i++ {
+		q := lookupListOff + 2 + i*2
+		if q+2 > len(data) {
+			break
+		}
+		lookupOffsets = append(lookupOffsets, lookupListOff+int(sfntU16(data, q)))
+	}
+	var wanted []int
+	if featureListOff+2 <= len(data) && featureListOff >= 0 {
+		count := int(sfntU16(data, featureListOff))
+		for i := 0; i < count; i++ {
+			q := featureListOff + 2 + i*6
+			if q+6 > len(data) {
+				break
+			}
+			if string(data[q:q+4]) != tag {
+				continue
+			}
+			feat := featureListOff + int(sfntU16(data, q+4))
+			if feat+4 > len(data) {
+				continue
+			}
+			n := int(sfntU16(data, feat+2))
+			for j := 0; j < n; j++ {
+				lp := feat + 4 + j*2
+				if lp+2 > len(data) {
+					break
+				}
+				wanted = append(wanted, int(sfntU16(data, lp)))
+			}
+		}
+	}
+	return lookupOffsets, wanted
+}
+
+func parseGPOSPalt(data []byte, base int, p *paltFontData) {
+	lookupOffsets, wanted := gposFeatureLookups(data, base, "GPOS", "palt")
+	wantedSet := map[int]bool{}
+	for _, idx := range wanted {
+		wantedSet[idx] = true
+	}
+	for idx, loff := range lookupOffsets {
+		if len(wantedSet) > 0 && !wantedSet[idx] {
+			continue
+		}
+		if loff < 0 || loff+6 > len(data) {
+			continue
+		}
+		if sfntU16(data, loff) != 1 {
+			continue
+		}
+		nSub := int(sfntU16(data, loff+4))
+		for s := 0; s < nSub; s++ {
+			q := loff + 6 + s*2
+			if q+2 > len(data) {
+				break
+			}
+			parseSinglePosSubtable(data, loff+int(sfntU16(data, q)), p)
+		}
+	}
+}
+
+func parseSinglePosSubtable(data []byte, off int, p *paltFontData) {
+	if off < 0 || off+6 > len(data) {
+		return
+	}
+	format := sfntU16(data, off+4)
+	xOff, hasX := kernXAdvanceOffset(format)
+	if !hasX {
+		return
+	}
+	recSize := kernValueRecordSize(format)
+	if recSize == 0 {
+		return
+	}
+	coverage := parseCoverage(data, off+int(sfntU16(data, off+2)))
+	switch sfntU16(data, off) {
+	case 1:
+		v := int32(sfntI16(data, off+6+xOff))
+		if v != 0 {
+			for _, g := range coverage {
+				p.adj[g] = v
+			}
+		}
+	case 2:
+		count := int(sfntU16(data, off+6))
+		for i := 0; i < count && i < len(coverage); i++ {
+			r := off + 8 + i*recSize
+			if r+xOff+2 > len(data) {
+				return
+			}
+			v := int32(sfntI16(data, r+xOff))
+			if v != 0 {
+				p.adj[coverage[i]] = v
+			}
+		}
+	}
+}

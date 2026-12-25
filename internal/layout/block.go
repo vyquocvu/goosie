@@ -5807,6 +5807,17 @@ func estimateTextWidth(a *Arena, s *style.ComputedStyle, text string) float32 {
 	if text == "" || s == nil || s.FontSize <= 0 {
 		return 0
 	}
+	if a != nil && a.Metrics != nil {
+		if sm, ok := a.Metrics.(ShapeMetrics); ok {
+			if _, advs, shaped := sm.ShapeTextFixed(int32(s.FontSize), text, s.FontSlot()); shaped {
+				var shapedPen float64
+				for _, adv := range advs {
+					shapedPen += float64(adv) / 64
+				}
+				return float32(shapedPen + float64(s.LetterSpacing*float32(len([]rune(text)))) + float64(s.WordSpacing*float32(strings.Count(text, " "))))
+			}
+		}
+	}
 	runes := []rune(text)
 	var pen float64
 	var prev rune

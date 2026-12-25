@@ -207,14 +207,37 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		}
 		glyphs = b.allocGlyphs(len(runes))
 		if b.metrics != nil {
+			var shapedGIDs []uint16
+			var shapedAdvs []int32
+			shaped := false
+			if sm, ok := b.metrics.(layout.ShapeMetrics); ok {
+				shapedGIDs, shapedAdvs, shaped = sm.ShapeTextFixed(fontSize, text, slot)
+			}
+			var km layout.KernMetrics
+			if !shaped {
+				km, _ = b.metrics.(layout.KernMetrics)
+			}
 			pen := int32(0)
+			var prevRune rune
 			for k := range runes {
 				logical := logicalRune(order, k)
 				r := runes[logical]
 				drawRune := mirrorRune(r, bidiLevel(levels, k))
+				if !shaped && km != nil && prevRune != 0 {
+					pen += km.PairAdvanceFixed(fontSize, prevRune, r, slot)
+				}
 				x := rect.X0 + pen>>6
-				glyphs[k] = GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
-				pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+				gr := GlyphRun{Rune: drawRune, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
+				if shaped && logical >= 0 && logical < len(shapedGIDs) {
+					gr.GlyphID = shapedGIDs[logical]
+				}
+				glyphs[k] = gr
+				if shaped && logical >= 0 && logical < len(shapedAdvs) {
+					pen += shapedAdvs[logical]
+				} else {
+					pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+				}
+				prevRune = r
 				if k < len(runes)-1 {
 					pen += letterSpacing * 64
 				}

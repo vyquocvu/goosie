@@ -2873,6 +2873,15 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	if m == nil {
 		return float32(n)*fontSize*0.5 + extra
 	}
+	if sm, ok := m.(ShapeMetrics); ok {
+		if _, advs, shaped := sm.ShapeTextFixed(int32(fontSize), word, slot); shaped {
+			var shapedSum int64
+			for _, adv := range advs {
+				shapedSum += int64(adv)
+			}
+			return float32(shapedSum)/64 + extra
+		}
+	}
 	sum := int64(0)
 	var prev rune
 	km, hasKern := m.(KernMetrics)

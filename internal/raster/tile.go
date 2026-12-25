@@ -730,7 +730,9 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 			continue
 		}
 		var glyph Glyph
-		if gl.Rot != 0 {
+		if gl.GlyphID != 0 && gl.Rot == 0 && f != nil {
+			glyph = f.GlyphByID(gl.Size, gl.GlyphID, gl.Slot, gl.SubX)
+		} else if gl.Rot != 0 {
 			if g != nil {
 				glyph = g.GetRot(gl.Rune, gl.Size, gl.Slot, gl.Rot)
 			} else {

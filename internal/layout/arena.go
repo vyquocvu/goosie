@@ -151,6 +151,10 @@ type KernMetrics interface {
 	PairAdvanceFixed(sizePx int32, prev, curr rune, slot frame.FontSlot) int32
 }
 
+type ShapeMetrics interface {
+	ShapeTextFixed(sizePx int32, text string, slot frame.FontSlot) ([]uint16, []int32, bool)
+}
+
 type Arena struct {
 	Objects []Object
 	byNode  map[dom.NodeID]ObjectID

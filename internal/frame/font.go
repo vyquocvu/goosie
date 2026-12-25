@@ -39,6 +39,8 @@ type FontSlot struct {
 	Lang      string
 	Fallbacks string
 	Palette   string
+	Kerning   string
+	Features  string
 }
 
 type LocalFontFace struct {

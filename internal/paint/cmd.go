@@ -63,12 +63,13 @@ func (b BorderSpec) Empty() bool {
 }
 
 type GlyphRun struct {
-	Rune rune
-	X, Y int32
-	SubX int32
-	Size int32
-	Slot frame.FontSlot
-	Rot  int8
+	Rune    rune
+	GlyphID uint16
+	X, Y    int32
+	SubX    int32
+	Size    int32
+	Slot    frame.FontSlot
+	Rot     int8
 }
 
 type TextRun struct {
