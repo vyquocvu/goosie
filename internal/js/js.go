@@ -3158,7 +3158,7 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 	}
 	if nid, ok := r.wrapCache[node]; ok {
 		if obj := r.nodeWrappers[nid]; obj != nil {
-			if node.Element() && node.Doc != nil && node.Doc != r.domDoc {
+			if node.Element() && ((node.Doc != nil && node.Doc != r.domDoc) || (node.CreationDoc != nil && node.CreationDoc != r.domDoc)) {
 				_, upgraded := r.customElementInstances[node]
 				constructing := false
 				for _, current := range r.customConstructionNodes {
@@ -3168,10 +3168,8 @@ func (r *Runtime) wrapNodeLocal(node *dom.Node) goja.Value {
 					}
 				}
 				if !upgraded && !constructing && !r.isFailedCustomElement(node) {
-					if owner := r.runtimeForNodeCreation(node); owner == nil || owner == r {
-						if prototype := r.protoForNode(node); prototype != nil && obj.Prototype() != prototype {
-							_ = obj.SetPrototype(prototype)
-						}
+					if prototype := r.protoForNode(node); prototype != nil && obj.Prototype() != prototype {
+						_ = obj.SetPrototype(prototype)
 					}
 				}
 			}

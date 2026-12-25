@@ -309,7 +309,7 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 	if owner != nil {
 		created.ContentLanguage = owner.ContentLanguage
 	}
-	realmOwner := r.runtimeForCreationDocument(owner)
+	realmOwner := r.realmOwnerForAssociatedDocument(owner)
 	if realmOwner == nil {
 		realmOwner = r
 	}
@@ -318,6 +318,19 @@ func (r *Runtime) jsCreateXMLDocument(call goja.FunctionCall, owner *dom.Documen
 		return r.importChildValue(realmOwner, realmOwner.wrapDetachedDocument(created), make(map[*goja.Object]*goja.Object), 0)
 	}
 	return r.wrapDetachedDocument(created)
+}
+
+func (r *Runtime) realmOwnerForAssociatedDocument(doc *dom.Document) *Runtime {
+	frame := r.iframeForDocument(doc)
+	if frame == nil {
+		frame = r.iframeFormerDocuments[doc]
+	}
+	if frame != nil {
+		if child := r.ensureIFrameInitialRuntime(frame, r.iframeLocations[frame]); child != nil {
+			return child
+		}
+	}
+	return r.runtimeForCreationDocument(doc)
 }
 
 func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
@@ -345,7 +358,7 @@ func (r *Runtime) jsCreateHTMLDocument(call goja.FunctionCall) goja.Value {
 	doc.ContentType = "text/html"
 	r.setDetachedDocumentURL(doc, "about:blank")
 	associated := r.associatedDocumentFromImpl(call.This, r.domDoc)
-	realmOwner := r.runtimeForCreationDocument(associated)
+	realmOwner := r.realmOwnerForAssociatedDocument(associated)
 	if realmOwner == nil {
 		realmOwner = r
 	}

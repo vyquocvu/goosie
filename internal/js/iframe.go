@@ -1186,6 +1186,62 @@ func (r *Runtime) defineOwnSymbolProperty(target *goja.Object, symbol *goja.Symb
 	return true
 }
 
+func (r *Runtime) copyOwnDescriptorsSameRealm(source, target *goja.Object) {
+	if source == nil || target == nil {
+		return
+	}
+	objectConstructor := r.vm.Get("Object").ToObject(r.vm)
+	getDescriptor, ok := goja.AssertFunction(objectConstructor.Get("getOwnPropertyDescriptor"))
+	if !ok {
+		return
+	}
+	defineDescriptor, ok := goja.AssertFunction(objectConstructor.Get("defineProperty"))
+	if !ok {
+		return
+	}
+	copyWithKey := func(key goja.Value) {
+		descriptorValue, err := getDescriptor(goja.Undefined(), source, key)
+		if err != nil || descriptorValue == nil || goja.IsUndefined(descriptorValue) || goja.IsNull(descriptorValue) {
+			return
+		}
+		sourceDescriptor := descriptorValue.ToObject(r.vm)
+		descriptor := r.vm.NewObject()
+		hasGet := false
+		hasSet := false
+		if value := sourceDescriptor.Get("get"); value != nil && !goja.IsUndefined(value) {
+			hasGet = true
+			_ = descriptor.Set("get", value)
+		}
+		if value := sourceDescriptor.Get("set"); value != nil && !goja.IsUndefined(value) {
+			hasSet = true
+			_ = descriptor.Set("set", value)
+		}
+		if !hasGet && !hasSet {
+			value := sourceDescriptor.Get("value")
+			if value == nil {
+				value = goja.Undefined()
+			}
+			_ = descriptor.Set("value", value)
+			if writable := sourceDescriptor.Get("writable"); writable != nil && !goja.IsUndefined(writable) {
+				_ = descriptor.Set("writable", writable.ToBoolean())
+			}
+		}
+		if enumerable := sourceDescriptor.Get("enumerable"); enumerable != nil && !goja.IsUndefined(enumerable) {
+			_ = descriptor.Set("enumerable", enumerable.ToBoolean())
+		}
+		if configurable := sourceDescriptor.Get("configurable"); configurable != nil && !goja.IsUndefined(configurable) {
+			_ = descriptor.Set("configurable", configurable.ToBoolean())
+		}
+		_, _ = defineDescriptor(goja.Undefined(), target, key, descriptor)
+	}
+	for _, key := range source.GetOwnPropertyNames() {
+		copyWithKey(r.vm.ToValue(key))
+	}
+	for _, symbol := range source.Symbols() {
+		copyWithKey(r.vm.ToValue(symbol))
+	}
+}
+
 func (r *Runtime) iframeInterfaceConstructor(frame *dom.Node, name string) goja.Value {
 	constructor := r.ifaceCtors[name]
 	if constructor == nil {
@@ -1205,6 +1261,28 @@ func (r *Runtime) iframeInterfaceConstructor(frame *dom.Node, name string) goja.
 	}
 	framePrototype := r.vm.NewObject()
 	_ = framePrototype.SetPrototype(canonicalPrototype)
+	if name != "HTMLElement" {
+		if parent := canonicalPrototype.Prototype(); parent != nil {
+			parentName := ""
+			for candidateName, candidate := range r.ifaceCtors {
+				if candidate == nil || candidateName == name {
+					continue
+				}
+				if candidatePrototype, ok := candidate.Get("prototype").(*goja.Object); ok && candidatePrototype == parent {
+					parentName = candidateName
+					break
+				}
+			}
+			if parentName != "" {
+				if parentConstructor := r.iframeInterfaceConstructor(frame, parentName); parentConstructor != nil && !goja.IsUndefined(parentConstructor) {
+					if parentFramePrototype, ok := parentConstructor.ToObject(r.vm).Get("prototype").(*goja.Object); ok && parentFramePrototype != nil {
+						_ = framePrototype.SetPrototype(parentFramePrototype)
+					}
+				}
+			}
+		}
+	}
+	r.copyOwnDescriptorsSameRealm(canonicalPrototype, framePrototype)
 	wrapper := r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
 		construct, ok := goja.AssertConstructor(constructor)
 		if !ok {
@@ -1334,16 +1412,13 @@ func (r *Runtime) alignIFrameWrapperPrototypes(doc *dom.Document, child *Runtime
 	}
 	for _, constructors := range r.iframeInterfaceConstructors {
 		for name, constructor := range constructors {
-			if name != "HTMLHtmlElement" {
-				continue
-			}
 			if prototype, ok := constructor.Get("prototype").(*goja.Object); ok {
 				prototypeInterfaces[prototype] = name
 			}
 		}
 	}
 	for id, node := range r.nodeRegistry {
-		if node == nil || node.Doc != doc {
+		if node == nil || (node.Doc != doc && node.CreationDoc != doc) {
 			continue
 		}
 		if child.customElementInstances[node] != nil || child.isFailedCustomElement(node) {
@@ -1697,6 +1772,7 @@ func (r *Runtime) parseSrcdoc(frame *dom.Node, markup string) (*dom.Document, er
 			child.iframeModuleRunner(child, doc, child.opts.URL)
 		}
 		child.FireDocumentLifecycle()
+		migrateFramelessDocumentRealms(r.iframeChildRuntimes[frame], child)
 		r.iframeChildRuntimes[frame] = child
 		r.iframeGlobalBaseline[frame] = baseline
 		r.installPendingIFrameWindowListeners(frame, child)
@@ -1796,7 +1872,8 @@ func (r *Runtime) installExternalIFrameRuntime(frame *dom.Node, doc *dom.Documen
 	}
 	delete(r.iframeNavigators, frame)
 	delete(r.iframeUserActivations, frame)
-	if previous := r.iframeChildRuntimes[frame]; previous != nil {
+	previous := r.iframeChildRuntimes[frame]
+	if previous != nil {
 		_ = previous.Close()
 		delete(r.iframeChildRuntimes, frame)
 	}
@@ -1804,6 +1881,7 @@ func (r *Runtime) installExternalIFrameRuntime(frame *dom.Node, doc *dom.Documen
 	if err != nil {
 		return
 	}
+	migrateFramelessDocumentRealms(previous, child)
 	r.iframeChildRuntimes[frame] = child
 	r.iframeGlobalBaseline[frame] = baseline
 	contextName := frame.GetAttribute("name")

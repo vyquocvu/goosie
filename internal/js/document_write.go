@@ -694,6 +694,20 @@ func (r *Runtime) runtimeForCreationDocument(doc *dom.Document) *Runtime {
 	return r.runtimeForDocument(doc)
 }
 
+func migrateFramelessDocumentRealms(from, to *Runtime) {
+	if from == nil || to == nil || from == to {
+		return
+	}
+	for doc, realm := range from.framelessDocumentRealms {
+		if realm == from {
+			if to.framelessDocumentRealms == nil {
+				to.framelessDocumentRealms = make(map[*dom.Document]*Runtime)
+			}
+			to.framelessDocumentRealms[doc] = to
+		}
+	}
+}
+
 func (r *Runtime) rememberFramelessDocument(doc *dom.Document) {
 	if r == nil || doc == nil {
 		return

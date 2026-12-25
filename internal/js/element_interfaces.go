@@ -1065,9 +1065,18 @@ func (r *Runtime) ensureHTMLInterfaceConstructor(name string) {
 }
 
 func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
-	if node.CreationDoc != nil && (node.Type == dom.NodeText || node.Type == dom.NodeCDATASection || node.Type == dom.NodeComment || node.Type == dom.NodeProcessingInstruction) {
+	if node.CreationDoc != nil && node.Type != dom.NodeDocument {
 		if owner := r.runtimeForCreationDocument(node.CreationDoc); owner != nil && owner != r {
-			if prototype := owner.protoForNodeWithoutCreationRedirect(node); prototype != nil {
+			var prototype *goja.Object
+			if nid, wrapped := owner.wrapCache[node]; wrapped {
+				if wrapper := owner.nodeWrappers[nid]; wrapper != nil {
+					prototype = wrapper.Prototype()
+				}
+			}
+			if prototype == nil {
+				prototype = owner.protoForNodeWithoutCreationRedirect(node)
+			}
+			if prototype != nil {
 				if imported, ok := r.importChildValue(owner, prototype, make(map[*goja.Object]*goja.Object), 0).(*goja.Object); ok {
 					return imported
 				}
@@ -1078,6 +1087,10 @@ func (r *Runtime) protoForNode(node *dom.Node) *goja.Object {
 }
 
 func (r *Runtime) protoForNodeWithoutCreationRedirect(node *dom.Node) *goja.Object {
+	interfaceDoc := node.Doc
+	if node.CreationDoc != nil && node.Type != dom.NodeDocument {
+		interfaceDoc = node.CreationDoc
+	}
 	if node.Element() && node.Namespace == dom.NSSVG {
 		return r.svgElementProto
 	}
@@ -1094,14 +1107,14 @@ func (r *Runtime) protoForNodeWithoutCreationRedirect(node *dom.Node) *goja.Obje
 				interfaceName = "HTMLUnknownElement"
 			}
 		}
-		if prototype := r.iframeInterfacePrototype(node.Doc, interfaceName); prototype != nil {
+		if prototype := r.iframeInterfacePrototype(interfaceDoc, interfaceName); prototype != nil {
 			return prototype
 		}
 		return r.protoForTag(localName)
 	}
-	if node.Element() && (node.Namespace != dom.NSHTML || node.Doc != nil && node.Doc.IsXML) {
-		if node.Doc != nil {
-			if prototype := r.iframeInterfacePrototype(node.Doc, "Element"); prototype != nil {
+	if node.Element() && (node.Namespace != dom.NSHTML || interfaceDoc != nil && interfaceDoc.IsXML) {
+		if interfaceDoc != nil {
+			if prototype := r.iframeInterfacePrototype(interfaceDoc, "Element"); prototype != nil {
 				return prototype
 			}
 		}

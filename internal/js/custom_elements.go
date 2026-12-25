@@ -829,6 +829,15 @@ func (r *Runtime) customElementRegistryForNode(node *dom.Node) *CustomElementReg
 		return nil
 	}
 	if registry, associated := r.customElementNodeRegistries[node]; associated {
+		if registry != nil && registry.document != nil && registry.document != node.Doc && node.Parent != nil {
+			root := node
+			for root.Parent != nil {
+				root = root.Parent
+			}
+			if root == &node.Doc.Node {
+				return r.customElementRegistryForDocument(node.Doc)
+			}
+		}
 		return registry
 	}
 	if root := r.shadowRootForNode(node); root != nil {
@@ -887,6 +896,9 @@ func (r *Runtime) customElementRegistryForNode(node *dom.Node) *CustomElementReg
 	}
 	for current := node.Parent; current != nil; current = current.Parent {
 		if registry, associated := r.customElementNodeRegistries[current]; associated {
+			if inLightDOM && registry != nil && registry.document != nil && registry.document != node.Doc {
+				return r.customElementRegistryForDocument(node.Doc)
+			}
 			return registry
 		}
 	}
@@ -1424,6 +1436,20 @@ func (r *Runtime) customElementConstructorMatchesInterface(def *customElementDef
 		if prototype == expected {
 			return true, false
 		}
+		if source, ok := r.iframeParentObjects[prototype].(*goja.Object); ok && source != nil {
+			if source == expected {
+				return true, false
+			}
+			if parent := r.iframeParent; parent != nil && r.iframeParentFrame != nil {
+				if constructors := parent.iframeInterfaceConstructors[r.iframeParentFrame]; constructors != nil {
+					if wrapper := constructors[interfaceName]; wrapper != nil {
+						if framePrototype, ok := wrapper.Get("prototype").(*goja.Object); ok && framePrototype != nil && source == framePrototype {
+							return true, false
+						}
+					}
+				}
+			}
+		}
 		if r.isRegisteredCustomElementPrototype(prototype) {
 			continue
 		}
@@ -1800,6 +1826,16 @@ func nodeInDeclarativeShadowTemplate(node *dom.Node) bool {
 func (r *Runtime) upgradeElement(n *dom.Node, def *customElementDefinition, synchronous, unknownFallback, parserCreated bool, parserOwnerDocument *dom.Document) *dom.Node {
 	if n == nil || def == nil || r.isFailedCustomElement(n) {
 		return n
+	}
+	if def.constructorRealm != nil && def.constructorRealm != r && r.customElementConstructionRegistry != nil && r.customElementConstructionRegistry.document != nil {
+		if owner := r.runtimeForCreationDocument(r.customElementConstructionRegistry.document); owner == def.constructorRealm {
+			realm := def.constructorRealm
+			previous := realm.customElementConstructionRegistry
+			realm.customElementConstructionRegistry = r.customElementConstructionRegistry
+			result := realm.upgradeElement(n, def, synchronous, unknownFallback, parserCreated, parserOwnerDocument)
+			realm.customElementConstructionRegistry = previous
+			return result
+		}
 	}
 	fallbackPrototype := r.unknownElementProto
 	fallbackInterface := "HTMLUnknownElement"
