@@ -3937,7 +3937,13 @@ func resolveCustomFont(cs *ComputedStyle, fonts *CustomFonts) {
 		cs.CustomFontIdx = 0
 		return
 	}
-	cs.CustomFontIdx = fonts.index(cs.CustomFamily, cs.FontWeight >= WeightBold, cs.FontStyle != FontStyleNormal, cs.FontWeight > 0 && cs.FontWeight < WeightNormal)
+	stretch := float32(100)
+	if cs.Rare != nil && cs.Rare.FontStretch != "" {
+		stretch = ParseStretchPercent(cs.Rare.FontStretch)
+	} else if cs.Rare != nil && cs.Rare.FontWidth != "" {
+		stretch = ParseStretchPercent(cs.Rare.FontWidth)
+	}
+	cs.CustomFontIdx = fonts.index(cs.CustomFamily, cs.FontWeight, cs.FontStyle, stretch)
 }
 
 func htmlFontSizeKeyword(size string) (string, bool) {
@@ -7515,6 +7521,7 @@ type CustomFonts struct {
 	variants   map[CustomFontKey]uint16
 	ranges     map[uint16][]RuneRange
 	sizeAdjust map[uint16]FontSizeAdjustMetrics
+	entries    []customFontEntry
 }
 
 func (f *CustomFonts) SetSizeAdjustMetrics(idx uint16, m FontSizeAdjustMetrics) {
@@ -7539,7 +7546,73 @@ func (f *CustomFonts) SizeAdjustMetricsFor(idx uint16) (FontSizeAdjustMetrics, b
 	return m, ok
 }
 
+type customFontEntry struct {
+	family    string
+	idx       uint16
+	lo        float32
+	hi        float32
+	italic    bool
+	styleKind FontStyle
+	angleLo   float32
+	angleHi   float32
+	stretchLo float32
+	stretchHi float32
+}
+
+func ParseStretchPercent(s string) float32 {
+	v := strings.ToLower(strings.TrimSpace(s))
+	switch v {
+	case "", "normal":
+		return 100
+	case "ultra-condensed":
+		return 50
+	case "extra-condensed":
+		return 62.5
+	case "condensed":
+		return 75
+	case "semi-condensed":
+		return 87.5
+	case "semi-expanded":
+		return 112.5
+	case "expanded":
+		return 125
+	case "extra-expanded":
+		return 150
+	case "ultra-expanded":
+		return 200
+	}
+	v = strings.TrimSuffix(v, "%")
+	n, err := strconv.ParseFloat(v, 32)
+	if err != nil || n < 0 {
+		return 100
+	}
+	return float32(n)
+}
+
+func ParseStretchRange(s string) (float32, float32) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(s)))
+	if len(fields) == 0 {
+		return 100, 100
+	}
+	lo := ParseStretchPercent(fields[0])
+	hi := lo
+	if len(fields) >= 2 {
+		hi = ParseStretchPercent(fields[1])
+	}
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+	return lo, hi
+}
+
 func (f *CustomFonts) Register(family string, idx uint16, bold, italic, light bool) {
+	weight := float32(400)
+	if bold {
+		weight = 700
+	} else if light {
+		weight = 300
+	}
+	f.RegisterWeighted(family, idx, weight, weight, italic)
 	if f == nil {
 		return
 	}
@@ -7554,6 +7627,41 @@ func (f *CustomFonts) Register(family string, idx uint16, bold, italic, light bo
 	}
 	f.families[name] = idx
 	f.variants[CustomFontKey{Family: name, Bold: bold, Italic: italic, Light: light}] = idx
+}
+
+func (f *CustomFonts) RegisterWeighted(family string, idx uint16, lo, hi float32, italic bool) {
+	kind := FontStyleNormal
+	if italic {
+		kind = FontStyleItalic
+	}
+	f.RegisterStyled(family, idx, lo, hi, kind, 0, 0, 100, 100)
+}
+
+func (f *CustomFonts) RegisterStyled(family string, idx uint16, lo, hi float32, styleKind FontStyle, angleLo, angleHi, stretchLo, stretchHi float32) {
+	if f == nil {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(family))
+	if name == "" || idx == 0 {
+		return
+	}
+	if hi < lo {
+		hi = lo
+	}
+	if stretchHi < stretchLo {
+		stretchHi = stretchLo
+	}
+	if stretchLo <= 0 {
+		stretchLo = 100
+		stretchHi = 100
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.families == nil {
+		f.families = map[string]uint16{}
+	}
+	f.families[name] = idx
+	f.entries = append(f.entries, customFontEntry{family: name, idx: idx, lo: lo, hi: hi, italic: styleKind != FontStyleNormal, styleKind: styleKind, angleLo: angleLo, angleHi: angleHi, stretchLo: stretchLo, stretchHi: stretchHi})
 }
 
 func (f *CustomFonts) SetUnicodeRange(idx uint16, ranges []RuneRange) {
@@ -7600,19 +7708,195 @@ func (f *CustomFonts) has(name string) bool {
 	return ok
 }
 
-func (f *CustomFonts) index(family string, bold, italic, light bool) uint16 {
+func (f *CustomFonts) index(family string, weight FontWeight, style FontStyle, stretch float32) uint16 {
 	if f == nil || family == "" {
 		return 0
 	}
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	if idx, ok := f.variants[CustomFontKey{Family: family, Bold: bold, Italic: italic, Light: light}]; ok {
-		return idx
+	var matched []customFontEntry
+	for _, e := range f.entries {
+		if e.family == family {
+			matched = append(matched, e)
+		}
 	}
-	if idx, ok := f.variants[CustomFontKey{Family: family}]; ok {
-		return idx
+	if len(matched) == 0 {
+		if idx, ok := f.variants[CustomFontKey{Family: family}]; ok {
+			return idx
+		}
+		return 0
+	}
+	if stretch <= 0 {
+		stretch = 100
+	}
+	w := float32(weight)
+	if w <= 0 {
+		w = 400
+	}
+	best := matched[0]
+	for _, e := range matched[1:] {
+		if customFontEntryLess(e, best, w, style, stretch) {
+			best = e
+		}
+	}
+	return best.idx
+}
+
+func customFontEntryLess(a, b customFontEntry, w float32, style FontStyle, stretch float32) bool {
+	if c := customStretchCompare(a, b, stretch); c != 0 {
+		return c < 0
+	}
+	if c := customStyleCompare(a, b, style); c != 0 {
+		return c < 0
+	}
+	ka := customFontMatchKey(a, w)
+	kb := customFontMatchKey(b, w)
+	if customFontKeyLess(ka, kb) {
+		return true
+	}
+	if customFontKeyLess(kb, ka) {
+		return false
+	}
+	return false
+}
+
+func customStretchCompare(a, b customFontEntry, s float32) int {
+	ka := customStretchKey(a, s)
+	kb := customStretchKey(b, s)
+	if ka.category != kb.category {
+		if ka.category < kb.category {
+			return -1
+		}
+		return 1
+	}
+	if ka.rep < kb.rep {
+		return -1
+	}
+	if ka.rep > kb.rep {
+		return 1
 	}
 	return 0
+}
+
+func customStretchKey(e customFontEntry, s float32) customFontMatchRank {
+	lo, hi := e.stretchLo, e.stretchHi
+	if lo <= 0 {
+		lo, hi = 100, 100
+	}
+	rep := s
+	if s < lo {
+		rep = lo
+	} else if s > hi {
+		rep = hi
+	}
+	if rep == s {
+		return customFontMatchRank{category: -1, rep: rep, exact: true}
+	}
+	if s >= 100 {
+		if rep > s {
+			return customFontMatchRank{category: 0, rep: rep}
+		}
+		return customFontMatchRank{category: 1, rep: -rep}
+	}
+	if rep < s {
+		return customFontMatchRank{category: 0, rep: -rep}
+	}
+	return customFontMatchRank{category: 1, rep: rep}
+}
+
+func customStyleCategory(e customFontEntry, desired FontStyle) int {
+	switch desired {
+	case FontStyleItalic:
+		switch e.styleKind {
+		case FontStyleItalic:
+			return 0
+		case FontStyleOblique:
+			if e.angleHi < 0 {
+				return 3
+			}
+			return 1
+		default:
+			return 2
+		}
+	case FontStyleOblique:
+		switch e.styleKind {
+		case FontStyleOblique:
+			return 0
+		case FontStyleItalic:
+			return 1
+		default:
+			return 2
+		}
+	default:
+		switch e.styleKind {
+		case FontStyleNormal:
+			return 0
+		case FontStyleOblique:
+			return 1
+		default:
+			return 2
+		}
+	}
+}
+
+func customStyleCompare(a, b customFontEntry, desired FontStyle) int {
+	ca := customStyleCategory(a, desired)
+	cb := customStyleCategory(b, desired)
+	if ca < cb {
+		return -1
+	}
+	if ca > cb {
+		return 1
+	}
+	return 0
+}
+
+type customFontMatchRank struct {
+	category int
+	rep      float32
+	exact    bool
+}
+
+func customFontMatchKey(e customFontEntry, w float32) customFontMatchRank {
+	rep := w
+	if w < e.lo {
+		rep = e.lo
+	} else if w > e.hi {
+		rep = e.hi
+	}
+	if rep == w {
+		return customFontMatchRank{category: -1, rep: rep, exact: true}
+	}
+	switch {
+	case w < 400:
+		if rep < w {
+			return customFontMatchRank{category: 0, rep: -rep}
+		}
+		return customFontMatchRank{category: 1, rep: rep}
+	case w <= 500:
+		if rep >= w && rep <= 500 {
+			return customFontMatchRank{category: 0, rep: rep}
+		}
+		if rep < w {
+			return customFontMatchRank{category: 1, rep: -rep}
+		}
+		return customFontMatchRank{category: 2, rep: rep}
+	default:
+		if rep > w {
+			return customFontMatchRank{category: 0, rep: rep}
+		}
+		return customFontMatchRank{category: 1, rep: -rep}
+	}
+}
+
+func customFontKeyLess(a, b customFontMatchRank) bool {
+	if a.exact != b.exact {
+		return a.exact
+	}
+	if a.category != b.category {
+		return a.category < b.category
+	}
+	return a.rep < b.rep
 }
 
 type CustomFontKey struct {

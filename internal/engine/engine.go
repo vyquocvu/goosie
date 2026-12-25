@@ -118,12 +118,14 @@ type Session struct {
 	deferFonts   bool
 	pendingFonts []fontJob
 
-	customFonts    *style.CustomFonts
-	jsFontFaces    []fontFaceReg
-	cssFontFaces   []fontFaceReg
-	loadedFontJobs map[string]bool
-	fontsCollected bool
-	fontDoc        *dom.Document
+	customFonts     *style.CustomFonts
+	jsFontFaces     []fontFaceReg
+	cssFontFaces    []fontFaceReg
+	localFontFaces  []fontFaceReg
+	localFontsReady bool
+	loadedFontJobs  map[string]bool
+	fontsCollected  bool
+	fontDoc         *dom.Document
 
 	focus                  *dom.Node
 	focusState             atomic.Pointer[dom.Node]
@@ -515,13 +517,135 @@ func WithUserScripts(scripts []*userscript.Script) Option {
 
 type fontJob struct {
 	family, srcURL, weightStr, styleStr string
+	stretchStr                          string
 	localName                           string
 	ranges                              []style.RuneRange
 	base                                string
 }
 
+func parseFontStyleDescriptor(s string) (style.FontStyle, float32, float32) {
+	v := strings.ToLower(strings.TrimSpace(s))
+	fields := strings.Fields(v)
+	if len(fields) == 0 {
+		return style.FontStyleNormal, 0, 0
+	}
+	switch fields[0] {
+	case "italic":
+		return style.FontStyleItalic, 0, 0
+	case "oblique":
+		if len(fields) == 1 {
+			return style.FontStyleOblique, 14, 14
+		}
+		parseAngle := func(f string) (float32, bool) {
+			f = strings.TrimSuffix(f, "deg")
+			n, err := strconv.ParseFloat(f, 32)
+			return float32(n), err == nil
+		}
+		lo, ok1 := parseAngle(fields[1])
+		hi := lo
+		if len(fields) >= 3 {
+			if h, ok2 := parseAngle(fields[2]); ok2 {
+				hi = h
+			}
+		}
+		if !ok1 {
+			return style.FontStyleOblique, 14, 14
+		}
+		if hi < lo {
+			lo, hi = hi, lo
+		}
+		return style.FontStyleOblique, lo, hi
+	default:
+		return style.FontStyleNormal, 0, 0
+	}
+}
+
 type localFontResolver interface {
 	LocalFont(name string) (uint16, bool)
+}
+
+type localFontFacesProvider interface {
+	LocalFontFaces() []frame.LocalFontFace
+}
+
+func parseFontWeightRange(s string) (float32, float32) {
+	v := strings.ToLower(strings.TrimSpace(s))
+	switch v {
+	case "", "normal":
+		return 400, 400
+	case "bold":
+		return 700, 700
+	}
+	fields := strings.Fields(v)
+	if len(fields) == 0 {
+		return 400, 400
+	}
+	nums := make([]float32, 0, len(fields))
+	for _, f := range fields {
+		if f == "normal" {
+			nums = append(nums, 400)
+			continue
+		}
+		if f == "bold" {
+			nums = append(nums, 700)
+			continue
+		}
+		n, err := strconv.ParseFloat(f, 32)
+		if err != nil {
+			return 400, 400
+		}
+		nums = append(nums, float32(n))
+	}
+	if len(nums) >= 2 {
+		lo, hi := nums[0], nums[1]
+		if hi < lo {
+			lo, hi = hi, lo
+		}
+		return lo, hi
+	}
+	return nums[0], nums[0]
+}
+
+func fontStyleIsItalic(s string) bool {
+	v := strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(v, "italic") || strings.Contains(v, "oblique")
+}
+
+func (s *Session) ensureLocalFonts() {
+	if s == nil || s.fontReg == nil || s.localFontsReady {
+		return
+	}
+	provider, ok := s.fontReg.(localFontFacesProvider)
+	if !ok {
+		s.localFontsReady = true
+		return
+	}
+	faces := provider.LocalFontFaces()
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.localFontsReady {
+		return
+	}
+	s.localFontsReady = true
+	for _, face := range faces {
+		if face.Idx == 0 || face.Family == "" {
+			continue
+		}
+		w := float32(face.Weight)
+		if w <= 0 {
+			w = 400
+		}
+		kind := style.FontStyleNormal
+		if face.Italic {
+			kind = style.FontStyleItalic
+		}
+		reg := fontFaceReg{family: face.Family, idx: face.Idx, italic: face.Italic, weightLo: w, weightHi: w, styleKind: kind, stretchLo: 100, stretchHi: 100}
+		s.localFontFaces = append(s.localFontFaces, reg)
+		if s.customFonts == nil {
+			s.customFonts = &style.CustomFonts{}
+		}
+		s.customFonts.RegisterStyled(reg.family, reg.idx, reg.weightLo, reg.weightHi, reg.styleKind, reg.angleLo, reg.angleHi, reg.stretchLo, reg.stretchHi)
+	}
 }
 
 func (s *Session) localFontIndex(name string) (uint16, bool) {
@@ -548,6 +672,7 @@ func NewSession(html string, authorCSS []string, viewportW float32, opts ...Opti
 		s.jsRT.SetPendingFontCount(s.PendingFontFamilyCount)
 	}
 	s.authorCSS = append([]string(nil), authorCSS...)
+	s.ensureLocalFonts()
 	if s.dpr <= 0 {
 		s.dpr = 1.0
 	}
@@ -1101,6 +1226,7 @@ func (s *Session) runParserScript(doc *dom.Document, node *dom.Node, authorCSS [
 }
 
 func (s *Session) loadFonts(sheets []*css.Stylesheet) {
+	s.ensureLocalFonts()
 	if s.fontFetch == nil || s.fontReg == nil {
 		return
 	}
@@ -1279,9 +1405,12 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 	var regs []fontFaceReg
 	var regKeys []string
 	for i, j := range jobs {
-		bold := j.weightStr == "bold" || j.weightStr == "700" || j.weightStr == "800" || j.weightStr == "900"
-		light := j.weightStr == "300" || j.weightStr == "200" || j.weightStr == "100"
-		italic := j.styleStr == "italic" || j.styleStr == "oblique"
+		weightLo, weightHi := parseFontWeightRange(j.weightStr)
+		bold := weightHi >= 700
+		light := weightLo < 400
+		italic := fontStyleIsItalic(j.styleStr)
+		styleKind, angleLo, angleHi := parseFontStyleDescriptor(j.styleStr)
+		stretchLo, stretchHi := style.ParseStretchRange(j.stretchStr)
 		if j.srcURL == "" {
 			if j.localName == "" {
 				continue
@@ -1290,7 +1419,7 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 			if !ok {
 				continue
 			}
-			regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges})
+			regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges, weightLo: weightLo, weightHi: weightHi, styleKind: styleKind, angleLo: angleLo, angleHi: angleHi, stretchLo: stretchLo, stretchHi: stretchHi})
 			regKeys = append(regKeys, fontJobKey(j))
 			continue
 		}
@@ -1308,7 +1437,7 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 		if err != nil {
 			continue
 		}
-		regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges, metrics: fontSizeAdjustMetrics(data[i].Data)})
+		regs = append(regs, fontFaceReg{family: j.family, idx: idx, bold: bold, italic: italic, light: light, ranges: j.ranges, metrics: fontSizeAdjustMetrics(data[i].Data), weightLo: weightLo, weightHi: weightHi, styleKind: styleKind, angleLo: angleLo, angleHi: angleHi, stretchLo: stretchLo, stretchHi: stretchHi})
 		regKeys = append(regKeys, fontJobKey(j))
 	}
 	s.opMu.Lock()
@@ -1320,28 +1449,56 @@ func (s *Session) applyFontJobs(jobs []fontJob) {
 	}
 	s.cssFontFaces = append(s.cssFontFaces, regs...)
 	fonts := &style.CustomFonts{}
-	for _, reg := range s.cssFontFaces {
-		fonts.Register(reg.family, reg.idx, reg.bold, reg.italic, reg.light)
+	registerReg := func(reg fontFaceReg) {
+		lo, hi := reg.weightLo, reg.weightHi
+		if lo == 0 && hi == 0 {
+			lo, hi = parseFontWeightRange("")
+			if reg.bold {
+				lo, hi = 700, 700
+			} else if reg.light {
+				lo, hi = 300, 300
+			}
+		}
+		kind := reg.styleKind
+		if kind == style.FontStyleNormal && reg.italic {
+			kind = style.FontStyleItalic
+		}
+		slo, shi := reg.stretchLo, reg.stretchHi
+		if slo <= 0 {
+			slo, shi = 100, 100
+		}
+		fonts.RegisterStyled(reg.family, reg.idx, lo, hi, kind, reg.angleLo, reg.angleHi, slo, shi)
 		fonts.SetUnicodeRange(reg.idx, reg.ranges)
 		fonts.SetSizeAdjustMetrics(reg.idx, reg.metrics)
 	}
+	for _, reg := range s.localFontFaces {
+		registerReg(reg)
+	}
+	for _, reg := range s.cssFontFaces {
+		registerReg(reg)
+	}
 	for _, jf := range s.jsFontFaces {
-		fonts.Register(jf.family, jf.idx, jf.bold, jf.italic, jf.light)
-		fonts.SetUnicodeRange(jf.idx, jf.ranges)
-		fonts.SetSizeAdjustMetrics(jf.idx, jf.metrics)
+		registerReg(jf)
 	}
 	s.customFonts = fonts
 	s.opMu.Unlock()
 }
 
 type fontFaceReg struct {
-	family  string
-	idx     uint16
-	bold    bool
-	italic  bool
-	light   bool
-	ranges  []style.RuneRange
-	metrics style.FontSizeAdjustMetrics
+	family    string
+	idx       uint16
+	bold      bool
+	italic    bool
+	light     bool
+	ranges    []style.RuneRange
+	weightLo  float32
+	weightHi  float32
+	styleKind style.FontStyle
+	angleLo   float32
+	angleHi   float32
+	stretchLo float32
+	stretchHi float32
+	metrics   style.FontSizeAdjustMetrics
 }
 
 func fontSizeAdjustMetrics(data []byte) style.FontSizeAdjustMetrics {
@@ -1449,19 +1606,24 @@ func (s *Session) LoadJSFontFace(family, source string, data []byte, descriptors
 		}
 		idx = registered
 	}
-	weight := strings.ToLower(strings.TrimSpace(descriptors["weight"]))
-	fontStyle := strings.ToLower(strings.TrimSpace(descriptors["style"]))
-	bold := weight == "bold" || weight == "700" || weight == "800" || weight == "900"
-	light := weight == "300" || weight == "200" || weight == "100"
-	italic := fontStyle == "italic" || fontStyle == "oblique"
+	weightLo, weightHi := parseFontWeightRange(descriptors["weight"])
+	bold := weightHi >= 700
+	light := weightLo < 400
+	italic := fontStyleIsItalic(descriptors["style"])
+	styleKind, angleLo, angleHi := parseFontStyleDescriptor(descriptors["style"])
+	stretchLo, stretchHi := style.ParseStretchRange(descriptors["stretch"])
 	ranges := style.ParseUnicodeRange(descriptors["unicodeRange"])
 	metrics := fontSizeAdjustMetrics(data)
+	s.ensureLocalFonts()
 	s.opMu.Lock()
-	s.jsFontFaces = append(s.jsFontFaces, fontFaceReg{family: family, idx: idx, bold: bold, italic: italic, light: light, ranges: ranges, metrics: metrics})
+	s.jsFontFaces = append(s.jsFontFaces, fontFaceReg{family: family, idx: idx, bold: bold, italic: italic, light: light, ranges: ranges, metrics: metrics, weightLo: weightLo, weightHi: weightHi, styleKind: styleKind, angleLo: angleLo, angleHi: angleHi, stretchLo: stretchLo, stretchHi: stretchHi})
 	if s.customFonts == nil {
 		s.customFonts = &style.CustomFonts{}
+		for _, reg := range s.localFontFaces {
+			s.customFonts.RegisterStyled(reg.family, reg.idx, reg.weightLo, reg.weightHi, reg.styleKind, reg.angleLo, reg.angleHi, reg.stretchLo, reg.stretchHi)
+		}
 	}
-	s.customFonts.Register(family, idx, bold, italic, light)
+	s.customFonts.RegisterStyled(family, idx, weightLo, weightHi, styleKind, angleLo, angleHi, stretchLo, stretchHi)
 	s.customFonts.SetUnicodeRange(idx, ranges)
 	s.customFonts.SetSizeAdjustMetrics(idx, metrics)
 	s.opMu.Unlock()
@@ -1523,7 +1685,7 @@ func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 			if len(jobs) >= maxFontRequests {
 				break
 			}
-			var family, srcURL, weightStr, styleStr, localName string
+			var family, srcURL, weightStr, styleStr, stretchStr, localName string
 			var ranges []style.RuneRange
 			for _, d := range ff.Declarations {
 				switch d.Property {
@@ -1538,6 +1700,8 @@ func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 					weightStr = strings.TrimSpace(d.Value)
 				case "font-style":
 					styleStr = strings.TrimSpace(d.Value)
+				case "font-stretch", "font-width":
+					stretchStr = strings.TrimSpace(d.Value)
 				case "unicode-range":
 					ranges = style.ParseUnicodeRange(d.Value)
 				}
@@ -1553,7 +1717,7 @@ func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 				}
 				abs = resolved
 			}
-			job := fontJob{family: family, srcURL: abs, localName: localName, ranges: ranges, weightStr: weightStr, styleStr: styleStr, base: fontBase}
+			job := fontJob{family: family, srcURL: abs, localName: localName, ranges: ranges, weightStr: weightStr, styleStr: styleStr, stretchStr: stretchStr, base: fontBase}
 			key := fontJobKey(job)
 			if seen[key] {
 				continue
@@ -1566,7 +1730,7 @@ func collectFontJobs(sheets []*css.Stylesheet, fontBase string) []fontJob {
 }
 
 func fontJobKey(job fontJob) string {
-	return job.family + "\x00" + job.srcURL + "\x00" + job.localName + "\x00" + job.weightStr + "\x00" + job.styleStr
+	return job.family + "\x00" + job.srcURL + "\x00" + job.localName + "\x00" + job.weightStr + "\x00" + job.styleStr + "\x00" + job.stretchStr
 }
 
 func parseLocalFontName(v string) (string, bool) {

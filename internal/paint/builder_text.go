@@ -154,11 +154,18 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		glyphs = b.allocGlyphs(n)
 		if b.metrics != nil {
 			pen := int32(0)
+			var km layout.KernMetrics
+			if b.metrics != nil {
+				km, _ = b.metrics.(layout.KernMetrics)
+			}
 			for k := 0; k < n; k++ {
 				r := rune(text[k])
 				x := rect.X0 + pen>>6
 				glyphs[k] = GlyphRun{Rune: r, X: x, SubX: pen & 63, Y: baseline, Size: fontSize, Slot: slot}
 				pen += b.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+				if km != nil && k < n-1 {
+					pen += km.PairAdvanceFixed(fontSize, r, rune(text[k+1]), slot)
+				}
 				if k < n-1 {
 					pen += letterSpacing * 64
 				}

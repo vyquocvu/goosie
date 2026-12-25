@@ -5551,8 +5551,17 @@ func estimateTextWidth(a *Arena, s *style.ComputedStyle, text string) float32 {
 	}
 	runes := []rune(text)
 	var pen float64
+	var prev rune
+	var km KernMetrics
+	if a != nil && a.Metrics != nil {
+		km, _ = a.Metrics.(KernMetrics)
+	}
 	for _, r := range runes {
 		pen += float64(controlGlyphAdvance(a, s, r))
+		if km != nil && prev != 0 {
+			pen += float64(km.PairAdvanceFixed(int32(s.FontSize), prev, r, s.FontSlot())) / 64
+		}
+		prev = r
 		pen += float64(s.LetterSpacing)
 		if r == ' ' {
 			pen += float64(s.WordSpacing)

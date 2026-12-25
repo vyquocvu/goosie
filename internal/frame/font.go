@@ -37,3 +37,10 @@ type FontSlot struct {
 	Light     bool
 	CustomIdx uint16
 }
+
+type LocalFontFace struct {
+	Family string
+	Weight int
+	Italic bool
+	Idx    uint16
+}

@@ -117,6 +117,13 @@ func (c *cachedMetrics) GlyphAdvanceFixed(sizePx int32, r rune, slot frame.FontS
 	return v
 }
 
+func (c *cachedMetrics) PairAdvanceFixed(sizePx int32, prev, curr rune, slot frame.FontSlot) int32 {
+	if km, ok := c.base.(layout.KernMetrics); ok {
+		return km.PairAdvanceFixed(sizePx, prev, curr, slot)
+	}
+	return 0
+}
+
 func (c *cachedMetrics) LineMetrics(sizePx int32, slot frame.FontSlot) (int32, int32, int32) {
 	f := c.faceFor(sizePx, slot)
 	if f.hasLine {

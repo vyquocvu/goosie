@@ -14,6 +14,7 @@ import (
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 
 	"github.com/vyquocvu/goosie/internal/frame"
@@ -215,6 +216,24 @@ type Fonts struct {
 	missingCount          atomic.Int64
 	localByName           map[string]uint16
 	localData             map[string][]byte
+	localFaces            []scannedLocalFont
+	kernByIdx             map[uint16]kernFontData
+	pairCache             map[pairAdvanceKey]int32
+}
+
+type scannedLocalFont struct {
+	family string
+	weight int
+	italic bool
+	path   string
+	names  []string
+	idx    uint16
+}
+
+type pairAdvanceKey struct {
+	idx       uint16
+	size      int32
+	prev, cur rune
 }
 
 func fontNameKeys(data []byte) []string {
@@ -312,9 +331,24 @@ func (f *Fonts) LocalFont(name string) (uint16, bool) {
 	f.mu.RLock()
 	idx, ok := f.localByName[key]
 	data := f.localData[key]
+	var facePath string
+	for i := range f.localFaces {
+		for _, n := range f.localFaces[i].names {
+			if n == key {
+				facePath = f.localFaces[i].path
+				break
+			}
+		}
+		if facePath != "" {
+			break
+		}
+	}
 	f.mu.RUnlock()
 	if ok {
 		return idx, true
+	}
+	if len(data) == 0 && facePath != "" {
+		data, _ = os.ReadFile(facePath)
 	}
 	if len(data) == 0 {
 		return 0, false
@@ -475,7 +509,99 @@ func NewFonts() (*Fonts, error) {
 		}
 		f.sources[sc.slot] = parsed
 	}
+	f.scanLocalFonts()
 	return f, nil
+}
+
+func (f *Fonts) scanLocalFonts() {
+	dirs := []string{"/Library/Fonts"}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, home+"/Library/Fonts")
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if len(f.localFaces) >= 512 {
+				return
+			}
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			lower := strings.ToLower(name)
+			if !strings.HasSuffix(lower, ".ttf") && !strings.HasSuffix(lower, ".otf") {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil || info.Size() <= 0 || info.Size() > 32<<20 {
+				continue
+			}
+			path := dir + "/" + name
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			offsets := sfntOffsets(data)
+			if len(offsets) == 0 {
+				continue
+			}
+			family := sfntFamilyName(data, offsets[0])
+			if family == "" {
+				continue
+			}
+			weight, italic := sfntWeightItalic(data, offsets[0])
+			f.localFaces = append(f.localFaces, scannedLocalFont{
+				family: family,
+				weight: weight,
+				italic: italic,
+				path:   path,
+				names:  fontNameKeys(data),
+			})
+		}
+	}
+}
+
+func (f *Fonts) LocalFontFaces() []frame.LocalFontFace {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	pending := make([]int, 0)
+	for i := range f.localFaces {
+		if f.localFaces[i].idx == 0 {
+			pending = append(pending, i)
+		}
+	}
+	f.mu.RUnlock()
+	for _, i := range pending {
+		f.mu.RLock()
+		path := f.localFaces[i].path
+		f.mu.RUnlock()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		idx, err := f.Register(data)
+		if err != nil {
+			continue
+		}
+		f.mu.Lock()
+		f.localFaces[i].idx = idx
+		f.mu.Unlock()
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	out := make([]frame.LocalFontFace, 0, len(f.localFaces))
+	for _, face := range f.localFaces {
+		if face.idx == 0 {
+			continue
+		}
+		out = append(out, frame.LocalFontFace{Family: face.family, Weight: face.weight, Italic: face.italic, Idx: face.idx})
+	}
+	return out
 }
 
 func NewEmbeddedFonts() (*Fonts, error) {
@@ -736,15 +862,26 @@ func (f *Fonts) SetFallbackHook(fn func(path string)) {
 }
 
 func (f *Fonts) Register(data []byte) (uint16, error) {
-	parsed, err := parseFontData(data)
+	decoded, err := decodeFontData(data)
 	if err != nil {
 		return 0, err
 	}
+	parsed, err := opentype.Parse(decoded)
+	if err != nil {
+		return 0, err
+	}
+	kern := parseKernData(decoded)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.custom = append(f.custom, parsed)
 	f.runeFaces = nil
 	idx := uint16(len(f.custom))
+	if !kern.empty() {
+		if f.kernByIdx == nil {
+			f.kernByIdx = map[uint16]kernFontData{}
+		}
+		f.kernByIdx[idx] = kern
+	}
 	if f.localByName == nil {
 		f.localByName = map[string]uint16{}
 	}
@@ -1015,6 +1152,52 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 	}
 	e.glyphs[k] = g
 	return g
+}
+
+func (f *Fonts) PairAdvanceFixed(size int32, prev, curr rune, slot frame.FontSlot) int32 {
+	if f == nil || size <= 0 || slot.CustomIdx == 0 || prev == 0 || curr == 0 {
+		return 0
+	}
+	key := pairAdvanceKey{idx: slot.CustomIdx, size: size, prev: prev, cur: curr}
+	f.mu.RLock()
+	if f.pairCache != nil {
+		if v, ok := f.pairCache[key]; ok {
+			f.mu.RUnlock()
+			return v
+		}
+	}
+	kern, hasKern := f.kernByIdx[slot.CustomIdx]
+	var src *opentype.Font
+	if int(slot.CustomIdx-1) < len(f.custom) && slot.CustomIdx > 0 {
+		src = f.custom[slot.CustomIdx-1]
+	}
+	f.mu.RUnlock()
+	if !hasKern || src == nil {
+		return 0
+	}
+	var buf sfnt.Buffer
+	g1, err1 := src.GlyphIndex(&buf, prev)
+	if err1 != nil {
+		return 0
+	}
+	g2, err2 := src.GlyphIndex(&buf, curr)
+	if err2 != nil {
+		return 0
+	}
+	units := kern.units(uint16(g1), uint16(g2))
+	if units == 0 {
+		return 0
+	}
+	adv := int32(int64(units) * int64(size) * 64 / int64(kern.upem))
+	f.mu.Lock()
+	if f.pairCache == nil {
+		f.pairCache = map[pairAdvanceKey]int32{}
+	} else if len(f.pairCache) >= 8192 {
+		clear(f.pairCache)
+	}
+	f.pairCache[key] = adv
+	f.mu.Unlock()
+	return adv
 }
 
 func (f *Fonts) GlyphAdvance(size int32, r rune, slot frame.FontSlot) int32 {

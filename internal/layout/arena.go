@@ -145,6 +145,10 @@ type RuneMetrics interface {
 	RuneLineMetrics(sizePx int32, r rune, slot frame.FontSlot) (ascent, descent, normalLineHeight int32, ok bool)
 }
 
+type KernMetrics interface {
+	PairAdvanceFixed(sizePx int32, prev, curr rune, slot frame.FontSlot) int32
+}
+
 type Arena struct {
 	Objects []Object
 	byNode  map[dom.NodeID]ObjectID

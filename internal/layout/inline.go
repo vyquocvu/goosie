@@ -2710,8 +2710,14 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 		return float32(n)*fontSize*0.5 + extra
 	}
 	sum := int64(0)
+	var prev rune
+	km, hasKern := m.(KernMetrics)
 	for _, r := range word {
 		sum += int64(m.GlyphAdvanceFixed(int32(fontSize), r, slot))
+		if hasKern && prev != 0 {
+			sum += int64(km.PairAdvanceFixed(int32(fontSize), prev, r, slot))
+		}
+		prev = r
 	}
 	return float32(sum)/64 + extra
 }
