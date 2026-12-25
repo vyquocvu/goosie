@@ -2801,6 +2801,14 @@ func alignContentMode(v string, wrapReverse bool) string {
 	return v
 }
 
+func flexFieldsetAutoSized(obj *Object) bool {
+	if obj == nil || obj.Node == nil || obj.Node.Data != "fieldset" || obj.Style == nil {
+		return false
+	}
+	s := obj.Style
+	return s.Height < 0 && !s.HeightCalc.Set && !isPctLength(s.Height) && !s.HeightStretch && !s.HeightContentSized
+}
+
 func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 	obj := a.Get(id)
 	contentX := obj.X + obj.BorderLeft + obj.PaddingLeft
@@ -3504,7 +3512,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		if flexWritingVertical(obj.Style) {
 			justifyMode, justifyReverse = physicalJustify(justifyMode, justifyReverse)
 		}
-		lead, trackGap := distributeFlex(justifyMode, justifyReverse, remaining, gap, len(line))
+		justifyRemaining := remaining
+		if flexFieldsetAutoSized(obj) {
+			justifyRemaining = 0
+		}
+		lead, trackGap := distributeFlex(justifyMode, justifyReverse, justifyRemaining, gap, len(line))
 
 		cursor := contentY + lead
 		lineOriginX := lineX[l]
@@ -3712,7 +3724,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				lineItems++
 			}
 		}
-		if bottommost < 0 || justifyMain != "space-between" || lineItems < 2 {
+		if bottommost < 0 || justifyMain != "space-between" || lineItems < 2 || flexFieldsetAutoSized(obj) {
 			continue
 		}
 		it := a.Get(items[bottommost].id)
