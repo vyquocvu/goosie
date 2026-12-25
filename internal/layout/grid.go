@@ -338,6 +338,27 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 	}
 	a.Get(id).GridRows = rowH
 
+	rowFirstAscent := make([]float32, nRows)
+	rowLastDescent := make([]float32, nRows)
+	for i := range items {
+		p := &items[i]
+		if p.rowSpan != 1 || p.row < 0 || p.row >= nRows {
+			continue
+		}
+		switch flexBaselineKind(p.align) {
+		case flexBaselineFirst:
+			if off, ok := objectBaseline(a, p.id, false); ok && off > rowFirstAscent[p.row] {
+				rowFirstAscent[p.row] = off
+			}
+		case flexBaselineLast:
+			if off, ok := objectBaseline(a, p.id, true); ok {
+				if d := p.borderH - off; d > rowLastDescent[p.row] {
+					rowLastDescent[p.row] = d
+				}
+			}
+		}
+	}
+
 	maxBottom := float32(0)
 	for i := range items {
 		p := &items[i]
@@ -400,6 +421,17 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 				finalY = ys[p.row] + p.mTop + rowFree/2
 			case "flex-end":
 				finalY = ys[p.row] + rowRect - p.borderH - p.mBottom
+			default:
+				switch flexBaselineKind(p.align) {
+				case flexBaselineFirst:
+					if off, ok := objectBaseline(a, p.id, false); ok {
+						finalY = ys[p.row] + p.mTop + rowFirstAscent[p.row] - off
+					}
+				case flexBaselineLast:
+					if off, ok := objectBaseline(a, p.id, true); ok {
+						finalY = ys[p.row] + rowRect - p.mBottom - rowLastDescent[p.row] - off
+					}
+				}
 			}
 		}
 
@@ -426,6 +458,11 @@ func layoutGrid(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if bottom := (it.Y - contentY) + it.BorderH() + p.mBottom; bottom > maxBottom {
 			maxBottom = bottom
+		}
+	}
+	if nRows > 0 {
+		if trackBottom := ys[nRows-1] + rowH[nRows-1] - contentY; trackBottom > maxBottom {
+			maxBottom = trackBottom
 		}
 	}
 	if contentH > maxBottom {
@@ -460,6 +497,9 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 			}
 			continue
 		}
+		if isCollapsedFlexText(k) || anonymousOnlyWhitespace(a, kid) {
+			continue
+		}
 		if isOutOfFlow(k.Style) {
 			k.StaticX = contentX
 			k.StaticY = contentY
@@ -472,7 +512,12 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 		}
 		align := normalizeAxis(k.Style.AlignSelf)
 		if align == "" {
-			align = normalizeAxis(container.AlignItems)
+			raw := flexAlignName(k.Style, container.AlignItems)
+			if flexBaselineKind(raw) != flexBaselineNone {
+				align = raw
+			} else {
+				align = normalizeAxis(container.AlignItems)
+			}
 		}
 		p := gridItem{
 			id:      kid,

@@ -101,6 +101,11 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			return clamp(v), true
 		}
 	}
+	if (k.Style.Display == style.DisplayGrid || k.Style.Display == style.DisplayInlineGrid) && writingSide(k.Style) == 0 {
+		if v, ok := gridBaselineOffset(a, id, last); ok {
+			return clamp(v), true
+		}
+	}
 	if k.Node != nil && k.Node.Text() {
 		if strings.TrimSpace(k.Node.DataContent) == "" {
 			return 0, false
@@ -173,6 +178,302 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		return k.BorderH(), true
 	}
 	return clamp(off), found
+}
+
+func gridBaselineKids(a *Arena, id ObjectID) []ObjectID {
+	k := a.Get(id)
+	var kids []ObjectID
+	for kid := k.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
+		c := a.Get(kid)
+		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
+			continue
+		}
+		if c.Node != nil && !c.Node.Element() {
+			continue
+		}
+		if isCollapsedFlexText(c) || anonymousOnlyWhitespace(a, kid) {
+			continue
+		}
+		if isFieldsetLegend(k, c) {
+			continue
+		}
+		kids = append(kids, kid)
+	}
+	return kids
+}
+
+func gridBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
+	k := a.Get(id)
+	kids := gridBaselineKids(a, id)
+	if len(kids) == 0 {
+		return 0, false
+	}
+	targetRow := a.Get(kids[0]).GridRow
+	for _, kid := range kids {
+		r := a.Get(kid).GridRow
+		if !last && r < targetRow {
+			targetRow = r
+		} else if last {
+			end := r + a.Get(kid).GridRowSpan - 1
+			if end > targetRow {
+				targetRow = end
+			}
+		}
+	}
+	if last {
+		first := true
+		for _, kid := range kids {
+			c := a.Get(kid)
+			if c.GridRow+c.GridRowSpan-1 == targetRow && first {
+				targetRow = c.GridRow
+				first = false
+			}
+		}
+	}
+	inRow := func(kid ObjectID) bool {
+		c := a.Get(kid)
+		return c.GridRow <= targetRow && targetRow < c.GridRow+maxInt(c.GridRowSpan, 1)
+	}
+	best := float32(0)
+	found := false
+	for _, kid := range kids {
+		if !inRow(kid) {
+			continue
+		}
+		c := a.Get(kid)
+		if flexBaselineKind(flexAlignName(c.Style, k.Style.AlignItems)) == flexBaselineNone {
+			continue
+		}
+		off, ok := objectBaseline(a, kid, last)
+		if !ok {
+			continue
+		}
+		v := c.Y - k.Y + off
+		if !found || v > best {
+			best, found = v, true
+		}
+	}
+	if found {
+		return best, true
+	}
+	var pick ObjectID
+	for _, kid := range kids {
+		if !inRow(kid) {
+			continue
+		}
+		pick = kid
+		if !last {
+			break
+		}
+	}
+	if pick == 0 {
+		return 0, false
+	}
+	c := a.Get(pick)
+	off, ok := objectBaseline(a, pick, last)
+	if !ok {
+		return 0, false
+	}
+	return c.Y - k.Y + off, true
+}
+
+func gridBlockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
+	k := a.Get(id)
+	kids := gridBaselineKids(a, id)
+	if len(kids) == 0 {
+		return 0, false
+	}
+	side := writingSide(k.Style)
+	targetRow := a.Get(kids[0]).GridRow
+	if last {
+		bestEnd := a.Get(kids[0]).GridRow + a.Get(kids[0]).GridRowSpan - 1
+		for _, kid := range kids {
+			c := a.Get(kid)
+			if end := c.GridRow + c.GridRowSpan - 1; end > bestEnd {
+				bestEnd = end
+			}
+		}
+		targetRow = bestEnd
+		for _, kid := range kids {
+			c := a.Get(kid)
+			if c.GridRow+c.GridRowSpan-1 == bestEnd {
+				targetRow = c.GridRow
+				break
+			}
+		}
+	} else {
+		for _, kid := range kids {
+			if r := a.Get(kid).GridRow; r < targetRow {
+				targetRow = r
+			}
+		}
+	}
+	offsetRow := targetRow
+	if side == 2 {
+		if last {
+			offsetRow = a.Get(kids[0]).GridRow
+			for _, kid := range kids {
+				if r := a.Get(kid).GridRow; r < offsetRow {
+					offsetRow = r
+				}
+			}
+		} else {
+			bestEnd := a.Get(kids[0]).GridRow + a.Get(kids[0]).GridRowSpan - 1
+			for _, kid := range kids {
+				c := a.Get(kid)
+				if end := c.GridRow + c.GridRowSpan - 1; end > bestEnd {
+					bestEnd = end
+				}
+			}
+			offsetRow = bestEnd
+			for _, kid := range kids {
+				c := a.Get(kid)
+				if c.GridRow+c.GridRowSpan-1 == bestEnd {
+					offsetRow = c.GridRow
+					break
+				}
+			}
+		}
+	}
+	inRow := func(kid ObjectID) bool {
+		c := a.Get(kid)
+		return c.GridRow <= targetRow && targetRow < c.GridRow+maxInt(c.GridRowSpan, 1)
+	}
+	inset := k.BorderLeft + k.PaddingLeft
+	if side == 2 {
+		inset = k.BorderRight + k.PaddingRight
+	}
+	trackSize := float32(0)
+	trackOffset := float32(0)
+	if targetRow >= 0 && targetRow < len(k.GridRows) {
+		trackSize = k.GridRows[targetRow]
+		gap := k.Style.RowGap
+		prefix := float32(0)
+		total := float32(0)
+		for i, sz := range k.GridRows {
+			total += sz
+			if i < len(k.GridRows)-1 {
+				total += gap
+			}
+			if i < offsetRow {
+				prefix += sz + gap
+			}
+		}
+		if side == 2 && k.W > total {
+			total = k.W
+		}
+		if side == 2 {
+			offsetSize := trackSize
+			if offsetRow >= 0 && offsetRow < len(k.GridRows) {
+				offsetSize = k.GridRows[offsetRow]
+			}
+			trackOffset = total - prefix - offsetSize
+		} else {
+			trackOffset = prefix
+		}
+	}
+	baseOf := func(kid ObjectID) (float32, bool) {
+		off, ok := blockBaselineOffset(a, kid, last)
+		if !ok {
+			return synthesizedBlockBaseline(a.Get(kid).Style, a.Get(kid).BorderW(), last), true
+		}
+		return off, true
+	}
+	contentBlockSize := func(kid ObjectID) float32 {
+		c := a.Get(kid)
+		lo, hi := c.X, c.X+c.BorderW()
+		found := false
+		for g := c.FirstKid; g != 0; g = a.Get(g).NextSibling {
+			gc := a.Get(g)
+			if gc.Style == nil || gc.Style.Display == style.DisplayNone || isOutOfFlow(gc.Style) {
+				continue
+			}
+			if !found || gc.X < lo {
+				lo = gc.X
+			}
+			if !found || gc.X+gc.BorderW() > hi {
+				hi = gc.X + gc.BorderW()
+			}
+			found = true
+		}
+		if !found {
+			return c.BorderW()
+		}
+		if side == 2 {
+			return c.X + c.BorderW() - lo
+		}
+		return hi - c.X
+	}
+	var participants []ObjectID
+	for _, kid := range kids {
+		if !inRow(kid) {
+			continue
+		}
+		if flexBaselineKind(flexAlignName(a.Get(kid).Style, k.Style.AlignItems)) != flexBaselineNone {
+			participants = append(participants, kid)
+		}
+	}
+	if len(participants) > 0 {
+		lastAligned := false
+		for _, kid := range participants {
+			if flexBaselineKind(flexAlignName(a.Get(kid).Style, k.Style.AlignItems)) == flexBaselineLast {
+				lastAligned = true
+				break
+			}
+		}
+		var within float32
+		if lastAligned {
+			maxDesc := float32(0)
+			for _, kid := range participants {
+				off, _ := blockBaselineOffset(a, kid, true)
+				if d := contentBlockSize(kid) - off; d > maxDesc {
+					maxDesc = d
+				}
+			}
+			within = trackSize - maxDesc
+		} else {
+			within = 0
+			for _, kid := range participants {
+				off, _ := baseOf(kid)
+				if off > within {
+					within = off
+				}
+			}
+		}
+		return inset + trackOffset + within, true
+	}
+	var pick ObjectID
+	for _, kid := range kids {
+		if !inRow(kid) {
+			continue
+		}
+		pick = kid
+		if !last {
+			break
+		}
+	}
+	if pick == 0 {
+		return 0, false
+	}
+	off, _ := baseOf(pick)
+	within := off
+	align := flexAlignName(a.Get(pick).Style, k.Style.AlignItems)
+	if trackSize > 0 {
+		switch align {
+		case "flex-end", "end", "self-end":
+			within = trackSize - a.Get(pick).BorderW() + off
+		case "center":
+			within = (trackSize-a.Get(pick).BorderW())/2 + off
+		}
+	}
+	return inset + trackOffset + within, true
+}
+
+func maxInt(v, other int) int {
+	if v > other {
+		return v
+	}
+	return other
 }
 
 func tableCellEmpty(a *Arena, id ObjectID) bool {
@@ -767,6 +1068,11 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 	}
 	side := writingSide(k.Style)
 	overflow := k.Style.OverflowX != style.OverflowVisible || k.Style.OverflowY != style.OverflowVisible
+	if side != 0 && (k.Style.Display == style.DisplayGrid || k.Style.Display == style.DisplayInlineGrid) {
+		if v, ok := gridBlockBaselineOffset(a, id, last); ok {
+			return v, true
+		}
+	}
 	if overflow && side == 0 {
 		return 0, false
 	}
