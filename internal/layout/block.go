@@ -1696,6 +1696,16 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 				minW = lo + extra
 			}
 		}
+		if it.Style.MinWidthAuto {
+			if maxW := resolveMaxWidthFor(a, it, contentW); maxW >= 0 {
+				if it.Style.BoxSizing != style.BoxSizingBorderBox {
+					maxW += extra
+				}
+				if maxW < minW {
+					minW = maxW
+				}
+			}
+		}
 		items[i].minW = minW
 	}
 
