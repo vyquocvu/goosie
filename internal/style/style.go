@@ -10803,6 +10803,24 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.BorderBottomWidth, cs.BorderBottomStyle, cs.BorderBottomColor = src.BorderBottomWidth, src.BorderBottomStyle, src.BorderBottomColor
 	case "border-left":
 		cs.BorderLeftWidth, cs.BorderLeftStyle, cs.BorderLeftColor = src.BorderLeftWidth, src.BorderLeftStyle, src.BorderLeftColor
+	case "border-block":
+		cs.BorderTopWidth, cs.BorderBottomWidth = src.BorderTopWidth, src.BorderBottomWidth
+		cs.BorderTopStyle, cs.BorderBottomStyle = src.BorderTopStyle, src.BorderBottomStyle
+		cs.BorderTopColor, cs.BorderBottomColor = src.BorderTopColor, src.BorderBottomColor
+	case "border-inline":
+		cs.BorderLeftWidth, cs.BorderRightWidth = src.BorderLeftWidth, src.BorderRightWidth
+		cs.BorderLeftStyle, cs.BorderRightStyle = src.BorderLeftStyle, src.BorderRightStyle
+		cs.BorderLeftColor, cs.BorderRightColor = src.BorderLeftColor, src.BorderRightColor
+	case "outline":
+		cs.OutlineWidth, cs.OutlineStyle, cs.OutlineColor = src.OutlineWidth, src.OutlineStyle, src.OutlineColor
+	case "outline-width":
+		cs.OutlineWidth = src.OutlineWidth
+	case "outline-style":
+		cs.OutlineStyle = src.OutlineStyle
+	case "outline-color":
+		cs.OutlineColor = src.OutlineColor
+	case "outline-offset":
+		cs.OutlineOffset = src.OutlineOffset
 	case "border-width":
 		cs.BorderTopWidth = src.BorderTopWidth
 		cs.BorderRightWidth = src.BorderRightWidth

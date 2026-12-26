@@ -597,3 +597,29 @@ func TestBorderShorthandsWideKeywords(t *testing.T) {
 		t.Errorf("border: initial styles = (%q,%q,%q,%q), want none or empty", ini.BorderTopStyle, ini.BorderRightStyle, ini.BorderBottomStyle, ini.BorderLeftStyle)
 	}
 }
+
+func TestOutlineAndLogicalBorderWideKeywords(t *testing.T) {
+	inh := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { outline: 3px dotted rgb(0, 128, 0); outline-offset: 4px } div { outline: inherit; outline-offset: inherit }`, "div")
+	if inh.OutlineWidth != 3 || inh.OutlineStyle != "dotted" || inh.OutlineColor.G != 128 || inh.OutlineOffset != 4 {
+		t.Errorf("outline inherit = (w=%v s=%q c=%+v off=%v), want (3 dotted green 4)", inh.OutlineWidth, inh.OutlineStyle, inh.OutlineColor, inh.OutlineOffset)
+	}
+
+	ini := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { outline: 3px solid rgb(255, 0, 0); outline-offset: 5px; outline: initial; outline-offset: initial }`, "div")
+	if ini.OutlineWidth != 0 || (ini.OutlineStyle != "" && ini.OutlineStyle != "none") || ini.OutlineOffset != 0 {
+		t.Errorf("outline initial = (w=%v s=%q off=%v), want (0 none/empty 0)", ini.OutlineWidth, ini.OutlineStyle, ini.OutlineOffset)
+	}
+
+	blk := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { border: 2px solid rgb(1, 2, 3) } div { border-block: inherit }`, "div")
+	if got := blk.UsedBorderWidths(); got != [4]float32{2, 0, 2, 0} {
+		t.Errorf("border-block: inherit widths = %v, want [2 0 2 0]", got)
+	}
+
+	inl := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { border: 5px solid rgb(4, 5, 6) } div { border-inline: inherit }`, "div")
+	if got := inl.UsedBorderWidths(); got != [4]float32{0, 5, 0, 5} {
+		t.Errorf("border-inline: inherit widths = %v, want [0 5 0 5]", got)
+	}
+}

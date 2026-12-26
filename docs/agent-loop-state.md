@@ -49,7 +49,8 @@
 | 2 | `7de961d` | `GOOSIE-IMAGEINPUT-001` | Registry drift: `input[type=image]` fetch, sizing, and paint already implemented and verified by engine/layout/paint test suites | Open defects 46→45 (P2: 32→31); `TestImageInput*` PASS across `test/engine`, `test/layout`, `test/paint` |
 | 3 | `7100b8b` | `GOOSIE-COLLAPSE-001` | Table row/rowgroup/column `visibility: collapse` already implemented in `internal/layout/table.go` without dedicated layout test; added Chrome-verified regression tests | Open defects 45→44 (P3: 11→10); `TestTableVisibilityCollapse*` PASS, `archtest` PASS |
 | 4 | `1c3801e` | `GOOSIE-CSSSTYLEDECLARATION-001` (4) | `inlineStyleDeclaration.Get` returned `""` for unknown properties while Chrome and `ruleStyleDeclaration.Get` return `undefined` (and `""` only for supported properties) | `TestCSSStyleDeclarationAbsentNamedReadsMatchChrome` + `Style|CSSOM` + `archtest` PASS |
-| 5 | pending | `GOOSIE-SHORTHANDWIDE-001` (border*) | `specialWideHandling` returned `true` for `border`/`border-top`/`border-right`/`border-bottom`/`border-left`, bypassing `applyWideKeyword`, and `copyProperty` omitted those 5 cases | `TestBorderShorthandsWideKeywords` + all `TestBorder*` + `internal/style` + `archtest` PASS |
+| 5 | `f7faf6e` | `GOOSIE-SHORTHANDWIDE-001` (border*) | `specialWideHandling` returned `true` for `border`/`border-top`/`border-right`/`border-bottom`/`border-left`, bypassing `applyWideKeyword`, and `copyProperty` omitted those 5 cases | `TestBorderShorthandsWideKeywords` + all `TestBorder*` + `internal/style` + `archtest` PASS |
+| 6 | pending | `GOOSIE-SHORTHANDWIDE-001` (outline/logical border) | `copyProperty` in `internal/style/style.go` omitted `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset`, `border-block`, and `border-inline` | `TestOutlineAndLogicalBorderWideKeywords` + `internal/style` + `archtest` PASS |
 
 ## Blocked / Deferred
 
