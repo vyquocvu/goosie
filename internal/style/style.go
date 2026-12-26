@@ -4637,7 +4637,7 @@ func specialWideHandling(prop string) bool {
 	}
 	switch prop {
 	case "border", "border-top", "border-right", "border-bottom", "border-left":
-		return true
+		return false
 	}
 	return false
 }
@@ -10788,6 +10788,21 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.ensureRare().TopCalc, cs.ensureRare().RightCalc, cs.ensureRare().BottomCalc, cs.ensureRare().LeftCalc = srcRare.TopCalc, srcRare.RightCalc, srcRare.BottomCalc, srcRare.LeftCalc
 	case "z-index":
 		cs.ZIndex, cs.HasZIndex = src.ZIndex, src.HasZIndex
+	case "border":
+		cs.BorderTopWidth, cs.BorderRightWidth = src.BorderTopWidth, src.BorderRightWidth
+		cs.BorderBottomWidth, cs.BorderLeftWidth = src.BorderBottomWidth, src.BorderLeftWidth
+		cs.BorderTopStyle, cs.BorderRightStyle = src.BorderTopStyle, src.BorderRightStyle
+		cs.BorderBottomStyle, cs.BorderLeftStyle = src.BorderBottomStyle, src.BorderLeftStyle
+		cs.BorderTopColor, cs.BorderRightColor = src.BorderTopColor, src.BorderRightColor
+		cs.BorderBottomColor, cs.BorderLeftColor = src.BorderBottomColor, src.BorderLeftColor
+	case "border-top":
+		cs.BorderTopWidth, cs.BorderTopStyle, cs.BorderTopColor = src.BorderTopWidth, src.BorderTopStyle, src.BorderTopColor
+	case "border-right":
+		cs.BorderRightWidth, cs.BorderRightStyle, cs.BorderRightColor = src.BorderRightWidth, src.BorderRightStyle, src.BorderRightColor
+	case "border-bottom":
+		cs.BorderBottomWidth, cs.BorderBottomStyle, cs.BorderBottomColor = src.BorderBottomWidth, src.BorderBottomStyle, src.BorderBottomColor
+	case "border-left":
+		cs.BorderLeftWidth, cs.BorderLeftStyle, cs.BorderLeftColor = src.BorderLeftWidth, src.BorderLeftStyle, src.BorderLeftColor
 	case "border-width":
 		cs.BorderTopWidth = src.BorderTopWidth
 		cs.BorderRightWidth = src.BorderRightWidth

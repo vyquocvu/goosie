@@ -565,3 +565,35 @@ func TestQuirksModeTableResetsInheritedTextAlign(t *testing.T) {
 		t.Errorf("quirks table with its own declaration TextAlign = %v, want center", own.TextAlign)
 	}
 }
+
+func TestBorderShorthandsWideKeywords(t *testing.T) {
+	inh := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { border: 4px dashed rgb(255, 0, 0) } div { border: inherit }`, "div")
+	if got := inh.UsedBorderWidths(); got != [4]float32{4, 4, 4, 4} {
+		t.Errorf("border: inherit widths = %v, want [4 4 4 4]", got)
+	}
+	if inh.BorderTopStyle != "dashed" || inh.BorderRightStyle != "dashed" || inh.BorderBottomStyle != "dashed" || inh.BorderLeftStyle != "dashed" {
+		t.Errorf("border: inherit styles = (%q,%q,%q,%q), want dashed", inh.BorderTopStyle, inh.BorderRightStyle, inh.BorderBottomStyle, inh.BorderLeftStyle)
+	}
+	if inh.BorderTopColor.R != 255 || inh.BorderTopColor.G != 0 || inh.BorderTopColor.B != 0 {
+		t.Errorf("border: inherit color = %+v, want red", inh.BorderTopColor)
+	}
+
+	top := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { border: 4px dashed rgb(255, 0, 0) } div { border-top: inherit }`, "div")
+	if got := top.UsedBorderWidths(); got != [4]float32{4, 0, 0, 0} {
+		t.Errorf("border-top: inherit widths = %v, want [4 0 0 0]", got)
+	}
+	if top.BorderTopStyle != "dashed" || top.BorderTopColor.R != 255 {
+		t.Errorf("border-top: inherit style/color = %q/%+v, want dashed/red", top.BorderTopStyle, top.BorderTopColor)
+	}
+
+	ini := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`div { border: 4px solid rgb(0, 0, 255); border: initial }`, "div")
+	if got := ini.UsedBorderWidths(); got != [4]float32{0, 0, 0, 0} {
+		t.Errorf("border: initial widths = %v, want [0 0 0 0]", got)
+	}
+	if (ini.BorderTopStyle != "none" && ini.BorderTopStyle != "") || (ini.BorderRightStyle != "none" && ini.BorderRightStyle != "") || (ini.BorderBottomStyle != "none" && ini.BorderBottomStyle != "") || (ini.BorderLeftStyle != "none" && ini.BorderLeftStyle != "") {
+		t.Errorf("border: initial styles = (%q,%q,%q,%q), want none or empty", ini.BorderTopStyle, ini.BorderRightStyle, ini.BorderBottomStyle, ini.BorderLeftStyle)
+	}
+}
