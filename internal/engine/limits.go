@@ -247,23 +247,29 @@ func (b *cssBudget) check(src string, inline bool) error {
 		switch t.Type {
 		case css.TokenNumber, css.TokenDimension, css.TokenPercentage:
 			property := cssPropertyAt(src, tok.Offset())
-			if property == "unicode-range" {
+			if property == "unicode-range" || isBorderRadiusProperty(property) {
 				continue
 			}
 			n, err := strconv.ParseFloat(t.Value, 64)
 			if err != nil {
 				if strings.Contains(err.Error(), "out of range") {
+					if t.Type != css.TokenNumber && !(property == "" && strings.EqualFold(t.Unit, "n")) {
+						return geometryRefusalError(property, t.Value, t.Unit, "float64-overflow")
+					}
 					continue
 				}
 				continue
 			}
 			if !finite(n) || !finite(t.NumVal) {
+				if t.Type != css.TokenNumber && !(property == "" && strings.EqualFold(t.Unit, "n")) {
+					return geometryRefusalError(property, t.Value, t.Unit, "non-finite")
+				}
 				continue
 			}
-			if t.Type != css.TokenNumber && !isBorderRadiusProperty(property) &&
+			if t.Type != css.TokenNumber &&
 				!(property == "" && strings.EqualFold(t.Unit, "n")) &&
 				(math.Abs(n) > MaxGeometry || math.Abs(t.NumVal) > MaxGeometry) {
-				continue
+				return geometryRefusalError(property, t.Value, t.Unit, "magnitude")
 			}
 		}
 	}
@@ -274,6 +280,23 @@ func (b *cssBudget) check(src string, inline bool) error {
 		return fmt.Errorf("CSS declaration limit exceeded (%d)", MaxCSSDeclarations)
 	}
 	return nil
+}
+
+func clipAdmissionToken(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
+
+func geometryRefusalError(property, value, unit, branch string) error {
+	return fmt.Errorf("CSS numeric value outside safe geometry range: property %q value %q unit %q limit %d branch %s",
+		clipAdmissionToken(property, 64),
+		clipAdmissionToken(value, 64),
+		clipAdmissionToken(unit, 32),
+		MaxGeometry,
+		branch,
+	)
 }
 
 func cssPropertyAt(src string, offset int) string {
