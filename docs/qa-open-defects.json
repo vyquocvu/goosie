@@ -1037,11 +1037,11 @@
   {
     "id": "GOOSIE-IMAGEINPUT-001",
     "priority": "P2",
-    "status": "open",
+    "status": "closed",
     "owner": "internal/engine (image fetch keyed on the img element only) + internal/paint (no command for an image input)",
     "summary": "An `input[type=image]` box is laid out but its src is never fetched or painted: with no width/height attributes the box collapses to 800x0 where Chromium gives the image's natural 60x30, and a missing src gives 800x0 against Chromium's 57.5x16 broken-image box.",
     "evidence": "Opened 2026-11-13 by BR-276, which moved the element into the image classifier and therefore made its missing pixels a separate claim from the baseline rule it fixed. Measured on both engines over the same document (`/tmp/cs/imginput2.html`, a 60x30 magenta rgb(200,30,120) PNG supplied as a data URI so no network is involved; Chromium rects read by getBoundingClientRect, both sides rendered at 800x600 dpr 1 and the ink counted by PIL): Chromium lays the image input at **60x30** (y=16) with no attributes, honours **40x20** (y=66) when width/height are given, and lays the `<img>` at **60x30** (y=106); its screenshot holds **4400** magenta px = 1800 + 800 + 1800, i.e. all three. Goosie holds **1860**, all of them inside the `<img>`'s rows (y 89..119) and **0** for either image input, and its boxes are 40x20 correct where attributes exist, **800x0** where they do not. Cause is in the fetch, not the layout: the image collection loop takes `n.Data == \"img\"` (internal/engine/engine.go:1029) and the script path applies the same test (internal/engine/script_image.go:149), so an image input never reaches `Arena.NaturalSizes` and `imgContentSize` - which is shared with `<img>` since BR-276 - falls back to the containing width with no height. A missing src was measured too: Chromium answers **57.5x16** (its broken-image box) where Goosie again answers **800x0**. BR-276's fixture only pins the 13x13 attribute case (the file's fourth row puts an image input and an `<img>` side by side to prove the baseline class), which is why the geometry half is invisible to parity today and why this is a registration rather than a closed item. What closing needs: the fetch keyed on *has an image source* rather than on the tag name, natural size reaching the same `imgContentSize`, the image painted with the object-fit path `<img>` already uses, alt/broken-image fallback sized like the reference, and a scored fixture whose image-input band depends on the src rather than on the attributes.",
-    "closed_by": ""
+    "closed_by": "test/engine/image_input_render_test.go + test/layout/image_input_size_test.go + test/paint/image_input_paint_test.go"
   },
   {
     "id": "GOOSIE-FONTSHORTHANDWIDE-001",

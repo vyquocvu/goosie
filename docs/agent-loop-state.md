@@ -37,7 +37,7 @@
 6. **P2 (`GOOSIE-SHORTHANDWIDE-001`)**: Fix remaining CSS-wide keywords in shorthands.
 7. **P2 (`GOOSIE-GCSPSEUDO-001`)**: Close remaining `getComputedStyle(el, pseudoElement)` gaps.
 8. **P2 (`GOOSIE-CSSSTYLEDECLARATION-001` / `GOOSIE-CSSOMMUTATION-001`)**: Close CSSOM gaps measured against Chrome.
-9. **P2 (`GOOSIE-IMAGEINPUT-001`)**: Fetch & paint `input[type=image]` `src`.
+9. **P2 (`GOOSIE-CONTROLWIDTH-001` / `GOOSIE-CONTROLINTERIOR-001`)**: Verify and close any remaining form-control parity gaps.
 10. **Docs sync (`README.md`, `PROJECT.md`)**: Ensure `go.mod`, engine capabilities, and status match reality.
 
 ## Iteration Log
@@ -45,7 +45,8 @@
 | Iter | Commit | Scope / ID | Root Cause | Delta Metrics |
 | --- | --- | --- | --- | --- |
 | 0 | `a04ec5c` | Boot | Baseline captured | archtest PASS, gate PASS, WarmScroll 9.94ms/0 alloc, ColdScrollBurst 15.30ms/83 alloc, open: 47 (P0:0 P1:3 P2:33 P3:11) |
-| 1 | pending | `GOOSIE-DECOLONGHAND-001` | `copyProperty` in `internal/style/style.go` omitted `text-decoration-line` and `text-underline-offset` for CSS-wide keywords; longhand & paint halves already existed & pass | Open defects 47→46 (P2: 33→32); `TestTextDecoration*` PASS (-race), `archtest` PASS (-race) |
+| 1 | `4432537` | `GOOSIE-DECOLONGHAND-001` | `copyProperty` in `internal/style/style.go` omitted `text-decoration-line` and `text-underline-offset` for CSS-wide keywords; longhand & paint halves already existed & pass | Open defects 47→46 (P2: 33→32); `TestTextDecoration*` PASS (-race), `archtest` PASS (-race) |
+| 2 | pending | `GOOSIE-IMAGEINPUT-001` | Registry drift: `input[type=image]` fetch, sizing, and paint already implemented and verified by engine/layout/paint test suites | Open defects 46→45 (P2: 32→31); `TestImageInput*` PASS across `test/engine`, `test/layout`, `test/paint` |
 
 ## Blocked / Deferred
 
