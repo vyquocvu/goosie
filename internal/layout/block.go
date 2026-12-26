@@ -4100,6 +4100,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					if isReplacedElement(it) {
 						it.W = w
 					}
+					if !items[i].declared && !mainConstrained && it.Style.Height < 0 {
+						if newH := clampFlexMainH(a, it, it.BorderH(), containerH); newH > items[i].basis {
+							items[i].basis = newH
+						}
+					}
 				}
 			}
 			if items[i].declared && it.Style.Height >= 0 {

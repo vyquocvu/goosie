@@ -137,11 +137,23 @@ func (l *List) SortStable() {
 	slices.SortStableFunc(idx, func(i, j int32) int {
 		return cmdCompare(&cmds[i], &cmds[j])
 	})
-	out := make([]DisplayCmd, n)
-	for i, src := range idx {
-		out[i] = cmds[src]
+	for i := 0; i < n; i++ {
+		if idx[i] == int32(i) || idx[i] < 0 {
+			continue
+		}
+		tmp := cmds[i]
+		cur := i
+		for {
+			next := int(idx[cur])
+			idx[cur] = -1
+			if next == i {
+				cmds[cur] = tmp
+				break
+			}
+			cmds[cur] = cmds[next]
+			cur = next
+		}
 	}
-	l.cmds = out
 }
 
 func (l *List) Build(version uint64) *LayerDL {

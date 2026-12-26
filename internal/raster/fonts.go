@@ -1607,7 +1607,7 @@ func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32
 		return Glyph{}
 	}
 	r = localizedRune(slot, r)
-	if isDefaultIgnorable(r) {
+	if isDefaultIgnorable(r) || r == '\t' || r == '\n' || r == '\r' || r == '\f' {
 		return Glyph{Ok: true}
 	}
 	if slot.SynthPosition != "" {
