@@ -231,7 +231,7 @@ func zIndexOf(s *style.ComputedStyle) (uint32, bool) {
 func (b *Builder) isCleanFadedGroup(obj *layout.Object) bool {
 	for kid := obj.FirstKid; kid != 0; kid = b.arena.Get(kid).NextSibling {
 		k := b.arena.Get(kid)
-		if _, ok := zIndexOf(k.Style); ok {
+		if z, ok := zIndexOf(k.Style); ok && z > 0 {
 			return false
 		}
 		if !b.isCleanFadedGroup(k) {
