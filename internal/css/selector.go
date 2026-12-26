@@ -2646,7 +2646,7 @@ func matchHas(arg string, n *dom.Node, ix *SiblingIndex) bool {
 func matchHasCompiled(compiled *pseudoCompiled, n *dom.Node, ix *SiblingIndex) bool {
 	for i, a := range compiled.has {
 		if ix != nil {
-			key := hasCacheKey{anchor: n, compiled: compiled, arg: i, shadow: ix.shadowStyle}
+			key := hasCacheKey{anchor: n, compiled: compiled, arg: int32(i), shadow: ix.shadowStyle}
 			if cached, ok := ix.hasCache[key]; ok {
 				if cached {
 					return true
@@ -2655,7 +2655,7 @@ func matchHasCompiled(compiled *pseudoCompiled, n *dom.Node, ix *SiblingIndex) b
 			}
 			matched := matchHasSelector(a.sel, a.combinator, n, ix)
 			if ix.hasCache == nil {
-				ix.hasCache = make(map[hasCacheKey]bool, 64)
+				ix.hasCache = make(map[hasCacheKey]bool, 256)
 			}
 			ix.hasCache[key] = matched
 			if matched {
@@ -3203,11 +3203,16 @@ func (ix *SiblingIndex) InShadowStyle() bool {
 	return ix != nil && ix.shadowStyle
 }
 
+type elemTypeKey struct {
+	ns    string
+	local string
+}
+
 type siblingList struct {
 	elems    []*dom.Node
 	pos      map[*dom.Node]int
 	tagRank  map[*dom.Node]int
-	tagTotal map[string]int
+	tagTotal map[elemTypeKey]int
 }
 
 type descCacheKey struct {
@@ -3218,7 +3223,7 @@ type descCacheKey struct {
 type hasCacheKey struct {
 	anchor   *dom.Node
 	compiled *pseudoCompiled
-	arg      int
+	arg      int32
 	shadow   bool
 }
 
@@ -3275,9 +3280,12 @@ func (l *siblingList) posOf(n *dom.Node) int {
 }
 
 func (l *siblingList) tagRankOf(n *dom.Node) (int, int) {
+	if len(l.elems) <= 1 {
+		return 1, len(l.elems)
+	}
 	if l.tagRank == nil {
 		l.tagRank = make(map[*dom.Node]int, len(l.elems))
-		l.tagTotal = make(map[string]int)
+		l.tagTotal = make(map[elemTypeKey]int, len(l.elems))
 		for _, c := range l.elems {
 			key := elementTypeKey(c)
 			l.tagTotal[key]++
@@ -3287,7 +3295,7 @@ func (l *siblingList) tagRankOf(n *dom.Node) (int, int) {
 	return l.tagRank[n], l.tagTotal[elementTypeKey(n)]
 }
 
-func elementTypeKey(n *dom.Node) string {
+func elementTypeKey(n *dom.Node) elemTypeKey {
 	namespace := n.NamespaceURI
 	if n.Namespace == dom.NSHTML {
 		namespace = "http://www.w3.org/1999/xhtml"
@@ -3296,7 +3304,7 @@ func elementTypeKey(n *dom.Node) string {
 	if n.Prefix != "" && strings.HasPrefix(local, n.Prefix+":") {
 		local = local[len(n.Prefix)+1:]
 	}
-	return namespace + "\x00" + local
+	return elemTypeKey{ns: namespace, local: local}
 }
 
 func (ix *SiblingIndex) filteredOf(parent *dom.Node, key any, filters []Selector) *filteredSibs {

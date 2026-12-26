@@ -401,13 +401,11 @@ func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
 	}
 	dst := &a.wordNodeCur[a.wordNodeIdx]
 	a.wordNodeIdx++
-	*dst = dom.Node{
-		ID:          src.ID,
-		Type:        src.Type,
-		DataContent: word,
-		Parent:      src.Parent,
-		Doc:         src.Doc,
-	}
+	dst.ID = src.ID
+	dst.Type = src.Type
+	dst.DataContent = word
+	dst.Parent = src.Parent
+	dst.Doc = src.Doc
 	return dst
 }
 
