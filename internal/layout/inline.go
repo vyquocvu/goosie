@@ -2292,7 +2292,7 @@ func boxOfAtomic(a *Arena, id ObjectID, sm strutMetrics) atomicBox {
 		b.below = k.MarginBottom
 		return b
 	}
-	if b.align == atomicOnBaseline {
+	if b.align == atomicOnBaseline && !isFormControl(k) {
 		if base, ok := objectBaseline(a, id, true); ok {
 			below := b.extent - (k.MarginTop + base)
 			if below < 0 {
