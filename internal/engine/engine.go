@@ -4698,7 +4698,11 @@ func (s *Session) EvaluateJS(expr string) (string, error) {
 	if rt == nil {
 		return "", errors.New("engine: JS runtime not active")
 	}
-	return rt.Evaluate(expr)
+	res, err := rt.Evaluate(expr)
+	if err == nil {
+		_ = s.flushCSSOMStyles(true)
+	}
+	return res, err
 }
 
 func (s *Session) DarkMode() bool {

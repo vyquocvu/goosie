@@ -12,13 +12,14 @@ import (
 )
 
 func (s *Session) PaintChecked(scale float32) (*paint.List, error) {
+	if s == nil {
+		return nil, fmt.Errorf("missing session")
+	}
+	_ = s.flushCSSOMStyles(true)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if err := validateScale(float64(scale)); err != nil {
 		return nil, err
-	}
-	if s == nil {
-		return nil, fmt.Errorf("missing session")
 	}
 	if err := validateArena(s.Arena); err != nil {
 		return nil, err
