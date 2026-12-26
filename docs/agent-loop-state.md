@@ -1,0 +1,53 @@
+# Goosie Autonomous 1-1 Chrome Parity Loop State
+
+## Baseline (2026-12-26, HEAD `a04ec5c`)
+
+- **Host:** Linux `amd64`, `go1.27.0`, `/usr/bin/google-chrome`, Playwright + Pillow available (`numpy` not installed).
+- **Tests:**
+  - `go test ./internal/archtest/` → PASS (7.066s)
+  - `go test ./test/gate -run TestGate -v` → PASS (32.193s)
+- **Benchmarks (`go test -run='^$' -bench='BenchmarkWarmScroll|BenchmarkColdScrollBurst' -benchmem -benchtime=100x -count=1 ./test/gate`):**
+  - `BenchmarkWarmScroll-4`: `9.940 ms/op`, `0 B/op`, `0 allocs/op`
+  - `BenchmarkColdScrollBurst-4`: `15.30 ms/op`, `17284 B/op`, `83 allocs/op`
+- **Defect Registry (`docs/qa-open-defects.json`):**
+  - Total: 157 (`closed`: 110, `open`: 47)
+  - Open by priority: **P0: 0**, **P1: 3** (`GOOSIE-LIVE-001`, `GOOSIE-CIPARITY-001`, `GOOSIE-LICENSE-001`), **P2: 33**, **P3: 11**
+- **Tier Status (`docs/standards/status.json`):**
+  - T0–T6: `closed` (`4eb1fdc5`)
+  - T7: `provisional` (`4ae6d9f1`)
+  - T8: `unmeasured` (requires human native CUA signoff)
+- **Latest Live Parity Report (`docs/qa-live-parity/2026-12-11T0212Z-d1ea7684.md`, measured build `77cbce09`):**
+  - 100 pages, 82 two-sided comparisons (floor 75)
+  - `UNFLAGGED`: 47 | `MISSING_REGIONS`: 16 | `NOT_SETTLED`: 8 | `CHROMIUM_FETCH_FAILED`: 8 | `LOW_COVERAGE`: 7 | `REFUSED_BY_SOURCE`: 7 | `BLANK_OUTPUT`: 4 | `ADMISSION_CAPPED`: 3
+  - Noise floor: max |Δpct_exact| = 22.6, max |Δcoverage| = 0.23
+- **QA Ratchet (`docs/qa-ratchet.json`):**
+  - `p0_tagged`: 20, `p0p1_tagged`: 225
+- **WPT Config (`testdata/wpt-config.json`):**
+  - Pinned commit: `11ae8c1179be2dd38070846b01c2e9338ef81770`
+  - `min_pass_rate`: 85.0, `pass_threshold`: 95.0
+  - No local WPT checkout found yet in `/tmp` or `/home/antigravity`
+
+## Priority Queue (Top 10 Tasks)
+
+1. **Pre-existing `test/style` failures (4 tests discovered in Iter 1)**: `TestFitContentOnMinAndMaxSizes`, `TestFlexItemDisplayIsBlockified/absolutely_positioned_child_is_no_item`, `TestFamilyDefaultsToSerif`, `TestPerSideBorderShorthand`.
+2. **Perf (`PROJECT.md` / `internal/engine/style_diff.go`)**: Replace `reflect.DeepEqual` in `interactiveLayoutChanged` with `layoutStyleEqual` + pseudo object style refresh so paint-only pseudo-element changes (`:hover::before { color: ... }`) don't trigger full layout rebuilds.
+3. **Perf (`PROJECT.md` / `internal/engine/refresh.go`)**: Audit `Session.Refresh`, `RefreshNode`, and scroll-only plan handling; implement incremental subtree/paint-only path where safe and measurable by `test/gate`.
+4. **P1 (`GOOSIE-LIVE-001`)**: Verify whether `constructXHR` fix in `5e30779` resolved `straitstimes.com` / `zara.com` and inspect remaining `BLANK_OUTPUT` (`apnews.com`, `euronews.com`).
+5. **P3 (`GOOSIE-COLLAPSE-001`)**: Support `visibility: collapse` on table rows/columns properly.
+6. **P2 (`GOOSIE-SHORTHANDWIDE-001`)**: Fix remaining CSS-wide keywords in shorthands.
+7. **P2 (`GOOSIE-GCSPSEUDO-001`)**: Close remaining `getComputedStyle(el, pseudoElement)` gaps.
+8. **P2 (`GOOSIE-CSSSTYLEDECLARATION-001` / `GOOSIE-CSSOMMUTATION-001`)**: Close CSSOM gaps measured against Chrome.
+9. **P2 (`GOOSIE-IMAGEINPUT-001`)**: Fetch & paint `input[type=image]` `src`.
+10. **Docs sync (`README.md`, `PROJECT.md`)**: Ensure `go.mod`, engine capabilities, and status match reality.
+
+## Iteration Log
+
+| Iter | Commit | Scope / ID | Root Cause | Delta Metrics |
+| --- | --- | --- | --- | --- |
+| 0 | `a04ec5c` | Boot | Baseline captured | archtest PASS, gate PASS, WarmScroll 9.94ms/0 alloc, ColdScrollBurst 15.30ms/83 alloc, open: 47 (P0:0 P1:3 P2:33 P3:11) |
+| 1 | pending | `GOOSIE-DECOLONGHAND-001` | `copyProperty` in `internal/style/style.go` omitted `text-decoration-line` and `text-underline-offset` for CSS-wide keywords; longhand & paint halves already existed & pass | Open defects 47→46 (P2: 33→32); `TestTextDecoration*` PASS (-race), `archtest` PASS (-race) |
+
+## Blocked / Deferred
+
+- **T8-G5 native macOS CUA signoff**: Requires a human on macOS with display (outside Linux headless VM).
+- **WPT live checkout**: Not pre-cloned in VM; will inspect/run `test/wpt` unit tests and check if network/clone is available when working WPT tasks.

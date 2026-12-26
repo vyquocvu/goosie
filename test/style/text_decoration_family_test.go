@@ -225,3 +225,45 @@ func TestTextDecorationInvalidValuesLeaveTheFamilyUntouched(t *testing.T) {
 		})
 	}
 }
+
+func TestTextDecorationLineAndUnderlineOffsetWideKeywords(t *testing.T) {
+	styles, _, c := decoDoc(t, `
+		#p1 {
+			text-decoration-line: underline overline;
+			text-underline-offset: 5px;
+		}
+		#span1 {
+			text-decoration-line: line-through;
+			text-decoration-line: initial;
+			text-underline-offset: 9px;
+			text-underline-offset: initial;
+		}
+	`)
+	cs := styles[c.ID]
+	if cs.TextDecoration != style.TextDecorationNone {
+		t.Errorf("text-decoration-line: initial = %d, want %d", cs.TextDecoration, style.TextDecorationNone)
+	}
+	if cs.TextUnderlineOffset != 0 {
+		t.Errorf("text-underline-offset: initial = %v, want 0", cs.TextUnderlineOffset)
+	}
+
+	styles, _, c = decoDoc(t, `
+		#p1 {
+			text-decoration-line: underline overline;
+			text-underline-offset: 5px;
+		}
+		#span1 {
+			text-decoration-line: line-through;
+			text-decoration-line: inherit;
+			text-underline-offset: 9px;
+			text-underline-offset: inherit;
+		}
+	`)
+	cs = styles[c.ID]
+	if cs.TextDecoration != style.TextDecorationUnderline|style.TextDecorationOverline {
+		t.Errorf("text-decoration-line: inherit = %d, want %d", cs.TextDecoration, style.TextDecorationUnderline|style.TextDecorationOverline)
+	}
+	if cs.TextUnderlineOffset != 5 {
+		t.Errorf("text-underline-offset: inherit = %v, want 5", cs.TextUnderlineOffset)
+	}
+}

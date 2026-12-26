@@ -10620,12 +10620,16 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "text-decoration":
 		cs.TextDecoration, cs.TextDecorationStyle = src.TextDecoration, src.TextDecorationStyle
 		cs.TextDecorationColor, cs.TextDecorationThickness = src.TextDecorationColor, src.TextDecorationThickness
+	case "text-decoration-line":
+		cs.TextDecoration = src.TextDecoration
 	case "text-decoration-color":
 		cs.TextDecorationColor = src.TextDecorationColor
 	case "text-decoration-style":
 		cs.TextDecorationStyle = src.TextDecorationStyle
 	case "text-decoration-thickness":
 		cs.TextDecorationThickness = src.TextDecorationThickness
+	case "text-underline-offset":
+		cs.TextUnderlineOffset = src.TextUnderlineOffset
 	case "background", "background-color":
 		cs.BackgroundColor = src.BackgroundColor
 		cs.BackgroundColorRaw = src.BackgroundColorRaw
