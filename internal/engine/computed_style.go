@@ -734,9 +734,13 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 			put("width", cs.WidthIntrinsic.Keyword())
 		} else if cs.Width >= 0 {
 			put("width", px(cs.Width))
+		} else {
+			put("width", "auto")
 		}
 		if cs.Height >= 0 {
 			put("height", px(cs.Height))
+		} else {
+			put("height", "auto")
 		}
 	}
 
