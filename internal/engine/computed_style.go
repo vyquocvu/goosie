@@ -5845,12 +5845,22 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 	}
 	if s.jsRT.CSSOMRevision() == s.cssomRevision {
 		if !s.loadSheetsInstalled {
+			if relayout && s.layoutDirty.Load() && s.Arena != nil {
+				s.opMu.Lock()
+				w := s.viewportW
+				s.opMu.Unlock()
+				return s.Reflow(w)
+			}
 			return nil
 		}
 		s.opMu.Lock()
 		unchanged := s.Doc.StylesheetSeq() == s.styleDOMSeqInstalled.Load() && s.styleInstalled.dom != "" && s.mediaOptions() == s.styleInstalled.media
+		w := s.viewportW
 		s.opMu.Unlock()
 		if unchanged {
+			if relayout && s.layoutDirty.Load() && s.Arena != nil {
+				return s.Reflow(w)
+			}
 			return nil
 		}
 	}
@@ -5873,7 +5883,12 @@ func (s *Session) flushCSSOMStyles(relayout bool) error {
 		domDue = domSignature != s.styleInstalled
 	}
 	if overlay.Revision == s.cssomRevision && !domDue {
+		w := s.viewportW
+		needReflow := relayout && s.layoutDirty.Load() && s.Arena != nil
 		s.opMu.Unlock()
+		if needReflow {
+			return s.Reflow(w)
+		}
 		return nil
 	}
 	sheets, err := s.collectCSSOMSheets(overlay)
