@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; go mod download && make build && if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi"
+}
