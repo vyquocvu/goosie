@@ -47,7 +47,8 @@
 | 0 | `a04ec5c` | Boot | Baseline captured | archtest PASS, gate PASS, WarmScroll 9.94ms/0 alloc, ColdScrollBurst 15.30ms/83 alloc, open: 47 (P0:0 P1:3 P2:33 P3:11) |
 | 1 | `4432537` | `GOOSIE-DECOLONGHAND-001` | `copyProperty` in `internal/style/style.go` omitted `text-decoration-line` and `text-underline-offset` for CSS-wide keywords; longhand & paint halves already existed & pass | Open defects 47→46 (P2: 33→32); `TestTextDecoration*` PASS (-race), `archtest` PASS (-race) |
 | 2 | `7de961d` | `GOOSIE-IMAGEINPUT-001` | Registry drift: `input[type=image]` fetch, sizing, and paint already implemented and verified by engine/layout/paint test suites | Open defects 46→45 (P2: 32→31); `TestImageInput*` PASS across `test/engine`, `test/layout`, `test/paint` |
-| 3 | pending | `GOOSIE-COLLAPSE-001` | Table row/rowgroup/column `visibility: collapse` already implemented in `internal/layout/table.go` without dedicated layout test; added Chrome-verified regression tests | Open defects 45→44 (P3: 11→10); `TestTableVisibilityCollapse*` PASS, `archtest` PASS |
+| 3 | `7100b8b` | `GOOSIE-COLLAPSE-001` | Table row/rowgroup/column `visibility: collapse` already implemented in `internal/layout/table.go` without dedicated layout test; added Chrome-verified regression tests | Open defects 45→44 (P3: 11→10); `TestTableVisibilityCollapse*` PASS, `archtest` PASS |
+| 4 | pending | `GOOSIE-CSSSTYLEDECLARATION-001` (4) | `inlineStyleDeclaration.Get` returned `""` for unknown properties while Chrome and `ruleStyleDeclaration.Get` return `undefined` (and `""` only for supported properties) | `TestCSSStyleDeclarationAbsentNamedReadsMatchChrome` + `Style|CSSOM` + `archtest` PASS |
 
 ## Blocked / Deferred
 

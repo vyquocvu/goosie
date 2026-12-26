@@ -76,3 +76,21 @@ func TestRuleStyleCssFloatAliasesFloat(t *testing.T) {
 		t.Errorf("rule.style cssFloat aliasing\ngot:  %s\nwant: %s", got, want)
 	}
 }
+
+func TestCSSStyleDeclarationAbsentNamedReadsMatchChrome(t *testing.T) {
+	r := cssFloatRuntime(t)
+	got := mustCSSOM(t, r, cssFloatJS+`
+		[
+			JSON.stringify(rule.style.width),
+			JSON.stringify(rule.style.cssFloat),
+			String(rule.style.totallyBogusProp),
+			JSON.stringify(st.margin),
+			JSON.stringify(st.cssFloat),
+			String(st.totallyBogusProp)
+		].join(' | ')
+	`)
+	want := `"" | "" | undefined | "" | "" | undefined`
+	if got != want {
+		t.Errorf("absent named reads\ngot:  %s\nwant: %s", got, want)
+	}
+}

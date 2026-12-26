@@ -1975,7 +1975,10 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	if name == "font-variation-settings" {
 		return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
 	}
-	return s.runtime.vm.ToValue("")
+	if css.SupportsProperty(name) {
+		return s.runtime.vm.ToValue("")
+	}
+	return nil
 }
 
 func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
