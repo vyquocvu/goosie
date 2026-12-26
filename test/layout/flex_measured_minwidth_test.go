@@ -44,8 +44,8 @@ func TestFlexMeasuredItemHonorsMaxWidth(t *testing.T) {
 func TestFlexColumnDeclaredBasisWinsOverMeasure(t *testing.T) {
 	arena := session(t, `<html><body style="margin: 0;">
 <div style="display: flex; flex-direction: column; height: 200px;">
-  <div style="width: 20px; flex: 0 10px;">a</div>
-  <div style="width: 20px; flex: 0 50px;">b</div>
+  <div style="width: 20px; min-height: 0; flex: 0 10px;">a</div>
+  <div style="width: 20px; min-height: 0; flex: 0 50px;">b</div>
 </div>
 </body></html>`, 800)
 
