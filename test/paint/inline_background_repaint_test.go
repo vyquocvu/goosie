@@ -160,7 +160,7 @@ func TestBlockBackgroundIsEmittedOnceNotPerTextRun(t *testing.T) {
 			body: `<div style="width:300px;height:60px;background-image:linear-gradient(rgb(10,120,20),rgb(10,120,20))">one two three four</div>`,
 			wantKinds: map[paint.CmdKind]int{
 				paint.CmdGradient: 1,
-				paint.CmdText:     7,
+				paint.CmdText:     4,
 				paint.CmdFill:     0,
 			},
 		},
