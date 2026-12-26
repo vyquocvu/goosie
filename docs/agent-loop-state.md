@@ -58,7 +58,8 @@
 | 11 | `5845f7a` | `internal/engine/computed_style.go` (CSSOM relayout early-out) | `flushCSSOMStyles(true)` returned early when `cssomRevision` matched a prior `flushCSSOMStyles(false)` call even with `layoutDirty=true` | Flipped `TestCSSOMGeneratedImportUsesCSSFetchAndCSPGuards` (allowed+blocked) FAIL→PASS; `internal/engine` + `archtest` PASS |
 | 12 | `0d385ca` | `internal/dom/node.go` (stylesheet attr seq) | `SetAttribute`, `SetAttributeNSNull`, and `RemoveAttribute` never called `MarkStylesheetDirty()` for `<link>`/`<style>` attribute changes (`disabled`/`rel`/`href`/`media`/`type`), leaving `cssom_overlay` cache stale | `internal/dom` + `internal/engine` + `archtest` PASS; `TestLinkDisabledToggleAfterLoadUnapplies` still fails downstream (logged) |
 | 13 | `9ef5836` | `test/layout/height_percent_test.go` | `TestPercentageHeightWithAutoParentIsAuto` omitted `<!doctype html>`, running in quirks mode where Chrome resolves `height:100%` to `800px` instead of content height (`18px` in standards mode) | All 3 `TestPercentage*` tests PASS |
-| 14 | pending | `test/engine/{glyphmetrics,external_script}_test.go` | Reconciled 2 stale expectations: `FontSlot` defaults (`67fc999`) and `defer,DOMContentLoaded,timeout` startup order (`docs/wpt-known-tradeoffs.md`) | Both tests FAIL → **PASS** |
+| 14 | `ff4839c` | `test/engine/{glyphmetrics,external_script}_test.go` | Reconciled 2 stale expectations: `FontSlot` defaults (`67fc999`) and `defer,DOMContentLoaded,timeout` startup order (`docs/wpt-known-tradeoffs.md`) | Both tests FAIL → **PASS** |
+| 15 | pending | `test/paint/scroll_layer_alignment_test.go` | `findCardRectAndGlyph` captured the first `CmdText` in the whole display list (`NormalBox`) instead of waiting for `hasFill` (`FixedBar`) | `TestPositionFixedStaysPinnedToViewportScroll` + all 5 scroll paint tests **PASS** |
 
 ## Blocked / Deferred
 

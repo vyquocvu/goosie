@@ -93,7 +93,7 @@ func findCardRectAndGlyph(t *testing.T, list *paint.List, bg frame.Color) (frame
 			fill = cmd.Rect
 			hasFill = true
 		}
-		if cmd.Kind == paint.CmdText && len(cmd.Text.Glyphs) > 0 && !hasGlyph {
+		if hasFill && cmd.Kind == paint.CmdText && len(cmd.Text.Glyphs) > 0 && !hasGlyph {
 			g := cmd.Text.Glyphs[0]
 			glyph = frame.Point{X: g.X, Y: g.Y}
 			hasGlyph = true
