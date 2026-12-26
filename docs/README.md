@@ -16,6 +16,7 @@ Cập nhật: 2026-11-28.
 | [`verification/README.md`](verification/README.md) | Quy trình xác minh một thay đổi, launcher, chính sách commit. |
 | [`verification/reliability-checklist.md`](verification/reliability-checklist.md) | Checklist theo đặc điểm diff. |
 | [`verification/feature-map.md`](verification/feature-map.md) | Journey và bề mặt cần bằng chứng riêng. |
+| [`wpt-known-tradeoffs.md`](wpt-known-tradeoffs.md) | Tradeoff WPT đã biết; hiện ghi nhận mâu thuẫn thứ tự `DOMContentLoaded` với timer từ defer script. |
 | [`qa-test-catalog.md`](qa-test-catalog.md) | 339 case kiểm thử, mỗi case có trạng thái và lệnh chạy. Được `test/qc` đọc. |
 | [`qa-test-plan.md`](qa-test-plan.md) | Kế hoạch QA và định nghĩa xong. |
 | [`qa-open-defects.json`](qa-open-defects.json) | Registry defect. Được `scripts/rc-sweep.sh` đọc. |
