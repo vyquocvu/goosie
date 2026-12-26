@@ -407,11 +407,11 @@
   {
     "id": "GOOSIE-COLLAPSE-001",
     "priority": "P3",
-    "status": "open",
+    "status": "closed",
     "owner": "needs a task",
     "summary": "`visibility: collapse` is treated as `hidden`, so a table row or column that should collapse keeps its box and its share of the table grid.",
     "evidence": "GOOSIE-COLLAPSE-001 - registered from TASK-044 §5.9, which ships the simplification and says so in the code comment at `internal/paint/builder_box.go` (\"`collapse` is treated as hidden here; table-part collapse is out of scope\"). Per CSS 2.1 / UI, `collapse` on a row, rowgroup or column removes it from the table's width/height distribution (adjacent borders and half-borders merge), which is observably different from `hidden`; a box that only stops painting still occupies its cells. **Integrator note on evidence quality: not measured by me** - no Chromium anchor for a collapsed row exists in this repo and no oracle asserts either behaviour, so the size of the gap is unquantified. Priority P3 for that reason, not because the difference is small. What closing needs: a Chromium-measured collapsed-row fixture, then a decision on whether to implement table-part collapse or record it as out of scope for the release with the roadmap item named.",
-    "closed_by": ""
+    "closed_by": "test/layout/table_visibility_collapse_test.go (TestTableVisibilityCollapseRowAndGroup, TestTableVisibilityCollapseColumn)"
   },
   {
     "id": "GOOSIE-CONTENTVIS-001",

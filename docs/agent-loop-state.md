@@ -33,10 +33,10 @@
 2. **Perf (`PROJECT.md` / `internal/engine/style_diff.go`)**: Replace `reflect.DeepEqual` in `interactiveLayoutChanged` with `layoutStyleEqual` + pseudo object style refresh so paint-only pseudo-element changes (`:hover::before { color: ... }`) don't trigger full layout rebuilds.
 3. **Perf (`PROJECT.md` / `internal/engine/refresh.go`)**: Audit `Session.Refresh`, `RefreshNode`, and scroll-only plan handling; implement incremental subtree/paint-only path where safe and measurable by `test/gate`.
 4. **P1 (`GOOSIE-LIVE-001`)**: Verify whether `constructXHR` fix in `5e30779` resolved `straitstimes.com` / `zara.com` and inspect remaining `BLANK_OUTPUT` (`apnews.com`, `euronews.com`).
-5. **P3 (`GOOSIE-COLLAPSE-001`)**: Support `visibility: collapse` on table rows/columns properly.
+5. **P2 (`GOOSIE-GCSPSEUDO-001`)**: Inspect and close remaining `getComputedStyle(el, pseudoElement)` gaps against Chrome.
 6. **P2 (`GOOSIE-SHORTHANDWIDE-001`)**: Fix remaining CSS-wide keywords in shorthands.
-7. **P2 (`GOOSIE-GCSPSEUDO-001`)**: Close remaining `getComputedStyle(el, pseudoElement)` gaps.
-8. **P2 (`GOOSIE-CSSSTYLEDECLARATION-001` / `GOOSIE-CSSOMMUTATION-001`)**: Close CSSOM gaps measured against Chrome.
+7. **P2 (`GOOSIE-CSSSTYLEDECLARATION-001` / `GOOSIE-CSSOMMUTATION-001`)**: Close CSSOM gaps measured against Chrome.
+8. **P2 (`GOOSIE-STRUCTUREDCLONE-001`)**: Close remaining `structuredClone` gaps measured against Chrome.
 9. **P2 (`GOOSIE-CONTROLWIDTH-001` / `GOOSIE-CONTROLINTERIOR-001`)**: Verify and close any remaining form-control parity gaps.
 10. **Docs sync (`README.md`, `PROJECT.md`)**: Ensure `go.mod`, engine capabilities, and status match reality.
 
@@ -46,7 +46,8 @@
 | --- | --- | --- | --- | --- |
 | 0 | `a04ec5c` | Boot | Baseline captured | archtest PASS, gate PASS, WarmScroll 9.94ms/0 alloc, ColdScrollBurst 15.30ms/83 alloc, open: 47 (P0:0 P1:3 P2:33 P3:11) |
 | 1 | `4432537` | `GOOSIE-DECOLONGHAND-001` | `copyProperty` in `internal/style/style.go` omitted `text-decoration-line` and `text-underline-offset` for CSS-wide keywords; longhand & paint halves already existed & pass | Open defects 47→46 (P2: 33→32); `TestTextDecoration*` PASS (-race), `archtest` PASS (-race) |
-| 2 | pending | `GOOSIE-IMAGEINPUT-001` | Registry drift: `input[type=image]` fetch, sizing, and paint already implemented and verified by engine/layout/paint test suites | Open defects 46→45 (P2: 32→31); `TestImageInput*` PASS across `test/engine`, `test/layout`, `test/paint` |
+| 2 | `7de961d` | `GOOSIE-IMAGEINPUT-001` | Registry drift: `input[type=image]` fetch, sizing, and paint already implemented and verified by engine/layout/paint test suites | Open defects 46→45 (P2: 32→31); `TestImageInput*` PASS across `test/engine`, `test/layout`, `test/paint` |
+| 3 | pending | `GOOSIE-COLLAPSE-001` | Table row/rowgroup/column `visibility: collapse` already implemented in `internal/layout/table.go` without dedicated layout test; added Chrome-verified regression tests | Open defects 45→44 (P3: 11→10); `TestTableVisibilityCollapse*` PASS, `archtest` PASS |
 
 ## Blocked / Deferred
 
