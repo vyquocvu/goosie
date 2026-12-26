@@ -28,7 +28,7 @@ func TestPercentageHeightResolvesAgainstParentHeight(t *testing.T) {
 }
 
 func TestPercentageHeightWithAutoParentIsAuto(t *testing.T) {
-	arena := sessionH(t, `<html><body style="margin: 0;">
+	arena := sessionH(t, `<!doctype html><html><body style="margin: 0;">
 <div style="height: 100%;">
   <p style="margin: 0;">One line</p>
 </div>
