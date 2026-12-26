@@ -35,7 +35,7 @@ func slotFor(t *testing.T, html, tag string) frame.FontSlot {
 
 func TestFamilyDefaultsToSerif(t *testing.T) {
 	got := slotFor(t, `<html><body><p>text</p></body></html>`, "p")
-	if want := (frame.FontSlot{Family: frame.FontTimes}); got != want {
+	if want := (frame.FontSlot{Family: frame.FontTimes, Palette: "normal", SizeAdjust: 1, SizeAdjustSet: true}); got != want {
 		t.Errorf("default slot = %+v, want %+v", got, want)
 	}
 }

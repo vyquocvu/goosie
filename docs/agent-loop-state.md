@@ -51,7 +51,8 @@
 | 4 | `1c3801e` | `GOOSIE-CSSSTYLEDECLARATION-001` (4) | `inlineStyleDeclaration.Get` returned `""` for unknown properties while Chrome and `ruleStyleDeclaration.Get` return `undefined` (and `""` only for supported properties) | `TestCSSStyleDeclarationAbsentNamedReadsMatchChrome` + `Style|CSSOM` + `archtest` PASS |
 | 5 | `f7faf6e` | `GOOSIE-SHORTHANDWIDE-001` (border*) | `specialWideHandling` returned `true` for `border`/`border-top`/`border-right`/`border-bottom`/`border-left`, bypassing `applyWideKeyword`, and `copyProperty` omitted those 5 cases | `TestBorderShorthandsWideKeywords` + all `TestBorder*` + `internal/style` + `archtest` PASS |
 | 6 | `1ea8474` | `GOOSIE-SHORTHANDWIDE-001` (outline/logical border) | `copyProperty` in `internal/style/style.go` omitted `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset`, `border-block`, and `border-inline` | `TestOutlineAndLogicalBorderWideKeywords` + `internal/style` + `archtest` PASS |
-| 7 | pending | Docs sync (`README.md`) | `README.md` listed Go 1.25 (vs `go.mod` Go 1.27), called engine static-only, and omitted `toolbar` from import chain | Synced `README.md` with `go.mod` and `PROJECT.md` |
+| 7 | `c016fcd` | Docs sync (`README.md`) | `README.md` listed Go 1.25 (vs `go.mod` Go 1.27), called engine static-only, and omitted `toolbar` from import chain | Synced `README.md` with `go.mod` and `PROJECT.md` |
+| 8 | pending | `test/style` (4 stale assertions) | Updated 4 pre-existing assertions that drifted behind `67fc999`/`5e30779` and CSS Display 3 (`position: absolute` blockifies in Chrome) | Entire `test/style` suite: 4 FAIL → **0 FAIL** (PASS in 2.95s), `archtest` PASS |
 
 ## Blocked / Deferred
 

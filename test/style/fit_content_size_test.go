@@ -1,6 +1,10 @@
 package style_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/vyquocvu/goosie/internal/style"
+)
 
 func TestFitContentOnMinAndMaxSizes(t *testing.T) {
 	s := styleFor(t, `<html><body><main class="p"></main></body></html>`,
@@ -14,8 +18,8 @@ func TestFitContentOnMinAndMaxSizes(t *testing.T) {
 	if s.MaxHeight != -1 {
 		t.Errorf("MaxHeight = %v, want -1 (fit-content behaves as max-content on max-*)", s.MaxHeight)
 	}
-	if s.MinWidth != 0 || !s.MinWidthAuto {
-		t.Errorf("MinWidth=%v MinWidthAuto=%v, want 0 and true (fit-content behaves as min-content on min-*)", s.MinWidth, s.MinWidthAuto)
+	if s.MinWidth != 0 || s.MinWidthAuto || s.MinWidthIntrinsic != style.IntrinsicSizeFitContent {
+		t.Errorf("MinWidth=%v MinWidthAuto=%v MinWidthIntrinsic=%v, want 0, false, fit-content", s.MinWidth, s.MinWidthAuto, s.MinWidthIntrinsic)
 	}
 	if s.MinHeight != 0 || !s.MinHeightAuto {
 		t.Errorf("MinHeight=%v MinHeightAuto=%v, want 0 and true (fit-content behaves as min-content on min-*)", s.MinHeight, s.MinHeightAuto)

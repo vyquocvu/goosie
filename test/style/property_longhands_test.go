@@ -170,8 +170,8 @@ func TestPerSideBorderShorthand(t *testing.T) {
 	if s.BorderLeftWidth != 5 {
 		t.Errorf("BorderLeftWidth = %v, want 5", s.BorderLeftWidth)
 	}
-	if s.BorderRightWidth != 0 || s.BorderBottomWidth != 0 {
-		t.Errorf("untouched sides = (%v,%v), want both 0", s.BorderRightWidth, s.BorderBottomWidth)
+	if used := s.UsedBorderWidths(); used[1] != 0 || used[2] != 0 {
+		t.Errorf("untouched used sides = (%v,%v), want both 0", used[1], used[2])
 	}
 }
 
