@@ -62,7 +62,8 @@
 | 15 | `88d8426` | `test/paint/scroll_layer_alignment_test.go` | `findCardRectAndGlyph` captured the first `CmdText` in the whole display list (`NormalBox`) instead of waiting for `hasFill` (`FixedBar`) | `TestPositionFixedStaysPinnedToViewportScroll` + all 5 scroll paint tests **PASS** |
 | 16 | `f7aed87` | `internal/layout/inline.go` (form control baseline) | Text `<input>` hit `objectBaseline`, setting `below=0` and adding an extra 4px strut (`30px` vs Chrome's `26px`) | `TestLoneControlDoesNotGainTheStrutAgain` + all `TestAtomicOnlyLine*` + `internal/layout` + `archtest` **PASS** |
 | 17 | `d897859` | `internal/layout/block.go` (flex auto min-width) | `layoutFlexRow` never capped automatic minimum width (`MinWidthAuto`) by `max-width` per CSS Flexbox §4.5 (`48px` vs Chrome's `40px`) | `TestFlexMeasuredItemHonorsMaxWidth` + `TestFlexMeasuredItemHonorsMinWidth` + `internal/layout` + `archtest` **PASS** |
-| 18 | pending | `test/layout/flex_measured_minwidth_test.go` | `TestFlexColumnDeclaredBasisWinsOverMeasure` omitted `min-height: 0`; Chrome returns `18px` (content min) without it and `10px` with it | `TestFlexColumnDeclaredBasisWinsOverMeasure` FAIL → **PASS** |
+| 18 | `8353443` | `test/layout/flex_measured_minwidth_test.go` | `TestFlexColumnDeclaredBasisWinsOverMeasure` omitted `min-height: 0`; Chrome returns `18px` (content min) without it and `10px` with it | `TestFlexColumnDeclaredBasisWinsOverMeasure` FAIL → **PASS** |
+| 19 | pending | `internal/layout/block.go` (`layoutFlexColumn`) | `minAutoMain` clamp loop ran only in `else if free > 0` and `else`, skipping `if free < 0` (`main.H=0` vs Chrome's `72px`) | **Entire `test/layout` suite: 0 FAIL** (0.92s), `internal/layout` + `archtest` **PASS** |
 
 ## Blocked / Deferred
 

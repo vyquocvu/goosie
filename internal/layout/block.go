@@ -4027,15 +4027,10 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 				}
 				free = leftover
 			}
-			for _, i := range line {
-				items[i].basis = max(items[i].basis, items[i].minAutoMain)
-				items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
-			}
-		} else {
-			for _, i := range line {
-				items[i].basis = max(items[i].basis, items[i].minAutoMain)
-				items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
-			}
+		}
+		for _, i := range line {
+			items[i].basis = max(items[i].basis, items[i].minAutoMain)
+			items[i].basis = clampFlexMainH(a, a.Get(items[i].id), items[i].basis, containerH)
 		}
 		for _, i := range line {
 			it := a.Get(items[i].id)
