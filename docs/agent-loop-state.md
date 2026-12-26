@@ -64,7 +64,8 @@
 | 17 | `d897859` | `internal/layout/block.go` (flex auto min-width) | `layoutFlexRow` never capped automatic minimum width (`MinWidthAuto`) by `max-width` per CSS Flexbox §4.5 (`48px` vs Chrome's `40px`) | `TestFlexMeasuredItemHonorsMaxWidth` + `TestFlexMeasuredItemHonorsMinWidth` + `internal/layout` + `archtest` **PASS** |
 | 18 | `8353443` | `test/layout/flex_measured_minwidth_test.go` | `TestFlexColumnDeclaredBasisWinsOverMeasure` omitted `min-height: 0`; Chrome returns `18px` (content min) without it and `10px` with it | `TestFlexColumnDeclaredBasisWinsOverMeasure` FAIL → **PASS** |
 | 19 | `e6f994c` | `internal/layout/block.go` (`layoutFlexColumn`) | `minAutoMain` clamp loop ran only in `else if free > 0` and `else`, skipping `if free < 0` (`main.H=0` vs Chrome's `72px`) | **Entire `test/layout` suite: 0 FAIL** (0.92s), `internal/layout` + `archtest` **PASS** |
-| 20 | pending | `internal/paint/builder_box.go` (`isCleanFadedGroup`) | `isCleanFadedGroup` rejected `z-index: auto` positioned descendants (`ok == true` from `zIndexOf`), breaking isolated opacity groups (`Groups() = 0`) | `TestTwoChildrenOneContainerGroup` + all 13 group/opacity/z-index paint tests + `internal/paint` + `archtest` **PASS** |
+| 20 | `50ebd85` | `internal/paint/builder_box.go` (`isCleanFadedGroup`) | `isCleanFadedGroup` rejected `z-index: auto` positioned descendants (`ok == true` from `zIndexOf`), breaking isolated opacity groups (`Groups() = 0`) | `TestTwoChildrenOneContainerGroup` + all 13 group/opacity/z-index paint tests + `internal/paint` + `archtest` **PASS** |
+| 21 | pending | `internal/style/style.go` (`input[type=color]`) | UA rule set `border: 1px solid #767676` instead of `border: 1px solid` (`currentcolor` = `rgb(0,0,0)` in Chrome) | `TestUAControlBorderStylesReachTheDisplayList` (`test/paint`) + `TestUAControlBevelPixelsAndSolidColorInput` (`test/raster`) + `archtest` **PASS** |
 
 ## Blocked / Deferred
 

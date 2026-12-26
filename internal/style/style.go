@@ -1157,7 +1157,7 @@ input[type=file], input[type=range], input[type=checkbox],
 input[type=radio], input[type=image] { border: 0; padding: 0; }
 input[type=file], input[type=checkbox], input[type=radio], input[type=image] { background-color: transparent; }
 input[type=button], input[type=submit], input[type=reset], button { background-color: light-dark(#efefef, #3b3b3b); padding: 1px 6px; border: 2px outset #767676; }
-input[type=color] { background-color: light-dark(#efefef, #3b3b3b); border: 1px solid #767676; padding: 1px 2px; }
+input[type=color] { background-color: light-dark(#efefef, #3b3b3b); border: 1px solid; padding: 1px 2px; }
 textarea { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); border: 1px solid rgb(118, 118, 118); padding: 2px; white-space: pre-wrap; }
 textarea[wrap="off" i] { white-space: pre; }
 select { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); border: 1px solid rgb(118, 118, 118); padding: 0; }
