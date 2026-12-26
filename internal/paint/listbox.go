@@ -43,6 +43,9 @@ func (b *Builder) paintSelectListBox() {
 	if panel.Empty() {
 		return
 	}
+	savedZPath := b.list.ZPath()
+	b.list.SetZPath("\xff")
+	defer b.list.SetZPath(savedZPath)
 	b.list.Append(DisplayCmd{Kind: CmdFill, Rect: panel, Color: ListboxPanelColor, Opacity: 1})
 	b.paintListBoxBorder(panel)
 
