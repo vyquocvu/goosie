@@ -1498,6 +1498,7 @@ func (n *Node) SetAttributeNSNull(name, value string) {
 			if n.Doc != nil && isQueryAttr(name) {
 				n.Doc.MarkQueryDirty()
 			}
+			n.markStylesheetAttrDirty(name)
 		}
 		return
 	}
@@ -1506,6 +1507,7 @@ func (n *Node) SetAttributeNSNull(name, value string) {
 	if n.Doc != nil && isQueryAttr(name) {
 		n.Doc.MarkQueryDirty()
 	}
+	n.markStylesheetAttrDirty(name)
 }
 
 func (n *Node) SetAttributeQualified(name, value string) {
@@ -1572,6 +1574,9 @@ func (n *Node) SetAttribute(name, value string) {
 			if n.Doc != nil && isQueryAttr(name) {
 				n.Doc.MarkQueryDirty()
 			}
+			if attributeChanged {
+				n.markStylesheetAttrDirty(name)
+			}
 			return
 		}
 	}
@@ -1591,6 +1596,17 @@ func (n *Node) SetAttribute(name, value string) {
 	}
 	if n.Doc != nil && isQueryAttr(name) {
 		n.Doc.MarkQueryDirty()
+	}
+	n.markStylesheetAttrDirty(name)
+}
+
+func (n *Node) markStylesheetAttrDirty(name string) {
+	if n == nil || n.Doc == nil || (n.Data != "link" && n.Data != "style") {
+		return
+	}
+	switch strings.ToLower(name) {
+	case "disabled", "rel", "href", "media", "type":
+		n.Doc.MarkStylesheetDirty()
 	}
 }
 
@@ -1779,6 +1795,7 @@ func (n *Node) RemoveAttribute(name string) {
 			if strings.EqualFold(name, "value") {
 				n.SyncInputControlValueFromAttribute()
 			}
+			n.markStylesheetAttrDirty(name)
 			if n.Doc != nil && isQueryAttr(name) {
 				n.Doc.MarkQueryDirty()
 			}
