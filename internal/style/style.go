@@ -444,6 +444,8 @@ type ComputedStyle struct {
 	MaskPosition             string
 	WillChange               string
 	FontFamilyRaw            string
+	fontFallbacks            string
+	fontFallbacksReady       bool
 	Lang                     string
 	CustomFamily             string
 	FontStyleRaw             string
@@ -902,6 +904,10 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 	if cs == nil {
 		return frame.FontSlot{}
 	}
+	fallbacks := cs.fontFallbacks
+	if !cs.fontFallbacksReady {
+		fallbacks = fontSlotFallbacks(cs.FontFamilyRaw)
+	}
 	slot := frame.FontSlot{
 		Family:        cs.FontFamily,
 		Bold:          cs.FontWeight >= WeightBold,
@@ -909,7 +915,7 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 		Light:         cs.FontWeight > 0 && cs.FontWeight < WeightNormal,
 		CustomIdx:     cs.CustomFontIdx,
 		Lang:          cs.Lang,
-		Fallbacks:     fontSlotFallbacks(cs.FontFamilyRaw),
+		Fallbacks:     fallbacks,
 		Palette:       cs.FontPaletteUsed,
 		SizeAdjust:    cs.fontSizeScale,
 		SizeAdjustSet: cs.fontSizeScaleSet && (cs.CustomFontIdx != 0 || !cs.fontSizeScaleDescriptor),
@@ -917,32 +923,44 @@ func (cs *ComputedStyle) FontSlot() frame.FontSlot {
 	if cs.Rare != nil {
 		slot.Kerning = cs.Rare.FontKerning
 		slot.Features = cs.Rare.FontFeatureSettings
-		slot.VariantPosition = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantPosition))
-		slot.VariantEmoji = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantEmoji))
+		if cs.Rare.FontVariantPosition != "" {
+			slot.VariantPosition = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantPosition))
+		}
+		if cs.Rare.FontVariantEmoji != "" {
+			slot.VariantEmoji = strings.ToLower(strings.TrimSpace(cs.Rare.FontVariantEmoji))
+		}
 		if cs.Rare.FontSynthesisPosition == "none" || cs.Rare.FontSynthesis == "none" {
 			slot.NoPositionSynthesis = true
 		}
 	}
-	if slot.Palette == "" {
-		lower := strings.ToLower(strings.TrimSpace(cs.FontPalette))
-		switch lower {
+	if slot.Palette == "" && cs.FontPalette != "" {
+		switch cs.FontPalette {
 		case "normal", "light", "dark":
-			slot.Palette = lower
+			slot.Palette = cs.FontPalette
+		default:
+			lower := strings.ToLower(strings.TrimSpace(cs.FontPalette))
+			if lower == "normal" || lower == "light" || lower == "dark" {
+				slot.Palette = lower
+			}
 		}
 	}
 	return slot
 }
 
 func fontSlotFallbacks(raw string) string {
-	if strings.TrimSpace(raw) == "" {
+	if raw == "" || strings.TrimSpace(raw) == "" {
 		return ""
 	}
-	var out []string
+	if !strings.ContainsRune(raw, ',') {
+		return normalizeFontName(raw)
+	}
+	var buf [8]string
+	out := buf[:0]
 	var quote byte
 	start := 0
 	flush := func(end int) {
 		name := normalizeFontName(raw[start:end])
-		if name != "" {
+		if name != "" && len(out) < 8 {
 			out = append(out, name)
 		}
 	}
@@ -963,9 +981,6 @@ func fontSlotFallbacks(raw string) string {
 		}
 	}
 	flush(len(raw))
-	if len(out) > 8 {
-		out = out[:8]
-	}
 	joined := strings.Join(out, ",")
 	if len(joined) > 256 {
 		joined = joined[:256]
@@ -2274,7 +2289,7 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 	if r == nil || r.index == nil || doc == nil {
 		return out, false
 	}
-	if !r.hasFullResolve || styles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 || r.index.hasHas {
+	if !r.hasFullResolve || styles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
 		return out, false
 	}
 	r.mu.Lock()
@@ -2316,6 +2331,11 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 			return
 		}
 		recompute := force || n.StyleDirty || nodeHasHasCandidate(r.index, n)
+		onlyHasCheck := recompute && !force && !n.StyleDirty
+		var prevStyle *ComputedStyle
+		if onlyHasCheck && n.Element() {
+			prevStyle = styles[n.ID]
+		}
 		if recompute {
 			out.Visited++
 			if n.Element() {
@@ -2353,10 +2373,14 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 			return
 		}
 		childForce := recompute
+		if onlyHasCheck && !r.index.hasHasNonSubject && prevStyle != nil && reflect.DeepEqual(prevStyle, styles[n.ID]) {
+			childForce = false
+		}
+		hasDirtyChild := false
 		if !childForce && r.index.hasHas && r.index.hasSiblingCombinator {
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				if c.StyleDirty {
-					childForce = true
+					hasDirtyChild = true
 					break
 				}
 			}
@@ -2380,6 +2404,9 @@ func (r *Resolver) ResolveViewportIncrementalDelta(doc *dom.Document, vp Viewpor
 			}
 			forceChild := childForce || siblingDirty
 			if !forceChild && !c.StyleDirty && !c.ChildStyleDirty {
+				if hasDirtyChild && nodeHasHasCandidate(r.index, c) {
+					walk(c, false)
+				}
 				continue
 			}
 			wasDirty := c.StyleDirty
@@ -2405,7 +2432,7 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 	if r == nil || r.index == nil || doc == nil {
 		return nil, nil, 0, false
 	}
-	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 || r.index.hasHas {
+	if !r.hasFullResolve || prevStyles == nil || doc.FullStyleDirty || r.lastDoc != doc || r.lastViewport != vp || r.lastFonts != fonts || r.lastTargetID != doc.TargetID || len(doc.RegisteredProperties()) > 0 {
 		styles := r.ResolveViewport(doc, vp, fonts)
 		pseudos := r.ResolvePseudoElements(doc, styles, fonts)
 		return styles, pseudos, len(styles), false
@@ -2415,7 +2442,7 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 	if !doc.Node.StyleDirty && !doc.Node.ChildStyleDirty {
 		return prevStyles, prevPseudos, 0, true
 	}
-	result := make(map[dom.NodeID]*ComputedStyle, len(prevStyles)+32)
+	result := make(map[dom.NodeID]*ComputedStyle, len(prevStyles)+16)
 	for k, v := range prevStyles {
 		result[k] = v
 	}
@@ -2434,6 +2461,11 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 			return
 		}
 		recompute := force || n.StyleDirty || nodeHasHasCandidate(r.index, n)
+		onlyHasCheck := recompute && !force && !n.StyleDirty
+		var prevStyle *ComputedStyle
+		if onlyHasCheck && n.Element() {
+			prevStyle = result[n.ID]
+		}
 		if recompute {
 			visited++
 			if n.Element() {
@@ -2458,10 +2490,14 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 			return
 		}
 		childForce := recompute
+		if onlyHasCheck && !r.index.hasHasNonSubject && prevStyle != nil && reflect.DeepEqual(prevStyle, result[n.ID]) {
+			childForce = false
+		}
+		hasDirtyChild := false
 		if !childForce && r.index.hasHas && r.index.hasSiblingCombinator {
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				if c.StyleDirty {
-					childForce = true
+					hasDirtyChild = true
 					break
 				}
 			}
@@ -2484,6 +2520,9 @@ func (r *Resolver) ResolveViewportIncremental(doc *dom.Document, vp Viewport, fo
 			}
 			forceChild := childForce || siblingDirty
 			if !forceChild && !c.StyleDirty && !c.ChildStyleDirty {
+				if hasDirtyChild && nodeHasHasCandidate(r.index, c) {
+					walk(c, false)
+				}
 				continue
 			}
 			wasDirty := c.StyleDirty
@@ -3300,6 +3339,8 @@ func resetQuirksTableFont(cs *ComputedStyle) {
 	cs.FontSize = base.FontSize
 	cs.FontFamily = base.FontFamily
 	cs.FontFamilyRaw = base.FontFamilyRaw
+	cs.fontFallbacks = base.fontFallbacks
+	cs.fontFallbacksReady = base.fontFallbacksReady
 	cs.Lang = base.Lang
 	cs.CustomFamily = base.CustomFamily
 	cs.FontWeight = base.FontWeight
@@ -4837,6 +4878,8 @@ func inheritFromParent(cs *ComputedStyle, parent *ComputedStyle) {
 	cs.rootFontSize = parent.rootFontSize
 	cs.FontFamily = parent.FontFamily
 	cs.FontFamilyRaw = parent.FontFamilyRaw
+	cs.fontFallbacks = parent.fontFallbacks
+	cs.fontFallbacksReady = parent.fontFallbacksReady
 	cs.Lang = parent.Lang
 	cs.CustomFamily = parent.CustomFamily
 	cs.FontWeight = parent.FontWeight
@@ -6415,6 +6458,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = parseFontFamily(value, fonts)
 		cs.FontFamilyRaw = strings.TrimSpace(value)
+		cs.fontFallbacks = fontSlotFallbacks(cs.FontFamilyRaw)
+		cs.fontFallbacksReady = true
 		if author && strings.TrimSpace(value) != "" && !hasMixedCSSWideKeyword(parsed) {
 			cs.firstLineSpecified |= firstLineFontFamily
 		}
@@ -9759,6 +9804,8 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 		cs.FontSize = 13
 		cs.FontFamily, cs.CustomFamily = parseFontFamily("sans-serif", fonts)
 		cs.FontFamilyRaw = "sans-serif"
+		cs.fontFallbacks = "sans-serif"
+		cs.fontFallbacksReady = true
 		return firstLineFontShorthandMask, true
 	}
 	parts := css.SplitFontTokens(canonical)
@@ -9865,6 +9912,8 @@ func parseFontShorthand(cs *ComputedStyle, v string, parentFontSize, rootFontSiz
 	}
 	cs.FontFamily, cs.CustomFamily = parseFontFamily(fam, fonts)
 	cs.FontFamilyRaw = fam
+	cs.fontFallbacks = fontSlotFallbacks(fam)
+	cs.fontFallbacksReady = true
 	return firstLineFontShorthandMask, true
 }
 
@@ -10845,6 +10894,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "font-family":
 		cs.FontFamily, cs.CustomFamily = src.FontFamily, src.CustomFamily
 		cs.FontFamilyRaw = src.FontFamilyRaw
+		cs.fontFallbacks = src.fontFallbacks
+		cs.fontFallbacksReady = src.fontFallbacksReady
 		cs.Lang = src.Lang
 	case "font-size":
 		cs.FontSize = src.FontSize

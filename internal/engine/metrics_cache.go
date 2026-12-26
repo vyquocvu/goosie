@@ -24,9 +24,9 @@ const (
 )
 
 type faceGlyphCache struct {
-	// ascii stores advance+1 for runes 0..127 (0 means uncached).
 	ascii      [128]int32
 	nonASCII   map[rune]int32
+	kern       map[uint64]int32
 	line       [3]int32
 	hasLine    bool
 	xheight    int32
@@ -132,10 +132,68 @@ func (c *cachedMetrics) SynthesizePosition(sizePx int32, text string, slot frame
 }
 
 func (c *cachedMetrics) PairAdvanceFixed(sizePx int32, prev, curr rune, slot frame.FontSlot) int32 {
-	if km, ok := c.base.(layout.KernMetrics); ok {
-		return km.PairAdvanceFixed(sizePx, prev, curr, slot)
+	km, ok := c.base.(layout.KernMetrics)
+	if !ok {
+		return 0
 	}
-	return 0
+	f := c.faceFor(sizePx, slot)
+	k := (uint64(uint32(prev)) << 32) | uint64(uint32(curr))
+	if f.kern != nil {
+		if v, hit := f.kern[k]; hit {
+			return v
+		}
+	}
+	v := km.PairAdvanceFixed(sizePx, prev, curr, slot)
+	if len(f.kern) < 4096 {
+		if f.kern == nil {
+			f.kern = make(map[uint64]int32, 64)
+		}
+		f.kern[k] = v
+	}
+	return v
+}
+
+func (c *cachedMetrics) MeasureASCIIWordFixed(sizePx int32, word string, slot frame.FontSlot) (int64, bool) {
+	f := c.faceFor(sizePx, slot)
+	km, hasKern := c.base.(layout.KernMetrics)
+	var sum int64
+	var prev rune
+	for i := 0; i < len(word); i++ {
+		b := word[i]
+		if b >= 128 {
+			return 0, false
+		}
+		v := f.ascii[b]
+		if v == 0 {
+			v = c.base.GlyphAdvanceFixed(sizePx, rune(b), slot)
+			f.ascii[b] = v + 1
+		} else {
+			v--
+		}
+		sum += int64(v)
+		r := rune(b)
+		if hasKern && prev != 0 {
+			k := (uint64(uint32(prev)) << 32) | uint64(uint32(r))
+			var kv int32
+			if f.kern != nil {
+				var hit bool
+				kv, hit = f.kern[k]
+				if !hit {
+					kv = km.PairAdvanceFixed(sizePx, prev, r, slot)
+					if len(f.kern) < 4096 {
+						f.kern[k] = kv
+					}
+				}
+			} else {
+				kv = km.PairAdvanceFixed(sizePx, prev, r, slot)
+				f.kern = make(map[uint64]int32, 64)
+				f.kern[k] = kv
+			}
+			sum += int64(kv)
+		}
+		prev = r
+	}
+	return sum, true
 }
 
 func (c *cachedMetrics) LineMetrics(sizePx int32, slot frame.FontSlot) (int32, int32, int32) {

@@ -2655,7 +2655,7 @@ func matchHasCompiled(compiled *pseudoCompiled, n *dom.Node, ix *SiblingIndex) b
 			}
 			matched := matchHasSelector(a.sel, a.combinator, n, ix)
 			if ix.hasCache == nil {
-				ix.hasCache = make(map[hasCacheKey]bool)
+				ix.hasCache = make(map[hasCacheKey]bool, 64)
 			}
 			ix.hasCache[key] = matched
 			if matched {
@@ -2670,16 +2670,38 @@ func matchHasCompiled(compiled *pseudoCompiled, n *dom.Node, ix *SiblingIndex) b
 	return false
 }
 
+func walkHasDescendantCond(root *dom.Node, conds []Condition, ix *SiblingIndex) bool {
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if !child.Element() {
+			continue
+		}
+		if matchConditions(conds, child, ix) {
+			return true
+		}
+		if walkHasDescendantCond(child, conds, ix) {
+			return true
+		}
+		if child.Data == "slot" {
+			for _, assigned := range child.AssignedNodes() {
+				if assigned.Element() && (matchConditions(conds, assigned, ix) || walkHasDescendantCond(assigned, conds, ix)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingIndex) bool {
 	if n == nil || !n.Element() || len(sel.Parts) == 0 {
 		return false
 	}
-	visit := func(candidate *dom.Node) bool {
-		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
-	}
 	if ix != nil && ix.shadowStyle && n.ShadowRoot != nil {
 		if combinator == '+' || combinator == '~' {
 			return false
+		}
+		visit := func(candidate *dom.Node) bool {
+			return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
 		}
 		if combinator == '>' && len(sel.Parts) == 1 {
 			return walkHasShadowChildren(n.ShadowRoot, visit)
@@ -2723,7 +2745,14 @@ func matchHasSelector(sel Selector, combinator byte, n *dom.Node, ix *SiblingInd
 				}
 			}
 			return false
+		default:
+			if combinator == ' ' || combinator == 0 {
+				return walkHasDescendantCond(n, conds, ix)
+			}
 		}
+	}
+	visit := func(candidate *dom.Node) bool {
+		return candidate != nil && candidate.Element() && matchRelativeParts(sel.Parts, len(sel.Parts)-1, candidate, n, combinator, ix)
 	}
 	switch combinator {
 	case '+':
@@ -2780,17 +2809,20 @@ func walkHasShadowChildren(root *dom.ShadowRoot, visit func(*dom.Node) bool) boo
 }
 
 func walkHasCandidate(root *dom.Node, visit func(*dom.Node) bool) bool {
-	if root == nil {
+	if root == nil || !root.Element() {
 		return false
 	}
 	if visit(root) {
 		return true
 	}
 	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if !child.Element() {
+			continue
+		}
 		if walkHasCandidate(child, visit) {
 			return true
 		}
-		if child.Element() && child.Data == "slot" {
+		if child.Data == "slot" {
 			for _, assigned := range child.AssignedNodes() {
 				if walkHasCandidate(assigned, visit) {
 					return true

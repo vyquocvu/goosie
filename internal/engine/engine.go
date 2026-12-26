@@ -992,6 +992,7 @@ func (s *Session) bindJSRuntime(doc *dom.Document) {
 			s.runModuleScripts(runtime, root, documentURL, maxExternalScripts, time.Now().Add(ScriptFetchBudget))
 		})
 		s.jsRT.SetComputedStyleProvider(s.computedStyleValues)
+		s.jsRT.SetComputedStyleOnlyProvider(s.computedStyleOnlyValues)
 		s.jsRT.SetComputedStyleMapProvider(s.computedStyleMapValues)
 		s.jsRT.SetStaticComputedStyleProvider(s.staticComputedStyleValues)
 		s.jsRT.SetScrollSnapTypeProvider(s.staticScrollSnapType)
@@ -2086,7 +2087,7 @@ func (s *Session) loadParserDataImages(doc *dom.Document) {
 	s.initImageMaps()
 	var refs []imgRef
 	attempted := map[string]bool{}
-	_, _ = walkDocument(doc, func(n *dom.Node) error {
+	_ = walkDocumentNoStats(doc, nil, func(n *dom.Node) error {
 		if !n.Element() || (n.Data != "img" && !dom.IsImageInput(n)) {
 			return nil
 		}
@@ -2129,7 +2130,7 @@ func (s *Session) collectImageRefs() []imgRef {
 	seenGeneratedURLs := make(map[string]bool)
 	var uniq []string
 	seen := make(map[string]bool)
-	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
+	_ = walkDocumentNoStats(s.Doc, nil, func(n *dom.Node) error {
 		if !n.Element() {
 			return nil
 		}
@@ -2926,7 +2927,7 @@ func (s *Session) updateImgSourceSizesLocked() {
 		return
 	}
 	clear(s.sourceNatural)
-	_, _ = walkDocument(s.Doc, func(n *dom.Node) error {
+	_ = walkDocumentNoStats(s.Doc, &s.cssomWalkScratch, func(n *dom.Node) error {
 		if n.Element() && (n.Data == "img" || dom.IsImageInput(n)) {
 			candidate := resolveImgSource(n, s.viewportW, float32(s.dpr))
 			if candidate.W > 0 && candidate.H > 0 {
@@ -4361,10 +4362,10 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	s.focusStylePending = false
 	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && (s.Doc == nil || !s.Doc.FullStyleDirty) && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
 		s.fixupHiddenFocus()
-		s.jsRT.ApplyInitialScrollSnaps()
-		return true
+		return s.jsRT.ApplyInitialScrollSnaps() || canvasChanged
 	}
 	restyleStart := time.Now()
+	visits := s.workCounts.styleNodeVisits.Load()
 	layouts := s.workCounts.layoutBuilds.Load()
 	if err := s.RestyleAndReflow(viewportW); err != nil {
 		return false
@@ -4376,7 +4377,6 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		if err := s.Reflow(viewportW); err != nil {
 			return false
 		}
-		layouts = s.workCounts.layoutBuilds.Load()
 	}
 	if layoutPending && s.workCounts.layoutBuilds.Load() == layouts {
 		if err := s.Reflow(viewportW); err != nil {
@@ -4386,8 +4386,8 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	if layoutPending {
 		s.clearScriptImgsLayoutPending()
 	}
-	s.jsRT.ApplyInitialScrollSnaps()
-	return true
+	snapped := s.jsRT.ApplyInitialScrollSnaps()
+	return s.workCounts.styleNodeVisits.Load() != visits || s.workCounts.layoutBuilds.Load() != layouts || canvasChanged || animChanged || layoutPending || snapped
 }
 
 func (s *Session) RestyleAndReflow(viewportW float32) error {

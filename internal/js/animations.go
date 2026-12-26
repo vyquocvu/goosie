@@ -430,7 +430,7 @@ func parseTimingOptions(r *Runtime, v goja.Value) (duration, delay, endDelay tim
 func (r *Runtime) createAnimationObject(reg *animRegistry, nid int, kf []css.KeyframeStop, optionsVal goja.Value) goja.Value {
 	duration, delay, endDelay, iterCount, direction, fill, easing := parseTimingOptions(r, optionsVal)
 	if node := r.nodeRegistry[nid]; node != nil {
-		if current, ok := r.computedValues(node)["color"]; ok && current != "" {
+		if current, ok := r.computedValuesStyleOnly(node)["color"]; ok && current != "" {
 			for i := range kf {
 				for prop, val := range kf[i].Declarations {
 					if strings.Contains(strings.ToLower(val), "currentcolor") {

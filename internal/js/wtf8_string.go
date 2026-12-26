@@ -1,6 +1,7 @@
 package js
 
 import (
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -12,21 +13,26 @@ func jsValueWTF8(v goja.Value) string {
 		return ""
 	}
 	s := v.ToString()
+	raw := s.String()
+	if !strings.Contains(raw, "\uFFFD") {
+		return raw
+	}
 	gs, ok := s.(goja.String)
 	if !ok {
-		return s.String()
+		return raw
 	}
+	n := gs.Length()
 	hasSurrogate := false
-	for i := 0; i < gs.Length(); i++ {
+	for i := 0; i < n; i++ {
 		if c := gs.CharAt(i); c >= 0xD800 && c <= 0xDFFF {
 			hasSurrogate = true
 			break
 		}
 	}
 	if !hasSurrogate {
-		return s.String()
+		return raw
 	}
-	units := make([]uint16, gs.Length())
+	units := make([]uint16, n)
 	for i := range units {
 		units[i] = gs.CharAt(i)
 	}

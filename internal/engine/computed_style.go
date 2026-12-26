@@ -63,6 +63,32 @@ func (s *Session) specifiedFontVariationSettings(n *dom.Node) string {
 	return canonicalFontSettingsSpecified(raw, true)
 }
 
+func (s *Session) computedStyleOnlyValues(n *dom.Node) map[string]string {
+	if s == nil || n == nil {
+		return nil
+	}
+	if n.Doc != s.Doc {
+		return s.computedStyleValues(n)
+	}
+	s.refreshStylesForCSSOMRead()
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return nil
+	}
+	now := time.Now()
+	s.syncNodeAnimations(n.ID, cs, now)
+	if s.Animations != nil && s.Animations.HasUnpinnedNode(n.ID) {
+		s.Animations.PinUnpinned(now)
+		s.Animations.Update(now)
+	}
+	if display, applied := s.inFlightStyle(n.ID, cs, now); applied {
+		cs = display
+	}
+	return styleValuesFrom(cs, 0, 0, false)
+}
+
 func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil {
 		return nil
@@ -75,7 +101,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		s.opMu.Lock()
 		layoutPending := s.Arena != nil && s.layoutDirty.Load()
 		s.opMu.Unlock()
-		if layoutPending {
+		if layoutPending && n.IsConnected() {
 			s.refreshLayoutForCSSOMRead()
 		} else {
 			s.refreshStylesForCSSOMRead()
@@ -5811,22 +5837,13 @@ func (s *Session) cssomMutationChanged() {
 	}
 	s.styleDirty.Store(true)
 	s.layoutDirty.Store(true)
-	if s.jsRT == nil {
-		return
-	}
-	cssomChanged := s.cssomOverlay != nil || s.jsRT.CSSOMRevision() != s.cssomRevision
-	sheetDOMChanged := s.loadSheetsInstalled && s.Doc != nil && s.Doc.StylesheetSeq() != s.styleDOMSeqInstalled.Load()
-	if !cssomChanged && !sheetDOMChanged {
-		return
-	}
-	_ = s.flushCSSOMStyles(true)
 }
 
 func (s *Session) flushCSSOMStyles(relayout bool) error {
 	if s == nil || s.jsRT == nil || s.Doc == nil {
 		return nil
 	}
-	if s.cssomOverlay == nil && s.jsRT != nil && s.jsRT.CSSOMRevision() == s.cssomRevision {
+	if s.jsRT.CSSOMRevision() == s.cssomRevision {
 		if !s.loadSheetsInstalled {
 			return nil
 		}

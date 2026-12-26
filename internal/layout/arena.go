@@ -163,6 +163,10 @@ type PositionSynthMetrics interface {
 	SynthesizePosition(sizePx int32, text string, slot frame.FontSlot) bool
 }
 
+type WordMeasureMetrics interface {
+	MeasureASCIIWordFixed(sizePx int32, word string, slot frame.FontSlot) (int64, bool)
+}
+
 func SynthesizePositionFor(m Metrics, sizePx int32, text string, slot frame.FontSlot) frame.FontSlot {
 	if slot.VariantPosition != "sub" && slot.VariantPosition != "super" {
 		return slot

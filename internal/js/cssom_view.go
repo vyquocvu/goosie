@@ -518,7 +518,7 @@ func (r *Runtime) scrollLeftIsRTL(node *dom.Node) bool {
 	if r == nil || node == nil {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(r.computedValues(node)["direction"]), "rtl")
+	return strings.EqualFold(strings.TrimSpace(r.computedValuesStyleOnly(node)["direction"]), "rtl")
 }
 
 func (r *Runtime) setElementScrollOffset(node *dom.Node, prop string, value float64) {
@@ -881,7 +881,7 @@ func (r *Runtime) cssScrollBehavior(node *dom.Node) string {
 	if r == nil || node == nil {
 		return "auto"
 	}
-	v := strings.ToLower(strings.TrimSpace(r.computedValues(node)["scroll-behavior"]))
+	v := strings.ToLower(strings.TrimSpace(r.computedValuesStyleOnly(node)["scroll-behavior"]))
 	if v == "" {
 		return "auto"
 	}
@@ -1849,7 +1849,7 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	if clientW < 0 {
 		clientW = 0
 	}
-	style := r.computedValues(ancestor)
+	style := r.computedValuesStyleOnly(ancestor)
 	padTop := scrollPaddingPx(style, "scroll-padding-top")
 	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
 	padLeft := scrollPaddingPx(style, "scroll-padding-left")
@@ -1886,7 +1886,7 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 	var originX, originY float64
 	var style map[string]string
 	if scroller != nil {
-		style = r.computedValues(scroller)
+		style = r.computedValuesStyleOnly(scroller)
 	}
 	padTop := scrollPaddingPx(style, "scroll-padding-top")
 	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
@@ -2110,7 +2110,7 @@ func normalizeScrollToken(value string) string {
 }
 
 func (r *Runtime) scrollOverflowAxis(node *dom.Node, xAxis bool) string {
-	style := r.computedValues(node)
+	style := r.computedValuesStyleOnly(node)
 	axis := "y"
 	if xAxis {
 		axis = "x"
@@ -2148,7 +2148,7 @@ func (r *Runtime) userScrollableAxes(node *dom.Node) (bool, bool) {
 }
 
 func (r *Runtime) overscrollChainingBlocked(node *dom.Node, xAxis bool) bool {
-	style := r.computedValues(node)
+	style := r.computedValuesStyleOnly(node)
 	key := "overscroll-behavior-y"
 	if xAxis {
 		key = "overscroll-behavior-x"
@@ -2276,7 +2276,7 @@ func (r *Runtime) advanceTouchFlings() {
 func (r *Runtime) touchActionAxes(node *dom.Node) (bool, bool) {
 	allowX, allowY := true, true
 	for cur := node; cur != nil && cur.Element(); cur = cur.Parent {
-		for _, token := range strings.Fields(strings.ToLower(r.computedValues(cur)["touch-action"])) {
+		for _, token := range strings.Fields(strings.ToLower(r.computedValuesStyleOnly(cur)["touch-action"])) {
 			switch token {
 			case "none":
 				allowX, allowY = false, false

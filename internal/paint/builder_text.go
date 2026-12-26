@@ -160,8 +160,14 @@ func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.Compute
 		return
 	}
 	slot := s.FontSlot()
+	var baseline int32
+	if b.metrics != nil {
+		ascent, _, _ := b.metrics.LineMetrics(fontSize, slot)
+		baseline = rect.Y0 + ascent
+	} else {
+		baseline = rect.Y0 + int32(s.FontSize*b.scale*0.8)
+	}
 	slot = layout.SynthesizePositionFor(b.metrics, fontSize, text, slot)
-	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
 	var glyphs []GlyphRun

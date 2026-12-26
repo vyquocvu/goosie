@@ -43,6 +43,18 @@ func (r *Runtime) SetComputedStyleMapProvider(fn ComputedStyleFunc) {
 	r.computedStyleMap = fn
 }
 
+func (r *Runtime) SetComputedStyleOnlyProvider(fn ComputedStyleFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.computedStyleOnly = fn
+}
+
+func (r *Runtime) computedStyleOnlyProvider() ComputedStyleFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.computedStyleOnly
+}
+
 func (r *Runtime) computedStyleMapProvider() ComputedStyleFunc {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -168,17 +180,29 @@ func (r *Runtime) pseudoStyleProvider() PseudoStyleFunc {
 }
 
 func (r *Runtime) computedValues(node *dom.Node) map[string]string {
-	out := map[string]string{}
-	resolved := false
 	if fn := r.computedStyleProvider(); fn != nil {
 		if got := fn(node); got != nil {
-			resolved = true
+			if !node.Element() || r.computedStyleAuthoritativeFor(node) {
+				return got
+			}
+			out := make(map[string]string, len(got))
 			for k, v := range got {
 				out[k] = v
 			}
+			for _, d := range parseInlineStyle(node.GetAttribute("style")) {
+				if d.name == "font-size" {
+					if resolved := fallbackFontSize(d.value); resolved != "" {
+						out[d.name] = resolved
+						continue
+					}
+				}
+				out[d.name] = d.value
+			}
+			return out
 		}
 	}
-	if node.Element() && !(resolved && r.computedStyleAuthoritativeFor(node)) {
+	out := map[string]string{}
+	if node.Element() {
 		for _, d := range parseInlineStyle(node.GetAttribute("style")) {
 			if d.name == "font-size" {
 				if resolved := fallbackFontSize(d.value); resolved != "" {
@@ -190,6 +214,44 @@ func (r *Runtime) computedValues(node *dom.Node) map[string]string {
 		}
 	}
 	return out
+}
+
+func (r *Runtime) computedValuesStyleOnly(node *dom.Node) map[string]string {
+	if fn := r.computedStyleOnlyProvider(); fn != nil {
+		if got := fn(node); got != nil {
+			if !node.Element() || r.computedStyleAuthoritativeFor(node) {
+				return got
+			}
+			out := make(map[string]string, len(got))
+			for k, v := range got {
+				out[k] = v
+			}
+			for _, d := range parseInlineStyle(node.GetAttribute("style")) {
+				if d.name == "font-size" {
+					if resolved := fallbackFontSize(d.value); resolved != "" {
+						out[d.name] = resolved
+						continue
+					}
+				}
+				out[d.name] = d.value
+			}
+			return out
+		}
+		out := map[string]string{}
+		if node.Element() {
+			for _, d := range parseInlineStyle(node.GetAttribute("style")) {
+				if d.name == "font-size" {
+					if resolved := fallbackFontSize(d.value); resolved != "" {
+						out[d.name] = resolved
+						continue
+					}
+				}
+				out[d.name] = d.value
+			}
+		}
+		return out
+	}
+	return r.computedValues(node)
 }
 
 type pseudoArgKind int
@@ -284,8 +346,22 @@ func (r *Runtime) jsGetComputedStyle(call goja.FunctionCall) goja.Value {
 			}
 		}
 	}
-	values := r.computedValues(node)
+	values := r.computedValuesStyleOnly(node)
 	return r.computedStyleObject(values, node)
+}
+
+func isLayoutDependentCSSProperty(name string) bool {
+	switch name {
+	case "width", "height", "top", "right", "bottom", "left",
+		"margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+		"padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+		"inset", "inset-block", "inset-block-start", "inset-block-end",
+		"inset-inline", "inset-inline-start", "inset-inline-end",
+		"grid-template-columns", "grid-template-rows",
+		"transform-origin", "perspective-origin":
+		return true
+	}
+	return false
 }
 
 func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) *goja.Object {
@@ -348,7 +424,7 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 		name := cssNameFromJS(call.Arguments[0].String())
 		current := values
 		if cache != nil {
-			current = r.cachedComputedValues(cache)
+			current = r.cachedComputedValuesForProp(cache, name)
 		}
 		if v, ok := current[name]; ok {
 			return r.vm.ToValue(v)
@@ -370,26 +446,38 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 }
 
 type computedStyleCache struct {
-	node   *dom.Node
-	sig    string
-	values map[string]string
+	node      *dom.Node
+	sig       string
+	values    map[string]string
+	hasLayout bool
 }
 
 func computedStyleSignature(node *dom.Node) string {
 	return node.GetAttribute("style") + "\x00" + node.GetAttribute("class")
 }
 
-func (r *Runtime) cachedComputedValues(cache *computedStyleCache) map[string]string {
-	if sig := computedStyleSignature(cache.node); sig != cache.sig {
-		cache.values = r.computedValues(cache.node)
+func (r *Runtime) cachedComputedValuesForProp(cache *computedStyleCache, name string) map[string]string {
+	needLayout := isLayoutDependentCSSProperty(name)
+	sig := computedStyleSignature(cache.node)
+	if sig != cache.sig {
 		cache.sig = sig
+		if needLayout {
+			cache.values = r.computedValues(cache.node)
+			cache.hasLayout = true
+		} else {
+			cache.values = r.computedValuesStyleOnly(cache.node)
+			cache.hasLayout = false
+		}
+	} else if needLayout && !cache.hasLayout {
+		cache.values = r.computedValues(cache.node)
+		cache.hasLayout = true
 	}
 	return cache.values
 }
 
 func (r *Runtime) liveComputedProperty(cache *computedStyleCache, name string) goja.Value {
 	return r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		current := r.cachedComputedValues(cache)
+		current := r.cachedComputedValuesForProp(cache, name)
 		if v, ok := current[name]; ok {
 			return r.vm.ToValue(v)
 		}
