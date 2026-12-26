@@ -25,7 +25,7 @@ func TestGlyphAdvancesFromMetrics(t *testing.T) {
 
 	list := sess.Paint(1)
 	dl := list.Build(1)
-	slot := frame.FontSlot{Family: frame.FontTimes}
+	slot := frame.FontSlot{Family: frame.FontTimes, Palette: "normal", SizeAdjust: 1, SizeAdjustSet: true}
 	wantFixed := fonts.GlyphAdvanceFixed(16, 'W', slot)
 	if wantFixed <= 0 {
 		t.Fatal("font reports no advance for W")

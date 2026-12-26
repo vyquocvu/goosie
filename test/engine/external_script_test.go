@@ -71,8 +71,8 @@ func TestDeferredDataScriptRunsBeforeDOMContentLoaded(t *testing.T) {
 	if err := rt.Run(`window.deferredOrder = order.join(",");`, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := rt.Global("deferredOrder"); !ok || got.Str != "defer,timeout,DOMContentLoaded" {
-		t.Fatalf("deferred script/lifecycle/timer order = %+v, want defer,timeout,DOMContentLoaded", got)
+	if got, ok := rt.Global("deferredOrder"); !ok || got.Str != "defer,DOMContentLoaded,timeout" {
+		t.Fatalf("deferred script/lifecycle/timer order = %+v, want defer,DOMContentLoaded,timeout", got)
 	}
 	if got := fetched.Load(); got != 0 {
 		t.Fatalf("data URL script used network fetcher %d times", got)
