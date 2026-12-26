@@ -26,6 +26,7 @@ type ruleIndex struct {
 	importantScratch     []cascadeEntry
 	pseudoMask           uint8
 	hasHas               bool
+	hasHasNonSubject     bool
 	hasSiblingCombinator bool
 	hasScope             bool
 	hasContainerQuery    bool
@@ -146,6 +147,7 @@ func (ix *ruleIndex) workerClone() *ruleIndex {
 		selectors:            ix.selectors,
 		pseudoMask:           ix.pseudoMask,
 		hasHas:               ix.hasHas,
+		hasHasNonSubject:     ix.hasHasNonSubject,
 		hasSiblingCombinator: ix.hasSiblingCombinator,
 		hasScope:             ix.hasScope,
 		hasContainerQuery:    ix.hasContainerQuery,
@@ -257,6 +259,9 @@ func buildRuleIndex(sheets []*css.Stylesheet) *ruleIndex {
 				}
 				if e.hasHas {
 					ix.hasHas = true
+					if !ix.hasHasNonSubject && selectorHasHasNonSubject(sel) {
+						ix.hasHasNonSubject = true
+					}
 				}
 				if !ix.hasSiblingCombinator && selectorHasSiblingCombinator(sel) {
 					ix.hasSiblingCombinator = true
@@ -305,6 +310,17 @@ func selectorHasSiblingCombinator(sel css.Selector) bool {
 func selectorHasHas(sel css.Selector) bool {
 	for _, part := range sel.Parts {
 		for _, cond := range part.Conditions {
+			if cond.Type == css.CondPseudoClass && cond.Value == "has" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectorHasHasNonSubject(sel css.Selector) bool {
+	for i := 0; i+1 < len(sel.Parts); i++ {
+		for _, cond := range sel.Parts[i].Conditions {
 			if cond.Type == css.CondPseudoClass && cond.Value == "has" {
 				return true
 			}

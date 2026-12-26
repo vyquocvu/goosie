@@ -39,7 +39,13 @@ func (s *Session) Paint(scale float32) *paint.List {
 		}
 	}
 	list := paint.NewList(capHint)
-	b := paint.NewBuilder(list, s.Arena, scale, s.metrics)
+	metrics := s.metrics
+	if s.Arena != nil && s.Arena.Metrics != nil {
+		metrics = s.Arena.Metrics
+	} else if metrics != nil {
+		metrics = newCachedMetrics(metrics)
+	}
+	b := paint.NewBuilder(list, s.Arena, scale, metrics)
 	if s.jsRT != nil {
 		b.SetRootScroll(s.jsRT.WindowScrollX(), s.jsRT.WindowScrollY())
 		b.SetScrollOffsetProvider(func(obj *layout.Object, prop string) float64 {

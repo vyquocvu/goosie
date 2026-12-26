@@ -600,6 +600,7 @@ type Runtime struct {
 	computedStyle              ComputedStyleFunc
 	computedStyleMap           ComputedStyleFunc
 	staticComputedStyle        ComputedStyleFunc
+	computedStyleOnly          ComputedStyleFunc
 	scrollSnapType             ScrollSnapTypeFunc
 	baseURLCache               *url.URL
 	baseURLCacheDoc            *dom.Document

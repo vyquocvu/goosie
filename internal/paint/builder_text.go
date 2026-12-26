@@ -156,12 +156,29 @@ func isASCIIText(s string) bool {
 
 func (b *Builder) appendRunGlyphs(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32, order []int, levels []byte, decorate bool) {
 	fontSize := int32(s.FontSize*b.scale + 0.5)
-	if fontSize <= 0 || len(text) == 0 {
+	if fontSize <= 0 || isBlankText(text) {
 		return
 	}
-	slot := s.FontSlot()
+	var slot frame.FontSlot
+	var baseline int32
+	if b.lastSlotStyle == s && b.lastSlotFontSize == fontSize {
+		slot = b.lastSlot
+		baseline = rect.Y0 + b.lastAscent
+	} else {
+		slot = s.FontSlot()
+		var ascent int32
+		if b.metrics != nil {
+			ascent, _, _ = b.metrics.LineMetrics(fontSize, slot)
+		} else {
+			ascent = int32(s.FontSize * b.scale * 0.8)
+		}
+		b.lastSlotStyle = s
+		b.lastSlotFontSize = fontSize
+		b.lastSlot = slot
+		b.lastAscent = ascent
+		baseline = rect.Y0 + ascent
+	}
 	slot = layout.SynthesizePositionFor(b.metrics, fontSize, text, slot)
-	baseline := b.runBaseline(rect, s)
 	letterSpacing := int32(s.LetterSpacing * b.scale)
 	wordSpacing := int32(s.WordSpacing * b.scale)
 	var glyphs []GlyphRun
@@ -491,8 +508,9 @@ func (b *Builder) appendDecorationWave(x0, x1, y0, height int32, color frame.Col
 }
 
 func isBlankText(text string) bool {
-	for _, r := range text {
-		if r != ' ' && r != '\t' {
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' {
 			return false
 		}
 	}

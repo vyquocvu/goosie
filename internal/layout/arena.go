@@ -163,6 +163,10 @@ type PositionSynthMetrics interface {
 	SynthesizePosition(sizePx int32, text string, slot frame.FontSlot) bool
 }
 
+type WordMeasureMetrics interface {
+	MeasureASCIIWordFixed(sizePx int32, word string, slot frame.FontSlot) (int64, bool)
+}
+
 func SynthesizePositionFor(m Metrics, sizePx int32, text string, slot frame.FontSlot) frame.FontSlot {
 	if slot.VariantPosition != "sub" && slot.VariantPosition != "super" {
 		return slot
@@ -397,13 +401,11 @@ func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
 	}
 	dst := &a.wordNodeCur[a.wordNodeIdx]
 	a.wordNodeIdx++
-	*dst = dom.Node{
-		ID:          src.ID,
-		Type:        src.Type,
-		DataContent: word,
-		Parent:      src.Parent,
-		Doc:         src.Doc,
-	}
+	dst.ID = src.ID
+	dst.Type = src.Type
+	dst.DataContent = word
+	dst.Parent = src.Parent
+	dst.Doc = src.Doc
 	return dst
 }
 

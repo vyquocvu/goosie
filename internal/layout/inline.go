@@ -68,7 +68,7 @@ func releaseFloatIntrusions(sp *[]floatIntrusion) {
 
 var textRunPool = sync.Pool{
 	New: func() any {
-		s := make([]textRun, 0, 64)
+		s := make([]textRun, 0, 512)
 		return &s
 	},
 }
@@ -82,7 +82,7 @@ func borrowTextRuns() *[]textRun {
 func returnTextRuns(sp *[]textRun) {
 	s := (*sp)[:cap(*sp)]
 	clear(s)
-	if cap(*sp) <= 256 {
+	if cap(*sp) <= 4096 {
 		*sp = (*sp)[:0]
 		textRunPool.Put(sp)
 	}
@@ -1790,9 +1790,15 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		fontSize, slot := baseMetrics.size, baseMetrics.slot
 		letterSpacing := baseMetrics.letterSpacing
 		nowrap := noWrapStyle(k.Style)
+		var singleWord [1]string
 		var words []string
 		if useMerged {
-			words = splitCollapsedWords(text)
+			if !hasASCIIWhitespace(text) {
+				singleWord[0] = text
+				words = singleWord[:]
+			} else {
+				words = splitCollapsedWords(text)
+			}
 		} else {
 			words = splitWords(text)
 		}
@@ -2730,8 +2736,18 @@ func splitOverlongWords(words []string, maxW, fontSize float32, m Metrics, slot 
 		}
 		return float32(int64(m.GlyphAdvanceFixed(int32(fontSize), r, slot))) / 64
 	}
+	maxRuneW := fontSize * 2.5
+	if letterSpacing > 0 {
+		maxRuneW += letterSpacing
+	}
 	bounded := func(word string) bool {
-		return word == " " || word == "\n" || measureWord(word, fontSize, m, slot, letterSpacing) <= maxW
+		if word == " " || word == "\n" {
+			return true
+		}
+		if float32(len(word))*maxRuneW <= maxW {
+			return true
+		}
+		return measureWord(word, fontSize, m, slot, letterSpacing) <= maxW
 	}
 	for _, word := range words {
 		if !bounded(word) {
@@ -2916,9 +2932,19 @@ func applyTakenSoftHyphens(a *Arena, lines []lineBox) {
 }
 
 func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, letterSpacing float32) float32 {
-	n := utf8.RuneCountInString(word)
-	if n == 0 {
+	if word == "" {
 		return 0
+	}
+	ascii := true
+	for i := 0; i < len(word); i++ {
+		if word[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	n := len(word)
+	if !ascii {
+		n = utf8.RuneCountInString(word)
 	}
 	extra := float32(n) * letterSpacing
 	if m == nil {
@@ -2937,6 +2963,23 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 	sum := int64(0)
 	var prev rune
 	km, hasKern := m.(KernMetrics)
+	if ascii {
+		sizePx := int32(fontSize)
+		if wm, ok := m.(WordMeasureMetrics); ok {
+			if sum, ok := wm.MeasureASCIIWordFixed(sizePx, word, slot); ok {
+				return float32(sum)/64 + extra
+			}
+		}
+		for i := 0; i < len(word); i++ {
+			r := rune(word[i])
+			sum += int64(m.GlyphAdvanceFixed(sizePx, r, slot))
+			if hasKern && prev != 0 {
+				sum += int64(km.PairAdvanceFixed(sizePx, prev, r, slot))
+			}
+			prev = r
+		}
+		return float32(sum)/64 + extra
+	}
 	wordRunes := []rune(word)
 	for i, r := range wordRunes {
 		runeSlot := slot
@@ -2952,6 +2995,15 @@ func measureWord(word string, fontSize float32, m Metrics, slot frame.FontSlot, 
 		prev = r
 	}
 	return float32(sum)/64 + extra
+}
+
+func hasASCIIWhitespace(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if b := text[i]; b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0b || b == 0x0c {
+			return true
+		}
+	}
+	return false
 }
 
 func splitCollapsedWords(text string) []string {

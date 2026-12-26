@@ -384,44 +384,57 @@ type walkScratch struct {
 }
 
 func walkDocument(doc *dom.Document, visit func(*dom.Node) error) (documentStats, error) {
-	return walkDocumentWithScratch(doc, nil, visit)
+	return walkDocumentCore(doc, nil, true, visit)
+}
+
+func walkDocumentNoStats(doc *dom.Document, sc *walkScratch, visit func(*dom.Node) error) error {
+	_, err := walkDocumentCore(doc, sc, false, visit)
+	return err
 }
 
 func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom.Node) error) (documentStats, error) {
+	return walkDocumentCore(doc, sc, true, visit)
+}
+
+func walkDocumentCore(doc *dom.Document, sc *walkScratch, collectStats bool, visit func(*dom.Node) error) (documentStats, error) {
 	var stats documentStats
 	var stack []walkEntry
 	var seen map[*dom.Node]struct{}
 	var seenPtrs []*dom.Node
 	if sc != nil {
-		if sc.idCount == nil {
-			sc.idCount = make(map[string]int, 64)
-		} else {
-			clear(sc.idCount)
-		}
-		if sc.classCount == nil {
-			sc.classCount = make(map[string]int, 64)
-		} else {
-			clear(sc.classCount)
-		}
-		if sc.tagCount == nil {
-			sc.tagCount = make(map[string]int, 32)
-		} else {
-			clear(sc.tagCount)
+		if collectStats {
+			if sc.idCount == nil {
+				sc.idCount = make(map[string]int, 64)
+			} else {
+				clear(sc.idCount)
+			}
+			if sc.classCount == nil {
+				sc.classCount = make(map[string]int, 64)
+			} else {
+				clear(sc.classCount)
+			}
+			if sc.tagCount == nil {
+				sc.tagCount = make(map[string]int, 32)
+			} else {
+				clear(sc.tagCount)
+			}
+			stats.idCount = sc.idCount
+			stats.classCount = sc.classCount
+			stats.tagCount = sc.tagCount
 		}
 		if sc.seen != nil {
 			clear(sc.seen)
 		}
 		clear(sc.seenPtrs)
-		stats.idCount = sc.idCount
-		stats.classCount = sc.classCount
-		stats.tagCount = sc.tagCount
 		seen = sc.seen
 		seenPtrs = sc.seenPtrs
 		stack = sc.stack[:0]
 	} else {
-		stats.idCount = make(map[string]int, 64)
-		stats.classCount = make(map[string]int, 64)
-		stats.tagCount = make(map[string]int, 32)
+		if collectStats {
+			stats.idCount = make(map[string]int, 64)
+			stats.classCount = make(map[string]int, 64)
+			stats.tagCount = make(map[string]int, 32)
+		}
 		stack = make([]walkEntry, 0, 64)
 	}
 	if doc == nil {
@@ -486,7 +499,7 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 				return stats, fmt.Errorf("HTML attribute byte limit exceeded (%d)", MaxAttributeBytes)
 			}
 		}
-		if e.n.Element() {
+		if collectStats && e.n.Element() {
 			stats.elements++
 			stats.tagCount[e.n.Data]++
 			if id := e.n.GetAttribute("id"); id != "" {
@@ -522,14 +535,14 @@ func walkDocumentWithScratch(doc *dom.Document, sc *walkScratch, visit func(*dom
 }
 
 func safeF32(v float32) bool {
-	if v <= -10000 {
-		return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	if v >= -MaxGeometry && v <= MaxGeometry {
+		return true
 	}
-	return v >= -MaxGeometry && v <= MaxGeometry
+	return v <= -10000 && v >= -math.MaxFloat32
 }
 
 func finiteNonNegativeF32(v float32) bool {
-	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) && v >= 0
+	return v >= 0 && v <= math.MaxFloat32
 }
 
 func validateStyle(s *style.ComputedStyle) error {
@@ -649,7 +662,7 @@ func (s *Session) validateLayoutInput() error {
 		hidden[n.ID] = h
 		return h
 	}
-	_, err := walkDocument(s.Doc, func(n *dom.Node) error {
+	err := walkDocumentNoStats(s.Doc, &s.cssomWalkScratch, func(n *dom.Node) error {
 		objects++
 		if n.Type == dom.NodeText {
 			if isHidden(n) {

@@ -3,32 +3,37 @@ package paint
 import (
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/layout"
+	"github.com/vyquocvu/goosie/internal/style"
 )
 
 type Builder struct {
-	list           *List
-	arena          *layout.Arena
-	scale          float32
-	metrics        layout.Metrics
-	focus          focusState
-	selection      map[layout.BoxKey]SelSpan
-	selectedElems  map[layout.BoxKey]frame.Color
-	find           map[layout.BoxKey][]FindMark
-	validation     *ValidationBubble
-	listbox        *ListBox
-	inspect        *InspectHighlight
-	scrollOffset   func(obj *layout.Object, prop string) float64
-	scrollExtent   func(obj *layout.Object) (float64, float64)
-	rootScrollX    float32
-	rootScrollY    float32
-	canvasOwner    layout.ObjectID
-	bgClip         *[4]float32
-	groupHeadStack []int32
-	zBase          string
-	firstLineBands map[layout.ObjectID]firstLineBand
-	glyphSlab      []GlyphRun
-	glyphSlabIdx   int
-	textGradient   *textClipGradient
+	list             *List
+	arena            *layout.Arena
+	scale            float32
+	metrics          layout.Metrics
+	focus            focusState
+	selection        map[layout.BoxKey]SelSpan
+	selectedElems    map[layout.BoxKey]frame.Color
+	find             map[layout.BoxKey][]FindMark
+	validation       *ValidationBubble
+	listbox          *ListBox
+	inspect          *InspectHighlight
+	scrollOffset     func(obj *layout.Object, prop string) float64
+	scrollExtent     func(obj *layout.Object) (float64, float64)
+	rootScrollX      float32
+	rootScrollY      float32
+	canvasOwner      layout.ObjectID
+	bgClip           *[4]float32
+	groupHeadStack   []int32
+	zBase            string
+	firstLineBands   map[layout.ObjectID]firstLineBand
+	glyphSlab        []GlyphRun
+	glyphSlabIdx     int
+	textGradient     *textClipGradient
+	lastSlotStyle    *style.ComputedStyle
+	lastSlotFontSize int32
+	lastSlot         frame.FontSlot
+	lastAscent       int32
 }
 
 type textClipGradient struct {

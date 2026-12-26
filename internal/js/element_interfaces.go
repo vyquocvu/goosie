@@ -5603,7 +5603,7 @@ func (r *Runtime) nodeIsRendered(node *dom.Node) bool {
 		return false
 	}
 	for current := node; current != nil && current.Element(); current = current.Parent {
-		values := r.computedValues(current)
+		values := r.computedValuesStyleOnly(current)
 		if strings.EqualFold(strings.TrimSpace(values["display"]), "none") ||
 			strings.EqualFold(strings.TrimSpace(values["content-visibility"]), "hidden") {
 			return false
@@ -5693,7 +5693,7 @@ func (r *Runtime) inputImageDimension(node *dom.Node, dim string) int64 {
 	if loaded {
 		w, h = int64(st.naturalW), int64(st.naturalH)
 	}
-	hidden := !node.IsConnected() || r.computedValues(node)["display"] == "none"
+	hidden := !node.IsConnected() || r.computedValuesStyleOnly(node)["display"] == "none"
 	if hidden {
 		if dim == "width" {
 			if attrOK {

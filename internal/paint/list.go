@@ -95,28 +95,65 @@ func (l *List) All() []DisplayCmd { return l.cmds }
 
 func (l *List) Bounds() frame.Rect { return l.bounds }
 
-func (l *List) SortStable() {
-	if !l.hasZ || len(l.cmds) < 2 {
-		return
-	}
-	slices.SortStableFunc(l.cmds, func(a, b DisplayCmd) int {
-		if a.ZKey != "" || b.ZKey != "" {
-			switch {
-			case a.ZKey < b.ZKey:
-				return -1
-			case a.ZKey > b.ZKey:
-				return 1
-			}
-			return 0
-		}
+func cmdCompare(a, b *DisplayCmd) int {
+	if a.ZKey != "" || b.ZKey != "" {
 		switch {
-		case a.Z < b.Z:
+		case a.ZKey < b.ZKey:
 			return -1
-		case a.Z > b.Z:
+		case a.ZKey > b.ZKey:
 			return 1
 		}
 		return 0
+	}
+	switch {
+	case a.Z < b.Z:
+		return -1
+	case a.Z > b.Z:
+		return 1
+	}
+	return 0
+}
+
+func (l *List) SortStable() {
+	n := len(l.cmds)
+	if !l.hasZ || n < 2 {
+		return
+	}
+	sorted := true
+	for i := 1; i < n; i++ {
+		if cmdCompare(&l.cmds[i-1], &l.cmds[i]) > 0 {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return
+	}
+	idx := make([]int32, n)
+	for i := range idx {
+		idx[i] = int32(i)
+	}
+	cmds := l.cmds
+	slices.SortStableFunc(idx, func(i, j int32) int {
+		return cmdCompare(&cmds[i], &cmds[j])
 	})
+	for i := 0; i < n; i++ {
+		if idx[i] == int32(i) || idx[i] < 0 {
+			continue
+		}
+		tmp := cmds[i]
+		cur := i
+		for {
+			next := int(idx[cur])
+			idx[cur] = -1
+			if next == i {
+				cmds[cur] = tmp
+				break
+			}
+			cmds[cur] = cmds[next]
+			cur = next
+		}
+	}
 }
 
 func (l *List) Build(version uint64) *LayerDL {

@@ -2389,7 +2389,7 @@ func (n *Node) noteAttrMutation() {
 		return
 	}
 	n.classValid = false
-	n.MarkSiblingsAndSelfStyleDirty()
+	n.MarkStyleDirty()
 	if !n.Element() || n.Doc == nil {
 		return
 	}
@@ -2473,19 +2473,24 @@ func (d *Document) rebuildQueryIndex() {
 			} else {
 				sm[n.Data] = append(sm[n.Data], n)
 			}
-			if cls := n.GetAttribute("class"); cls != "" {
-				var prev []string
-				for _, c := range SplitClassNames(cls) {
-					dup := false
-					for _, p := range prev {
-						if p == c {
-							dup = true
-							break
+			if classes := n.ClassList(); len(classes) > 0 {
+				if len(classes) == 1 {
+					cm[classes[0]] = append(cm[classes[0]], n)
+				} else {
+					var prevBuf [8]string
+					prev := prevBuf[:0]
+					for _, c := range classes {
+						dup := false
+						for _, p := range prev {
+							if p == c {
+								dup = true
+								break
+							}
 						}
-					}
-					if !dup {
-						prev = append(prev, c)
-						cm[c] = append(cm[c], n)
+						if !dup {
+							prev = append(prev, c)
+							cm[c] = append(cm[c], n)
+						}
 					}
 				}
 			}
@@ -2673,20 +2678,42 @@ func (n *Node) ElementsByClassName(class string) []*Node {
 		return nil
 	}
 	fold := n.Doc != nil && n.Doc.QuirksMode
-	if n.Doc != nil && n == &n.Doc.Node && !fold && len(want) == 1 && n.Doc.queryIntact() {
+	if n.Doc != nil && n == &n.Doc.Node && !fold && n.Doc.queryIntact() {
 		n.Doc.ensureQueryIndex()
-		matches := n.Doc.classIdx[want[0]]
-		if len(matches) == 0 {
+		if len(want) == 1 {
+			matches := n.Doc.classIdx[want[0]]
+			if len(matches) == 0 {
+				return nil
+			}
+			out := make([]*Node, len(matches))
+			copy(out, matches)
+			return out
+		}
+		smallest := n.Doc.classIdx[want[0]]
+		if len(smallest) == 0 {
 			return nil
 		}
-		out := make([]*Node, len(matches))
-		copy(out, matches)
+		for _, w := range want[1:] {
+			b := n.Doc.classIdx[w]
+			if len(b) == 0 {
+				return nil
+			}
+			if len(b) < len(smallest) {
+				smallest = b
+			}
+		}
+		var out []*Node
+		for _, node := range smallest {
+			if ClassNamesMatch(node.ClassList(), want) {
+				out = append(out, node)
+			}
+		}
 		return out
 	}
 	var result []*Node
 	var walk func(*Node)
 	walk = func(node *Node) {
-		if node.Element() {
+		if node.Element() && len(node.Attr) > 0 {
 			have := node.ClassList()
 			if (fold && ClassNamesMatchFold(have, want)) || (!fold && ClassNamesMatch(have, want)) {
 				result = append(result, node)

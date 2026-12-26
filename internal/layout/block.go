@@ -1338,7 +1338,19 @@ func hasStretchHeightDependency(a *Arena, id ObjectID) bool {
 		return true
 	}
 	for kid := obj.FirstKid; kid != 0; kid = a.Get(kid).NextSibling {
-		if hasStretchHeightDependency(a, kid) {
+		ko := a.Get(kid)
+		if ko == nil || ko.Style == nil || ko.Style.Display == style.DisplayNone {
+			continue
+		}
+		ks := ko.Style
+		if ks.HeightStretch || depending(ks.Height, ks.HeightCalc) ||
+			depending(ks.MinHeight, ks.MinHeightCalc) ||
+			depending(ks.MaxHeight, ks.MaxHeightCalc) {
+			return true
+		}
+		if (ks.Display == style.DisplayFlex || ks.Display == style.DisplayInlineFlex ||
+			ks.Display == style.DisplayGrid || ks.Display == style.DisplayInlineGrid) &&
+			hasStretchHeightDependency(a, kid) {
 			return true
 		}
 	}
@@ -4087,6 +4099,11 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 					}
 					if isReplacedElement(it) {
 						it.W = w
+					}
+					if !items[i].declared && !mainConstrained && it.Style.Height < 0 {
+						if newH := clampFlexMainH(a, it, it.BorderH(), containerH); newH > items[i].basis {
+							items[i].basis = newH
+						}
 					}
 				}
 			}
