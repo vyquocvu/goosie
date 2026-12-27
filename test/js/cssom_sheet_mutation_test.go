@@ -110,3 +110,25 @@ func TestSheetMutationReceiverAndDescriptor(t *testing.T) {
 		t.Errorf("mutation receiver and descriptor\ngot:  %s\nwant: %s", got, want)
 	}
 }
+
+func TestConstructedStyleSheetMutationAndAdoption(t *testing.T) {
+	r := ruleStyleRuntime(t)
+	got := mustCSSOM(t, r, cssomSheetMutationJS+`
+		var out = [];
+		var s = new CSSStyleSheet();
+		out.push('instanceof=' + (s instanceof CSSStyleSheet));
+		out.push('empty=' + s.cssRules.length);
+		out.push('ret=' + s.insertRule('.a { color: red; }', 0));
+		out.push('rule=' + s.cssRules[0].cssText);
+		s.replaceSync('.b { margin: 0px; }');
+		out.push('replaced=' + s.cssRules.length + ':' + s.cssRules[0].cssText);
+		out.push('del9=' + nerr(function () { return s.deleteRule(9); }));
+		document.adoptedStyleSheets = [s];
+		out.push('adopted=' + document.adoptedStyleSheets.length + ':' + (document.adoptedStyleSheets[0] === s));
+		out.join(' | ')
+	`)
+	want := "instanceof=true | empty=0 | ret=0 | rule=.a { color: red; } | replaced=1:.b { margin: 0px; } | del9=IndexSizeError: Failed to execute 'deleteRule' on 'CSSStyleSheet': The index provided (9) is larger than the maximum index (0). | adopted=1:true"
+	if got != want {
+		t.Errorf("constructed sheet\ngot:  %s\nwant: %s", got, want)
+	}
+}
