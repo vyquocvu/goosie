@@ -110,6 +110,22 @@ func TestStyleSheetMediaReportsTheAttributeAndStaysLive(t *testing.T) {
 }
 
 // qc:BR-284
+func TestStyleSheetMediaNormalizesCaseAndEmptyQueries(t *testing.T) {
+	r := cssomRuntime(t)
+	got := mustCSSOM(t, r, `
+		var st = document.createElement('style');
+		st.setAttribute('media', 'SCREEN,  print , (MIN-WIDTH: 500px), bad,,all');
+		st.textContent = 'p{color:red}';
+		document.head.appendChild(st);
+		var m = st.sheet.media;
+		JSON.stringify({mediaText:m.mediaText, len:m.length, items:[m[0],m[1],m[2],m[3],m[4],m[5]]});
+	`)
+	want := `{"mediaText":"screen, print, (min-width: 500px), bad, not all, all","len":6,"items":["screen","print","(min-width: 500px)","bad","not all","all"]}`
+	if got != want {
+		t.Fatalf("media normalization = %q, want %q", got, want)
+	}
+}
+
 func TestStyleSheetTitleIsNullUnlessTheAttributeIsSet(t *testing.T) {
 	r := cssomRuntime(t)
 	got := mustCSSOM(t, r, `

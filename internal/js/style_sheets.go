@@ -1289,7 +1289,11 @@ func (st *mediaListState) text() string {
 		return strings.Join(st.override, ", ")
 	}
 	st.override = nil
-	return attr
+	segs := mediaSegments(attr)
+	if len(segs) == 0 {
+		return ""
+	}
+	return strings.Join(segs, ", ")
 }
 
 func (st *mediaListState) segments() []string {
@@ -1377,9 +1381,12 @@ func mediaSegments(text string) []string {
 	parts := strings.Split(text, ",")
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
+		part = strings.TrimSpace(part)
+		if part == "" {
+			out = append(out, "not all")
+			continue
 		}
+		out = append(out, strings.ToLower(part))
 	}
 	return out
 }
