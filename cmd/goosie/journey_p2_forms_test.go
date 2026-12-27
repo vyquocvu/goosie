@@ -858,6 +858,12 @@ input:user-invalid { background-color: rgb(255, 165, 0); }
 		c, ok := sample()
 		return ok && red(c)
 	})
+	browser.pressKey(t, 'a')
+	browser.pressKey(t, '\b')
+	browser.waitFor(t, "editing while focused keeps the field :invalid until blur", func() bool {
+		c, ok := sample()
+		return ok && red(c)
+	})
 
 	browser.pressKey(t, '\t')
 	browser.waitFor(t, "tabbing away promotes the field to :user-invalid", func() bool {
