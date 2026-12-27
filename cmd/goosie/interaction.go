@@ -61,12 +61,18 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 		return false
 	}
 	f.setWindowIME(sess.FocusedEditable())
+	didReflow := false
 	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible") || sess.HasPseudoClassRule("active")) {
+		didReflow = true
 		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
 			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
 		}
 	}
-	f.repaintTab(tab, f.focusDamage(tab, prevFocusRect))
+	if didReflow {
+		f.repaintTab(tab, frame.Rect{})
+	} else {
+		f.repaintTab(tab, f.focusDamage(tab, prevFocusRect))
+	}
 	return true
 }
 

@@ -596,6 +596,52 @@ func TestInputInteractionTileWork(t *testing.T) {
 	}
 }
 
+func TestFocusWithinBlurRepaintsContainerOutsideControl(t *testing.T) {
+	markup := `<html><head><style>
+	body { margin: 0; background: white; }
+	#wrap { width: 700px; height: 700px; background: #ff0000; }
+	#wrap:focus-within { background: #0000ff; }
+	#q { display: block; margin: 32px; width: 120px; height: 32px; }
+	#pad { width: 700px; height: 500px; }
+</style></head><body><div id="wrap"><input id="q" value="a"><div id="pad"></div></div></body></html>`
+	h := newTileHarness(t, 1, 768, 768, markup)
+	h.focus(t)
+	h.settle(t)
+	tab := h.f.tabMgr.Active()
+	layer := tab.Layer()
+	coords := layer.VisibleCoords(h.f.sched.Viewport(), nil)
+	inputRect := h.bounds(t, "q")
+	far := frame.TileCoord{Col: 2, Row: 2}
+	found := false
+	for _, c := range coords {
+		if c == far {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected far tile %v to be visible; got %v", far, coords)
+	}
+	if far.Rect(frame.TileSize).Intersects(inputRect) {
+		t.Fatalf("test setup broken: far tile %v intersects input rect %v", far, inputRect)
+	}
+	beforePixels := append([]byte(nil), layer.Grid.Pixels(far).RGBA...)
+	beforePresented := append([]byte(nil), h.w.Presented().RGBA...)
+	padPt := frame.Point{X: 400, Y: 400 + h.cw.chromeHeight()}
+	h.input(t, surface.Event{Kind: surface.EvPointer, Action: surface.PointerPress, Button: surface.ButtonLeft, Pos: padPt})
+	h.settle(t)
+	if h.f.tabMgr.Active().Session().Focused() != nil {
+		t.Fatal("click on empty container area did not blur the focused input")
+	}
+	afterPixels := layer.Grid.Pixels(far).RGBA
+	if bytes.Equal(beforePixels, afterPixels) {
+		t.Fatalf("far tile %v was not repainted when :focus-within changed on a larger container", far)
+	}
+	if bytes.Equal(beforePresented, h.w.Presented().RGBA) {
+		t.Fatal("blur did not change presented pixels")
+	}
+}
+
 func TestInputInteractionTileReflow(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
