@@ -453,7 +453,7 @@ func TestShouldSkip(t *testing.T) {
 		},
 		{
 			dt:       DiscoveredTest{Path: "html/canvas/test.html", Type: RefTest, FullDir: "html/canvas"},
-			wantSkip: true,
+			wantSkip: false,
 		},
 		{
 			dt:       DiscoveredTest{Path: "css/css-grid/test.html", Type: RefTest, FullDir: "css/css-grid"},
