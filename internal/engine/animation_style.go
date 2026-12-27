@@ -44,11 +44,24 @@ func (s *Session) refreshPaintOnlyAnimationStyles(now time.Time) bool {
 	current := make(map[dom.NodeID]bool, len(ids))
 	styles := make(map[dom.NodeID]*style.ComputedStyle, len(ids)+len(s.animatedArena))
 	s.opMu.Lock()
+	wanted := make(map[dom.NodeID]struct{}, len(ids))
+	for _, id := range ids {
+		wanted[id] = struct{}{}
+	}
 	arenaStyles := make(map[dom.NodeID]*style.ComputedStyle, len(ids))
-	for i := range s.Arena.Objects {
-		obj := &s.Arena.Objects[i]
-		if obj.Node != nil {
+	if len(wanted) > 0 {
+		for i := range s.Arena.Objects {
+			obj := &s.Arena.Objects[i]
+			if obj.Node == nil {
+				continue
+			}
+			if _, ok := wanted[obj.Node.ID]; !ok {
+				continue
+			}
 			arenaStyles[obj.Node.ID] = obj.Style
+			if len(arenaStyles) == len(wanted) {
+				break
+			}
 		}
 	}
 	for _, id := range ids {
