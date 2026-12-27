@@ -1,10 +1,12 @@
 package engine_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/vyquocvu/goosie/internal/css"
+	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
@@ -47,14 +49,80 @@ func TestRefreshScrollOnlyStickyRunsPositioningWithoutRebuild(t *testing.T) {
 	before := sess.WorkCounts()
 	done := sess.Refresh(engine.Plan{Reasons: engine.Scroll}, nil, 512)
 	after := sess.WorkCounts()
-	if !done {
-		t.Fatal("scroll-only plan with sticky should report update")
+	if done {
+		t.Fatal("scroll-only plan with sticky but no scroll delta should not report update")
 	}
 	if sess.Arena != origArena {
 		t.Fatal("scroll-only sticky refresh rebuilt arena")
 	}
 	if after.StyleResolves != before.StyleResolves || after.LayoutBuilds != before.LayoutBuilds {
 		t.Fatalf("scroll-only sticky refresh did style/layout build work: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestRefreshLayoutObjectsOnlyPlanRebuilds(t *testing.T) {
+	sess, err := engine.NewSession("<html><body><div>test</div></body></html>", nil, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origArena := sess.Arena
+	done := sess.Refresh(engine.Plan{LayoutObjects: 1, Reasons: engine.Resize}, nil, 512)
+	if !done {
+		t.Fatal("layout-objects-only plan should do work")
+	}
+	if sess.Arena == origArena {
+		t.Fatal("layout-objects-only plan should rebuild arena")
+	}
+}
+
+func TestRefreshScrollOnlyPositioningIdempotentAcrossScrollLoop(t *testing.T) {
+	sess := scrollSession(t, `<!doctype html><html><body style="margin:0"><div id="stick" style="position:sticky;top:0;height:20px">h</div><div id="rel" style="position:relative;top:10px;height:20px">r</div><div style="height:2000px">body</div></body></html>`)
+	stickID := sess.Doc.ElementByID("stick").ID
+	relID := sess.Doc.ElementByID("rel").ID
+	yOf := func(id dom.NodeID) float32 {
+		objID, ok := sess.Arena.ForNode(id)
+		if !ok {
+			t.Fatalf("no arena object for node %d", id)
+		}
+		return sess.Arena.Get(objID).Y
+	}
+	origArena := sess.Arena
+	before := sess.WorkCounts()
+	if got := yOf(stickID); got != 0 {
+		t.Fatalf("sticky Y at scroll 0 = %v, want 0", got)
+	}
+	if got := yOf(relID); got != 30 {
+		t.Fatalf("relative Y at scroll 0 = %v, want 30 (static 20 + top 10)", got)
+	}
+	for _, scroll := range []float32{200, 500, 0} {
+		if _, err := sess.EvaluateJS(`window.scrollTo(0, ` + strconv.Itoa(int(scroll)) + `)`); err != nil {
+			t.Fatal(err)
+		}
+		if !sess.Refresh(engine.Plan{Reasons: engine.Scroll}, nil, 800) {
+			t.Fatalf("scroll-only refresh to %v should report work", scroll)
+		}
+		if sess.Arena != origArena {
+			t.Fatalf("scroll-only refresh to %v rebuilt arena", scroll)
+		}
+		if got := yOf(stickID); got != scroll {
+			t.Fatalf("sticky Y at scroll %v = %v, want %v", scroll, got, scroll)
+		}
+		if got := yOf(relID); got != 30 {
+			t.Fatalf("relative Y at scroll %v = %v, want 30 (no double-shift)", scroll, got)
+		}
+		if sess.Refresh(engine.Plan{Reasons: engine.Scroll}, nil, 800) {
+			t.Fatalf("repeat scroll-only refresh at %v with no delta should not report work", scroll)
+		}
+		if got := yOf(stickID); got != scroll {
+			t.Fatalf("sticky Y after no-delta refresh at %v = %v, want %v", scroll, got, scroll)
+		}
+		if got := yOf(relID); got != 30 {
+			t.Fatalf("relative Y after no-delta refresh at %v = %v, want 30", scroll, got)
+		}
+	}
+	after := sess.WorkCounts()
+	if after.StyleResolves != before.StyleResolves || after.LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("scroll loop did style/layout build work: before=%+v after=%+v", before, after)
 	}
 }
 

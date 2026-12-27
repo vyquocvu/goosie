@@ -103,6 +103,11 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 	if s != nil && element {
 		switch s.Position {
 		case style.PositionRelative:
+			if obj.posShiftX != 0 || obj.posShiftY != 0 {
+				shiftSubtree(a, id, -obj.posShiftX, -obj.posShiftY)
+				obj = a.Get(id)
+				obj.posShiftX, obj.posShiftY = 0, 0
+			}
 			rel := containingBlock{cb.x0, cb.y0, cb.w, cb.h}
 			parentID := obj.Parent
 			if parent := a.Get(parentID); parent != nil && parent.Style != nil {
@@ -130,14 +135,22 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 			}
 			shiftSubtree(a, id, dx, dy)
 			obj = a.Get(id)
+			obj.posShiftX, obj.posShiftY = dx, dy
 		case style.PositionSticky:
+			if obj.posShiftX != 0 || obj.posShiftY != 0 {
+				shiftSubtree(a, id, -obj.posShiftX, -obj.posShiftY)
+				obj = a.Get(id)
+				obj.posShiftX, obj.posShiftY = 0, 0
+			}
 			a.HasViewportDependentPos = true
 			obj.StaticX, obj.StaticY = obj.X, obj.Y
 			dx, dy := stickyShift(a, id, obj, icb)
+			obj = a.Get(id)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)
 				obj = a.Get(id)
 			}
+			obj.posShiftX, obj.posShiftY = dx, dy
 		case style.PositionAbsolute:
 			placeOutOfFlow(a, id, cb, anchors, anchorNodes, parent)
 			obj = a.Get(id)
@@ -147,11 +160,17 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 			obj = a.Get(id)
 		}
 		if s.OffsetPath != "" && s.OffsetPath != "none" && s.OffsetDistance != 0 {
+			if obj.motionShiftX != 0 || obj.motionShiftY != 0 {
+				shiftSubtree(a, id, -obj.motionShiftX, -obj.motionShiftY)
+				obj = a.Get(id)
+				obj.motionShiftX, obj.motionShiftY = 0, 0
+			}
 			dx, dy := computeMotionOffset(s.OffsetPath, s.OffsetDistance)
 			if dx != 0 || dy != 0 {
 				shiftSubtree(a, id, dx, dy)
 				obj = a.Get(id)
 			}
+			obj.motionShiftX, obj.motionShiftY = dx, dy
 		}
 	}
 

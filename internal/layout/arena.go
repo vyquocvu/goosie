@@ -68,6 +68,9 @@ type Object struct {
 
 	StaticX, StaticY float32
 
+	posShiftX, posShiftY       float32
+	motionShiftX, motionShiftY float32
+
 	floatBottomL, floatBottomR float32
 	floatSeedL, floatSeedR     float32
 	floatTop                   float32

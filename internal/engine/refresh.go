@@ -105,13 +105,12 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		oldX, oldY := s.Arena.RootScrollX, s.Arena.RootScrollY
 		s.applyScrollInfo(s.Arena)
 		changed := s.Arena.RootScrollX != oldX || s.Arena.RootScrollY != oldY
-		if arenaNeedsScrollPositioning(s.Arena) {
+		if changed && arenaNeedsScrollPositioning(s.Arena) {
 			layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
-			return true
 		}
 		return changed
 	}
-	if plan.FullDoc || len(plan.Subtree) > 0 || plan.StyleObjects > 0 {
+	if plan.FullDoc || len(plan.Subtree) > 0 || plan.StyleObjects > 0 || plan.LayoutObjects > 0 {
 		s.refreshFullLocked(authorCSS, viewportW)
 		return true
 	}
