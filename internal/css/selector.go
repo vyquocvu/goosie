@@ -609,7 +609,9 @@ func validAttrCondition(c Condition, raw string) bool {
 	}
 	inner := strings.TrimSpace(raw)
 	inner = strings.TrimPrefix(inner, "[")
-	inner = strings.TrimSuffix(inner, "]")
+	if end := attrConditionEnd(inner, 0); end < len(inner) {
+		inner = inner[:end]
+	}
 	eq := strings.IndexByte(inner, '=')
 	if eq < 0 || eq+1 > len(inner) {
 		return false
@@ -988,11 +990,15 @@ func parseAttrValueAndModifier(raw string) (value string, caseInsensitive bool, 
 		return "", false, false, false
 	}
 	if s[i] == '"' || s[i] == '\'' {
-		end := quotedRunEnd(s, i)
-		if end <= i+1 || end > len(s) || s[end-1] != s[i] {
+		end, closed := quotedAttrEnd(s, i)
+		if !closed && end != len(s) {
 			return "", false, false, false
 		}
-		value = DecodeEscapes(s[i+1 : end-1])
+		innerEnd := end
+		if closed {
+			innerEnd = end - 1
+		}
+		value = DecodeEscapes(s[i+1 : innerEnd])
 		i = end
 	} else {
 		start := i
@@ -1196,6 +1202,33 @@ func unquoteCSSValue(v string) string {
 	return DecodeEscapes(v)
 }
 
+func quotedAttrEnd(s string, i int) (int, bool) {
+	quote := s[i]
+	i++
+	for i < len(s) {
+		if s[i] == '\n' || s[i] == '\r' || s[i] == '\f' {
+			return i, false
+		}
+		if s[i] == '\\' {
+			i++
+			if i >= len(s) {
+				return len(s), false
+			}
+			if s[i] == '\r' && i+1 < len(s) && s[i+1] == '\n' {
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+		if s[i] == quote {
+			return i + 1, true
+		}
+		i++
+	}
+	return len(s), false
+}
+
 func quotedRunEnd(s string, i int) int {
 	quote := s[i]
 	i++
@@ -1257,13 +1290,9 @@ func parseCondition(s string, i int, b *selBudget) (Condition, int) {
 		return Condition{Type: CondClass, Value: value}, end
 
 	case '[':
-		bracket := i
 		i++
 		start := i
 		end := attrConditionEnd(s, i)
-		if end >= len(s) {
-			return Condition{}, bracket
-		}
 		i = end
 		attr := trimAttrValueWhitespace(s[start:i])
 		if i < len(s) {
@@ -3672,10 +3701,6 @@ func splitSelectorListExact(s string) ([]string, bool) {
 			current.WriteByte(ch)
 		}
 	}
-	if len(closers) != 0 {
-		ok = false
-	}
-
 	result = append(result, trimSelectorWhitespace(current.String()))
 	return result, ok
 }
