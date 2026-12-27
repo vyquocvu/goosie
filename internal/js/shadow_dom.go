@@ -358,9 +358,6 @@ func (r *Runtime) jsAttachShadow(call goja.FunctionCall) goja.Value {
 			delegatesFocus = value.ToBoolean()
 		}
 		registryValue := opts.Get("customElementRegistry")
-		if registryValue == nil || goja.IsUndefined(registryValue) {
-			registryValue = opts.Get("registry")
-		}
 		if registryValue != nil && !goja.IsUndefined(registryValue) {
 			registrySpecified = true
 			if !goja.IsNull(registryValue) {

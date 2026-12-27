@@ -370,9 +370,6 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	_ = win.Set("Element", r.vm.Get("Element"))
 	_ = win.Set("CustomElementRegistry", r.vm.Get("CustomElementRegistry"))
 	_ = win.Set("Window", r.vm.Get("Window"))
-	if evalFn := r.vm.Get("eval"); evalFn != nil && !goja.IsUndefined(evalFn) {
-		_ = win.Set("eval", evalFn)
-	}
 	if eventCtor := r.vm.Get("Event"); eventCtor != nil && !goja.IsUndefined(eventCtor) {
 		_ = win.Set("Event", eventCtor)
 	}
@@ -1467,7 +1464,7 @@ func (r *Runtime) alignIFrameWrapperPrototypes(doc *dom.Document, child *Runtime
 
 func iframeRealmIntrinsic(name string) bool {
 	switch name {
-	case "Object", "Function", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "Date", "Promise", "RegExp", "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError", "MutationObserver", "MutationRecord":
+	case "eval", "Object", "Function", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "Date", "Promise", "RegExp", "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError", "MutationObserver", "MutationRecord":
 		return true
 	default:
 		return false
