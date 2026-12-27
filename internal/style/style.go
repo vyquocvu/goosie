@@ -1167,6 +1167,7 @@ select { display: inline-block; background-color: light-dark(#ffffff, #1c1c1c); 
    so they are inline-block like <button> below and sized by replacedSize. */
 input[type=submit], input[type=reset], input[type=button] { display: inline-block; }
 input[type=hidden] { display: none; }
+::-webkit-inner-spin-button, ::-webkit-outer-spin-button, ::-webkit-slider-thumb, ::-webkit-slider-runnable-track { display: inline-block; }
 /* The appearance-only widgets carry UA margins, and they are not decoration:
    a checkbox's baseline sits on its bottom *border* edge, so the 3px above and
    3px below are what lift a 13px box out of a 16px strut into a 20px line at

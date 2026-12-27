@@ -230,3 +230,28 @@ func TestReadingAPseudoStyleDoesNotGenerateItsBox(t *testing.T) {
 		t.Errorf("reading the pseudo style changed the paint list:\nbefore %q\nafter  %q", before, after)
 	}
 }
+
+func TestGetComputedStyleVendorPseudoDisplays(t *testing.T) {
+	rt, err := js.New(js.Options{URL: "https://example.test/page"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	sess, err := engine.NewSession(`<!doctype html><html><body><input type="number" id="n"><input type="range" id="r"><div id="d">x</div></body></html>`, nil, 800, engine.WithJS(rt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sess.Close)
+	cases := []struct{ id, pseudo, want string }{
+		{"n", "-webkit-inner-spin-button", "inline-block"},
+		{"n", "-webkit-outer-spin-button", "inline-block"},
+		{"r", "-webkit-slider-thumb", "inline-block"},
+		{"r", "-webkit-slider-runnable-track", "inline-block"},
+		{"d", "-webkit-scrollbar", "inline"},
+	}
+	for _, c := range cases {
+		if got := gcsRead(t, rt, c.id, c.pseudo, "display"); got != c.want {
+			t.Errorf("#%s %s display: got %q want %q", c.id, c.pseudo, got, c.want)
+		}
+	}
+}
