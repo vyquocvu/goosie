@@ -185,6 +185,40 @@ func (r *Runtime) setupStyleSheetInterfaces() {
 		}
 		return arr
 	}), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.cssStyleDeclarationProto.Set("item", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		if call.This == nil || goja.IsUndefined(call.This) || goja.IsNull(call.This) {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		self := call.This.ToObject(r.vm)
+		lengthValue := self.Get("length")
+		if lengthValue == nil || goja.IsUndefined(lengthValue) {
+			panic(r.vm.NewTypeError("Illegal invocation"))
+		}
+		if len(call.Arguments) == 0 {
+			return r.vm.ToValue("")
+		}
+		i, err := strconv.Atoi(call.Arguments[0].String())
+		if err != nil || i < 0 || i >= int(lengthValue.ToInteger()) {
+			return r.vm.ToValue("")
+		}
+		if v := self.Get(strconv.Itoa(i)); v != nil && !goja.IsUndefined(v) {
+			return v
+		}
+		return r.vm.ToValue("")
+	}))
+	_ = r.cssStyleDeclarationProto.DefineAccessorProperty("length",
+		r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if call.This != nil && call.This.StrictEquals(r.cssStyleDeclarationProto) {
+				panic(r.vm.NewTypeError("Illegal invocation"))
+			}
+			return goja.Undefined()
+		}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if call.This == nil || call.This.StrictEquals(r.cssStyleDeclarationProto) || len(call.Arguments) == 0 {
+				return goja.Undefined()
+			}
+			_ = call.This.ToObject(r.vm).DefineDataProperty("length", call.Argument(0), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	if r.cssFontFeatureValuesMapProto == nil {
 		r.cssFontFeatureValuesMapProto = r.vm.NewObject()
 	}

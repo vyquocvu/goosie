@@ -84,3 +84,25 @@ func TestCssStyleDeclarationParentRule(t *testing.T) {
 		t.Errorf("CSSStyleDeclaration parentRule\ngot:  %s\nwant: %s", got, want)
 	}
 }
+
+func TestCssStyleDeclarationAbsentReadsAndDetachedCalls(t *testing.T) {
+	r := cssomIterRuntime(t)
+	got := mustCSSOMJSON(t, r, cssomIterJS+`
+		JSON.stringify((function () {
+			var out = {};
+			out.ruleWidth = rule.style.width;
+			out.elMarginTop = d.style.marginTop;
+			out.ruleBogusType = typeof rule.style.notAProp;
+			out.elBogusType = typeof d.style.notAProp;
+			out.detachedItemRule = CSSStyleDeclaration.prototype.item.call(rule.style, 0);
+			out.detachedItemEl = CSSStyleDeclaration.prototype.item.call(d.style, 2);
+			out.detachedItemOOB = CSSStyleDeclaration.prototype.item.call(rule.style, 99);
+			try { out.protoLength = CSSStyleDeclaration.prototype.length; } catch (e) { out.protoLength = "THROW:" + e.name; }
+			return out;
+		})())
+	`)
+	want := `{"detachedItemEl":"color","detachedItemOOB":"","detachedItemRule":"color","elBogusType":"undefined","elMarginTop":"","protoLength":"THROW:TypeError","ruleBogusType":"undefined","ruleWidth":""}`
+	if got != want {
+		t.Errorf("CSSStyleDeclaration absent/detached\ngot:  %s\nwant: %s", got, want)
+	}
+}
