@@ -10221,20 +10221,64 @@ func parseGridTemplateShorthand(cs *ComputedStyle, v string) {
 	cs.GridTemplateColumns = cols
 }
 
+func isGridAreaCustomIdent(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return false
+	}
+	if strings.IndexFunc(v, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }) >= 0 {
+		return false
+	}
+	lower := strings.ToLower(v)
+	if lower == "auto" || lower == "span" {
+		return false
+	}
+	for i, r := range v {
+		if r == '+' || r == '-' {
+			if i != 0 || len(v) == 1 {
+				return true
+			}
+			continue
+		}
+		if r < '0' || r > '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func parseGridAreaShorthand(cs *ComputedStyle, value string) {
 	cs.GridArea = strings.TrimSpace(value)
 	parts := strings.Split(cs.GridArea, "/")
-	if len(parts) != 2 && len(parts) != 4 {
+	if len(parts) < 1 || len(parts) > 4 {
 		return
 	}
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
-	var rowStart, rowEnd, colStart, colEnd string
-	if len(parts) == 2 {
-		rowStart, colStart = parts[0], parts[1]
+	if len(parts) == 1 && parts[0] == "" {
+		return
+	}
+	rowStart := parts[0]
+	colStart := "auto"
+	rowEnd := "auto"
+	colEnd := "auto"
+	if len(parts) == 1 {
+		if isGridAreaCustomIdent(rowStart) {
+			colStart, rowEnd, colEnd = rowStart, rowStart, rowStart
+		}
 	} else {
-		rowStart, colStart, rowEnd, colEnd = parts[0], parts[1], parts[2], parts[3]
+		colStart = parts[1]
+		if len(parts) > 2 {
+			rowEnd = parts[2]
+		} else if isGridAreaCustomIdent(rowStart) {
+			rowEnd = rowStart
+		}
+		if len(parts) > 3 {
+			colEnd = parts[3]
+		} else if isGridAreaCustomIdent(colStart) {
+			colEnd = colStart
+		}
 	}
 	setGridPlacement := func(target *string, span *int, start, end string) {
 		if end == "" || strings.EqualFold(end, "auto") {

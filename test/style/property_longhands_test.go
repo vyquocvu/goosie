@@ -655,3 +655,41 @@ func TestTransitionGridAndMaskWideKeywords(t *testing.T) {
 		t.Errorf("mask: inherit MaskImage = %q, want a.png", mask.MaskImage)
 	}
 }
+
+func TestGridAreaShorthandValueForms(t *testing.T) {
+	oneIdent := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: header }`, "div")
+	if oneIdent.GridRow != "header / header" || oneIdent.GridColumn != "header / header" {
+		t.Errorf("grid-area: header = (row=%q col=%q), want (header / header, header / header)", oneIdent.GridRow, oneIdent.GridColumn)
+	}
+
+	oneNonIdent := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: 2 }`, "div")
+	if oneNonIdent.GridRow != "2" || oneNonIdent.GridColumn != "auto" {
+		t.Errorf("grid-area: 2 = (row=%q col=%q), want (2, auto)", oneNonIdent.GridRow, oneNonIdent.GridColumn)
+	}
+
+	two := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: foo / bar }`, "div")
+	if two.GridRow != "foo / foo" || two.GridColumn != "bar / bar" {
+		t.Errorf("grid-area: foo / bar = (row=%q col=%q), want (foo / foo, bar / bar)", two.GridRow, two.GridColumn)
+	}
+
+	three := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: 1 / 2 / 3 }`, "div")
+	if three.GridRow != "1 / 3" || three.GridColumn != "2" {
+		t.Errorf("grid-area: 1 / 2 / 3 = (row=%q col=%q), want (1 / 3, 2)", three.GridRow, three.GridColumn)
+	}
+
+	threeIdent := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: foo / bar / baz }`, "div")
+	if threeIdent.GridRow != "foo / baz" || threeIdent.GridColumn != "bar / bar" {
+		t.Errorf("grid-area: foo / bar / baz = (row=%q col=%q), want (foo / baz, bar / bar)", threeIdent.GridRow, threeIdent.GridColumn)
+	}
+
+	four := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { grid-area: 2 / 1 / 4 / 3 }`, "div")
+	if four.GridRow != "2 / 4" || four.GridColumn != "1 / 3" {
+		t.Errorf("grid-area: 2 / 1 / 4 / 3 = (row=%q col=%q), want (2 / 4, 1 / 3)", four.GridRow, four.GridColumn)
+	}
+}
