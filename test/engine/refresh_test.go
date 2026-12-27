@@ -23,13 +23,38 @@ func TestRefreshScrollOnlyIsNoop(t *testing.T) {
 	}
 
 	origArena := sess.Arena
+	before := sess.WorkCounts()
 
 	done := sess.Refresh(plan, nil, 512)
+	after := sess.WorkCounts()
 	if done {
-		t.Fatal("scroll-only plan should not do work")
+		t.Fatal("scroll-only plan with no scroll delta and no sticky/anchor should not report work")
 	}
 	if sess.Arena != origArena {
 		t.Fatal("scroll-only plan should not rebuild arena")
+	}
+	if after.StyleResolves != before.StyleResolves || after.LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("scroll-only refresh did style/layout work: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestRefreshScrollOnlyStickyRunsPositioningWithoutRebuild(t *testing.T) {
+	sess, err := engine.NewSession(`<html><body style="margin:0"><div style="position:sticky;top:0;height:20px">h</div><div style="height:2000px">body</div></body></html>`, nil, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origArena := sess.Arena
+	before := sess.WorkCounts()
+	done := sess.Refresh(engine.Plan{Reasons: engine.Scroll}, nil, 512)
+	after := sess.WorkCounts()
+	if !done {
+		t.Fatal("scroll-only plan with sticky should report update")
+	}
+	if sess.Arena != origArena {
+		t.Fatal("scroll-only sticky refresh rebuilt arena")
+	}
+	if after.StyleResolves != before.StyleResolves || after.LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("scroll-only sticky refresh did style/layout build work: before=%+v after=%+v", before, after)
 	}
 }
 

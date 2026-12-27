@@ -76,11 +76,40 @@ func (s *Session) refreshFullLocked(authorCSS []string, viewportW float32) {
 	s.layoutDirty.Store(false)
 }
 
+func arenaNeedsScrollPositioning(a *layout.Arena) bool {
+	if a == nil {
+		return false
+	}
+	for i := range a.Objects {
+		st := a.Objects[i].Style
+		if st == nil {
+			continue
+		}
+		if st.Position == style.PositionSticky {
+			return true
+		}
+		if st.PositionAnchorNodeID != 0 || (st.PositionAnchor != "" && st.PositionAnchor != "auto") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if plan.FullDoc == false && len(plan.Subtree) == 0 && plan.StyleObjects == 0 {
-		return false
+	if plan.FullDoc == false && len(plan.Subtree) == 0 && plan.StyleObjects == 0 && plan.LayoutObjects == 0 {
+		if s.Arena == nil {
+			return false
+		}
+		oldX, oldY := s.Arena.RootScrollX, s.Arena.RootScrollY
+		s.applyScrollInfo(s.Arena)
+		changed := s.Arena.RootScrollX != oldX || s.Arena.RootScrollY != oldY
+		if arenaNeedsScrollPositioning(s.Arena) {
+			layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
+			return true
+		}
+		return changed
 	}
 	if plan.FullDoc || len(plan.Subtree) > 0 || plan.StyleObjects > 0 {
 		s.refreshFullLocked(authorCSS, viewportW)
