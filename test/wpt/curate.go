@@ -56,7 +56,7 @@ func GoosieSupport() FeatureSupport {
 		DOMRanges:           true,
 		DOMNodes:            true,
 		HTMLLists:           true,
-		Canvas:              false,
+		Canvas:              true,
 		SVG:                 false,
 		WebGL:               false,
 		JSDOM:               false,

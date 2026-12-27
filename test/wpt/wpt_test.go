@@ -235,8 +235,8 @@ func TestWPTCurator(t *testing.T) {
 	if !support.CSSBasic {
 		t.Error("CSSBasic should be supported")
 	}
-	if support.Canvas {
-		t.Error("Canvas should not be supported yet")
+	if !support.Canvas {
+		t.Error("Canvas 2D should be supported")
 	}
 	if support.WebGL {
 		t.Error("WebGL should not be supported yet")
