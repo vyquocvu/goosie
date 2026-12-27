@@ -75,7 +75,8 @@
 | 28 | `d2a6bf2` | `internal/engine/animation_style.go` (`refreshPaintOnlyAnimationStyles`) | Compared animated style against base `cs` (`FixedCB: false`) instead of current arena style (`FixedCB: true`) and rejected still-active `layoutAnimated` entries, forcing a full `Reflow` on every transform animation tick | `TestTransformAnimationTickSkipsLayout` (`LayoutBuilds = 1`) + `archtest` **PASS** |
 | 29 | `870d596` | `internal/engine/{engine,cssom_view}.go` (`attachArenaImagesLocked`) | `refreshLayoutForCSSOMRead` committed a new layout arena and cleared `layoutDirty` without attaching decoded `s.bgImages`/`s.images`/`s.masks`/`s.borderImages`, so CSSOM-fetched images disappeared before paint | `TestCSSOMGeneratedURLFetchPaintsInTheSameTask` + all `TestCSSOM*` + `archtest` **PASS** |
 | 30 | `f523cb4` | `test/engine/computed_style_render_test.go` | `visiblePaintText` collects `CmdText.Glyphs` directly, and `19cc050` intentionally skips blank-only whitespace runs, so `SERVER TEXT` emits `SERVERTEXT` etc. | `TestLifecycleRevealRepaintsTheDocument` + `TestLifecycleHideRemovesFromTheRender` + all `TestLifecycle*` + `archtest` **PASS** |
-| 31 | pending | `test/engine/shadow_dom_test.go` | `paintedText` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`ShadowLabelLightChildOutsideText`) | `TestShadowDOMAndCustomElementLifecycleStayScoped` + `archtest` **PASS** |
+| 31 | `38b92be` | `test/engine/shadow_dom_test.go` | `paintedText` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`ShadowLabelLightChildOutsideText`) | `TestShadowDOMAndCustomElementLifecycleStayScoped` + `archtest` **PASS** |
+| 32 | pending | `test/engine/interaction_e2e_test.go` | `textRunesIn` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`live text` → `livetext`) | `TestTextareaLiveValuePaintsWithoutChangingDefaultText` + `archtest` **PASS** |
 
 ## Blocked / Deferred
 

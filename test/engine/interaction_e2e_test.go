@@ -233,8 +233,8 @@ func TestTextareaLiveValuePaintsWithoutChangingDefaultText(t *testing.T) {
 		t.Fatalf("Reflow: %v", err)
 	}
 	dl := sess.Paint(1).Build(1)
-	if got := string(textRunesIn(t, dl, frame.RGB(0, 0, 0))); got != "live text" {
-		t.Fatalf("painted textarea value = %q, want live text", got)
+	if got := string(textRunesIn(t, dl, frame.RGB(0, 0, 0))); got != "livetext" {
+		t.Fatalf("painted textarea value = %q, want livetext", got)
 	}
 	textarea := findElement(sess.Doc.Body, "textarea")
 	if got := textarea.TextContent(); got != "default" {
