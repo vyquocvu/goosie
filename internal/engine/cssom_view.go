@@ -18,6 +18,13 @@ func (s *Session) layoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 		return js.LayoutBoxInfo{}, false
 	}
 	s.refreshLayoutForCSSOMRead()
+	return s.cachedLayoutBoxInfo(n)
+}
+
+func (s *Session) cachedLayoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
+	if s == nil || n == nil {
+		return js.LayoutBoxInfo{}, false
+	}
 	if n.Doc != nil && n.Doc != s.Doc {
 		return s.iframeLayoutBoxInfo(n)
 	}
@@ -603,6 +610,7 @@ func (s *Session) installLayoutProviders() {
 		return
 	}
 	s.jsRT.SetLayoutGeometryProvider(s.layoutBoxInfo)
+	s.jsRT.SetCachedLayoutGeometryProvider(s.cachedLayoutBoxInfo)
 	s.jsRT.SetOffsetParentProvider(s.offsetParentNode)
 }
 

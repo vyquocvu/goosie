@@ -33,6 +33,7 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 		return true
 	}
 
+	prevFocusRect := tab.Session().FocusDamageRect()
 	tab.Session().SetUserActivation(true)
 	activated := tab.Session().ClickAt(dx, dy)
 	tab.Session().SetUserActivation(false)
@@ -65,8 +66,18 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
 		}
 	}
-	f.repaintTab(tab, frame.Rect{})
+	f.repaintTab(tab, f.focusDamage(tab, prevFocusRect))
 	return true
+}
+
+func (f *framePath) focusDamage(tab *tabs.Tab, prev frame.Rect) frame.Rect {
+	r := prev.Union(tab.Session().FocusDamageRect())
+	if r.Empty() {
+		return frame.Rect{}
+	}
+	const pad = 4
+	scale := f.effectiveScale()
+	return frame.RectF4(float32(r.X0-pad), float32(r.Y0-pad), float32(r.X1+pad), float32(r.Y1+pad)).ToDevice(scale)
 }
 
 func (f *framePath) afterAuxPress(tab *tabs.Tab) {

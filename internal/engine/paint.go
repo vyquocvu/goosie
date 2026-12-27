@@ -15,7 +15,7 @@ func (s *Session) PaintChecked(scale float32) (*paint.List, error) {
 	if s == nil {
 		return nil, fmt.Errorf("missing session")
 	}
-	_ = s.flushCSSOMStyles(true)
+	_ = s.flushCSSOMStyles(!s.CanDeferControlEditReflow())
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if err := validateScale(float64(scale)); err != nil {

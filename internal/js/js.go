@@ -611,8 +611,9 @@ type Runtime struct {
 	pseudoStyle                PseudoStyleFunc
 	linkedCSS                  LinkedCSSFunc
 
-	layoutGeometry LayoutGeometryProvider
-	offsetParent   OffsetParentProvider
+	layoutGeometry       LayoutGeometryProvider
+	cachedLayoutGeometry LayoutGeometryProvider
+	offsetParent         OffsetParentProvider
 
 	scrollMu           sync.Mutex
 	scrollPositions    map[scrollKey]float64

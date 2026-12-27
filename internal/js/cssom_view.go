@@ -38,6 +38,22 @@ func (r *Runtime) SetLayoutGeometryProvider(fn LayoutGeometryProvider) {
 	r.mu.Unlock()
 }
 
+func (r *Runtime) SetCachedLayoutGeometryProvider(fn LayoutGeometryProvider) {
+	r.mu.Lock()
+	r.cachedLayoutGeometry = fn
+	r.mu.Unlock()
+}
+
+func (r *Runtime) cachedLayoutGeometryProvider() LayoutGeometryProvider {
+	r.mu.Lock()
+	fn := r.cachedLayoutGeometry
+	if fn == nil {
+		fn = r.layoutGeometry
+	}
+	r.mu.Unlock()
+	return fn
+}
+
 func (r *Runtime) SetOffsetParentProvider(fn OffsetParentProvider) {
 	r.mu.Lock()
 	r.offsetParent = fn
@@ -1797,31 +1813,35 @@ func (r *Runtime) scrollElementIntoView(node *dom.Node, call goja.FunctionCall) 
 		if !ok || !info.ScrollContainer {
 			continue
 		}
-		r.scrollAncestorToReveal(ancestor, node, provider, block, inline, behavior)
+		r.scrollAncestorToReveal(ancestor, node, provider, r.computedValuesStyleOnly, block, inline, behavior)
 	}
 
-	r.scrollViewportToReveal(node, provider, block, inline, behavior)
+	r.scrollViewportToReveal(node, provider, r.computedValuesStyleOnly, block, inline, behavior)
 }
 
 func (r *Runtime) revealNodeNearest(node *dom.Node) {
 	if r == nil || node == nil {
 		return
 	}
-	provider := r.layoutGeometryProvider()
+	provider := r.cachedLayoutGeometryProvider()
 	if provider == nil {
 		return
+	}
+	styleFn := r.staticComputedStyleProvider()
+	if styleFn == nil {
+		styleFn = r.computedValuesStyleOnly
 	}
 	for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
 		info, ok := provider(ancestor)
 		if !ok || !info.ScrollContainer {
 			continue
 		}
-		r.scrollAncestorToReveal(ancestor, node, provider, "nearest", "nearest", "")
+		r.scrollAncestorToReveal(ancestor, node, provider, styleFn, "nearest", "nearest", "")
 	}
-	r.scrollViewportToReveal(node, provider, "nearest", "nearest", "")
+	r.scrollViewportToReveal(node, provider, styleFn, "nearest", "nearest", "")
 }
 
-func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider LayoutGeometryProvider, block, inline, behavior string) {
+func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider LayoutGeometryProvider, styleFn func(*dom.Node) map[string]string, block, inline, behavior string) {
 	aInfo, ok := provider(ancestor)
 	if !ok {
 		return
@@ -1849,7 +1869,7 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	if clientW < 0 {
 		clientW = 0
 	}
-	style := r.computedValuesStyleOnly(ancestor)
+	style := styleFn(ancestor)
 	padTop := scrollPaddingPx(style, "scroll-padding-top")
 	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
 	padLeft := scrollPaddingPx(style, "scroll-padding-left")
@@ -1858,9 +1878,11 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	newTop := scrollAxisTarget(relY, tInfo.Height, clientH, padTop, padBottom, curTop, block)
 	newLeft := scrollAxisTarget(relX, tInfo.Width, clientW, padLeft, padRight, curLeft, inline)
 
-	if r.effectiveScrollBehavior(ancestor, behavior) {
-		r.startElementSmoothScroll(ancestor, newLeft, newTop)
-		return
+	if newTop != curTop || newLeft != curLeft {
+		if strings.EqualFold(behavior, "smooth") || (behavior == "" && strings.EqualFold(strings.TrimSpace(style["scroll-behavior"]), "smooth")) {
+			r.startElementSmoothScroll(ancestor, newLeft, newTop)
+			return
+		}
 	}
 	r.cancelScrollAnimation(ancestor)
 	if newTop != curTop {
@@ -1871,7 +1893,7 @@ func (r *Runtime) scrollAncestorToReveal(ancestor, target *dom.Node, provider La
 	}
 }
 
-func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeometryProvider, block, inline, behavior string) {
+func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeometryProvider, styleFn func(*dom.Node) map[string]string, block, inline, behavior string) {
 	tInfo, ok := provider(target)
 	if !ok {
 		return
@@ -1886,7 +1908,7 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 	var originX, originY float64
 	var style map[string]string
 	if scroller != nil {
-		style = r.computedValuesStyleOnly(scroller)
+		style = styleFn(scroller)
 	}
 	padTop := scrollPaddingPx(style, "scroll-padding-top")
 	padBottom := scrollPaddingPx(style, "scroll-padding-bottom")
@@ -1903,9 +1925,11 @@ func (r *Runtime) scrollViewportToReveal(target *dom.Node, provider LayoutGeomet
 	newY := scrollAxisTarget(relY, tInfo.Height, float64(vh), padTop, padBottom, curY, block)
 	newX := scrollAxisTarget(relX, tInfo.Width, float64(vw), padLeft, padRight, curX, inline)
 
-	if r.effectiveScrollBehavior(scroller, behavior) {
-		r.startWindowSmoothScroll(newX, newY)
-		return
+	if newY != curY || newX != curX {
+		if strings.EqualFold(behavior, "smooth") || (behavior == "" && strings.EqualFold(strings.TrimSpace(style["scroll-behavior"]), "smooth")) {
+			r.startWindowSmoothScroll(newX, newY)
+			return
+		}
 	}
 	r.cancelViewportScrollAnimation()
 	if newY != curY || newX != curX {
