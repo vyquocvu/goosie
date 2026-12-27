@@ -10234,7 +10234,7 @@ func parseGridAreaShorthand(cs *ComputedStyle, value string) {
 	if len(parts) == 2 {
 		rowStart, colStart = parts[0], parts[1]
 	} else {
-		rowStart, rowEnd, colStart, colEnd = parts[0], parts[1], parts[2], parts[3]
+		rowStart, colStart, rowEnd, colEnd = parts[0], parts[1], parts[2], parts[3]
 	}
 	setGridPlacement := func(target *string, span *int, start, end string) {
 		if end == "" || strings.EqualFold(end, "auto") {
@@ -10554,6 +10554,12 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	case "animation":
 		cs.Animations = src.Animations
 		cs.syncAnimationScalars()
+	case "transition":
+		if len(src.Transitions) > 0 {
+			cs.Transitions = append([]css.Transition(nil), src.Transitions...)
+		} else {
+			cs.Transitions = nil
+		}
 	case "animation-name":
 		cs.Animations.Names = src.Animations.Names
 		cs.syncAnimationScalars()
@@ -10756,13 +10762,25 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.FlexGrow, cs.FlexShrink, cs.FlexBasis, cs.FlexBasisIntrinsic, cs.FlexBasisRaw = src.FlexGrow, src.FlexShrink, src.FlexBasis, src.FlexBasisIntrinsic, src.FlexBasisRaw
 	case "order":
 		cs.Order = src.Order
-	case "row-gap", "gap":
+	case "row-gap", "grid-row-gap", "gap", "grid-gap":
 		cs.RowGap = src.RowGap
-		if prop == "gap" {
+		if prop == "gap" || prop == "grid-gap" {
 			cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
 		}
 	case "column-gap", "grid-column-gap":
 		cs.ColumnGap, cs.ColumnGapNormal = src.ColumnGap, src.ColumnGapNormal
+	case "grid-column":
+		cs.GridColumn, cs.GridColumnSpan = src.GridColumn, src.GridColumnSpan
+	case "grid-row":
+		cs.GridRow, cs.GridRowSpan = src.GridRow, src.GridRowSpan
+	case "grid-area":
+		cs.GridRow, cs.GridRowSpan = src.GridRow, src.GridRowSpan
+		cs.GridColumn, cs.GridColumnSpan = src.GridColumn, src.GridColumnSpan
+	case "mask", "-webkit-mask":
+		cs.MaskImage = src.MaskImage
+		cs.MaskPosition = src.MaskPosition
+		cs.ensureRare().MaskGradient = srcRare.MaskGradient
+		cs.ensureRare().MaskRadialGradient = srcRare.MaskRadialGradient
 	case "column-count", "columns":
 		cs.ColumnCount = src.ColumnCount
 	case "column-span":

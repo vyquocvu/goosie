@@ -623,3 +623,35 @@ func TestOutlineAndLogicalBorderWideKeywords(t *testing.T) {
 		t.Errorf("border-inline: inherit widths = %v, want [0 5 0 5]", got)
 	}
 }
+
+func TestTransitionGridAndMaskWideKeywords(t *testing.T) {
+	tr := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { transition: opacity 0.5s ease-in } div { transition: inherit }`, "div")
+	if len(tr.Transitions) != 1 || tr.Transitions[0].Property != "opacity" {
+		t.Errorf("transition: inherit = %+v, want opacity 0.5s", tr.Transitions)
+	}
+	trInit := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { transition: opacity 0.5s; transition: initial }`, "div")
+	if len(trInit.Transitions) != 0 {
+		t.Errorf("transition: initial = %+v, want empty", trInit.Transitions)
+	}
+
+	grid := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { grid-column: span 2; grid-row: 1 / 3; grid-gap: 12px 24px } div { grid-column: inherit; grid-row: inherit; grid-gap: inherit }`, "div")
+	if grid.GridColumn != "span 2" || grid.GridColumnSpan != 2 || grid.GridRow != "1 / 3" || grid.RowGap != 12 || grid.ColumnGap != 24 {
+		t.Errorf("grid-* inherit = (col=%q span=%d row=%q gap=%v/%v), want (span 2, 2, 1 / 3, 12/24)",
+			grid.GridColumn, grid.GridColumnSpan, grid.GridRow, grid.RowGap, grid.ColumnGap)
+	}
+
+	area := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { grid-area: 2 / 1 / 4 / 3 } div { grid-area: inherit }`, "div")
+	if area.GridRow != "2 / 4" || area.GridColumn != "1 / 3" {
+		t.Errorf("grid-area: inherit = (row=%q col=%q), want (2 / 4, 1 / 3)", area.GridRow, area.GridColumn)
+	}
+
+	mask := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { mask: url(a.png) } div { mask: inherit }`, "div")
+	if mask.MaskImage != "a.png" {
+		t.Errorf("mask: inherit MaskImage = %q, want a.png", mask.MaskImage)
+	}
+}
