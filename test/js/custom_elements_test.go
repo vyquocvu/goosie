@@ -1180,6 +1180,7 @@ func TestIframeInitialWindowExposesHTMLInterfaceConstructors(t *testing.T) {
 
 	if err := r.Run(`
 		const frame = document.createElement('iframe');
+		document.body.appendChild(frame);
 		const childWindow = frame.contentWindow;
 		if (typeof childWindow.HTMLDivElement !== 'function') throw new Error('initial iframe WindowProxy omitted HTMLDivElement');
 		if (!('HTMLDivElement' in childWindow)) throw new Error('initial iframe WindowProxy has no HTMLDivElement property');
@@ -1788,6 +1789,7 @@ func TestIframeImportedConstructorPreservesNewTarget(t *testing.T) {
 
 	if err := r.Run(`
 		const frame = document.createElement('iframe');
+		document.body.appendChild(frame);
 		const childWindow = frame.contentWindow;
 		const ChildConstructor = childWindow.Function('return new.target');
 		function ParentNewTarget() {}
@@ -1808,6 +1810,7 @@ func TestIframeImportedObjectPreservesPrototypeIdentity(t *testing.T) {
 
 	if err := r.Run(`
 		const frame = document.createElement('iframe');
+		document.body.appendChild(frame);
 		const childWindow = frame.contentWindow;
 		const createWithPrototype = childWindow.Function('const proto = { realm: "child" }; return [Object.create(proto), proto]');
 		const [value, proto] = createWithPrototype();

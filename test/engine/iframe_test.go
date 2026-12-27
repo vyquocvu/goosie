@@ -54,13 +54,13 @@ func TestIframeCreatesDistinctAboutBlankDocumentAndFiresLoad(t *testing.T) {
 
 	html := `<!doctype html><html><body><script>
 var frame = document.createElement('iframe');
+var iframeLoaded = false;
+frame.onload = function() { iframeLoaded = true; };
+document.body.appendChild(frame);
 var childWindow = frame.contentWindow;
 var childDocument = frame.contentDocument;
 var childDocumentIdentity = childWindow.document === childDocument;
 var childDocumentIsDistinct = childDocument !== document;
-var iframeLoaded = false;
-frame.onload = function() { iframeLoaded = true; };
-document.body.appendChild(frame);
 </script></body></html>`
 	sess, err := engine.NewSession(html, nil, 800, engine.WithJS(rt))
 	if err != nil {

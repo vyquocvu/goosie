@@ -9,7 +9,7 @@ import (
 )
 
 func eventDOM() *dom.Document {
-	doc := &dom.Document{}
+	doc := dom.NewDocument()
 	html := doc.NewElement("html")
 	doc.Node.AppendChild(html)
 	body := doc.NewElement("body")
@@ -981,6 +981,7 @@ func TestSrcdocWindowPostMessageReachesParentWindow(t *testing.T) {
 			}
 		});
 		var frame = document.createElement('iframe');
+		document.body.appendChild(frame);
 		frame.contentWindow.addEventListener('message', function(event) {
 			if (event.data === 'self-message') {
 				window.childWindowMessage = [event.data, event.source === frame.contentWindow,
@@ -988,7 +989,6 @@ func TestSrcdocWindowPostMessageReachesParentWindow(t *testing.T) {
 			}
 		});
 		frame.srcdoc = '<script>window.addEventListener("message", function(event) { if (event.data === "from-parent" || event.data === "wrong-origin-drop") parent.postMessage("reply:" + event.data + ":" + (event.source === parent), "*"); }); parent.postMessage("from-child", "*"); window.postMessage("self-message", "*")</script>';
-		document.body.appendChild(frame);
 	`, "inline"); err != nil {
 		t.Fatal(err)
 	}

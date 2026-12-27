@@ -181,10 +181,10 @@ func TestIFrameLocationNavigationDoesNotReachTopLevelSink(t *testing.T) {
 			location.reload();
 		</script></body></html>`, dom.ParseLimits{Nodes: 64, Depth: 16, Attributes: 32, AttributeBytes: 1024})
 	})
+	parent.QueueExistingIFrames()
 	if err := parent.Run(`window.frameWindow = document.getElementById("frame").contentWindow;`, "inline"); err != nil {
 		t.Fatal(err)
 	}
-	parent.QueueExistingIFrames()
 	parent.FlushIFrameLoads()
 	if got := evalString(t, parent, `frameWindow.location.href`); got != "https://example.test/child-replace" {
 		t.Fatalf("iframe href = %q, want iframe navigation target", got)
