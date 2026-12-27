@@ -325,6 +325,10 @@ func (b *Builder) paintControlValue(obj *layout.Object, opacity float32, clip *f
 	switch typ {
 	case "checkbox", "radio", "submit", "reset", "button":
 		return
+	case "date", "month", "time", "datetime-local", "datetime":
+		if raw := obj.Node.InputControlValue(); text == raw {
+			text = formatSegmentedControlValue(typ, raw)
+		}
 	}
 	if obj.Node.GetAttribute("type") == "password" {
 		text = strings.Repeat("•", len([]rune(text)))
@@ -551,6 +555,80 @@ func (b *Builder) paintFileControl(obj *layout.Object, opacity float32, clip *fr
 	}
 }
 
+func formatSegmentedControlValue(typ, raw string) string {
+	formatDate := func(v string) (string, bool) {
+		parts := strings.Split(v, "-")
+		if len(parts) != 3 {
+			return "", false
+		}
+		year, m1 := parts[0], parts[1]
+		day := parts[2]
+		if len(year) != 4 || len(m1) != 2 || len(day) != 2 {
+			return "", false
+		}
+		for _, p := range parts {
+			for _, ch := range p {
+				if ch < '0' || ch > '9' {
+					return "", false
+				}
+			}
+		}
+		return m1 + "/" + day + "/" + year, true
+	}
+	formatTime := func(v string) (string, bool) {
+		parts := strings.Split(v, ":")
+		if len(parts) < 2 || len(parts) > 3 {
+			return "", false
+		}
+		hour, err := strconv.Atoi(parts[0])
+		if err != nil || hour < 0 || hour > 23 {
+			return "", false
+		}
+		suffix := "AM"
+		h12 := hour % 12
+		if hour >= 12 {
+			suffix = "PM"
+		}
+		if h12 == 0 {
+			h12 = 12
+		}
+		hourText := strconv.Itoa(h12)
+		if h12 < 10 {
+			hourText = "0" + hourText
+		}
+		out := hourText + ":" + parts[1]
+		if len(parts) == 3 && len(parts[2]) >= 2 {
+			out += ":" + parts[2][:2]
+		}
+		return out + " " + suffix, true
+	}
+	switch typ {
+	case "date":
+		if v, ok := formatDate(raw); ok {
+			return v
+		}
+	case "month":
+		parts := strings.Split(raw, "-")
+		if len(parts) == 2 && len(parts[0]) == 4 && len(parts[1]) == 2 {
+			return parts[1] + "/" + parts[0]
+		}
+	case "time":
+		if v, ok := formatTime(raw); ok {
+			return v
+		}
+	case "datetime-local", "datetime":
+		datePart, timePart, found := strings.Cut(raw, "T")
+		if found {
+			d, ok1 := formatDate(datePart)
+			tv, ok2 := formatTime(timePart)
+			if ok1 && ok2 {
+				return d + ", " + tv
+			}
+		}
+	}
+	return raw
+}
+
 func (b *Builder) paintDatePlaceholder(obj *layout.Object, opacity float32, clip *frame.Rect) {
 	if obj == nil || obj.Node == nil || obj.Style == nil {
 		return
@@ -572,19 +650,28 @@ func (b *Builder) paintDatePlaceholder(obj *layout.Object, opacity float32, clip
 	}
 	if obj.Node.InputControlValue() == "" {
 		var text string
+		var ink frame.Color
+		segmentInk := frame.RGB(0, 0, 0)
+		if obj.Style.Color.A > 0 {
+			segmentInk = convertColor(obj.Style.Color)
+		}
 		switch typ {
 		case "date":
-			text = "yyyy-mm-dd"
+			text = "mm/dd/yyyy"
+			ink = segmentInk
 		case "month":
-			text = "yyyy-mm"
+			text = "mm/yyyy"
+			ink = segmentInk
 		case "week":
 			text = "yyyy-Www"
+			ink = frame.RGB(117, 117, 117)
 		case "time":
-			text = "--:--:--"
+			text = "--:-- --"
+			ink = frame.RGB(59, 59, 59)
 		case "datetime-local", "datetime":
-			text = "yyyy-mm-ddT--:--"
+			text = "mm/dd/yyyy, --:-- --"
+			ink = segmentInk
 		}
-		ink := frame.RGB(117, 117, 117)
 		if disabled {
 			ink = frame.RGB(84, 84, 84)
 		}

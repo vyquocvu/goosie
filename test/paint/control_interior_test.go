@@ -69,15 +69,22 @@ func TestFileInputPaintsChooseLabel(t *testing.T) {
 
 func TestDateInputPaintsValueOrPlaceholder(t *testing.T) {
 	valued := commandGlyphs(controlCommands(t, `<input type="date" value="2026-10-25">`))
-	if !strings.Contains(valued, "2026-10-25") {
-		t.Fatalf("date value glyphs = %q", valued)
+	if !strings.Contains(valued, "10/25/2026") {
+		t.Fatalf("date value glyphs = %q, want segmented MM/DD/YYYY", valued)
+	}
+	if strings.Contains(valued, "2026-10-25") {
+		t.Fatalf("date value glyphs = %q, want locale segment order not raw ISO", valued)
 	}
 	empty := commandGlyphs(controlCommands(t, `<input type="date">`))
-	if !strings.Contains(empty, "yyyy-mm-dd") {
-		t.Fatalf("empty date glyphs = %q", empty)
+	if !strings.Contains(empty, "mm/dd/yyyy") {
+		t.Fatalf("empty date glyphs = %q, want segment placeholders", empty)
 	}
-	if strings.Contains(valued, "yyyy-mm-dd") {
+	if strings.Contains(valued, "mm/dd/yyyy") {
 		t.Fatal("a dated input also painted the empty placeholder")
+	}
+	timeValued := commandGlyphs(controlCommands(t, `<input type="time" value="13:45">`))
+	if !strings.Contains(timeValued, "01:45") || !strings.Contains(timeValued, "PM") {
+		t.Fatalf("time value glyphs = %q, want 12-hour segments with day period", timeValued)
 	}
 }
 
