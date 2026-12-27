@@ -555,6 +555,13 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	s.applyImplicitPopoverAnchors(candidate)
 	s.applyScrollInfo(candidate)
 	layout.Positioning(candidate, layout.ObjectID(1), s.viewportW, s.viewportH)
+	s.imgMu.Lock()
+	if s.imgReservation != nil {
+		s.imgReservation.release(s.bgVectorUsed)
+		s.bgVectorUsed = 0
+	}
+	s.attachArenaImagesLocked(candidate)
+	s.imgMu.Unlock()
 	s.commitArena(candidate)
 	s.arenaTreeSeq = treeSeq
 	s.workCounts.layoutBuilds.Add(1)

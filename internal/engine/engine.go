@@ -2691,6 +2691,63 @@ func (s *Session) Reflow(viewportW float32) error {
 		s.imgReservation.release(s.bgVectorUsed)
 		s.bgVectorUsed = 0
 	}
+	s.attachArenaImagesLocked(candidate)
+	if s.jsRT != nil {
+		for i := range candidate.Objects {
+			if n := candidate.Objects[i].Node; n != nil && n.Data == "canvas" {
+				ops := s.jsRT.CanvasOps(int(n.ID))
+				if len(ops) > 0 {
+					w, h := s.jsRT.CanvasDimensions(int(n.ID))
+					if canvasBitmapFits(w, h) {
+						b := frame.NewBitmap(w, h)
+						frameOps := make([]frame.CanvasOp, len(ops))
+						for j, op := range ops {
+							frameOps[j] = frame.CanvasOp{Method: op.Method, Args: op.Args}
+						}
+						frame.ReplayCanvasOps(b, frameOps, w, h)
+						candidate.Objects[i].Image = b.AsRGBA()
+						s.jsRT.SetCanvasBitmap(int(n.ID), b.RGBA, w, h)
+					}
+				}
+			}
+		}
+	}
+	if s.jsRT != nil {
+		s.imgMu.Unlock()
+		imgLocked = false
+		s.jsRT.SetViewportRect(0, 0, s.viewportW, s.viewportH)
+		s.jsRT.SetDevicePixelRatio(float64(s.dpr))
+		hasIO, hasRO := s.jsRT.HasLayoutObservers()
+		if hasIO || hasRO {
+			for i := range candidate.Objects {
+				if n := candidate.Objects[i].Node; n != nil {
+					if hasIO {
+						s.jsRT.SetElementRect(int(n.ID), candidate.Objects[i].X, candidate.Objects[i].Y, candidate.Objects[i].W, candidate.Objects[i].H)
+					}
+					if hasRO {
+						s.jsRT.SetElementSize(n, float64(candidate.Objects[i].W), float64(candidate.Objects[i].H))
+					}
+				}
+			}
+			if hasIO {
+				s.jsRT.CheckIntersections()
+			}
+			if hasRO {
+				s.jsRT.DrainResizeObservers()
+			}
+		}
+	}
+	candidate.Metrics = s.metrics
+	s.commitArena(candidate)
+	s.arenaTreeSeq = s.Doc.TreeSeq()
+	s.layoutDirty.Store(false)
+	s.selActive = false
+	s.findMarks = nil
+	s.findActive = 0
+	return nil
+}
+
+func (s *Session) attachArenaImagesLocked(candidate *layout.Arena) {
 	if s.images != nil {
 		for i := range candidate.Objects {
 			obj := &candidate.Objects[i]
@@ -2749,59 +2806,6 @@ func (s *Session) Reflow(viewportW float32) error {
 			}
 		}
 	}
-	if s.jsRT != nil {
-		for i := range candidate.Objects {
-			if n := candidate.Objects[i].Node; n != nil && n.Data == "canvas" {
-				ops := s.jsRT.CanvasOps(int(n.ID))
-				if len(ops) > 0 {
-					w, h := s.jsRT.CanvasDimensions(int(n.ID))
-					if canvasBitmapFits(w, h) {
-						b := frame.NewBitmap(w, h)
-						frameOps := make([]frame.CanvasOp, len(ops))
-						for j, op := range ops {
-							frameOps[j] = frame.CanvasOp{Method: op.Method, Args: op.Args}
-						}
-						frame.ReplayCanvasOps(b, frameOps, w, h)
-						candidate.Objects[i].Image = b.AsRGBA()
-						s.jsRT.SetCanvasBitmap(int(n.ID), b.RGBA, w, h)
-					}
-				}
-			}
-		}
-	}
-	if s.jsRT != nil {
-		s.imgMu.Unlock()
-		imgLocked = false
-		s.jsRT.SetViewportRect(0, 0, s.viewportW, s.viewportH)
-		s.jsRT.SetDevicePixelRatio(float64(s.dpr))
-		hasIO, hasRO := s.jsRT.HasLayoutObservers()
-		if hasIO || hasRO {
-			for i := range candidate.Objects {
-				if n := candidate.Objects[i].Node; n != nil {
-					if hasIO {
-						s.jsRT.SetElementRect(int(n.ID), candidate.Objects[i].X, candidate.Objects[i].Y, candidate.Objects[i].W, candidate.Objects[i].H)
-					}
-					if hasRO {
-						s.jsRT.SetElementSize(n, float64(candidate.Objects[i].W), float64(candidate.Objects[i].H))
-					}
-				}
-			}
-			if hasIO {
-				s.jsRT.CheckIntersections()
-			}
-			if hasRO {
-				s.jsRT.DrainResizeObservers()
-			}
-		}
-	}
-	candidate.Metrics = s.metrics
-	s.commitArena(candidate)
-	s.arenaTreeSeq = s.Doc.TreeSeq()
-	s.layoutDirty.Store(false)
-	s.selActive = false
-	s.findMarks = nil
-	s.findActive = 0
-	return nil
 }
 
 func hitBoxContains(obj *layout.Object, tx, ty float32) bool {
