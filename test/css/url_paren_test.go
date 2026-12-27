@@ -29,7 +29,7 @@ func TestParseBorderImageSourceURLParen(t *testing.T) {
 		{"uppercase URL()", `URL("a)b.png")`, "a)b.png"},
 		{"first of many", `url("a)b.png"), url(c.png)`, "a)b.png"},
 		{"none", `none`, ""},
-		{"gradient", `linear-gradient(red, blue)`, ""},
+		{"gradient", `linear-gradient(red, blue)`, "linear-gradient(red, blue)"},
 		{"empty url()", `url()`, ""},
 		{"empty value", ``, ""},
 		{"unterminated quote fails closed", `url("abc`, ""},
