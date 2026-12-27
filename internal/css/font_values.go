@@ -582,7 +582,7 @@ func FontStyleValue(value string, allowAuto, allowRange bool) (string, bool) {
 }
 
 func quotedFontFamily(s string) bool {
-	if len(s) < 2 {
+	if len(s) < 1 {
 		return false
 	}
 	q := s[0]
@@ -590,6 +590,9 @@ func quotedFontFamily(s string) bool {
 		return false
 	}
 	for i := 1; i < len(s); i++ {
+		if s[i] == '\n' || s[i] == '\r' || s[i] == '\f' {
+			return false
+		}
 		if s[i] == '\\' {
 			i++
 			continue
@@ -598,7 +601,7 @@ func quotedFontFamily(s string) bool {
 			return i == len(s)-1
 		}
 	}
-	return false
+	return true
 }
 
 var fontGenericFamilies = map[string]bool{
