@@ -839,7 +839,9 @@ func validPseudoElement(c Condition, b *selBudget) bool {
 			}
 		}
 		return true
-	case "part", "highlight":
+	case "part", "highlight",
+		"view-transition-group", "view-transition-image-pair",
+		"view-transition-old", "view-transition-new":
 		return strings.TrimSpace(c.Pseudo) != ""
 	}
 	if strings.HasPrefix(strings.ToLower(c.Value), "-webkit-") && len(c.Value) > len("-webkit-") && c.Pseudo == "" {
