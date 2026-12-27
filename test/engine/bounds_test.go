@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -26,9 +27,9 @@ func TestSessionRejectsUnboundedInput(t *testing.T) {
 		{name: "selector list", css: []string{strings.Repeat("p,", engine.MaxCSSSelectors) + "p{}"}, width: 400, want: "selector"},
 		{name: "selector chain", css: []string{strings.Repeat("p > ", engine.MaxSelectorParts) + "p{}"}, width: 400, want: "selector"},
 		{name: "recursive selector", css: []string{strings.Repeat(":not(", 20) + "p" + strings.Repeat(")", 20) + "{}"}, width: 400, want: "nesting"},
-		{name: "font", html: `<p style="font-size:513px">x`, width: 400, want: "font"},
+		{name: "font", html: fmt.Sprintf(`<p style="font-size:%dpx">x`, engine.MaxFontSize+1), width: 400, want: "font"},
 		{name: "geometry", html: `<p style="width:2097153px">x`, width: 400, want: "geometry"},
-		{name: "aggregate geometry", html: `<div style="height:1200000px"></div><div style="height:1200000px"></div>`, width: 400, want: "geometry"},
+		{name: "aggregate geometry", html: strings.Repeat(`<div style="height:500000px"></div>`, 5), width: 400, want: "geometry"},
 		{name: "numeric overflow", html: `<p style="width:` + strings.Repeat("9", 400) + `px">x`, width: 400, want: "numeric"},
 		{name: "NaN width", width: float32(math.NaN()), want: "viewport"},
 		{name: "Inf width", width: float32(math.Inf(1)), want: "viewport"},

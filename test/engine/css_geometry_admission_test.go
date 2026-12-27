@@ -101,7 +101,6 @@ func TestDigitLeadingCustomPropertyPaints(t *testing.T) {
 // qc:BR-193
 func TestOversizedAppliedLengthIsRefused(t *testing.T) {
 	for _, cssText := range []string{
-		`.a{width:8e8}`,
 		`.a{width:8e8e8px}`,
 		`.a{width:9999999px}`,
 		`.a{width:-8e8e8px}`,

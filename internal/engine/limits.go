@@ -271,6 +271,9 @@ func (b *cssBudget) check(src string, inline bool) error {
 				(math.Abs(n) > MaxGeometry || math.Abs(t.NumVal) > MaxGeometry) {
 				return geometryRefusalError(property, t.Value, t.Unit, "magnitude")
 			}
+			if property == "font-size" && strings.EqualFold(t.Unit, "px") && (math.Abs(n) > MaxFontSize || math.Abs(t.NumVal) > MaxFontSize) {
+				return fmt.Errorf("font size %q exceeds limit %d", t.Value+t.Unit, MaxFontSize)
+			}
 		}
 	}
 	if inline {
