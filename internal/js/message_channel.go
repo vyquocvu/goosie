@@ -1,6 +1,7 @@
 package js
 
 import (
+	"errors"
 	"runtime"
 	"strconv"
 	"sync"
@@ -242,39 +243,8 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 			}
 		}
 		transfers := transferList(r.vm, transfer)
-		validated := make(map[*goja.Object]bool, len(transfers))
-		for _, value := range transfers {
-			obj, isObject := value.(*goja.Object)
-			if !isObject || validated[obj] {
-				panic(r.dataCloneError("invalid or duplicate MessagePort transfer"))
-			}
-			validated[obj] = true
-			port := messagePortFromObject(r.vm, value)
-			if port == nil {
-				if isArrayBufferObject(r.vm, obj) {
-					buffer, ok := obj.Export().(goja.ArrayBuffer)
-					if ok && !buffer.Detached() {
-						continue
-					}
-					panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-				}
-				if canvas := r.offscreenCanvases[obj]; canvas != nil && !canvas.detached {
-					continue
-				}
-				if bitmap := r.imageBitmapObjects[obj]; bitmap != nil && !bitmap.closed {
-					continue
-				}
-				panic(r.dataCloneError("object is not transferable"))
-			}
-			if port == p || port.r != r {
-				panic(r.dataCloneError("invalid MessagePort transfer"))
-			}
-			port.mu.Lock()
-			closed := port.closed
-			port.mu.Unlock()
-			if closed {
-				panic(r.dataCloneError("MessagePort is already closed"))
-			}
+		if err := validateTransferList(r, transfers, p); err != nil {
+			panic(r.dataCloneError(err.Error()))
 		}
 		p.mu.Lock()
 		preflightEndpoint := p.endpoint
@@ -288,35 +258,11 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 		preclonedReady := false
 		stagedTransfers := make(map[*goja.Object]goja.Value, len(transfers))
 		if preflightPeer != nil {
-			for _, transferValue := range transfers {
-				transferObject, ok := transferValue.(*goja.Object)
-				if !ok {
-					continue
-				}
-				if isArrayBufferObject(r.vm, transferObject) {
-					buffer, ok := transferObject.Export().(goja.ArrayBuffer)
-					if !ok || buffer.Detached() {
-						panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-					}
-					clonedBuffer, err := cloneArrayBufferToRuntime(r, preflightPeer.r, buffer)
-					if err != nil {
-						panic(r.dataCloneError(err.Error()))
-					}
-					stagedTransfers[transferObject] = clonedBuffer
-					continue
-				}
-				if messagePortFromObject(r.vm, transferObject) != nil {
-					stateValue := preflightPeer.r.vm.Get(messageChannelStateKey)
-					if stateValue == nil || goja.IsUndefined(stateValue) || goja.IsNull(stateValue) {
-						panic(r.dataCloneError("target does not support MessagePort"))
-					}
-					state, ok := stateValue.Export().(*messageChannelState)
-					if !ok || state == nil {
-						panic(r.dataCloneError("target does not support MessagePort"))
-					}
-					stagedTransfers[transferObject] = preflightPeer.r.newMessagePort(state, &messagePortEndpoint{})
-				}
+			staged, err := stageTransferList(r, preflightPeer.r, transfers)
+			if err != nil {
+				panic(r.dataCloneError(err.Error()))
 			}
+			stagedTransfers = staged
 		}
 		if preflightPeer != nil {
 			cloned, err := cloneMessageValueWithTransfers(r, preflightPeer.r, data, stagedTransfers)
@@ -326,92 +272,13 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 			precloned = cloned
 			preclonedReady = true
 		}
-		moved := make([]*goja.Object, 0, len(transfers))
-		seen := map[*goja.Object]bool{}
-		for _, value := range transfers {
-			port := messagePortFromObject(r.vm, value)
-			obj, isObject := value.(*goja.Object)
-			if !isObject || seen[obj] {
-				panic(r.dataCloneError("invalid or duplicate MessagePort transfer"))
-			}
-			seen[obj] = true
-			if port == nil {
-				if isArrayBufferObject(r.vm, obj) {
-					buffer, ok := obj.Export().(goja.ArrayBuffer)
-					if !ok || buffer.Detached() {
-						panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-					}
-					if !buffer.Detach() {
-						panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-					}
-					continue
-				}
-				if canvas := r.offscreenCanvases[obj]; canvas != nil && !canvas.detached {
-					canvas.detached = true
-					canvas.context = nil
-					canvas.contextObject = nil
-					continue
-				}
-				if bitmap := r.imageBitmapObjects[obj]; bitmap != nil && !bitmap.closed {
-					bitmap.closed = true
-					bitmap.pixels = nil
-					bitmap.width, bitmap.height = 0, 0
-					continue
-				}
-				panic(r.dataCloneError("object is not transferable"))
-			}
-			if port.r != r {
-				panic(r.dataCloneError("MessagePort belongs to another runtime"))
-			}
-			port.mu.Lock()
-			if port.closed {
-				port.mu.Unlock()
-				panic(r.dataCloneError("MessagePort is already closed"))
-			}
-			endpoint := port.endpoint
-			queue := append([]messagePortMessage(nil), port.queue...)
-			started := port.started
-			port.closed = true
-			port.queue = nil
-			port.mu.Unlock()
-			var movedPort *goja.Object
-			if staged, ok := stagedTransfers[obj].(*goja.Object); ok {
-				movedPort = staged
-				newPort := messagePortFromObject(preflightPeer.r.vm, movedPort)
-				if newPort != nil {
-					newPort.endpoint = endpoint
-					newPort.queue = queue
-					newPort.started = started
-					if endpoint != nil {
-						endpoint.owner = weak.Make(newPort)
-						runtime.AddCleanup(newPort, func(arg messagePortCleanupArg) {
-							if arg.endpoint == nil || arg.endpoint.owner != arg.self {
-								return
-							}
-							peer := arg.endpoint.peer
-							if peer == nil {
-								return
-							}
-							owner := peer.owner.Value()
-							if owner == nil {
-								return
-							}
-							owner.mu.Lock()
-							if owner.closed || owner.endpoint != peer || peer.peer != arg.endpoint {
-								owner.mu.Unlock()
-								return
-							}
-							owner.endpoint.peer = nil
-							owner.endpoint = nil
-							owner.pendingClose = true
-							owner.mu.Unlock()
-						}, messagePortCleanupArg{self: weak.Make(newPort), endpoint: endpoint})
-					}
-				}
-			} else {
-				movedPort = r.newMessagePort(state, endpoint)
-			}
-			moved = append(moved, movedPort)
+		moveDestination := r
+		if preflightPeer != nil {
+			moveDestination = preflightPeer.r
+		}
+		moved, err := moveTransferList(r, moveDestination, transfers, stagedTransfers, state)
+		if err != nil {
+			panic(r.dataCloneError(err.Error()))
 		}
 		p.mu.Lock()
 		closed := p.closed
@@ -504,6 +371,169 @@ func (r *Runtime) newMessagePort(state *messageChannelState, endpoint *messagePo
 	_ = obj.Set("toString", func(goja.FunctionCall) goja.Value { return r.vm.ToValue("[object MessagePort]") })
 	_ = obj.Set("__goosieMessagePort", true)
 	return obj
+}
+
+func validateTransferList(r *Runtime, transfers []goja.Value, self *messagePort) error {
+	validated := make(map[*goja.Object]bool, len(transfers))
+	for _, value := range transfers {
+		obj, isObject := value.(*goja.Object)
+		if !isObject || validated[obj] {
+			return errors.New("invalid or duplicate MessagePort transfer")
+		}
+		validated[obj] = true
+		port := messagePortFromObject(r.vm, value)
+		if port == nil {
+			if isArrayBufferObject(r.vm, obj) {
+				buffer, ok := obj.Export().(goja.ArrayBuffer)
+				if ok && !buffer.Detached() {
+					continue
+				}
+				return errors.New("ArrayBuffer is detached or invalid")
+			}
+			if canvas := r.offscreenCanvases[obj]; canvas != nil && !canvas.detached {
+				continue
+			}
+			if bitmap := r.imageBitmapObjects[obj]; bitmap != nil && !bitmap.closed {
+				continue
+			}
+			return errors.New("object is not transferable")
+		}
+		if port == self || port.r != r {
+			return errors.New("invalid MessagePort transfer")
+		}
+		port.mu.Lock()
+		closed := port.closed
+		port.mu.Unlock()
+		if closed {
+			return errors.New("MessagePort is already closed")
+		}
+	}
+	return nil
+}
+
+func stageTransferList(source, destination *Runtime, transfers []goja.Value) (map[*goja.Object]goja.Value, error) {
+	staged := make(map[*goja.Object]goja.Value, len(transfers))
+	for _, transferValue := range transfers {
+		transferObject, ok := transferValue.(*goja.Object)
+		if !ok {
+			continue
+		}
+		if isArrayBufferObject(source.vm, transferObject) {
+			buffer, ok := transferObject.Export().(goja.ArrayBuffer)
+			if !ok || buffer.Detached() {
+				return nil, errors.New("ArrayBuffer is detached or invalid")
+			}
+			clonedBuffer, err := cloneArrayBufferToRuntime(source, destination, buffer)
+			if err != nil {
+				return nil, err
+			}
+			staged[transferObject] = clonedBuffer
+			continue
+		}
+		if messagePortFromObject(source.vm, transferObject) != nil {
+			stateValue := destination.vm.Get(messageChannelStateKey)
+			if stateValue == nil || goja.IsUndefined(stateValue) || goja.IsNull(stateValue) {
+				return nil, errors.New("target does not support MessagePort")
+			}
+			state, ok := stateValue.Export().(*messageChannelState)
+			if !ok || state == nil {
+				return nil, errors.New("target does not support MessagePort")
+			}
+			staged[transferObject] = destination.newMessagePort(state, &messagePortEndpoint{})
+		}
+	}
+	return staged, nil
+}
+
+func moveTransferList(source, destination *Runtime, transfers []goja.Value, staged map[*goja.Object]goja.Value, fallbackState *messageChannelState) ([]*goja.Object, error) {
+	moved := make([]*goja.Object, 0, len(transfers))
+	seen := map[*goja.Object]bool{}
+	for _, value := range transfers {
+		port := messagePortFromObject(source.vm, value)
+		obj, isObject := value.(*goja.Object)
+		if !isObject || seen[obj] {
+			return nil, errors.New("invalid or duplicate MessagePort transfer")
+		}
+		seen[obj] = true
+		if port == nil {
+			if isArrayBufferObject(source.vm, obj) {
+				buffer, ok := obj.Export().(goja.ArrayBuffer)
+				if !ok || buffer.Detached() {
+					return nil, errors.New("ArrayBuffer is detached or invalid")
+				}
+				if !buffer.Detach() {
+					return nil, errors.New("ArrayBuffer is detached or invalid")
+				}
+				continue
+			}
+			if canvas := source.offscreenCanvases[obj]; canvas != nil && !canvas.detached {
+				canvas.detached = true
+				canvas.context = nil
+				canvas.contextObject = nil
+				continue
+			}
+			if bitmap := source.imageBitmapObjects[obj]; bitmap != nil && !bitmap.closed {
+				bitmap.closed = true
+				bitmap.pixels = nil
+				bitmap.width, bitmap.height = 0, 0
+				continue
+			}
+			return nil, errors.New("object is not transferable")
+		}
+		if port.r != source {
+			return nil, errors.New("MessagePort belongs to another runtime")
+		}
+		port.mu.Lock()
+		if port.closed {
+			port.mu.Unlock()
+			return nil, errors.New("MessagePort is already closed")
+		}
+		endpoint := port.endpoint
+		queue := append([]messagePortMessage(nil), port.queue...)
+		started := port.started
+		port.closed = true
+		port.queue = nil
+		port.mu.Unlock()
+		var movedPort *goja.Object
+		if stagedPort, ok := staged[obj].(*goja.Object); ok {
+			movedPort = stagedPort
+			newPort := messagePortFromObject(destination.vm, movedPort)
+			if newPort != nil {
+				newPort.endpoint = endpoint
+				newPort.queue = queue
+				newPort.started = started
+				if endpoint != nil {
+					endpoint.owner = weak.Make(newPort)
+					runtime.AddCleanup(newPort, func(arg messagePortCleanupArg) {
+						if arg.endpoint == nil || arg.endpoint.owner != arg.self {
+							return
+						}
+						peer := arg.endpoint.peer
+						if peer == nil {
+							return
+						}
+						owner := peer.owner.Value()
+						if owner == nil {
+							return
+						}
+						owner.mu.Lock()
+						if owner.closed || owner.endpoint != peer || peer.peer != arg.endpoint {
+							owner.mu.Unlock()
+							return
+						}
+						owner.endpoint.peer = nil
+						owner.endpoint = nil
+						owner.pendingClose = true
+						owner.mu.Unlock()
+					}, messagePortCleanupArg{self: weak.Make(newPort), endpoint: endpoint})
+				}
+			}
+		} else {
+			movedPort = source.newMessagePort(fallbackState, endpoint)
+		}
+		moved = append(moved, movedPort)
+	}
+	return moved, nil
 }
 
 func isArrayBufferObject(vm *goja.Runtime, obj *goja.Object) bool {

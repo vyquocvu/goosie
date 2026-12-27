@@ -72,6 +72,100 @@ func TestStructuredCloneDetachesTransferredArrayBuffer(t *testing.T) {
 	}
 }
 
+// qc:BR-292
+func TestStructuredCloneTransfersMessagePort(t *testing.T) {
+	r := newDOMRuntime(t, testDOM(t))
+	if err := r.Run(`
+		var channel = new MessageChannel();
+		var clone = structuredClone({ port: channel.port1, x: 1 }, { transfer: [channel.port1] });
+		var scSrcPostThrew = false;
+		var scSrcStartThrew = false;
+		try { channel.port1.postMessage("from-source"); } catch (e) { scSrcPostThrew = true; }
+		try { channel.port1.start(); } catch (e) { scSrcStartThrew = true; }
+		var scPeerGot = null;
+		var scCloneGot = null;
+		var scSrcGot = null;
+		channel.port1.onmessage = function (e) { scSrcGot = e.data; };
+		channel.port2.onmessage = function (e) { scPeerGot = e.data; };
+		clone.port.onmessage = function (e) { scCloneGot = e.data; };
+		clone.port.postMessage("from-clone");
+		channel.port2.postMessage("to-clone");
+		var dupChannel = new MessageChannel();
+		var scDupName = "no-throw";
+		try { structuredClone({ p: dupChannel.port1 }, { transfer: [dupChannel.port1, dupChannel.port1] }); } catch (e) { scDupName = e.name; }
+		var scDupPeerGot = null;
+		dupChannel.port2.onmessage = function (e) { scDupPeerGot = e.data; };
+		dupChannel.port1.postMessage("still-usable");
+		var scNonTransferableName = "no-throw";
+		try { structuredClone({}, { transfer: [{}] }); } catch (e) { scNonTransferableName = e.name; }
+		var scPortNoTransferName = "no-throw";
+		var plainChannel = new MessageChannel();
+		try { structuredClone({ p: plainChannel.port1 }); } catch (e) { scPortNoTransferName = e.name; }
+		var scBuf = new ArrayBuffer(4);
+		new Uint8Array(scBuf)[0] = 7;
+		var scBufClone = structuredClone({ buf: scBuf }, { transfer: [scBuf] });
+	`, "inline"); err != nil {
+		t.Fatalf("structuredClone MessagePort transfer setup: %v", err)
+	}
+	r.Tick()
+	r.Tick()
+	if err := r.Run(`
+		function chk(cond, msg) { if (!cond) throw new Error(msg); }
+		chk(clone.port instanceof MessagePort, "clone port is not a MessagePort");
+		chk(Object.prototype.toString.call(clone.port) === "[object MessagePort]", "clone port brand wrong");
+		chk(clone.port !== channel.port1, "clone port aliases the source port");
+		chk(clone.x === 1, "clone lost sibling fields");
+		chk(!scSrcPostThrew, "postMessage on the transferred source port threw");
+		chk(!scSrcStartThrew, "start() on the transferred source port threw");
+		chk(scPeerGot === "from-clone", "clone port did not deliver to its original peer (got " + scPeerGot + ")");
+		chk(scCloneGot === "to-clone", "clone port did not receive from its original peer (got " + scCloneGot + ")");
+		chk(scSrcGot === null, "neutered source port received a message");
+		chk(scDupName === "DataCloneError", "duplicate transfer error name wrong (got " + scDupName + ")");
+		chk(scDupPeerGot === "still-usable", "failed duplicate transfer neutered the source port");
+		chk(scNonTransferableName === "DataCloneError", "non-transferable error name wrong (got " + scNonTransferableName + ")");
+		chk(scPortNoTransferName === "DataCloneError", "untransferred port clone error name wrong (got " + scPortNoTransferName + ")");
+		chk(scBuf.byteLength === 0, "transferred ArrayBuffer source was not detached");
+		chk(scBufClone.buf.byteLength === 4 && new Uint8Array(scBufClone.buf)[0] === 7, "transferred ArrayBuffer clone wrong");
+	`, "inline"); err != nil {
+		t.Errorf("structuredClone MessagePort transfer: %v", err)
+	}
+}
+
+// qc:BR-292
+func TestStructuredCloneTransfersOffscreenCanvasAndImageBitmap(t *testing.T) {
+	r := newDOMRuntime(t, testDOM(t))
+	if err := r.Run(`
+		var oc = new OffscreenCanvas(4, 3);
+		var ocClone = structuredClone({ oc: oc }, { transfer: [oc] });
+		var bmpPromiseDone = false;
+		var bmpSrc = null;
+		var bmpClone = null;
+		var oc2 = new OffscreenCanvas(2, 2);
+		createImageBitmap(oc2).then(function (bmp) {
+			bmpSrc = bmp;
+			bmpClone = structuredClone({ bmp: bmp }, { transfer: [bmp] }).bmp;
+			bmpPromiseDone = true;
+		});
+	`, "inline"); err != nil {
+		t.Fatalf("structuredClone canvas/bitmap transfer setup: %v", err)
+	}
+	r.Tick()
+	if err := r.Run(`
+		function chk(cond, msg) { if (!cond) throw new Error(msg); }
+		chk(ocClone.oc instanceof OffscreenCanvas, "canvas clone is not an OffscreenCanvas");
+		chk(ocClone.oc.width === 4 && ocClone.oc.height === 3, "canvas clone dimensions wrong");
+		chk(ocClone.oc !== oc, "canvas clone aliases the source");
+		chk(oc.width === 0 && oc.height === 0, "transferred OffscreenCanvas source was not detached");
+		chk(bmpPromiseDone, "createImageBitmap promise never resolved");
+		chk(bmpClone instanceof ImageBitmap, "bitmap clone is not an ImageBitmap");
+		chk(bmpClone.width === 2 && bmpClone.height === 2, "bitmap clone dimensions wrong");
+		chk(bmpClone !== bmpSrc, "bitmap clone aliases the source");
+		chk(bmpSrc.width === 0 && bmpSrc.height === 0, "transferred ImageBitmap source was not closed");
+	`, "inline"); err != nil {
+		t.Errorf("structuredClone canvas/bitmap transfer: %v", err)
+	}
+}
+
 // qc:BR-308
 func TestStructuredClonePreservesMapAndSetCollections(t *testing.T) {
 	r := newDOMRuntime(t, testDOM(t))

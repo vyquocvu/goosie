@@ -3515,7 +3515,9 @@
       "test/js/structured_clone_test.go:TestStructuredCloneDeepCopiesSupportedTypes",
       "test/js/structured_clone_test.go:TestStructuredCloneDetachesTransferredArrayBuffer",
       "test/js/structured_clone_test.go:TestStructuredClonePreservesSharedAndCyclicReferences",
-      "test/js/structured_clone_test.go:TestStructuredCloneThrowsDataCloneErrorForUncloneableValues"
+      "test/js/structured_clone_test.go:TestStructuredCloneThrowsDataCloneErrorForUncloneableValues",
+      "test/js/structured_clone_test.go:TestStructuredCloneTransfersMessagePort",
+      "test/js/structured_clone_test.go:TestStructuredCloneTransfersOffscreenCanvasAndImageBitmap"
     ],
     "enforced": false
   },

@@ -16,25 +16,24 @@ func (r *Runtime) structuredClone(call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) > 1 {
 		options = call.Arguments[1]
 	}
-	cloned, err := cloneMessageValue(r, r, call.Arguments[0])
+	transfers := transferList(r.vm, options)
+	if err := validateTransferList(r, transfers, nil); err != nil {
+		panic(r.dataCloneError(err.Error()))
+	}
+	staged, err := stageTransferList(r, r, transfers)
 	if err != nil {
 		panic(r.dataCloneError(err.Error()))
 	}
-	for _, item := range transferList(r.vm, options) {
-		object, isObject := item.(*goja.Object)
-		if !isObject {
-			panic(r.dataCloneError("object is not a transferable"))
-		}
-		if !isArrayBufferObject(r.vm, object) {
-			panic(r.dataCloneError("object is not a supported transferable"))
-		}
-		buffer, ok := object.Export().(goja.ArrayBuffer)
-		if !ok || buffer.Detached() {
-			panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-		}
-		if !buffer.Detach() {
-			panic(r.dataCloneError("ArrayBuffer is detached or invalid"))
-		}
+	cloned, err := cloneMessageValueWithTransfers(r, r, call.Arguments[0], staged)
+	if err != nil {
+		panic(r.dataCloneError(err.Error()))
+	}
+	var state *messageChannelState
+	if stateValue := r.vm.Get(messageChannelStateKey); stateValue != nil && !goja.IsUndefined(stateValue) && !goja.IsNull(stateValue) {
+		state, _ = stateValue.Export().(*messageChannelState)
+	}
+	if _, err := moveTransferList(r, r, transfers, staged, state); err != nil {
+		panic(r.dataCloneError(err.Error()))
 	}
 	return cloned
 }
