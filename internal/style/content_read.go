@@ -17,15 +17,26 @@ const (
 	contentKeywordItem
 	contentSlashItem
 	contentInvalidItem
+	contentImageSetItem
 )
 
 type contentItem struct {
-	kind      contentItemKind
-	text      string
-	fallback  string
-	hasFB     bool
-	stringFB  bool
-	invalidFB bool
+	kind       contentItemKind
+	text       string
+	fallback   string
+	hasFB      bool
+	stringFB   bool
+	invalidFB  bool
+	candidates []imageSetCandidate
+}
+
+type imageSetCandidate struct {
+	ref     string
+	isURL   bool
+	raw     string
+	density string
+	typ     string
+	hasType bool
 }
 
 func contentFuncPrefix(v string, name string) bool {
@@ -213,6 +224,17 @@ func scanContentItems(value string) ([]contentItem, bool) {
 			}
 			out = append(out, item)
 			i = next
+		case contentFuncPrefix(rest, "image-set("):
+			inner, next, ok := scanContentFunc(value, i, "image-set")
+			if !ok {
+				return nil, false
+			}
+			candidates, ok := parseImageSetCandidates(inner)
+			if !ok {
+				return []contentItem{{kind: contentInvalidItem}}, true
+			}
+			out = append(out, contentItem{kind: contentImageSetItem, candidates: candidates})
+			i = next
 		case contentFuncPrefix(rest, "counter("):
 			inner, next, ok := scanContentFunc(value, i, "counter")
 			if !ok {
@@ -270,6 +292,142 @@ func scanContentItems(value string) ([]contentItem, bool) {
 			}
 			i = j
 		}
+	}
+	return out, true
+}
+
+func splitContentFields(s string) []string {
+	var out []string
+	i := 0
+	for i < len(s) {
+		for i < len(s) && contentIsSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		start := i
+		depth := 0
+		for i < len(s) {
+			c := s[i]
+			if c == '"' || c == '\'' {
+				_, next, ok := scanCSSString(s, i)
+				if !ok {
+					break
+				}
+				i = next
+				continue
+			}
+			if c == '(' {
+				depth++
+			} else if c == ')' {
+				if depth > 0 {
+					depth--
+				}
+			} else if depth == 0 && contentIsSpace(c) {
+				break
+			}
+			i++
+		}
+		out = append(out, s[start:i])
+	}
+	return out
+}
+
+func normalizeImageSetDensity(token string) (string, bool) {
+	lower := strings.ToLower(token)
+	num := ""
+	factor := 1.0
+	switch {
+	case strings.HasSuffix(lower, "dppx"):
+		num = lower[:len(lower)-4]
+	case strings.HasSuffix(lower, "dpi"):
+		num = lower[:len(lower)-3]
+		factor = 1.0 / 96.0
+	case strings.HasSuffix(lower, "dpcm"):
+		num = lower[:len(lower)-4]
+		factor = 2.54 / 96.0
+	case strings.HasSuffix(lower, "x"):
+		num = lower[:len(lower)-1]
+	default:
+		return "", false
+	}
+	v, err := strconv.ParseFloat(num, 64)
+	if err != nil || v < 0 {
+		return "", false
+	}
+	return strconv.FormatFloat(v*factor, 'f', -1, 64) + "dppx", true
+}
+
+func parseImageSetCandidates(inner string) ([]imageSetCandidate, bool) {
+	rawCandidates := splitContentArgs(inner)
+	if len(rawCandidates) == 0 {
+		return nil, false
+	}
+	var out []imageSetCandidate
+	for _, raw := range rawCandidates {
+		cand := strings.TrimSpace(raw)
+		if cand == "" {
+			return nil, false
+		}
+		var item imageSetCandidate
+		item.density = "1dppx"
+		rest := ""
+		switch {
+		case contentFuncPrefix(cand, "url("):
+			fnInner, next, ok := scanContentFunc(cand, 0, "url")
+			if !ok {
+				return nil, false
+			}
+			ref, ok := unwrapContentURLRef(fnInner)
+			if !ok {
+				return nil, false
+			}
+			item.isURL = true
+			item.ref = ref
+			rest = cand[next:]
+		case cand[0] == '"' || cand[0] == '\'':
+			s, next, ok := scanCSSString(cand, 0)
+			if !ok {
+				return nil, false
+			}
+			item.isURL = true
+			item.ref = s
+			rest = cand[next:]
+		default:
+			open := strings.IndexByte(cand, '(')
+			if open <= 0 {
+				return nil, false
+			}
+			name := cand[:open]
+			_, next, ok := scanContentFunc(cand, 0, name)
+			if !ok {
+				return nil, false
+			}
+			item.raw = strings.TrimSpace(cand[:next])
+			rest = cand[next:]
+		}
+		for _, field := range splitContentFields(rest) {
+			if contentFuncPrefix(field, "type(") {
+				typeInner, next, ok := scanContentFunc(field, 0, "type")
+				if !ok || next != len(field) {
+					return nil, false
+				}
+				mime, after, ok := scanCSSString(strings.TrimSpace(typeInner), 0)
+				if !ok || after != len(strings.TrimSpace(typeInner)) {
+					return nil, false
+				}
+				item.typ = mime
+				item.hasType = true
+				continue
+			}
+			density, ok := normalizeImageSetDensity(field)
+			if !ok {
+				return nil, false
+			}
+			item.density = density
+		}
+		out = append(out, item)
 	}
 	return out, true
 }
@@ -349,6 +507,33 @@ func writeContentItems(items []contentItem, attr func(string) (string, bool), re
 				ref = resolveURL(ref)
 			}
 			emit(`url("` + ref + `")`)
+		case contentImageSetItem:
+			flush()
+			var sb strings.Builder
+			sb.WriteString("image-set(")
+			for idx, cand := range it.candidates {
+				if idx > 0 {
+					sb.WriteString(", ")
+				}
+				if cand.isURL {
+					ref := cand.ref
+					if resolveURL != nil {
+						ref = resolveURL(ref)
+					}
+					sb.WriteString(`url("` + ref + `")`)
+				} else {
+					sb.WriteString(cand.raw)
+				}
+				sb.WriteByte(' ')
+				sb.WriteString(cand.density)
+				if cand.hasType {
+					sb.WriteString(" type(")
+					sb.WriteString(cssStringLiteral(cand.typ))
+					sb.WriteString(")")
+				}
+			}
+			sb.WriteString(")")
+			emit(sb.String())
 		case contentEchoItem, contentKeywordItem:
 			flush()
 			emit(it.text)

@@ -54,6 +54,11 @@ const gcsContentPage = `<!DOCTYPE html><html><head>
   #cesczero::before { content: "a\0 b"; }
   #cattrupper::before { content: attr(DATA-X); }
   #cattrmissupper::before { content: attr(DATA-NOPE); }
+  #cimgset::before { content: image-set(url(none.png) 1x); }
+  #cimgsetmulti::before { content: image-set(url(a.png) 1x, url(b.png) 2x); }
+  #cimgsetstr::before { content: image-set("a.png" 1x); }
+  #cimgsettype::before { content: image-set(url(a.png) type("image/png")); }
+  #cimgsetdpi::before { content: image-set(url(a.png) 300dpi); }
   #cinval::before { content: bogus(1); }
   #cquotes::before { content: quotes("«" "»"); }
   #cleader::before { content: leader(".") "x"; }
@@ -108,6 +113,7 @@ const gcsContentPage = `<!DOCTYPE html><html><head>
 <div id="cesczero">e6c</div>
 <div id="cattrupper" data-x="ATTR">e7</div>
 <div id="cattrmissupper" data-x="ATTR">e8</div>
+<div id="cimgset">e15a</div><div id="cimgsetmulti">e15b</div><div id="cimgsetstr">e15c</div><div id="cimgsettype">e15d</div><div id="cimgsetdpi">e15e</div>
 <div id="cinval">e15</div>
 <div id="cquotes">e16</div>
 <div id="cleader">e17</div>
@@ -246,9 +252,6 @@ func TestGetComputedStyleContentInvalidatesUnsupportedFunctions(t *testing.T) {
 		{"celement", "before", "none"},
 		{"cmixall", "before", `"a" counter(c) url("https://example.test/dir/none.png") "ATTR" open-quote`},
 	})
-	if got := gcsContentRead(t, rt, "cimgset", "before"); got != "none" {
-		t.Errorf("#cimgset::before content: got %q, want the registered divergence: this engine answers the initial keyword while Chromium answers image-set(url(\"https://example.test/dir/none.png\") 1dppx) — GOOSIE-GCSPSEUDO-001 residual (vi)", got)
-	}
 }
 
 // qc:BR-326
@@ -272,5 +275,16 @@ func TestGetComputedStyleContentKeepsThePinnedBR322Spellings(t *testing.T) {
 		{"cslash", "before", `"a" / "b"`},
 		{"cfl", "first-line", "normal"},
 		{"cfl", "first-letter", "normal"},
+	})
+}
+
+func TestGetComputedStyleContentImageSet(t *testing.T) {
+	rt := gcsContentSession(t)
+	gcsContentCheck(t, rt, []gcsContentCase{
+		{"cimgset", "before", `image-set(url("https://example.test/dir/none.png") 1dppx)`},
+		{"cimgsetmulti", "before", `image-set(url("https://example.test/dir/a.png") 1dppx, url("https://example.test/dir/b.png") 2dppx)`},
+		{"cimgsetstr", "before", `image-set(url("https://example.test/dir/a.png") 1dppx)`},
+		{"cimgsettype", "before", `image-set(url("https://example.test/dir/a.png") 1dppx type("image/png"))`},
+		{"cimgsetdpi", "before", `image-set(url("https://example.test/dir/a.png") 3.125dppx)`},
 	})
 }
