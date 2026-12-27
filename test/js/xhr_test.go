@@ -53,6 +53,33 @@ var out = "sent:" + xhr.readyState;`
 	}
 }
 
+func TestXHRSyncFlow(t *testing.T) {
+	fetcher := &mockFetcher{responses: map[string]*js.FetchResponse{
+		"https://example.test/data": {Status: 200, StatusText: "OK", Body: []byte("hello")},
+	}}
+	r := newFetchRuntime(t, fetcher)
+	src := `
+var log = [];
+var xhr = new XMLHttpRequest();
+xhr.onreadystatechange = function() { log.push(xhr.readyState); };
+xhr.onload = function() { log.push("load"); };
+xhr.onloadend = function() { log.push("loadend"); };
+xhr.open("GET", "/data", false);
+xhr.send();
+var out = xhr.readyState + "/" + xhr.status + "/" + xhr.responseText + "/" + log.join(",");
+var timeoutAfterSync = "";
+try { var y = new XMLHttpRequest(); y.open("GET", "/data", false); y.timeout = 5; } catch (e) { timeoutAfterSync = e.name; }
+var timeoutBeforeSync = "";
+try { var z = new XMLHttpRequest(); z.timeout = 5; z.open("GET", "/data", false); } catch (e) { timeoutBeforeSync = e.name; }
+out += "/" + timeoutAfterSync + "/" + timeoutBeforeSync;`
+	if err := r.Run(src, "inline"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.Global("out"); !ok || v.Str != "4/200/hello/4,load,loadend/InvalidAccessError/InvalidAccessError" {
+		t.Fatalf("sync xhr flow = %+v, want 4/200/hello/4,load,loadend/InvalidAccessError/InvalidAccessError", v)
+	}
+}
+
 func TestXHRResponseXMLHTMLDocument(t *testing.T) {
 	fetcher := &mockFetcher{responses: map[string]*js.FetchResponse{
 		"https://example.test/fragment": {

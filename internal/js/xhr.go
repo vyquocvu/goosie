@@ -57,6 +57,7 @@ type xhrObject struct {
 	url            string
 	reqHeaders     map[string]string
 	opened         bool
+	async          bool
 	sent           bool
 	settled        bool
 	aborted        bool
@@ -152,6 +153,10 @@ func (r *Runtime) setupXHR(client HTTPFetcher) {
 					ms = 0
 				}
 				x.mu.Lock()
+				if !x.async {
+					x.mu.Unlock()
+					panic(namedError(r, "InvalidAccessError", "XMLHttpRequest timeout cannot be set on a synchronous request"))
+				}
 				x.timeoutMS = ms
 				x.mu.Unlock()
 			}
@@ -263,6 +268,7 @@ func (r *Runtime) initXHRObject(obj *goja.Object) *goja.Object {
 	x := &xhrObject{
 		r:           r,
 		obj:         obj,
+		async:       true,
 		reqHeaders:  make(map[string]string),
 		respHeaders: make(map[string]string),
 		listeners:   make(map[string][]goja.Value),
@@ -400,13 +406,15 @@ func (r *Runtime) xhrOpen(x *xhrObject, call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) >= 3 {
 		async = call.Arguments[2].ToBoolean()
 	}
-	if !async {
-		panic(namedError(r, "InvalidAccessError", "XMLHttpRequest synchronous open is not supported"))
-	}
 	if _, err := url.Parse(rawURL); err != nil {
 		panic(namedError(r, "SyntaxError", "XMLHttpRequest.open: invalid url"))
 	}
 	x.mu.Lock()
+	if !async && x.timeoutMS != 0 {
+		x.mu.Unlock()
+		panic(namedError(r, "InvalidAccessError", "XMLHttpRequest synchronous open cannot be used with a timeout"))
+	}
+	x.async = async
 	x.method = method
 	x.url = r.resolveFetchURL(rawURL)
 	x.reqHeaders = make(map[string]string)
@@ -469,6 +477,7 @@ func (r *Runtime) xhrSend(x *xhrObject, call goja.FunctionCall) goja.Value {
 		headers[k] = v
 	}
 	timeoutMS := x.timeoutMS
+	async := x.async
 	x.mu.Unlock()
 
 	var body []byte
@@ -483,6 +492,16 @@ func (r *Runtime) xhrSend(x *xhrObject, call goja.FunctionCall) goja.Value {
 
 	st := xhrOf(r)
 	if st == nil || st.client == nil {
+		if !async {
+			x.mu.Lock()
+			x.settled = true
+			x.state = xhrDone
+			x.mu.Unlock()
+			r.fireXHR(x, "readystatechange", 0, 0)
+			r.fireXHR(x, "error", 0, 0)
+			r.fireXHR(x, "loadend", 0, 0)
+			return goja.Undefined()
+		}
 		r.fireXHR(x, "readystatechange", 0, 0)
 		r.queueMicrotask(func() error {
 			r.completeXHRError(x)
@@ -509,6 +528,53 @@ func (r *Runtime) xhrSend(x *xhrObject, call goja.FunctionCall) goja.Value {
 	x.ctx = ctx
 	x.cancel = cancel
 	x.mu.Unlock()
+
+	if !async {
+		defer cancel()
+		if IsCORSRequest(r.opts.URL, reqURL) {
+			headers["Origin"] = getOrigin(r.opts.URL)
+		}
+		budget := r.subresourceBudget()
+		xhrStarted := r.performanceNow()
+		resp, err := st.client.Fetch(ctx, reqURL, method, headers, body)
+		if err == nil && resp != nil {
+			r.RecordResourceTiming("xmlhttprequest", reqURL, xhrStarted, len(resp.Body), true)
+		}
+		if err == nil && budget != nil && !budget.Take(len(resp.Body)) {
+			err = fmt.Errorf("XHR response exceeds the document subresource budget")
+			resp = nil
+		}
+		st.mu.Lock()
+		st.active--
+		st.mu.Unlock()
+		x.mu.Lock()
+		x.settled = true
+		x.state = xhrDone
+		if err != nil || resp == nil {
+			x.status = 0
+			x.statusText = ""
+			x.body = nil
+		} else {
+			x.status = resp.Status
+			x.statusText = resp.StatusText
+			hdrs := make(map[string]string, len(resp.Headers))
+			for k, v := range resp.Headers {
+				hdrs[strings.ToLower(k)] = v
+			}
+			x.respHeaders = hdrs
+			x.body = resp.Body
+		}
+		n := int64(len(x.body))
+		x.mu.Unlock()
+		r.fireXHR(x, "readystatechange", n, n)
+		if err != nil || resp == nil {
+			r.fireXHR(x, "error", 0, 0)
+		} else {
+			r.fireXHR(x, "load", n, n)
+		}
+		r.fireXHR(x, "loadend", n, n)
+		return goja.Undefined()
+	}
 
 	r.fireXHR(x, "readystatechange", 0, 0)
 

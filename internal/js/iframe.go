@@ -1308,6 +1308,7 @@ func (r *Runtime) iframeInterfaceConstructor(frame *dom.Node, name string) goja.
 		}
 		return instance
 	}).ToObject(r.vm)
+	_ = wrapper.DefineDataProperty("name", r.vm.ToValue(name), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = wrapper.Set("prototype", framePrototype)
 	_ = framePrototype.Set("constructor", wrapper)
 	if r.iframeInterfaceConstructors[frame] == nil {
@@ -1336,6 +1337,7 @@ func (r *Runtime) iframeProxyConstructor(frame *dom.Node) goja.Value {
 		}
 		return instance
 	}).ToObject(r.vm)
+	_ = wrapper.DefineDataProperty("name", r.vm.ToValue("Proxy"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = wrapper.Set("prototype", goja.Undefined())
 	if r.iframeInterfaceConstructors[frame] == nil {
 		r.iframeInterfaceConstructors[frame] = make(map[string]*goja.Object)

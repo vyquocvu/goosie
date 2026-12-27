@@ -107,13 +107,16 @@ func TestIframeContentWindowWindowConstructor(t *testing.T) {
 		out.push(Object.prototype.toString.call(cw));
 		out.push(Object.getPrototypeOf(cw) === cw.Window.prototype);
 		out.push(cw.window === cw);
+		out.push(cw.Window.name);
+		out.push(cw.constructor.name);
+		out.push(cw.constructor === cw.Window);
 		try { new cw.Window(); out.push("new:no"); } catch (e) { out.push(e.name + ": " + e.message); }
 		return out.join("|");
 	})()`)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
-	want := "function|true|true|[object Window]|true|true|TypeError: Failed to construct 'Window': Illegal constructor"
+	want := "function|true|true|[object Window]|true|true|Window|Window|true|TypeError: Failed to construct 'Window': Illegal constructor"
 	if got != want {
 		t.Errorf("iframe Window constructor\ngot:  %s\nwant: %s", got, want)
 	}
