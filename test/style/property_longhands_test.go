@@ -656,6 +656,24 @@ func TestTransitionGridAndMaskWideKeywords(t *testing.T) {
 	}
 }
 
+func TestBackgroundShorthandWideKeywords(t *testing.T) {
+	inh := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { background: url(a.png) rgb(1, 2, 3) } div { background: inherit }`, "div")
+	if inh.BackgroundColor != (css.Color{R: 1, G: 2, B: 3, A: 255}) || inh.BackgroundImage != "a.png" {
+		t.Errorf("background: inherit = (color=%+v image=%q), want rgb(1,2,3) + a.png", inh.BackgroundColor, inh.BackgroundImage)
+	}
+	init := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { background: url(a.png) red; background: initial }`, "div")
+	if init.BackgroundColor.A != 0 || init.BackgroundImage != "" {
+		t.Errorf("background: initial = (color=%+v image=%q), want transparent + empty", init.BackgroundColor, init.BackgroundImage)
+	}
+	unset := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { background: url(a.png) rgb(1, 2, 3) } div { background: unset }`, "div")
+	if unset.BackgroundColor.A != 0 || unset.BackgroundImage != "" {
+		t.Errorf("background: unset = (color=%+v image=%q), want initial (transparent + empty)", unset.BackgroundColor, unset.BackgroundImage)
+	}
+}
+
 func TestGridAreaShorthandValueForms(t *testing.T) {
 	oneIdent := styleFor(t, `<html><body><div>x</div></body></html>`,
 		`div { grid-area: header }`, "div")

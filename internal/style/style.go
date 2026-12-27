@@ -4623,7 +4623,7 @@ func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry,
 
 func specialWideHandling(prop string) bool {
 	prop = strings.ToLower(strings.TrimSpace(prop))
-	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" || prop == "background" {
+	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" {
 		return true
 	}
 	switch prop {
@@ -10709,6 +10709,22 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 			}
 			cs.BackgroundOrigin = src.BackgroundOrigin
 			cs.BackgroundClip = src.BackgroundClip
+			cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
+			cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
+			cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
+			cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
+			cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
+			if src.Rare != nil {
+				cs.ensureRare().BackgroundPositionXRaw = src.Rare.BackgroundPositionXRaw
+				cs.ensureRare().BackgroundPositionYRaw = src.Rare.BackgroundPositionYRaw
+				cs.ensureRare().BackgroundOriginRaw = src.Rare.BackgroundOriginRaw
+				cs.ensureRare().BackgroundClipRaw = src.Rare.BackgroundClipRaw
+			} else if cs.Rare != nil {
+				cs.Rare.BackgroundPositionXRaw = ""
+				cs.Rare.BackgroundPositionYRaw = ""
+				cs.Rare.BackgroundOriginRaw = ""
+				cs.Rare.BackgroundClipRaw = ""
+			}
 		}
 	case "background-image":
 		cs.BackgroundGradient = src.BackgroundGradient
