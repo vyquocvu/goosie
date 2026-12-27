@@ -43,31 +43,40 @@ func (s *Session) refreshPaintOnlyAnimationStyles(now time.Time) bool {
 	ids := s.inFlightNodeIDs()
 	current := make(map[dom.NodeID]bool, len(ids))
 	styles := make(map[dom.NodeID]*style.ComputedStyle, len(ids)+len(s.animatedArena))
+	s.opMu.Lock()
+	arenaStyles := make(map[dom.NodeID]*style.ComputedStyle, len(ids))
+	for i := range s.Arena.Objects {
+		obj := &s.Arena.Objects[i]
+		if obj.Node != nil {
+			arenaStyles[obj.Node.ID] = obj.Style
+		}
+	}
 	for _, id := range ids {
 		cs, ok := s.Styles[id]
 		if !ok {
 			continue
 		}
 		if !s.inFlightPaintOnly(id) {
+			s.opMu.Unlock()
 			return false
 		}
 		animated, applied := s.inFlightStyle(id, cs, now)
 		if !applied {
 			continue
 		}
-		if !layoutStyleEqual(cs, animated) {
+		prev := arenaStyles[id]
+		if prev == nil {
+			prev = cs
+		}
+		if !layoutStyleEqual(prev, animated) {
+			s.opMu.Unlock()
 			return false
 		}
 		styles[id] = animated
-		current[id] = false
+		current[id] = !layoutStyleEqual(cs, animated)
 	}
-	s.opMu.Lock()
 	for id, layoutAnimated := range s.animatedArena {
 		if _, ok := current[id]; ok {
-			if layoutAnimated {
-				s.opMu.Unlock()
-				return false
-			}
 			continue
 		}
 		if layoutAnimated {
