@@ -100,7 +100,7 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.Node.DataContent) == "" {
 				continue
 			}
-			if !isBlock(c) || atomicInlineLevel(c.Style) {
+			if !isBlock(c) || c.flags&flagAnonymous != 0 || atomicInlineLevel(c.Style) {
 				direct = true
 				break
 			}
@@ -144,7 +144,7 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		if isFieldsetLegend(k, c) {
 			continue
 		}
-		if k.Style.Display == style.DisplayInlineBlock && isBlock(c) && !atomicInlineLevel(c.Style) {
+		if k.Style.Display == style.DisplayInlineBlock && isBlock(c) && c.flags&flagAnonymous == 0 && !atomicInlineLevel(c.Style) {
 			continue
 		}
 		kids = append(kids, kid)

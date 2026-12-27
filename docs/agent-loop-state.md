@@ -76,7 +76,8 @@
 | 29 | `870d596` | `internal/engine/{engine,cssom_view}.go` (`attachArenaImagesLocked`) | `refreshLayoutForCSSOMRead` committed a new layout arena and cleared `layoutDirty` without attaching decoded `s.bgImages`/`s.images`/`s.masks`/`s.borderImages`, so CSSOM-fetched images disappeared before paint | `TestCSSOMGeneratedURLFetchPaintsInTheSameTask` + all `TestCSSOM*` + `archtest` **PASS** |
 | 30 | `f523cb4` | `test/engine/computed_style_render_test.go` | `visiblePaintText` collects `CmdText.Glyphs` directly, and `19cc050` intentionally skips blank-only whitespace runs, so `SERVER TEXT` emits `SERVERTEXT` etc. | `TestLifecycleRevealRepaintsTheDocument` + `TestLifecycleHideRemovesFromTheRender` + all `TestLifecycle*` + `archtest` **PASS** |
 | 31 | `38b92be` | `test/engine/shadow_dom_test.go` | `paintedText` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`ShadowLabelLightChildOutsideText`) | `TestShadowDOMAndCustomElementLifecycleStayScoped` + `archtest` **PASS** |
-| 32 | pending | `test/engine/interaction_e2e_test.go` | `textRunesIn` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`live text` → `livetext`) | `TestTextareaLiveValuePaintsWithoutChangingDefaultText` + `archtest` **PASS** |
+| 32 | `fcb8057` | `test/engine/interaction_e2e_test.go` | `textRunesIn` collects `CmdText.Glyphs` directly, and `19cc050` skips blank-only whitespace runs (`live text` → `livetext`) | `TestTextareaLiveValuePaintsWithoutChangingDefaultText` + `archtest` **PASS** |
+| 33 | pending | `internal/layout/baseline.go` (`objectBaseline`) | `DisplayInlineBlock` skipped `flagAnonymous` block wrappers around direct text next to a float, falling back to `BorderH()` (`62px`) and adding `5.2px` strut descent below `#ib` | `TestLayoutParityWithChromium` (9/9 incl. `float-containment-001.html`) + `test/layout` + `internal/layout` + `archtest` **PASS** |
 
 ## Blocked / Deferred
 
