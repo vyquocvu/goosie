@@ -2,7 +2,6 @@ package engine
 
 import (
 	"maps"
-	"reflect"
 	"slices"
 	"time"
 
@@ -271,7 +270,7 @@ func interactiveLayoutChanged(resolution style.InteractiveResolution, current ma
 			key := style.PseudoKey{NodeID: id, Pseudo: pseudo}
 			before, hadBefore := resolution.PreviousPseudo[key]
 			after, hasAfter := pseudos[key]
-			if hadBefore != hasAfter || (hadBefore && !reflect.DeepEqual(before, after)) {
+			if hadBefore != hasAfter || (hadBefore && !layoutStyleEqual(before, after)) {
 				return true
 			}
 		}

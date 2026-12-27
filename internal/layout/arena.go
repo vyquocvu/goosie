@@ -455,19 +455,45 @@ func (a *Arena) RefreshPlaceholderStyles(pseudoStyles map[style.PseudoKey]*style
 	}
 	if len(pseudoStyles) == 0 {
 		a.PlaceholderStyles = nil
+		a.FirstLineStyles = nil
 		return
 	}
-	var updated map[dom.NodeID]*style.ComputedStyle
+	var updatedPlaceholder map[dom.NodeID]*style.ComputedStyle
+	var updatedFirstLine map[dom.NodeID]*style.ComputedStyle
 	for key, cs := range pseudoStyles {
-		if key.Pseudo != "placeholder" || cs == nil {
+		if cs == nil {
 			continue
 		}
-		if updated == nil {
-			updated = make(map[dom.NodeID]*style.ComputedStyle)
+		switch key.Pseudo {
+		case "placeholder":
+			if updatedPlaceholder == nil {
+				updatedPlaceholder = make(map[dom.NodeID]*style.ComputedStyle)
+			}
+			updatedPlaceholder[key.NodeID] = cs
+		case "first-line":
+			if updatedFirstLine == nil {
+				updatedFirstLine = make(map[dom.NodeID]*style.ComputedStyle)
+			}
+			updatedFirstLine[key.NodeID] = cs
 		}
-		updated[key.NodeID] = cs
 	}
-	a.PlaceholderStyles = updated
+	a.PlaceholderStyles = updatedPlaceholder
+	a.FirstLineStyles = updatedFirstLine
+	for i := 1; i < len(a.Objects); i++ {
+		if a.Objects[i].Key.Kind() != BoxKindPseudoFirstLetter {
+			continue
+		}
+		nid := dom.NodeID(a.Objects[i].Key.NodeID())
+		if flStyle, ok := pseudoStyles[style.PseudoKey{NodeID: nid, Pseudo: "first-letter"}]; ok && flStyle != nil {
+			st := flStyle
+			if st.Float != style.FloatNone && st.Display == style.DisplayInline {
+				stCopy := *st
+				stCopy.Display = style.DisplayBlock
+				st = &stCopy
+			}
+			a.Objects[i].Style = st
+		}
+	}
 }
 
 func (a *Arena) RefreshComputedStyles(styles map[dom.NodeID]*style.ComputedStyle) bool {

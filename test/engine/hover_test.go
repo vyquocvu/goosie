@@ -104,3 +104,30 @@ func TestHasTextAtOutOfDocumentOrder(t *testing.T) {
 		t.Fatal("HasTextAt lost one of the three lines")
 	}
 }
+
+func TestHoverPaintOnlyPseudoSkipsLayout(t *testing.T) {
+	s := newFocusSession(t, `<html><head><style>
+		p::first-line { color: rgb(0, 0, 255); }
+		p:hover::first-line { color: rgb(255, 0, 0); }
+	</style></head><body style="margin:0"><p id="p" style="margin:0">Hello</p></body></html>`)
+	p := s.Doc.ElementByID("p")
+	if p == nil {
+		t.Fatal("missing p")
+	}
+	if got := s.Arena.FirstLineStyles[p.ID]; got == nil || got.Color.B != 255 || got.Color.R != 0 {
+		t.Fatalf("initial FirstLineStyles = %+v, want blue", got)
+	}
+	x, y := textCenter(t, s, "Hello")
+	before := s.WorkCounts()
+	s.SetHover(x, y)
+	if err := s.RestyleForHover(); err != nil {
+		t.Fatalf("RestyleForHover: %v", err)
+	}
+	after := s.WorkCounts()
+	if after.LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("paint-only :hover::first-line triggered %d layout build(s), want 0", after.LayoutBuilds-before.LayoutBuilds)
+	}
+	if got := s.Arena.FirstLineStyles[p.ID]; got == nil || got.Color.R != 255 || got.Color.B != 0 {
+		t.Fatalf("hovered FirstLineStyles = %+v, want red", got)
+	}
+}
