@@ -12,20 +12,21 @@ type Grid struct {
 
 	free []*Tile
 
-	used   int64
-	budget atomic.Int64
-	clock  uint64
+	used      atomic.Int64
+	budget    atomic.Int64
+	clock     uint64
+	tileCount atomic.Int64
 
 	backgroundVersion uint64
 
 	pool *BitmapPool
 
-	evictions   int64
-	rasterized  int64
-	reused      int64
-	droppedLate int64
-	painting    int64
-	counts      [4]int
+	evictions   atomic.Int64
+	rasterized  atomic.Int64
+	reused      atomic.Int64
+	droppedLate atomic.Int64
+	painting    atomic.Int64
+	counts      [4]atomic.Int32
 }
 
 type GridStats struct {
@@ -124,7 +125,8 @@ func (g *Grid) ensure(c TileCoord) *Tile {
 	}
 	t := g.newRecord(c)
 	g.tiles[c] = t
-	g.counts[TileEmpty]++
+	g.tileCount.Add(1)
+	g.counts[TileEmpty].Add(1)
 	return t
 }
 
@@ -144,9 +146,9 @@ func (g *Grid) newRecord(c TileCoord) *Tile {
 }
 
 func (g *Grid) setState(t *Tile, s TileState) {
-	g.counts[t.State]--
+	g.counts[t.State].Add(-1)
 	t.State = s
-	g.counts[s]++
+	g.counts[s].Add(1)
 }
 
 func (g *Grid) unlink(t *Tile) {
@@ -184,7 +186,7 @@ func (g *Grid) Touch(c TileCoord) {
 		return
 	}
 	t.LastUsed = g.clock
-	g.reused++
+	g.reused.Add(1)
 	g.linkFront(t)
 }
 
@@ -321,8 +323,8 @@ func (g *Grid) Acquire(c TileCoord) (*Bitmap, bool) {
 	g.evictFor(need, c)
 	t.painting = g.pool.Acquire()
 	t.BackgroundVersion = g.backgroundVersion
-	g.used += need
-	g.painting += need
+	g.used.Add(need)
+	g.painting.Add(need)
 	if t.State != TileStale {
 		g.setState(t, TileStale)
 	}
@@ -332,17 +334,17 @@ func (g *Grid) Acquire(c TileCoord) (*Bitmap, bool) {
 
 func (g *Grid) evictFor(need int64, keep TileCoord) {
 	budget := g.budget.Load()
-	if g.used+need <= budget {
+	if g.used.Load()+need <= budget {
 		return
 	}
 	for v := g.tail; v != nil; {
 		prev := v.prev
 		if v.Coord != keep && v.Pixels != nil {
 			g.dropPixels(v)
-			g.evictions++
+			g.evictions.Add(1)
 		}
 		v = prev
-		if g.used+need <= budget {
+		if g.used.Load()+need <= budget {
 			return
 		}
 	}
@@ -353,7 +355,7 @@ func (g *Grid) dropPixels(t *Tile) {
 		return
 	}
 	pixels := t.Pixels
-	g.used -= t.Bytes
+	g.used.Add(-t.Bytes)
 	t.Bytes = 0
 	t.Pixels = nil
 	t.Version = 0
@@ -366,13 +368,13 @@ func (g *Grid) dropPixels(t *Tile) {
 func (g *Grid) MarkValid(c TileCoord, version uint64, pixels *Bitmap) bool {
 	t := g.tiles[c]
 	if t == nil || pixels == nil || t.painting != pixels || t.BackgroundVersion != g.backgroundVersion {
-		g.droppedLate++
+		g.droppedLate.Add(1)
 		return false
 	}
 	t.painting = nil
-	g.painting -= int64(len(pixels.RGBA))
+	g.painting.Add(-int64(len(pixels.RGBA)))
 	if old := t.Pixels; old != nil {
-		g.used -= t.Bytes
+		g.used.Add(-t.Bytes)
 		t.Pixels = nil
 		t.Bytes = 0
 		g.pool.Release(old)
@@ -380,7 +382,7 @@ func (g *Grid) MarkValid(c TileCoord, version uint64, pixels *Bitmap) bool {
 	t.Pixels = pixels
 	t.Bytes = int64(len(pixels.RGBA))
 	t.Version = version
-	g.rasterized++
+	g.rasterized.Add(1)
 	g.setState(t, TileValid)
 	t.Attempts = 0
 	t.LastUsed = g.clock
@@ -412,8 +414,8 @@ func (g *Grid) Release(c TileCoord, pixels *Bitmap) bool {
 	if t != nil && t.painting == pixels {
 		t.painting = nil
 		need := int64(len(pixels.RGBA))
-		g.painting -= need
-		g.used -= need
+		g.painting.Add(-need)
+		g.used.Add(-need)
 		g.pool.Release(pixels)
 		return true
 	}
@@ -476,13 +478,13 @@ func (g *Grid) SetBudget(budget int64) {
 		budget = one
 	}
 	g.budget.Store(budget)
-	for g.used > budget {
+	for g.used.Load() > budget {
 		v := g.tail
 		if v == nil {
 			break
 		}
 		g.dropPixels(v)
-		g.evictions++
+		g.evictions.Add(1)
 	}
 }
 
@@ -495,17 +497,17 @@ func (g *Grid) Budget() int64 {
 
 func (g *Grid) Stats() GridStats {
 	return GridStats{
-		Tiles:         len(g.tiles),
-		Valid:         g.counts[TileValid],
-		Stale:         g.counts[TileStale],
-		Empty:         g.counts[TileEmpty],
-		Failed:        g.counts[TileFailed],
-		Bytes:         g.used,
+		Tiles:         int(g.tileCount.Load()),
+		Valid:         int(g.counts[TileValid].Load()),
+		Stale:         int(g.counts[TileStale].Load()),
+		Empty:         int(g.counts[TileEmpty].Load()),
+		Failed:        int(g.counts[TileFailed].Load()),
+		Bytes:         g.used.Load(),
 		Budget:        g.budget.Load(),
-		PaintingBytes: g.painting,
-		Evictions:     g.evictions,
-		Rasterized:    g.rasterized,
-		Reused:        g.reused,
-		DroppedLate:   g.droppedLate,
+		PaintingBytes: g.painting.Load(),
+		Evictions:     g.evictions.Load(),
+		Rasterized:    g.rasterized.Load(),
+		Reused:        g.reused.Load(),
+		DroppedLate:   g.droppedLate.Load(),
 	}
 }
