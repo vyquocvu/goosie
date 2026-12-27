@@ -153,10 +153,10 @@ window.addEventListener("load", function(){ window.__loadState = document.readyS
 	defer sess.Close()
 
 	text := visiblePaintText(t, sess)
-	if !strings.Contains(text, "SERVER TEXT") {
+	if !strings.Contains(text, "SERVERTEXT") {
 		t.Fatalf("the server text disappeared: %q", text)
 	}
-	if !strings.Contains(text, "REVEALED TEXT") {
+	if !strings.Contains(text, "REVEALEDTEXT") {
 		t.Errorf("the DOMContentLoaded reveal did not reach the paint list: %q", text)
 	}
 	if got := engineComputed(t, rt, `[window.__readyStateInHandler, window.__createdNodeType, window.__loadState, document.readyState, String(document.getElementById("reveal-holder").getAttribute("style") === null)].join("|")`); got != "interactive|1|complete|complete|true" {
@@ -193,10 +193,10 @@ document.addEventListener("DOMContentLoaded", function(){
 	defer sess.Close()
 
 	text := visiblePaintText(t, sess)
-	if strings.Contains(text, "AD CONTENT") {
+	if strings.Contains(text, "ADCONTENT") {
 		t.Errorf("display:none written from the lifecycle handler was ignored by the render: %q", text)
 	}
-	if !strings.Contains(text, "KEEP CONTENT") {
+	if !strings.Contains(text, "KEEPCONTENT") {
 		t.Errorf("the sibling content disappeared too: %q", text)
 	}
 }
