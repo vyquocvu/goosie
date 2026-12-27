@@ -293,7 +293,7 @@ func clipAdmissionToken(s string, max int) string {
 }
 
 func geometryRefusalError(property, value, unit, branch string) error {
-	return fmt.Errorf("CSS numeric value outside safe geometry range: property %q value %q unit %q limit %d branch %s",
+	return fmt.Errorf("CSS numeric value outside safe geometry range: property %q value %q unit %q limit %d CSS pixels branch %s",
 		clipAdmissionToken(property, 64),
 		clipAdmissionToken(value, 64),
 		clipAdmissionToken(unit, 32),
