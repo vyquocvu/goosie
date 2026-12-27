@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +104,55 @@ func TestTextareaValueEditStillReflows(t *testing.T) {
 	})
 	if got := sess.FocusedText(); got != "a lineb" {
 		t.Fatalf("textarea value = %q, want %q", got, "a lineb")
+	}
+}
+
+func TestFixedSizeTextareaEditSkipsLayout(t *testing.T) {
+	f := newNavTestPath(t)
+	f.config = config{width: 800, height: 600, dpr: 1}
+	sess, err := engine.NewSession(`<html><head><style>#memo { width: 300px; height: 80px; }</style></head><body><textarea id="memo">a line</textarea><p>following content</p></body></html>`, nil, 800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	tab := f.tabMgr.Active()
+	tab.SetSession(sess)
+
+	var x, y int32
+	for _, obj := range sess.Arena.Objects {
+		if obj.Node != nil && obj.Node.GetAttribute("id") == "memo" {
+			x0, y0, x1, y1 := obj.BorderRect()
+			x, y = int32((x0+x1)/2), int32((y0+y1)/2)
+			break
+		}
+	}
+	if x == 0 && y == 0 {
+		t.Fatal("textarea was not laid out")
+	}
+	if !f.focusClick(x, y) {
+		t.Fatal("focusClick did not focus the textarea")
+	}
+	before := sess.WorkCounts()
+	if !f.contentKey('b', surface.KeyMod(0)) {
+		t.Fatal("contentKey did not handle textarea input")
+	}
+	assertWorkDelta(t, "fixed-size textarea edit", sess.WorkCounts(), before, engine.WorkCounts{
+		DisplayListBuilds: 1,
+	})
+	if got := sess.FocusedText(); got != "a lineb" {
+		t.Fatalf("textarea value = %q, want %q", got, "a lineb")
+	}
+	var glyphs []rune
+	for _, cmd := range sess.Paint(1).All() {
+		for _, g := range cmd.Text.Glyphs {
+			glyphs = append(glyphs, g.Rune)
+		}
+	}
+	if n := strings.Count(string(glyphs), "lineb"); n != 1 {
+		t.Fatalf("painted glyphs = %q, want the typed textarea value painted exactly once", string(glyphs))
+	}
+	if !strings.Contains(string(glyphs), "a lineb") {
+		t.Fatalf("painted glyphs = %q, want them to contain the typed textarea value", string(glyphs))
 	}
 }
 

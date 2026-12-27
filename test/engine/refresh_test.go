@@ -61,17 +61,20 @@ func TestRefreshScrollOnlyStickyRunsPositioningWithoutRebuild(t *testing.T) {
 }
 
 func TestRefreshLayoutObjectsOnlyPlanRebuilds(t *testing.T) {
-	sess, err := engine.NewSession("<html><body><div>test</div></body></html>", nil, 512)
+	sess, err := engine.NewSession(`<html><head><style>#target { width: 100px } #target.wide { width: 200px }</style></head><body><div id="target">test</div></body></html>`, nil, 512)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(sess.Close)
+	target := sess.Doc.ElementByID("target")
 	origArena := sess.Arena
+	target.SetAttribute("class", "wide")
 	done := sess.Refresh(engine.Plan{LayoutObjects: 1, Reasons: engine.Resize}, nil, 512)
 	if !done {
 		t.Fatal("layout-objects-only plan should do work")
 	}
 	if sess.Arena == origArena {
-		t.Fatal("layout-objects-only plan should rebuild arena")
+		t.Fatal("layout-objects-only plan with a geometry change should rebuild arena")
 	}
 }
 
@@ -219,26 +222,86 @@ func TestRefreshFullDocRebuildsPipeline(t *testing.T) {
 	}
 }
 
-func TestRefreshPartialRebuildsPipeline(t *testing.T) {
-	sess, err := engine.NewSession("<html><body><div>test</div></body></html>", nil, 512)
+func TestRefreshPartialPaintOnlySkipsRebuild(t *testing.T) {
+	markup := `<html><head><style>#target { color: black } #target.hot { color: red }</style></head><body><div id="target">x</div>` + strings.Repeat(`<div></div>`, 40) + `</body></html>`
+	sess, err := engine.NewSession(markup, nil, 512)
 	if err != nil {
 		t.Fatal(err)
 	}
-
+	t.Cleanup(sess.Close)
+	target := sess.Doc.ElementByID("target")
 	origArena := sess.Arena
+	before := sess.WorkCounts()
+	target.SetAttribute("class", "hot")
 
 	plan := engine.Plan{
-		Subtree:       []uint32{1},
+		Subtree:       []uint32{uint32(target.ID)},
 		LayoutObjects: 1,
 		Reasons:       engine.Hover,
 	}
 
 	done := sess.Refresh(plan, nil, 512)
 	if !done {
-		t.Fatal("partial plan with subtrees should do work")
+		t.Fatal("partial paint-only plan should do work")
+	}
+	if sess.Arena != origArena {
+		t.Fatal("partial paint-only plan rebuilt arena")
+	}
+	after := sess.WorkCounts()
+	if after.LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("layout builds = %d, want unchanged %d", after.LayoutBuilds, before.LayoutBuilds)
+	}
+	if visited := after.StyleNodeVisits - before.StyleNodeVisits; visited == 0 || visited >= uint64(len(sess.Styles))/2 {
+		t.Fatalf("style node visits = %d of %d; expected subtree only", visited, len(sess.Styles))
+	}
+	if got := sess.Styles[target.ID].Color; got.R != 255 || got.G != 0 || got.B != 0 {
+		t.Fatalf("target color = %+v, want red", got)
+	}
+}
+
+func TestRefreshPartialGeometryChangeRebuilds(t *testing.T) {
+	sess, err := engine.NewSession(`<html><head><style>#target { width: 100px } #target.wide { width: 200px }</style></head><body><div id="target">x</div></body></html>`, nil, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sess.Close)
+	target := sess.Doc.ElementByID("target")
+	origArena := sess.Arena
+	before := sess.WorkCounts()
+	target.SetAttribute("class", "wide")
+
+	done := sess.Refresh(engine.Plan{Subtree: []uint32{uint32(target.ID)}, LayoutObjects: 1, Reasons: engine.Hover}, nil, 512)
+	if !done {
+		t.Fatal("partial geometry plan should do work")
 	}
 	if sess.Arena == origArena {
-		t.Fatal("partial plan should rebuild arena")
+		t.Fatal("partial geometry-changing plan should rebuild arena")
+	}
+	if sess.WorkCounts().LayoutBuilds != before.LayoutBuilds+1 {
+		t.Fatalf("layout builds = %d, want %d", sess.WorkCounts().LayoutBuilds, before.LayoutBuilds+1)
+	}
+}
+
+func TestRefreshNodePaintOnlySkipsRebuild(t *testing.T) {
+	sess, err := engine.NewSession(`<html><head><style>#target { color: black } #target.hot { color: red }</style></head><body><div id="target">x</div></body></html>`, nil, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sess.Close)
+	target := sess.Doc.ElementByID("target")
+	origArena := sess.Arena
+	before := sess.WorkCounts()
+	target.SetAttribute("class", "hot")
+
+	sess.RefreshNode(target, nil, 512)
+	if sess.Arena != origArena {
+		t.Fatal("paint-only RefreshNode rebuilt arena")
+	}
+	if sess.WorkCounts().LayoutBuilds != before.LayoutBuilds {
+		t.Fatalf("layout builds = %d, want unchanged %d", sess.WorkCounts().LayoutBuilds, before.LayoutBuilds)
+	}
+	if got := sess.Styles[target.ID].Color; got.R != 255 || got.G != 0 || got.B != 0 {
+		t.Fatalf("target color = %+v, want red", got)
 	}
 }
 

@@ -95,6 +95,57 @@ func arenaNeedsScrollPositioning(a *layout.Arena) bool {
 	return false
 }
 
+func equalCSSSources(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Session) refreshIncrementalLocked(authorCSS []string, viewportW float32) bool {
+	if s.Arena == nil || s.Styles == nil || s.styleResolver == nil || s.Doc == nil {
+		return false
+	}
+	if !equalCSSSources(authorCSS, s.authorCSS) {
+		return false
+	}
+	if viewportW != s.viewportW {
+		return false
+	}
+	if s.Doc.TreeSeq() != s.arenaTreeSeq || s.hasInFlightStyles() {
+		return false
+	}
+	delta, ok := s.styleResolver.ResolveViewportIncrementalDelta(s.Doc, s.styleViewport(), s.customFonts, s.Styles, s.PseudoStyles)
+	if !ok {
+		return false
+	}
+	s.styleDirty.Store(false)
+	s.workCounts.styleResolves.Add(1)
+	s.workCounts.styleNodeVisits.Add(uint64(delta.Visited))
+	restore := func() {
+		for id, prev := range delta.PreviousStyles {
+			s.Styles[id] = prev
+		}
+	}
+	if interactiveLayoutChanged(delta, s.Styles, s.PseudoStyles) {
+		restore()
+		return false
+	}
+	if !s.Arena.RefreshComputedStylesForNodes(s.Styles, delta.Nodes) {
+		restore()
+		return false
+	}
+	s.syncTransitions(delta.PreviousStyles, s.Styles, time.Now())
+	s.Arena.RefreshPlaceholderStyles(s.PseudoStyles)
+	s.layoutDirty.Store(false)
+	return true
+}
+
 func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -111,6 +162,9 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		return changed
 	}
 	if plan.FullDoc || len(plan.Subtree) > 0 || plan.StyleObjects > 0 || plan.LayoutObjects > 0 {
+		if !plan.FullDoc && s.refreshIncrementalLocked(authorCSS, viewportW) {
+			return true
+		}
 		s.refreshFullLocked(authorCSS, viewportW)
 		return true
 	}
@@ -121,6 +175,9 @@ func (s *Session) RefreshNode(node *dom.Node, authorCSS []string, viewportW floa
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if node == nil {
+		return
+	}
+	if s.refreshIncrementalLocked(authorCSS, viewportW) {
 		return
 	}
 	s.refreshFullLocked(authorCSS, viewportW)

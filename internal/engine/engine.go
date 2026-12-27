@@ -4551,6 +4551,51 @@ func (s *Session) FocusedInputValueDoesNotAffectLayout() bool {
 	}
 }
 
+func (s *Session) FocusedTextareaValueDoesNotAffectLayout() bool {
+	if s == nil {
+		return false
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.focus == nil || s.focus.DataAtom != dom.AtomTextarea {
+		return false
+	}
+	cs := s.Styles[s.focus.ID]
+	if cs == nil || cs.Width < 0 || cs.Height < 0 {
+		return false
+	}
+	if s.HasPendingDOMMutation() {
+		return false
+	}
+	obj := s.objectFor(s.focus)
+	if obj == nil {
+		return false
+	}
+	value := s.controlValue(s.focus)
+	if strings.ContainsAny(value, "\n\r") {
+		return false
+	}
+	x0, _, x1, _ := obj.ContentRect()
+	avail := x1 - x0
+	if avail <= 0 {
+		return false
+	}
+	fontSize := int32(cs.FontSize)
+	if fontSize <= 0 {
+		fontSize = 16
+	}
+	slot := cs.FontSlot()
+	var pen int32
+	for _, r := range value {
+		advance := fontSize / 2 * 64
+		if s.metrics != nil {
+			advance = s.metrics.GlyphAdvanceFixed(fontSize, r, slot)
+		}
+		pen += advance
+	}
+	return float32((pen+32)>>6) <= avail
+}
+
 func (s *Session) ActiveElement() *dom.Node {
 	if s == nil {
 		return nil

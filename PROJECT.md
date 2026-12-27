@@ -43,11 +43,20 @@ style results can reuse the current arena after updating its node style pointers
 provided it has no anonymous boxes; insertion/removal, layout-affecting style
 changes, and anonymous boxes keep the full layout rebuild fallback. Same-value
 attribute, `checked`, and `value` writes are suppressed so they do not trigger
-that pipeline. `Session.Refresh` and `RefreshNode` still rebuild the full arena
-for local plans today; subtree style/layout is not incremental yet. Scroll-only
-plans remain a no-op (`internal/engine/refresh.go`). Single-line text input
-edits repaint without layout when no synchronous input handler mutates the DOM;
-textarea edits still run layout because their text participates in inline flow.
+that pipeline. `Session.Refresh` (non-full-doc plans) and `RefreshNode` first try
+an incremental pass (`internal/engine/refresh.go`): when the author CSS and
+viewport are unchanged and the DOM tree is stable, `ResolveViewportIncrementalDelta`
+re-resolves only dirty subtrees, and paint-only results (per `layoutStyleEqual`)
+refresh arena style pointers and placeholder styles in place — no layout rebuild.
+Geometry changes, anonymous boxes, tree changes, or a different author CSS fall
+back to the full rebuild. Scroll-only plans apply the new scroll offset and rerun
+`layout.Positioning` only on an actual scroll delta; positioning records each
+relative/sticky/offset-path shift per object and undoes it before re-applying, so
+repeated scroll updates are idempotent. Single-line text input edits repaint
+without layout when no synchronous input handler mutates the DOM; a fixed-size
+(`width` and `height` both definite) textarea whose live single-line value still
+fits its content box does the same, painting the live value over the stale
+fragments, while auto-sized or wrapped textareas still run layout.
 
 These are implemented subsets, not complete conformance. `docs/roadmap.md` holds the
 current production-readiness review and the ordered release gates.

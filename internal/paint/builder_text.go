@@ -17,6 +17,10 @@ func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32
 	levels := obj.BidiLevels
 	if b.composingTextareaText(obj) {
 		text, order, levels = b.composeControlText(obj, text), nil, nil
+	} else if live, replace, skip := b.staleTextareaLiveText(obj); skip {
+		return
+	} else if replace {
+		text, order, levels = live, nil, nil
 	} else if b.composingEditableText(obj) {
 		text, order, levels = b.composeTextAtUTF16Offset(text), nil, nil
 	}
@@ -99,6 +103,40 @@ func (b *Builder) composeTextAtUTF16Offset(text string) string {
 	out = append(out, marked...)
 	out = append(out, runes[index:]...)
 	return string(out)
+}
+
+func (b *Builder) staleTextareaLiveText(obj *layout.Object) (string, bool, bool) {
+	if obj == nil || obj.Node == nil || !obj.Node.Text() || b.arena == nil {
+		return "", false, false
+	}
+	parent := obj.Node.Parent
+	if parent == nil || parent.Data != "textarea" || !parent.InputValueInitialized {
+		return "", false, false
+	}
+	live := parent.InputControlValue()
+	if strings.ContainsAny(live, "\n\r") {
+		return "", false, false
+	}
+	var laid strings.Builder
+	var first *layout.Object
+	for i := range b.arena.Objects {
+		sib := &b.arena.Objects[i]
+		if sib.Node == nil || !sib.Node.Text() || sib.Node.Parent != parent {
+			continue
+		}
+		if first == nil {
+			first = sib
+		}
+		laid.WriteString(sib.Node.DataContent)
+	}
+	if live == laid.String() {
+		return "", false, false
+	}
+	isFirst := first != nil && obj.Node.ID == first.Node.ID && obj.X == first.X && obj.Y == first.Y && obj.W == first.W && obj.H == first.H
+	if !isFirst {
+		return "", false, true
+	}
+	return live, true, false
 }
 
 func (b *Builder) composingTextareaText(obj *layout.Object) bool {

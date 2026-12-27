@@ -465,7 +465,7 @@ func (f *framePath) reflowAfterControlEdit(tab *tabs.Tab) {
 	var err error
 	if sess.HasPseudoClassRule("placeholder-shown") || sess.HasValidityClassRules() {
 		err = sess.RestyleAndReflow(float32(f.contentWidth()))
-	} else if sess.FocusedInputValueDoesNotAffectLayout() {
+	} else if sess.FocusedInputValueDoesNotAffectLayout() || sess.FocusedTextareaValueDoesNotAffectLayout() {
 		return
 	} else {
 		err = sess.Reflow(float32(f.contentWidth()))
