@@ -78,8 +78,14 @@ func (s *Session) SetUserActivation(on bool) {
 	if s.media != nil {
 		s.media.activation.Store(on)
 	}
-	if on && s.jsRT != nil {
-		s.jsRT.SetTransientUserActivation(true)
+	if on {
+		s.lifecycleMu.RLock()
+		s.jsMu.Lock()
+		if s.jsRT != nil {
+			s.jsRT.SetTransientUserActivation(true)
+		}
+		s.jsMu.Unlock()
+		s.lifecycleMu.RUnlock()
 	}
 }
 

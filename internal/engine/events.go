@@ -78,6 +78,10 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 	if s.Doc == nil {
 		return false
 	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	code, location := dom.KeyboardEventCode(key)
 	if s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false) {
 		return false
@@ -85,7 +89,7 @@ func (s *Session) KeyDown(key string, shift, ctrl, alt, meta bool) bool {
 	if s.pendingKey != nil {
 		return false
 	}
-	if s.KeyPressCancelled(key, shift, ctrl, alt, meta) {
+	if s.keyPressCancelledLocked(key, shift, ctrl, alt, meta) {
 		return false
 	}
 	if s.accessKeyAction(key, shift, ctrl, alt, meta) {
@@ -138,6 +142,10 @@ func (s *Session) KeyDownCancelled(key string, shift, ctrl, alt, meta bool) bool
 	if s.Doc == nil {
 		return false
 	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	code, location := dom.KeyboardEventCode(key)
 	return s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false)
 }
@@ -146,11 +154,26 @@ func (s *Session) KeyDownCancelledWithCode(key, code string, shift, ctrl, alt, m
 	if s.Doc == nil {
 		return false
 	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	_, location := dom.KeyboardEventCode(code)
 	return s.dispatchKeyDown(key, code, location, shift, ctrl, alt, meta, false)
 }
 
 func (s *Session) KeyPressCancelled(key string, shift, ctrl, alt, meta bool) bool {
+	if s == nil || s.Doc == nil {
+		return false
+	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
+	return s.keyPressCancelledLocked(key, shift, ctrl, alt, meta)
+}
+
+func (s *Session) keyPressCancelledLocked(key string, shift, ctrl, alt, meta bool) bool {
 	if s == nil || s.Doc == nil || ctrl || meta {
 		return false
 	}
@@ -188,6 +211,10 @@ func (s *Session) DispatchComposingKeyDown(code string) {
 	if s == nil || s.Doc == nil {
 		return
 	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	_, location := dom.KeyboardEventCode(code)
 	s.dispatchKeyDown("Process", code, location, false, false, false, false, true)
 }
@@ -226,6 +253,10 @@ func (s *Session) keyUpWithCode(key, code string, shift, ctrl, alt, meta bool) b
 	if s.Doc == nil {
 		return false
 	}
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	pending := s.pendingKey
 	s.pendingKey = nil
 

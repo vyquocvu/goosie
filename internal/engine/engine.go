@@ -2964,6 +2964,10 @@ func (s *Session) syncNaturalSizeLocked(id dom.NodeID) {
 }
 
 func (s *Session) ClickAt(x, y float32) bool {
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	s.jsMu.Lock()
+	defer s.jsMu.Unlock()
 	s.opMu.Lock()
 	s.pressFocusChanged = false
 	s.opMu.Unlock()
