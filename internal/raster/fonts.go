@@ -634,11 +634,7 @@ func NewFonts() (*Fonts, error) {
 			if err != nil {
 				continue
 			}
-			decoded, err := decodeFontData(data)
-			if err != nil {
-				continue
-			}
-			col, err = opentype.ParseCollection(decoded)
+			col, err = opentype.ParseCollection(data)
 			if err != nil {
 				continue
 			}
@@ -818,13 +814,8 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 	}
 	var parsed *opentype.Font
 	var face font.Face
-	decoded, err := decodeFontData(data)
-	if err != nil {
-		f.rejectedFallbackPaths[path] = true
-		return nil
-	}
-	if len(decoded) >= 4 && string(decoded[:4]) == "ttcf" {
-		collection, err := opentype.ParseCollection(decoded)
+	if len(data) >= 4 && string(data[:4]) == "ttcf" {
+		collection, err := opentype.ParseCollection(data)
 		if err != nil {
 			f.rejectedFallbackPaths[path] = true
 			return nil
@@ -843,6 +834,11 @@ func (f *Fonts) admitAndRetainFallbackLocked(path string, data []byte, size int3
 			}
 		}
 	} else {
+		decoded, err := decodeFontData(data)
+		if err != nil {
+			f.rejectedFallbackPaths[path] = true
+			return nil
+		}
 		candidate, err := opentype.Parse(decoded)
 		if err != nil {
 			f.rejectedFallbackPaths[path] = true
