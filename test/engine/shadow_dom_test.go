@@ -41,13 +41,13 @@ func TestShadowDOMAndCustomElementLifecycleStayScoped(t *testing.T) {
 	t.Cleanup(sess.Close)
 
 	painted := paintedText(sess.Paint(1))
-	for _, want := range []string{"Shadow Label", "Light Child", "Outside Text"} {
+	for _, want := range []string{"ShadowLabel", "LightChild", "OutsideText"} {
 		if !strings.Contains(painted, want) {
 			t.Fatalf("painted text %q is missing %q", painted, want)
 		}
 	}
-	if strings.Contains(painted, "Shadow Label") && strings.Count(painted, "Shadow Label") != 1 {
-		t.Fatalf("shadow content painted %d times in %q", strings.Count(painted, "Shadow Label"), painted)
+	if strings.Contains(painted, "ShadowLabel") && strings.Count(painted, "ShadowLabel") != 1 {
+		t.Fatalf("shadow content painted %d times in %q", strings.Count(painted, "ShadowLabel"), painted)
 	}
 
 	got, err := sess.EvaluateJS(`(function(){
