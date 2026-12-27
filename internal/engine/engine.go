@@ -868,6 +868,11 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 				h = fnv64aWriteString(h, "style")
 				h = fnv64aWriteString(h, cur.GetAttribute("type"))
 				h = fnv64aWriteString(h, cur.GetAttribute("media"))
+				if cur.HasAttribute("disabled") {
+					h = fnv64aWriteString(h, "disabled")
+				} else {
+					h = fnv64aWriteString(h, "")
+				}
 				h = fnv64aWriteString(h, cur.TextContent())
 			case "link":
 				h = fnv64aWriteString(h, "link")
@@ -875,15 +880,15 @@ func stylesheetDOMSignature(doc *dom.Document) string {
 				h = fnv64aWriteString(h, cur.GetAttribute("href"))
 				h = fnv64aWriteString(h, cur.GetAttribute("media"))
 				h = fnv64aWriteString(h, cur.GetAttribute("title"))
-			case "meta":
-				if strings.EqualFold(strings.TrimSpace(cur.GetAttribute("http-equiv")), "default-style") {
-					h = fnv64aWriteString(h, "default-style")
-					h = fnv64aWriteString(h, cur.GetAttribute("content"))
-				}
 				if cur.HasAttribute("disabled") {
 					h = fnv64aWriteString(h, "disabled")
 				} else {
 					h = fnv64aWriteString(h, "")
+				}
+			case "meta":
+				if strings.EqualFold(strings.TrimSpace(cur.GetAttribute("http-equiv")), "default-style") {
+					h = fnv64aWriteString(h, "default-style")
+					h = fnv64aWriteString(h, cur.GetAttribute("content"))
 				}
 			}
 		}
