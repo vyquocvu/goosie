@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-27T12:25:26Z",
+  "updated": "2026-12-27T13:03:20Z",
   "policy": {
     "testdata/wpt-config.json": {
       "sha256": "7e1ae4388cd253a53576f8f8ef66fd7d76d9f71522a3f41de888c25806b1be2a",
@@ -219,14 +219,14 @@
       "closed_at": "2026-12-27T11:32:54Z"
     },
     "T5": {
-      "state": "regressed",
-      "commit": "b265bff81cc474e55bdd2b5c9329d203541cea3b",
-      "head": "17fd758538d7a9a4b8ae82f745bb0fb19cbe120c",
+      "state": "closed",
+      "commit": "d41f3cedbddd4faafefa52473098105de80e2309",
+      "head": "0e2e3f4217249b68cb90b35d2ad41ea577edb9f6",
       "dirty": false,
-      "metadata_dirty": true,
-      "updated": "2026-12-27T12:25:26Z",
-      "report": "docs/standards/reports/T5/20261227T113712Z.json",
-      "report_sha256": "467da7571465a75452c06613a6e65af140038c47dcc1e79ec2bb9f4a323cacba",
+      "metadata_dirty": false,
+      "updated": "2026-12-27T12:38:57Z",
+      "report": "docs/standards/reports/T5/20261227T123522Z.json",
+      "report_sha256": "c48e5fc00dfbb1acac997981ce016135637bb35444146dd33ad9ba11881f1beb",
       "policy": {
         "testdata/parity.py": {
           "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
@@ -240,8 +240,8 @@
       "gates": [
         {
           "id": "T5-G1",
-          "state": "failed",
-          "exit": 1
+          "state": "passed",
+          "exit": 0
         },
         {
           "id": "T5-G2",
@@ -254,20 +254,17 @@
           "exit": 0
         }
       ],
-      "failed_gates": [
-        "T5-G1"
-      ],
-      "failure_detail": "T5-G1: 1"
+      "closed_at": "2026-12-27T12:38:57Z"
     },
     "T6": {
-      "state": "stale",
-      "commit": "4eb1fdc5242324a5b6bc65c7701907c105fe7e90",
-      "head": "dd46bde2bb795b5b5077ef52b343f726c7b495ad",
+      "state": "closed",
+      "commit": "c67f6ff6804bd10a2e02194ec55462de74a7d6b0",
+      "head": "c67f6ff6804bd10a2e02194ec55462de74a7d6b0",
       "dirty": false,
       "metadata_dirty": true,
-      "updated": "2026-12-18T02:58:37Z",
-      "report": "docs/standards/reports/T6/20261218T025822Z.json",
-      "report_sha256": "38f0241c75efd387523ee61a4d509462ba0e8e749700fa1f0ffd56f722210b61",
+      "updated": "2026-12-27T12:41:58Z",
+      "report": "docs/standards/reports/T6/20261227T124139Z.json",
+      "report_sha256": "440165b8e00b3181c94ab192df7b884493ea26855e4022c3d4a4fc6aecfd96a5",
       "policy": {},
       "gates": [
         {
@@ -291,17 +288,17 @@
           "exit": 0
         }
       ],
-      "stale_reason": "T1 re-closed at b265bff81cc4"
+      "closed_at": "2026-12-27T12:41:58Z"
     },
     "T7": {
-      "state": "stale",
-      "commit": "4ae6d9f114916968799891ea0895a3766133f43b",
-      "head": "b459c73d957328de50caa050b8fdfcb45333f19a",
+      "state": "closed",
+      "commit": "c67f6ff6804bd10a2e02194ec55462de74a7d6b0",
+      "head": "c67f6ff6804bd10a2e02194ec55462de74a7d6b0",
       "dirty": false,
-      "metadata_dirty": false,
-      "updated": "2026-12-21T01:30:25Z",
-      "report": "docs/standards/reports/T7/20261221T013019Z.json",
-      "report_sha256": "5d9d29204e273506c1e09510216b18ab38db0ef4df7aed5babc57e7355425a14",
+      "metadata_dirty": true,
+      "updated": "2026-12-27T13:03:20Z",
+      "report": "docs/standards/reports/T7/20261227T124208Z.json",
+      "report_sha256": "1a0be5f75a288ddf61453c27a3c39dfb56a19452a427163af42ca74c4bf28a36",
       "policy": {},
       "gates": [
         {
@@ -323,9 +320,14 @@
           "id": "T7-G4",
           "state": "passed",
           "exit": 0
+        },
+        {
+          "id": "T7-G5",
+          "state": "passed",
+          "exit": 0
         }
       ],
-      "stale_reason": "T5 is regressed on b265bff81cc4"
+      "closed_at": "2026-12-27T13:03:20Z"
     },
     "T8": {
       "state": "unmeasured"

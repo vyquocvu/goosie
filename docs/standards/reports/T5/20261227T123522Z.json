@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "tier": "T5",
+  "state": "closed",
+  "commit": "d41f3cedbddd4faafefa52473098105de80e2309",
+  "head": "0e2e3f4217249b68cb90b35d2ad41ea577edb9f6",
+  "dirty": false,
+  "metadata_dirty": false,
+  "started": "2026-12-27T12:35:22Z",
+  "finished": "2026-12-27T12:38:57Z",
+  "environment": {
+    "go": "go version go1.27.0 darwin/arm64",
+    "os": "Darwin vyquocvus-MacBook-Pro.local 27.3.0 Darwin Kernel Version 27.3.0: Sat Nov 14 17:11:08 PST 2026; root:xnu-13432.61.2~6/RELEASE_ARM64_T6000 arm64",
+    "goja": "v0.0.0-20260926152631-39ec2650adc9",
+    "oracles": {
+      "render": {
+        "playwright": "1.49.1",
+        "chromium": "131.0.6778.33"
+      },
+      "interaction": {
+        "playwright": "1.63.0",
+        "chromium": "153.0.8010.12"
+      }
+    }
+  },
+  "policy": {
+    "testdata/parity.py": {
+      "sha256": "c1942e87262c4c0d09e44951c965cea0ce18a6c187f59e0b05fe0e4bcc8c8199",
+      "values": {
+        "parity_channel_tolerance": 30.0,
+        "parity_pass_at": 90.0,
+        "parity_corpus_floor": 127.0
+      }
+    }
+  },
+  "skipped_external": [],
+  "waived": [],
+  "gates": [
+    {
+      "id": "T5-G1",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 25.21,
+      "log": "artifacts/standards/T5/20261227T123522Z/T5-G1.log",
+      "log_sha256": "2f69391e202c9734b8efbc773ccbb8c3e4d86a7e9a41841546538ef531191700"
+    },
+    {
+      "id": "T5-G2",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 60.315,
+      "log": "artifacts/standards/T5/20261227T123522Z/T5-G2.log",
+      "log_sha256": "5b1f5ade9f17419d9aa0750c539cb5e15b150120632b6de0d9fe9559d5fbe1bc"
+    },
+    {
+      "id": "T5-G3",
+      "state": "passed",
+      "exit": 0,
+      "detail": "",
+      "seconds": 129.48,
+      "log": "artifacts/standards/T5/20261227T123522Z/T5-G3.log",
+      "log_sha256": "7cb2d9465694ff0bfc6b6966059699fd9b8039dee60a2ce8aafef31492488dd5"
+    }
+  ]
+}
