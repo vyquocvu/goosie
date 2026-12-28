@@ -37,7 +37,8 @@
 | --- | --- | --- | --- | --- | --- |
 | 0 | Base | `03bffe3` | Baseline captured | 74/79 dirs \| 398/2,578 pass \| 3,680/32,090 (11.47%) \| Err 7 \| Tout 1 \| Panic 0 | 5 dirs timed out >60s |
 | 1 | P0 | `a5af1ad` | `tableSpan` HTML spec clamp + T7 classifier | 79/79 dirs \| 1,304/4,779 pass (27.29%) \| 23,576/61,298 (38.46%) \| Err 3 (all T7) \| Tout 2 \| Panic 0 | `fast/table/large-col-span-crash.html` hang fixed |
-| 2 | P1.1 | pending | `ChildNode` hierarchy & `NamedNodeMap` arity | `dom`: 28→31 PASS, 9→6 FAIL, 318→327/370 (88.38%) | `Comment.after/before/replaceWith` HierarchyRequestError + `item/getNamedItem` arity |
+| 2 | P1.1 | `2a58484` | `ChildNode` hierarchy & `NamedNodeMap` arity | `dom`: 28→31 PASS, 9→6 FAIL, 318→327/370 (88.38%) | `Comment.after/before/replaceWith` HierarchyRequestError + `item/getNamedItem` arity |
+| 3 | P1.2/P1.6 | pending | `HTMLStyleElement.disabled`, `Storage.key()`, `Node.contains()` arity | `dom`: 327→332/370 (89.73%) \| `html`: 402→405/491 (82.48%) \| `storage`: 13→12 FAIL (80.06%) | `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 
 ## Next Clusters (by ROI)
 

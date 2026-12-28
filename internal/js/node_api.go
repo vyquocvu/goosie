@@ -1490,7 +1490,17 @@ func (r *Runtime) cloneDocumentWrapper(source, cloneNode *dom.Node) *dom.Documen
 
 func (r *Runtime) jsContains(call goja.FunctionCall) goja.Value {
 	node := r.getNode(call.This)
-	other := r.getNode(call.Argument(0))
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'contains' on 'Node': 1 argument required, but only 0 present."))
+	}
+	arg := call.Arguments[0]
+	if arg == nil || goja.IsNull(arg) || goja.IsUndefined(arg) {
+		return r.vm.ToValue(false)
+	}
+	other := r.getNode(arg)
+	if other == nil {
+		panic(r.vm.NewTypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'."))
+	}
 	return r.vm.ToValue(node.Contains(other))
 }
 

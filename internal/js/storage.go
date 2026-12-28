@@ -286,7 +286,7 @@ func (r *Runtime) installStorage(name string, storage *storageObj) {
 
 	_ = obj.Set("key", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'key' on 'Storage': 1 argument required, but only 0 present."))
 		}
 		index := int(call.Arguments[0].ToInteger())
 
