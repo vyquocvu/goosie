@@ -42,7 +42,8 @@
 | 4 | P1.1 | `ed4412a` | HTML boolean & URL reflections (`lowsrc`, `compact`, `poster`, `formNoValidate`, `formAction`, `data`, `declare`, `noWrap`, `noHref`, `noShade`, `allowFullscreen`, `noResize`) | `chromecompat`: 6→8/17 files PASS, 332→381/468 (81.4%) | `boolean-attribute-reflection.html` 108/108 PASS; `NamedNodeMap-missing-arguments.html` PASS |
 | 5 | P1.3 | `bad750a` | `CSS.escape()` arity, `isolation` property, `will-change` validation | `css3`: 6→7 PASS, 31→30 FAIL, 887→888/1527 (58.15%) \| T7 blocks 3 | `css`, `style`, `js`, `archtest`, `ParityRef`, `LayoutParity` PASS |
 | 6 | P4 | `890d9d4` | Final 79/79 sweep & report | 79/79 dirs \| 1,313/4,775 pass (27.50%) \| 23,659/61,295 (38.60%) \| Err 0 \| T7 37 \| Tout 2 \| Panic 0 | Report saved to `docs/blink-test-report-latest.md` |
-| 7 | P1.1 | pending | `Node` WebIDL arity (`isEqualNode`, `lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace`) | `dom`: 31→32 PASS, 6→5 FAIL, 332→352/370 (95.14%) | `dom/node/missing-arguments.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 7 | P1.1 | `0c3bd41` | `Node` WebIDL arity (`isEqualNode`, `lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace`) | `dom`: 31→32 PASS, 6→5 FAIL, 332→352/370 (95.14%) | `dom/node/missing-arguments.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 8 | P1.6 | pending | `Storage` WebIDL arity (`getItem`, `setItem`, `removeItem`) + `js-test` `shouldThrow` eval | `storage`: 269→273/336 (81.25%) | `archtest`, `internal/js` PASS |
 
 ## Next Clusters (by ROI)
 

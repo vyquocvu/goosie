@@ -347,11 +347,17 @@ const jsTestShimJS = `
       evalExpr(a);
       record("shouldThrow(" + a + ")", false, "did not throw");
     } catch (e) {
-      if (expected && typeof expected === "string" && String(e).indexOf(expected) === -1) {
-        record("shouldThrow(" + a + ")", false, "threw " + String(e) + ", want " + expected);
-      } else {
-        record("shouldThrow(" + a + ")", true, "");
+      if (expected !== undefined) {
+        var expVal = expected;
+        if (typeof expected === "string") {
+          try { expVal = evalExpr(expected); } catch (ignore) {}
+        }
+        if (typeof expVal === "string" && String(e).indexOf(expVal) === -1) {
+          record("shouldThrow(" + a + ")", false, "threw " + String(e) + ", want " + expVal);
+          return;
+        }
       }
+      record("shouldThrow(" + a + ")", true, "");
     }
   };
   window.shouldNotThrow = function(a) {
