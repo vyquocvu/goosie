@@ -4461,7 +4461,20 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Data == "table" {
 				tableNode = p
-				addLen("padding", p.GetAttribute("cellpadding"))
+				if p.HasAttribute("cellpadding") {
+					raw := strings.TrimLeft(p.GetAttribute("cellpadding"), " \t\n\r\f")
+					if raw != "" {
+						i := 0
+						for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+							i++
+						}
+						v := "0px"
+						if i > 0 {
+							v = raw[:i] + "px"
+						}
+						out = append(out, css.Declaration{Property: "padding", Value: v, Parsed: css.ParseValue(v)})
+					}
+				}
 				break
 			}
 		}
