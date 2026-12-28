@@ -852,6 +852,9 @@ func styleSheetOwners(doc *dom.Document) []*dom.Node {
 	nodes := make([]*dom.Node, 0, len(candidates))
 	for _, node := range candidates {
 		if node.Data == "style" {
+			if typ := strings.TrimSpace(node.GetAttribute("type")); typ != "" && !strings.EqualFold(typ, "text/css") {
+				continue
+			}
 			nodes = append(nodes, node)
 		} else if _, ok := linkedSheetReference(node); ok {
 			nodes = append(nodes, node)

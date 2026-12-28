@@ -45,7 +45,8 @@
 | 7 | P1.1 | `0c3bd41` | `Node` WebIDL arity (`isEqualNode`, `lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace`) | `dom`: 31→32 PASS, 6→5 FAIL, 332→352/370 (95.14%) | `dom/node/missing-arguments.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 | 8 | P1.6 | `5c37b75` | `Storage` WebIDL arity (`getItem`, `setItem`, `removeItem`) + `js-test` `shouldThrow` eval | `storage`: 269→273/336 (81.25%) | `archtest`, `internal/js` PASS |
 | 9 | P1.2/P1.4 | `05000c4` | `HTMLStyleElement.disabled` spec accessor + `cssom_overlay` `Disabled` → `Apply=false` | `html`: 405→409/491 (83.30%) \| `cssom`: 0→1 PASS, 6→5 FAIL, 40→41/148 (27.70%) | `cssom/stylesheetlist-01.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
-| 10 | P1.4 | pending | Drop nested `@import` inside `@media` in `cssomMediaSegment` | `cssom`: 1→2 PASS, 5→4 FAIL, 41→42/148 (28.38%) | `cssom/cssimportrule-nested.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 10 | P1.4 | `f272a63` | Drop nested `@import` inside `@media` in `cssomMediaSegment` | `cssom`: 1→2 PASS, 5→4 FAIL, 41→42/148 (28.38%) | `cssom/cssimportrule-nested.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 11 | P1.2 | pending | Filter non-CSS `<style type="...">` elements in `styleSheetOwners` | `html`: 23→24 PASS, 18→17 FAIL, 409→410/491 (83.50%) | `html/document_metadata/style-disabled.html` PASS; `archtest`, `internal/js`, `test/engine` PASS |
 
 ## Next Clusters (by ROI)
 
