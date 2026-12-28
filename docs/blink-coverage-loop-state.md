@@ -1,0 +1,53 @@
+# Goosie Autonomous Blink Web Tests Coverage Loop State
+
+- **Upstream:** `chromium/chromium` `third_party/blink/web_tests` @ commit `44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7`
+- **Local checkout:** `/tmp/chromium-blink/third_party/blink/web_tests`
+- **Runner:** `cmd/blink-runner/main.go`
+- **Curated regression suite:** `testdata/chromium-blink-tests/manifest.json` (17 tests) + `test/chromecompat/blink_test.go`
+
+## Baseline (2026-12-28)
+
+- **Directories completed:** 74 / 79
+- **Directories timed out (>60s):** `animations`, `content_extraction`, `crypto`, `css-parser`, `fast`
+- **Total HTML files scanned:** 11,232 (excl. `external/wpt`, `platform`, `virtual`, `http`, `inspector-protocol`, `wpt_internal`, `FlagExpectations`, `flag-specific`, `resources`, `TestLists`)
+- **Runnable (JS harness):** 3,509
+  - **PASS:** 398
+  - **FAIL:** 2,172
+  - **ERROR:** 7 (`paint`: 1, `css3`: 3 T7 security blocks, `svg`: 2, `accessibility`: 1)
+  - **PANIC:** 0
+  - **TIMEOUT (>2s):** 1 (`css1`)
+  - **NO ASSERTIONS:** 931
+- **Skipped:** 1,261 (Blink internal API) + 6,462 (non-JS / reftest)
+- **Assertions PASS:** 3,680 / 32,090 (**11.47%**)
+- **File PASS rate (with assertions):** 398 / 2,578 (**15.44%**)
+- **Regression gates (Chrome `/usr/bin/google-chrome`):**
+  - `TestParityRef_`: 7/7 PASS
+  - `TestLayoutParityWithChromium`: 9/9 PASS
+  - Render Parity (148 fixtures `testdata/render/`, 800×600, DPR 1, ±30/channel, ≥90%): 129/148 PASS, mean 94.99%
+  - Curated Blink suite (`go test -v ./test/chromecompat/`): 6/17 files PASS, 332/468 assertions PASS (70.9%)
+
+## Current Phase & Active Cluster
+
+- **Phase:** P0 — Phủ đủ 79/79 thư mục & làm sạch harness trung thực
+- **Active Cluster:** P0.1–P0.3 (`cmd/blink-runner`: `expected_security_block`, `SkipReason`, verified Blink-only filter, isolate 5 timed-out dirs & inspect 4 non-T7 ERRORs + 1 css1 TIMEOUT)
+
+## Iteration Log
+
+| Iter | Phase | Commit | Cluster / Scope | Delta (Files / Assertions / Err / Tout / Panic) | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Base | `03bffe3` | Baseline captured | 74/79 dirs \| 398/2,578 pass \| 3,680/32,090 (11.47%) \| Err 7 \| Tout 1 \| Panic 0 | 5 dirs timed out >60s |
+
+## Next Clusters (by ROI)
+
+1. **P0.1/P0.2/P0.3:** `cmd/blink-runner` honest classification (`expected_security_block`, `SkipReason`, verified Blink-only globals) + isolate 5 timed-out dirs (`animations`, `content_extraction`, `crypto`, `css-parser`, `fast`) + check 4 non-T7 ERRORs & 1 `css1` TIMEOUT.
+2. **P0.4:** Audit `NO ASSERTIONS` (931 files: `storage` 213, `custom-elements` 23, `css3` 57, `media` 181, `svg` 113, `accessibility` 82, `editing` 65, `webaudio` 57) for shim lifecycle bugs.
+3. **P1.1 (DOM):** `ChildNode` hierarchy checks (`Comment.after/before/replaceWith` with `Document` → `HierarchyRequestError`), `NamedNodeMap.getNamedItem/item` arity, boolean/URL reflection.
+4. **P1.2 (HTML):** `HTMLStyleElement.disabled`, `iframe.contentWindow.document.firstChild.firstChild` (`head-check.html`), `<main>` element parsing (`main-element.html`).
+5. **P1.3 (CSS3 / Flexbox / Transforms):** `isolation: auto`, `will-change` invalid rejection, `transform` containing block, `webkitTransformOrigin`, `backface-visibility: initial`, `flex-flow` invalid preservation, `align-items: normal`.
+6. **P1.4 (CSSOM):** `cssimportrule-nested.html`, `DOMMatrix` / `CSSTranslate.toMatrix`.
+7. **P1.5 (Shadow DOM):** `activeElement` in nested shadow tree, focus navigation through shadow host, `<link>` href change in shadow tree.
+8. **P1.6 (Storage):** `localStorage.key()` arity check; assess `indexedDB.deleteDatabase`.
+
+## Blocked / Out of Scope / Needs RFC
+
+- *(none yet)*

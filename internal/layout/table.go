@@ -2521,9 +2521,18 @@ func tableSpan(a *Arena, id ObjectID, name string) int {
 	if obj.Node == nil {
 		return 1
 	}
-	v, err := strconv.Atoi(obj.Node.GetAttribute(name))
+	v, err := strconv.Atoi(strings.TrimSpace(obj.Node.GetAttribute(name)))
 	if err != nil || v < 1 {
 		return 1
+	}
+	if name == "rowspan" {
+		if v > 65534 {
+			return 65534
+		}
+		return v
+	}
+	if v > 1000 {
+		return 1000
 	}
 	return v
 }
