@@ -39,7 +39,8 @@
 | 1 | P0 | `a5af1ad` | `tableSpan` HTML spec clamp + T7 classifier | 79/79 dirs \| 1,304/4,779 pass (27.29%) \| 23,576/61,298 (38.46%) \| Err 3 (all T7) \| Tout 2 \| Panic 0 | `fast/table/large-col-span-crash.html` hang fixed |
 | 2 | P1.1 | `2a58484` | `ChildNode` hierarchy & `NamedNodeMap` arity | `dom`: 28→31 PASS, 9→6 FAIL, 318→327/370 (88.38%) | `Comment.after/before/replaceWith` HierarchyRequestError + `item/getNamedItem` arity |
 | 3 | P1.2/P1.6 | `eb83071` | `HTMLStyleElement.disabled`, `Storage.key()`, `Node.contains()` arity | `dom`: 327→332/370 (89.73%) \| `html`: 402→405/491 (82.48%) \| `storage`: 13→12 FAIL (80.06%) | `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
-| 4 | P1.1 | pending | HTML boolean & URL reflections (`lowsrc`, `compact`, `poster`, `formNoValidate`, `formAction`, `data`, `declare`, `noWrap`, `noHref`, `noShade`, `allowFullscreen`, `noResize`) | `chromecompat`: 6→8/17 files PASS, 332→381/468 (81.4%) | `boolean-attribute-reflection.html` 108/108 PASS; `NamedNodeMap-missing-arguments.html` PASS |
+| 4 | P1.1 | `ed4412a` | HTML boolean & URL reflections (`lowsrc`, `compact`, `poster`, `formNoValidate`, `formAction`, `data`, `declare`, `noWrap`, `noHref`, `noShade`, `allowFullscreen`, `noResize`) | `chromecompat`: 6→8/17 files PASS, 332→381/468 (81.4%) | `boolean-attribute-reflection.html` 108/108 PASS; `NamedNodeMap-missing-arguments.html` PASS |
+| 5 | P1.3 | pending | `CSS.escape()` arity, `isolation` property, `will-change` validation | `css3`: 6→7 PASS, 31→30 FAIL, 887→888/1527 (58.15%) \| T7 blocks 3 | `css`, `style`, `js`, `archtest`, `ParityRef`, `LayoutParity` PASS |
 
 ## Next Clusters (by ROI)
 

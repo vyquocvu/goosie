@@ -211,6 +211,7 @@ var supportedProperties = map[string]bool{
 	"inline":                             true,
 	"inline-size":                        true,
 	"inset":                              true,
+	"isolation":                          true,
 	"inset-block":                        true,
 	"inset-block-end":                    true,
 	"inset-block-start":                  true,

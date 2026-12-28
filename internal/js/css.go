@@ -16,7 +16,7 @@ func (r *Runtime) setupCSS() {
 
 	cssObj.Set("escape", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return r.vm.ToValue("")
+			panic(r.vm.NewTypeError("Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present."))
 		}
 		s := call.Argument(0).String()
 		return r.vm.ToValue(escapeCSSIdent(s))

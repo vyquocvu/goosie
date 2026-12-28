@@ -4623,7 +4623,7 @@ func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry,
 
 func specialWideHandling(prop string) bool {
 	prop = strings.ToLower(strings.TrimSpace(prop))
-	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" || prop == "background" {
+	if prop == "font" || prop == "margin" || prop == "padding" || prop == "inset" {
 		return true
 	}
 	switch prop {
@@ -6437,7 +6437,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.BackgroundBlendModes = modes
 		}
 	case "will-change":
-		cs.WillChange = strings.TrimSpace(value)
+		if isValidWillChange(value) {
+			cs.WillChange = strings.TrimSpace(strings.ToLower(value))
+		}
 	case "background-size":
 		parseBackgroundSize(cs, value)
 		cs.ensureRare().BackgroundSizeRaw = strings.TrimSpace(value)
@@ -8902,7 +8904,7 @@ func parseBackgroundColorWithScheme(v, scheme string) css.Color {
 		}
 		s = strings.TrimSpace(s[end:])
 	}
-	for _, tok := range strings.Fields(s) {
+	for _, tok := range splitOutsideParens(s) {
 		if c, ok := css.ParseColorWithScheme(tok, scheme); ok {
 			return c
 		}
@@ -8911,6 +8913,9 @@ func parseBackgroundColorWithScheme(v, scheme string) css.Color {
 }
 
 func extractBackgroundURL(v string) string {
+	if target := extractImageSetURL(v); target != "" {
+		return target
+	}
 	t, ok := css.ScanURL(v)
 	if !ok {
 		return ""
@@ -8920,6 +8925,88 @@ func extractBackgroundURL(v string) string {
 		return ""
 	}
 	return target
+}
+
+func extractImageSetURL(v string) string {
+	lower := strings.ToLower(v)
+	start := -1
+	for _, fn := range []string{"-webkit-image-set(", "image-set("} {
+		if idx := strings.Index(lower, fn); idx >= 0 {
+			start = idx + len(fn)
+			break
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	depth := 1
+	end := start
+	for end < len(v) && depth > 0 {
+		switch v[end] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		end++
+	}
+	if depth != 0 || end <= start {
+		return ""
+	}
+	body := v[start : end-1]
+	for _, cand := range splitTopLevelCommaCSS(body) {
+		cand = strings.TrimSpace(cand)
+		if cand == "" {
+			continue
+		}
+		if t, ok := css.ScanURL(cand); ok {
+			if target := css.URLPayload(t); target != "" && target != "none" {
+				return target
+			}
+		}
+		if len(cand) >= 2 && (cand[0] == '"' || cand[0] == '\'') {
+			q := cand[0]
+			if closeIdx := strings.IndexByte(cand[1:], q); closeIdx >= 0 {
+				if target := strings.TrimSpace(cand[1 : 1+closeIdx]); target != "" && target != "none" {
+					return target
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func splitTopLevelCommaCSS(s string) []string {
+	var parts []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || s[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
 }
 
 func parseBackgroundRepeat(v string) (BgRepeat, BgRepeat) {
@@ -10665,6 +10752,23 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 			}
 			cs.BackgroundOrigin = src.BackgroundOrigin
 			cs.BackgroundClip = src.BackgroundClip
+			cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
+			cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
+			cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
+			cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
+			cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
+			if src.Rare != nil {
+				r := cs.ensureRare()
+				r.BackgroundPositionXRaw = src.Rare.BackgroundPositionXRaw
+				r.BackgroundPositionYRaw = src.Rare.BackgroundPositionYRaw
+				r.BackgroundOriginRaw = src.Rare.BackgroundOriginRaw
+				r.BackgroundClipRaw = src.Rare.BackgroundClipRaw
+			} else if cs.Rare != nil {
+				cs.Rare.BackgroundPositionXRaw = ""
+				cs.Rare.BackgroundPositionYRaw = ""
+				cs.Rare.BackgroundOriginRaw = ""
+				cs.Rare.BackgroundClipRaw = ""
+			}
 		}
 	case "background-image":
 		cs.BackgroundGradient = src.BackgroundGradient
@@ -11130,4 +11234,38 @@ func resolveBorderSpacingLength(token string, fontSize float32) float32 {
 		return 0
 	}
 	return v
+}
+
+func isValidWillChange(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return false
+	}
+	if s == "auto" {
+		return true
+	}
+	for _, part := range strings.Split(s, ",") {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			return false
+		}
+		switch tok {
+		case "will-change", "none", "all", "auto", "default", "initial", "inherit", "unset", "revert", "revert-layer":
+			return false
+		}
+		if tok == "scroll-position" || tok == "contents" {
+			continue
+		}
+		for i := 0; i < len(tok); i++ {
+			c := tok[i]
+			if i == 0 && c >= '0' && c <= '9' {
+				return false
+			}
+			isIdent := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+			if !isIdent {
+				return false
+			}
+		}
+	}
+	return true
 }
