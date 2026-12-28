@@ -1363,8 +1363,14 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installAnchorInterface(p)
 	case "HTMLAreaElement":
 		r.installAreaInterface(p)
+		r.installBoolReflection(p, "noHref", "nohref")
+	case "HTMLDListElement":
+		r.installBoolReflection(p, "compact", "compact")
+	case "HTMLHRElement":
+		r.installBoolReflection(p, "noShade", "noshade")
 	case "HTMLImageElement":
 		r.installImageInterface(p)
+		r.installURLReflection(p, "lowsrc", "lowsrc")
 	case "HTMLCanvasElement":
 		r.installUnsignedReflection(p, "width", "width", 300, nil)
 		r.installUnsignedReflection(p, "height", "height", 150, nil)
@@ -1444,6 +1450,9 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installBoolReflection(p, "reversed", "reversed")
 		r.installLongReflection(p, "start", "start", 1)
 		r.installEnumReflection(p, "type", "type", "1", []string{"1", "a", "A", "i", "I"})
+		r.installBoolReflection(p, "compact", "compact")
+	case "HTMLUListElement", "HTMLMenuElement":
+		r.installBoolReflection(p, "compact", "compact")
 	case "HTMLModElement":
 		r.installURLReflection(p, "cite", "cite")
 		r.installStringReflection(p, "dateTime", "datetime")
@@ -1473,14 +1482,21 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installStringReflection(p, "width", "width")
 	case "HTMLAudioElement", "HTMLVideoElement":
 		r.installMediaElementInterface(p)
+		if iface == "HTMLVideoElement" {
+			r.installURLReflection(p, "poster", "poster")
+		}
 	case "HTMLFormElement":
 		r.installHTMLFormElementInterface(p)
 	case "HTMLButtonElement":
 		r.installButtonInterface(p)
+		r.installBoolReflection(p, "formNoValidate", "formnovalidate")
+		r.installURLReflection(p, "formAction", "formaction")
 	case "HTMLFieldSetElement", "HTMLObjectElement", "HTMLSelectElement", "HTMLTextAreaElement":
 		r.installFormOwnerReflection(p)
 		if iface == "HTMLObjectElement" {
 			r.installStringReflection(p, "name", "name")
+			r.installURLReflection(p, "data", "data")
+			r.installBoolReflection(p, "declare", "declare")
 		}
 		if iface == "HTMLSelectElement" {
 			r.installSelectSelectednessInterface(p)
@@ -1515,13 +1531,17 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLInputElement":
 		r.installInputInterface(p)
 		r.installAutocompleteReflection(p, false)
+		r.installBoolReflection(p, "formNoValidate", "formnovalidate")
+		r.installURLReflection(p, "formAction", "formaction")
 	case "HTMLOptionElement":
 		r.installOptionInterface(p)
 	case "HTMLIFrameElement":
 		r.installIFrameInterface(p)
+		r.installBoolReflection(p, "allowFullscreen", "allowfullscreen")
 	case "HTMLFrameElement":
 		r.installStringReflection(p, "name", "name")
 		r.installURLReflection(p, "src", "src")
+		r.installBoolReflection(p, "noResize", "noresize")
 		r.installFrameContentAccessors(p)
 	case "HTMLSlotElement":
 		r.installSlotInterface(p)
@@ -1539,6 +1559,7 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installStringReflection(p, "headers", "headers")
 		r.installStringReflection(p, "scope", "scope")
 		r.installStringReflection(p, "abbr", "abbr")
+		r.installBoolReflection(p, "noWrap", "nowrap")
 	}
 }
 
