@@ -193,6 +193,43 @@ func (r *Runtime) installTableSectionInterface(p *goja.Object) {
 }
 
 func (r *Runtime) installTableRowInterface(p *goja.Object) {
+	_ = p.DefineAccessorProperty("rowIndex", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		row := r.getNode(call.This)
+		if row == nil || row.Parent == nil {
+			return r.vm.ToValue(-1)
+		}
+		var table *dom.Node
+		if row.Parent.Data == "table" {
+			table = row.Parent
+		} else if (strings.EqualFold(row.Parent.Data, "thead") || strings.EqualFold(row.Parent.Data, "tbody") || strings.EqualFold(row.Parent.Data, "tfoot")) && row.Parent.Parent != nil && row.Parent.Parent.Data == "table" {
+			table = row.Parent.Parent
+		}
+		if table == nil {
+			return r.vm.ToValue(-1)
+		}
+		for i, candidate := range tableRows(table) {
+			if candidate == row {
+				return r.vm.ToValue(i)
+			}
+		}
+		return r.vm.ToValue(-1)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = p.DefineAccessorProperty("sectionRowIndex", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		row := r.getNode(call.This)
+		if row == nil || row.Parent == nil {
+			return r.vm.ToValue(-1)
+		}
+		parent := row.Parent
+		if parent.Data != "table" && !strings.EqualFold(parent.Data, "thead") && !strings.EqualFold(parent.Data, "tbody") && !strings.EqualFold(parent.Data, "tfoot") {
+			return r.vm.ToValue(-1)
+		}
+		for i, candidate := range directTableChildren(parent, "tr") {
+			if candidate == row {
+				return r.vm.ToValue(i)
+			}
+		}
+		return r.vm.ToValue(-1)
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = p.DefineAccessorProperty("cells", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
 		return r.newLiveHTMLCollectionMatching(func() []*dom.Node {
@@ -216,6 +253,9 @@ func (r *Runtime) installTableRowInterface(p *goja.Object) {
 		return r.insertTableChild(row, "td", before)
 	})
 	_ = p.Set("deleteCell", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(r.vm.NewTypeError("Failed to execute 'deleteCell' on 'HTMLTableRowElement': 1 argument required, but only 0 present."))
+		}
 		row := r.getNode(call.This)
 		if row == nil {
 			return goja.Undefined()

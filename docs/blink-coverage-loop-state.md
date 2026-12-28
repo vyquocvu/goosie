@@ -47,7 +47,8 @@
 | 9 | P1.2/P1.4 | `05000c4` | `HTMLStyleElement.disabled` spec accessor + `cssom_overlay` `Disabled` → `Apply=false` | `html`: 405→409/491 (83.30%) \| `cssom`: 0→1 PASS, 6→5 FAIL, 40→41/148 (27.70%) | `cssom/stylesheetlist-01.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 | 10 | P1.4 | `f272a63` | Drop nested `@import` inside `@media` in `cssomMediaSegment` | `cssom`: 1→2 PASS, 5→4 FAIL, 41→42/148 (28.38%) | `cssom/cssimportrule-nested.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 | 11 | P1.2 | `6d8df8f` | Filter non-CSS `<style type="...">` elements in `styleSheetOwners` | `html`: 23→24 PASS, 18→17 FAIL, 409→410/491 (83.50%) | `html/document_metadata/style-disabled.html` PASS; `archtest`, `internal/js`, `test/engine` PASS |
-| 12 | P1.2/P3 | pending | Implement `document.execCommand('formatBlock', ...)` per W3C Editing spec | `html`: 24→31 PASS, 17→10 FAIL, 410→417/491 (84.93%) | 7 files flipped PASS (`main`, `article`, `aside`, `footer`, `header`, `hgroup`, `section`); `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 12 | P1.2/P3 | `d11d884` | Implement `document.execCommand('formatBlock', ...)` per W3C Editing spec | `html`: 24→31 PASS, 17→10 FAIL, 410→417/491 (84.93%) | 7 files flipped PASS (`main`, `article`, `aside`, `footer`, `header`, `hgroup`, `section`); `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 13 | P1.2 | pending | Clamp `col.span`/`td.colSpan` `[1,1000]` & `td.rowSpan` `[0,65534]`; add `tr.rowIndex`/`sectionRowIndex`; enforce `tr.deleteCell()` arity | `html`: 31→36 PASS, 10→5 FAIL, 417→432/491 (87.98%) | 5 files flipped PASS (`col_span`, `early-acid3-65-excerpt`, `td_colspan`, `td_rowspan`, `tr_exceptions`); `archtest`, `internal/js`, `test/engine` PASS |
 
 ## Next Clusters (by ROI)
 

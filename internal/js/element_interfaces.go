@@ -1478,7 +1478,7 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLTimeElement":
 		r.installStringReflection(p, "dateTime", "datetime")
 	case "HTMLTableColElement":
-		r.installUnsignedReflection(p, "span", "span", 1, nil)
+		r.installClampedUnsignedReflection(p, "span", "span", 1, 1, 1000)
 		r.installStringReflection(p, "width", "width")
 	case "HTMLAudioElement", "HTMLVideoElement":
 		r.installMediaElementInterface(p)
@@ -1554,8 +1554,8 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLTableRowElement":
 		r.installTableRowInterface(p)
 	case "HTMLTableCellElement":
-		r.installUnsignedReflection(p, "colSpan", "colspan", 1, nil)
-		r.installUnsignedReflection(p, "rowSpan", "rowspan", 1, nil)
+		r.installClampedUnsignedReflection(p, "colSpan", "colspan", 1, 1, 1000)
+		r.installClampedUnsignedReflection(p, "rowSpan", "rowspan", 1, 0, 65534)
 		r.installStringReflection(p, "headers", "headers")
 		r.installStringReflection(p, "scope", "scope")
 		r.installStringReflection(p, "abbr", "abbr")
@@ -2207,6 +2207,67 @@ func (r *Runtime) installUnsignedReflection(p *goja.Object, prop, attr string, d
 		return goja.Undefined()
 	})
 	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) installClampedUnsignedReflection(p *goja.Object, prop, attr string, def, minVal, maxVal int64) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(def)
+		}
+		raw, _ := node.NullAttribute(attr)
+		v, ok := parseHTMLNonNegativeClamped(raw, maxVal)
+		if !ok {
+			return r.vm.ToValue(def)
+		}
+		if v < minVal {
+			return r.vm.ToValue(minVal)
+		}
+		return r.vm.ToValue(v)
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		v := call.Argument(0).ToInteger()
+		if v < minVal {
+			v = minVal
+		} else if v > maxVal {
+			v = maxVal
+		}
+		r.setReflectedAttribute(node, attr, strconv.FormatInt(v, 10), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func parseHTMLNonNegativeClamped(s string, maxVal int64) (int64, bool) {
+	s = strings.TrimLeft(s, " \t\n\r\f")
+	if s == "" {
+		return 0, false
+	}
+	i := 0
+	if s[0] == '+' {
+		i++
+	} else if s[0] == '-' {
+		return 0, false
+	}
+	start := i
+	var n int64
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		if n <= maxVal {
+			n = n*10 + int64(s[i]-'0')
+			if n > maxVal {
+				n = maxVal
+			}
+		}
+		i++
+	}
+	if i == start {
+		return 0, false
+	}
+	return n, true
 }
 
 func (r *Runtime) installLongReflection(p *goja.Object, prop, attr string, def int64) {
