@@ -655,3 +655,40 @@ func TestTransitionGridAndMaskWideKeywords(t *testing.T) {
 		t.Errorf("mask: inherit MaskImage = %q, want a.png", mask.MaskImage)
 	}
 }
+
+func TestBackgroundShorthandWideKeywords(t *testing.T) {
+	inh := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { background: rgb(12, 34, 56) url(bg.png) no-repeat center } div { background: inherit }`, "div")
+	if inh.BackgroundColor.R != 12 || inh.BackgroundColor.G != 34 || inh.BackgroundColor.B != 56 || inh.BackgroundColor.A != 255 {
+		t.Errorf("background: inherit color = %+v, want rgb(12,34,56)", inh.BackgroundColor)
+	}
+	if inh.BackgroundImage != "bg.png" {
+		t.Errorf("background: inherit image = %q, want bg.png", inh.BackgroundImage)
+	}
+
+	ini := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { background: rgb(255, 0, 0) url(bg.png) no-repeat; background: initial }`, "div")
+	if ini.BackgroundColor.A != 0 || ini.BackgroundImage != "" || ini.BackgroundImageRaw != "" {
+		t.Errorf("background: initial = (color=%+v img=%q raw=%q), want transparent/empty", ini.BackgroundColor, ini.BackgroundImage, ini.BackgroundImageRaw)
+	}
+
+	uns := styleFor(t, `<html><body><section><div>x</div></section></body></html>`,
+		`section { background: rgb(90, 100, 110) } div { background: rgb(1, 2, 3); background: unset }`, "div")
+	if uns.BackgroundColor.A != 0 {
+		t.Errorf("background: unset color = %+v, want transparent", uns.BackgroundColor)
+	}
+}
+
+func TestImageSetBackgroundExtraction(t *testing.T) {
+	urlSet := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { background-image: image-set(url("hero-1x.png") 1x, url("hero-2x.png") 2x) }`, "div")
+	if urlSet.BackgroundImage != "hero-1x.png" {
+		t.Errorf("image-set url() BackgroundImage = %q, want hero-1x.png", urlSet.BackgroundImage)
+	}
+
+	strSet := styleFor(t, `<html><body><div>x</div></body></html>`,
+		`div { background-image: -webkit-image-set("retina.webp" 2x) }`, "div")
+	if strSet.BackgroundImage != "retina.webp" {
+		t.Errorf("-webkit-image-set string BackgroundImage = %q, want retina.webp", strSet.BackgroundImage)
+	}
+}

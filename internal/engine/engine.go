@@ -4718,6 +4718,25 @@ func (s *Session) EvaluateJS(expr string) (string, error) {
 	return res, err
 }
 
+func (s *Session) ConsoleLogs() []js.ConsoleEntry {
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt == nil {
+		return nil
+	}
+	return rt.ConsoleLogs()
+}
+
+func (s *Session) ClearConsoleLogs() {
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt != nil {
+		rt.ClearConsoleLogs()
+	}
+}
+
 func (s *Session) DarkMode() bool {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()

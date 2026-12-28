@@ -283,6 +283,9 @@ type Runtime struct {
 	eventSourceMu sync.Mutex
 	eventSources  []*eventSource
 
+	consoleMu   sync.Mutex
+	consoleLogs []ConsoleEntry
+
 	domDoc                             *dom.Document
 	history                            *historyObj
 	selection                          *jsSelection
@@ -841,6 +844,39 @@ func New(opts Options) (*Runtime, error) {
 	return r, nil
 }
 
+const maxConsoleEntries = 200
+
+type ConsoleEntry struct {
+	Level     string
+	Message   string
+	Timestamp time.Time
+}
+
+func (r *Runtime) recordConsole(level, msg string) {
+	r.consoleMu.Lock()
+	defer r.consoleMu.Unlock()
+	if len(r.consoleLogs) >= maxConsoleEntries {
+		copy(r.consoleLogs, r.consoleLogs[1:])
+		r.consoleLogs[len(r.consoleLogs)-1] = ConsoleEntry{Level: level, Message: msg, Timestamp: time.Now()}
+		return
+	}
+	r.consoleLogs = append(r.consoleLogs, ConsoleEntry{Level: level, Message: msg, Timestamp: time.Now()})
+}
+
+func (r *Runtime) ConsoleLogs() []ConsoleEntry {
+	r.consoleMu.Lock()
+	defer r.consoleMu.Unlock()
+	out := make([]ConsoleEntry, len(r.consoleLogs))
+	copy(out, r.consoleLogs)
+	return out
+}
+
+func (r *Runtime) ClearConsoleLogs() {
+	r.consoleMu.Lock()
+	defer r.consoleMu.Unlock()
+	r.consoleLogs = nil
+}
+
 func (r *Runtime) setupConsole(w io.Writer) {
 	r.consoleOut = w
 	_ = r.vm.Set("console", r.newConsole())
@@ -852,18 +888,25 @@ func (r *Runtime) newConsole() *goja.Object {
 		w = io.Discard
 	}
 	console := r.vm.NewObject()
-	logFn := func(args ...goja.Value) {
-		parts := make([]string, len(args))
-		for i, arg := range args {
-			parts[i] = formatConsoleArg(arg)
+	makeLogFn := func(level string) func(...goja.Value) {
+		return func(args ...goja.Value) {
+			parts := make([]string, len(args))
+			for i, arg := range args {
+				parts[i] = formatConsoleArg(arg)
+			}
+			msg := strings.Join(parts, " ")
+			r.recordConsole(level, msg)
+			fmt.Fprintln(w, msg)
 		}
-		fmt.Fprintln(w, strings.Join(parts, " "))
 	}
-	_ = console.Set("log", logFn)
-	_ = console.Set("warn", logFn)
-	_ = console.Set("error", logFn)
-	_ = console.Set("info", logFn)
-	_ = console.Set("debug", logFn)
+	_ = console.Set("log", makeLogFn("log"))
+	_ = console.Set("warn", makeLogFn("warn"))
+	_ = console.Set("error", makeLogFn("error"))
+	_ = console.Set("info", makeLogFn("info"))
+	_ = console.Set("debug", makeLogFn("debug"))
+	_ = console.Set("clear", func() {
+		r.ClearConsoleLogs()
+	})
 	return console
 }
 
