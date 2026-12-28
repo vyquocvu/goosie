@@ -5278,6 +5278,11 @@ func (r *Runtime) execCommand(doc *dom.Document, args []goja.Value) goja.Value {
 		return r.execCommandBlockStyle(sel, "margin-left: 40px;", "formatIndent")
 	case "outdent":
 		return r.execCommandBlockStyle(sel, "", "formatOutdent")
+	case "formatblock":
+		if len(args) < 3 {
+			return r.vm.ToValue(false)
+		}
+		return r.execCommandFormatBlock(sel, args[2].String())
 	default:
 		return r.vm.ToValue(false)
 	}
@@ -5285,7 +5290,7 @@ func (r *Runtime) execCommand(doc *dom.Document, args []goja.Value) goja.Value {
 
 func supportedEditCommand(command string) bool {
 	switch strings.ToLower(strings.TrimSpace(command)) {
-	case "delete", "copy", "cut", "paste", "inserttext", "inserthtml", "bold", "italic", "underline", "strikethrough", "superscript", "subscript", "insertorderedlist", "insertunorderedlist", "insertlinebreak", "insertparagraph", "inserthorizontalrule", "backcolor", "hilitecolor", "forecolor", "fontname", "createlink", "unlink", "justifycenter", "justifyfull", "justifyright", "justifyleft", "removeformat", "indent", "outdent":
+	case "delete", "copy", "cut", "paste", "inserttext", "inserthtml", "bold", "italic", "underline", "strikethrough", "superscript", "subscript", "insertorderedlist", "insertunorderedlist", "insertlinebreak", "insertparagraph", "inserthorizontalrule", "backcolor", "hilitecolor", "forecolor", "fontname", "createlink", "unlink", "justifycenter", "justifyfull", "justifyright", "justifyleft", "removeformat", "indent", "outdent", "formatblock":
 		return true
 	default:
 		return false
@@ -5477,6 +5482,54 @@ func (r *Runtime) execCommandBlockStyle(sel *jsSelection, style, inputType strin
 	block.SetAttribute("style", style)
 	r.notifyMutation()
 	r.dispatchInputEvent(host, nil, inputType)
+	return r.vm.ToValue(true)
+}
+
+func isFormattableBlockTag(tag string) bool {
+	switch tag {
+	case "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt",
+		"footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup",
+		"main", "nav", "p", "pre", "section":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Runtime) execCommandFormatBlock(sel *jsSelection, rawTag string) goja.Value {
+	tag := strings.ToLower(strings.TrimSpace(rawTag))
+	if len(tag) >= 2 && tag[0] == '<' && tag[len(tag)-1] == '>' {
+		tag = strings.TrimSpace(tag[1 : len(tag)-1])
+	}
+	if !isFormattableBlockTag(tag) {
+		return r.vm.ToValue(false)
+	}
+	block, host, ok := r.execCommandBlock(sel)
+	if !ok {
+		return r.vm.ToValue(false)
+	}
+	newBlock := host.Doc.NewElement(tag)
+	if block == nil || block == host {
+		for host.FirstChild != nil {
+			newBlock.AppendChild(host.FirstChild)
+		}
+		host.AppendChild(newBlock)
+		rangeInBlock(sel.ranges[0], newBlock, host)
+	} else {
+		for _, a := range block.Attr {
+			newBlock.SetAttribute(a.Name, a.Value)
+		}
+		for block.FirstChild != nil {
+			newBlock.AppendChild(block.FirstChild)
+		}
+		if block.Parent != nil {
+			block.Parent.InsertBefore(newBlock, block)
+			block.Parent.RemoveChild(block)
+		}
+		rangeInBlock(sel.ranges[0], newBlock, host)
+	}
+	r.notifyMutation()
+	r.dispatchInputEvent(host, nil, "formatBlock")
 	return r.vm.ToValue(true)
 }
 

@@ -46,7 +46,8 @@
 | 8 | P1.6 | `5c37b75` | `Storage` WebIDL arity (`getItem`, `setItem`, `removeItem`) + `js-test` `shouldThrow` eval | `storage`: 269→273/336 (81.25%) | `archtest`, `internal/js` PASS |
 | 9 | P1.2/P1.4 | `05000c4` | `HTMLStyleElement.disabled` spec accessor + `cssom_overlay` `Disabled` → `Apply=false` | `html`: 405→409/491 (83.30%) \| `cssom`: 0→1 PASS, 6→5 FAIL, 40→41/148 (27.70%) | `cssom/stylesheetlist-01.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 | 10 | P1.4 | `f272a63` | Drop nested `@import` inside `@media` in `cssomMediaSegment` | `cssom`: 1→2 PASS, 5→4 FAIL, 41→42/148 (28.38%) | `cssom/cssimportrule-nested.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
-| 11 | P1.2 | pending | Filter non-CSS `<style type="...">` elements in `styleSheetOwners` | `html`: 23→24 PASS, 18→17 FAIL, 409→410/491 (83.50%) | `html/document_metadata/style-disabled.html` PASS; `archtest`, `internal/js`, `test/engine` PASS |
+| 11 | P1.2 | `6d8df8f` | Filter non-CSS `<style type="...">` elements in `styleSheetOwners` | `html`: 23→24 PASS, 18→17 FAIL, 409→410/491 (83.50%) | `html/document_metadata/style-disabled.html` PASS; `archtest`, `internal/js`, `test/engine` PASS |
+| 12 | P1.2/P3 | pending | Implement `document.execCommand('formatBlock', ...)` per W3C Editing spec | `html`: 24→31 PASS, 17→10 FAIL, 410→417/491 (84.93%) | 7 files flipped PASS (`main`, `article`, `aside`, `footer`, `header`, `hgroup`, `section`); `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 
 ## Next Clusters (by ROI)
 
