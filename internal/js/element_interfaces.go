@@ -4432,6 +4432,9 @@ func (r *Runtime) namedNodeMapItem(call goja.FunctionCall) goja.Value {
 	if node == nil {
 		return goja.Null()
 	}
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'item': 1 argument required"))
+	}
 	index := int(call.Argument(0).ToInteger())
 	if index < 0 || index >= len(node.Attr) {
 		return goja.Null()
@@ -4443,6 +4446,9 @@ func (r *Runtime) namedNodeMapGetNamedItem(call goja.FunctionCall) goja.Value {
 	node := r.namedNodeMapForValue(call.This)
 	if node == nil {
 		return goja.Null()
+	}
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'getNamedItem': 1 argument required"))
 	}
 	lookup := attributeNameForLookup(node, call.Argument(0).String())
 	for i, attr := range node.Attr {

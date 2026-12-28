@@ -413,6 +413,7 @@ func resolveRef(base, ref string) string {
 
 func isExpectedSecurityBlock(errMsg string) bool {
 	return strings.Contains(errMsg, "CSS numeric value outside safe geometry range") ||
+		strings.Contains(errMsg, "must be finite with absolute value <=") ||
 		strings.Contains(errMsg, "CSS nesting limit exceeded") ||
 		strings.Contains(errMsg, "HTML byte limit exceeded") ||
 		strings.Contains(errMsg, "node limit exceeded") ||

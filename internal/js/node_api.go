@@ -1048,13 +1048,7 @@ func (r *Runtime) jsAfter(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 
-	for _, node := range inserted {
-		for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
-			if ancestor == node {
-				panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
-			}
-		}
-	}
+	r.requireNoAncestorInsertion(parent, inserted)
 
 	fragment := doc.NewDocumentFragment()
 	reference := target.NextSibling
@@ -1124,6 +1118,7 @@ func (r *Runtime) jsBefore(call goja.FunctionCall) goja.Value {
 	if len(inserted) == 0 {
 		return goja.Undefined()
 	}
+	r.requireNoAncestorInsertion(parent, inserted)
 	fragment := doc.NewDocumentFragment()
 	oldDocuments := captureOwnerDocuments(inserted)
 	wasConnected := captureConnectedState(inserted)
@@ -1311,6 +1306,12 @@ func (r *Runtime) jsReplaceChild(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) requireNoAncestorInsertion(parent *dom.Node, inserted []*dom.Node) {
 	for _, node := range inserted {
+		if node == nil {
+			continue
+		}
+		if node.Type == dom.NodeDocument || (parent.Type != dom.NodeDocument && node.Type == dom.NodeDoctype) {
+			panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
+		}
 		for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
 			if ancestor == node {
 				panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
