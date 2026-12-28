@@ -1128,6 +1128,16 @@ func cssomMediaSegment(piece string) *css.Rule {
 	}
 	condition := strings.TrimSpace(trimmed[len("@media") : open-1])
 	inner := cssRulesForCSSOM(trimmed[open:close])
+	if len(inner) > 0 {
+		filtered := inner[:0]
+		for _, r := range inner {
+			if r.Import != nil {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		inner = filtered
+	}
 	return &css.Rule{SelectorStrs: []string{"@media"}, Media: &css.MediaRule{Condition: condition, Rules: inner}}
 }
 
