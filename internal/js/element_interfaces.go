@@ -1394,7 +1394,7 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLStyleElement":
 		r.installStringReflection(p, "media", "media")
 		r.installStringReflection(p, "type", "type")
-		r.installBoolReflection(p, "disabled", "disabled")
+		r.installStyleDisabledAccessor(p)
 		r.installSheetAccessor(p)
 	case "HTMLTitleElement":
 		_ = p.DefineAccessorProperty("text", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {

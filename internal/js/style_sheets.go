@@ -892,6 +892,33 @@ func (r *Runtime) installSheetAccessor(p *goja.Object) {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
+func (r *Runtime) installStyleDisabledAccessor(p *goja.Object) {
+	_ = p.DefineAccessorProperty("disabled", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		sheet := r.ownerStyleSheet(node)
+		if sheet == nil || goja.IsNull(sheet) {
+			return r.vm.ToValue(false)
+		}
+		return r.vm.ToValue(r.sheetDisabled[node] || r.sheetRuleView(node).disabled)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		sheet := r.ownerStyleSheet(node)
+		if sheet == nil || goja.IsNull(sheet) {
+			return goja.Undefined()
+		}
+		disabled := call.Argument(0).ToBoolean()
+		if r.sheetDisabled == nil {
+			r.sheetDisabled = make(map[*dom.Node]bool)
+		}
+		if r.sheetDisabled[node] != disabled {
+			r.sheetDisabled[node] = disabled
+			r.markCSSOMDirty()
+			r.notifyMutation()
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
 func (r *Runtime) ownerStyleSheet(node *dom.Node) goja.Value {
 	if node == nil || node.Doc == nil {
 		return goja.Null()
