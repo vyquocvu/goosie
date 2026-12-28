@@ -252,9 +252,12 @@ func (r *Runtime) installNodeTreeMethods() {
 		return goja.Undefined()
 	})
 	_ = r.nodeProto.Set("isEqualNode", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'isEqualNode' on 'Node': 1 argument required, but only 0 present."))
+		}
 		this := r.getNode(call.This)
-		if this == nil || len(call.Arguments) == 0 {
-			return r.vm.ToValue(this == nil && (len(call.Arguments) == 0 || goja.IsNull(call.Arguments[0])))
+		if this == nil {
+			return r.vm.ToValue(goja.IsNull(call.Arguments[0]))
 		}
 		return r.vm.ToValue(nodesEqual(this, r.getNode(call.Arguments[0])))
 	})
@@ -297,7 +300,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'lookupNamespaceURI' on 'Node': 1 argument required, but only 0 present."))
 		}
 		prefix := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
@@ -325,7 +328,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("lookupPrefix", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'lookupPrefix' on 'Node': 1 argument required, but only 0 present."))
 		}
 		ns := call.Arguments[0].String()
 		if ns == "" {
@@ -353,7 +356,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("isDefaultNamespace", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return r.vm.ToValue(false)
+			panic(r.vm.NewTypeError("Failed to execute 'isDefaultNamespace' on 'Node': 1 argument required, but only 0 present."))
 		}
 		ns := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
