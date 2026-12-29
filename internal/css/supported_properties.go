@@ -311,6 +311,7 @@ var supportedProperties = map[string]bool{
 	"resize":                             true,
 	"right":                              true,
 	"row-gap":                            true,
+	"scale":                              true,
 	"scroll-behavior":                    true,
 	"scroll-margin":                      true,
 	"scroll-margin-bottom":               true,
