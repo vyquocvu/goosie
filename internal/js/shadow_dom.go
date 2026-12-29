@@ -65,6 +65,13 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return r.wrapDetachedDocument(host.Doc)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.shadowRootProto.DefineAccessorProperty("isConnected", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		host, root := r.shadowRootFromValue(call.This)
+		if host == nil || root == nil {
+			return r.vm.ToValue(false)
+		}
+		return r.vm.ToValue(host.IsConnected())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.shadowRootProto.DefineAccessorProperty("activeElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		host, root := r.shadowRootFromValue(call.This)
 		if host == nil || root == nil || r.opts.ActiveElement == nil {
