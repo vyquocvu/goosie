@@ -12,14 +12,14 @@ func TestScrollAndTimelineProperties(t *testing.T) {
 	if st == nil {
 		t.Fatal("target style not found")
 	}
-	if st.ScrollTimelineName != "--my-scroll-tl" {
-		t.Errorf("ScrollTimelineName = %q, want --my-scroll-tl", st.ScrollTimelineName)
+	if st.Rare == nil || st.Rare.ScrollTimelineName != "--my-scroll-tl" {
+		t.Errorf("ScrollTimelineName = %v, want --my-scroll-tl", st.Rare)
 	}
-	if st.ScrollTimelineAxis != "inline" {
-		t.Errorf("ScrollTimelineAxis = %q, want inline", st.ScrollTimelineAxis)
+	if st.Rare == nil || st.Rare.ScrollTimelineAxis != "inline" {
+		t.Errorf("ScrollTimelineAxis = %v, want inline", st.Rare)
 	}
-	if st.ViewTimelineName != "--my-view-tl" {
-		t.Errorf("ViewTimelineName = %q, want --my-view-tl", st.ViewTimelineName)
+	if st.Rare == nil || st.Rare.ViewTimelineName != "--my-view-tl" {
+		t.Errorf("ViewTimelineName = %v, want --my-view-tl", st.Rare)
 	}
 	if st.ViewTimelineAxis != "y" {
 		t.Errorf("ViewTimelineAxis = %q, want y", st.ViewTimelineAxis)

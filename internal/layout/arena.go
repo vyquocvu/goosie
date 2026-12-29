@@ -1153,10 +1153,10 @@ func (a *Arena) FindViewTransitions() []ViewTransitionRect {
 	var result []ViewTransitionRect
 	for i := range a.Objects {
 		obj := &a.Objects[i]
-		if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.ViewTransitionName != "" && obj.Style.ViewTransitionName != "none" {
+		if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.Rare != nil && obj.Style.Rare.ViewTransitionName != "" && obj.Style.Rare.ViewTransitionName != "none" {
 			x0, y0, x1, y1 := obj.BorderRect()
 			result = append(result, ViewTransitionRect{
-				Name: obj.Style.ViewTransitionName,
+				Name: obj.Style.Rare.ViewTransitionName,
 				X0:   x0, Y0: y0, X1: x1, Y1: y1,
 			})
 		}

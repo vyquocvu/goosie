@@ -326,6 +326,19 @@ type RareStyle struct {
 	Perspective            string
 	Scale                  string
 	Rotate                 string
+	AnchorName             string
+	PositionAnchor         string
+	PositionArea           string
+	TopAnchor              string
+	RightAnchor            string
+	BottomAnchor           string
+	LeftAnchor             string
+	WidthAnchor            string
+	HeightAnchor           string
+	ViewTransitionName     string
+	ScrollTimelineName     string
+	ScrollTimelineAxis     string
+	ViewTimelineName       string
 	inheritedOnly          bool
 }
 
@@ -407,20 +420,7 @@ type ComputedStyle struct {
 	ColorScheme              string
 	ContentVisibility        string
 	Contain                  string
-	AnchorName               string
-	PositionAnchor           string
-	PositionArea             string
-	TopAnchor                string
-	RightAnchor              string
-	BottomAnchor             string
-	LeftAnchor               string
-	WidthAnchor              string
-	HeightAnchor             string
 	TextWrap                 string
-	ViewTransitionName       string
-	ScrollTimelineName       string
-	ScrollTimelineAxis       string
-	ViewTimelineName         string
 	ViewTimelineAxis         string
 	ViewTimelineInset        string
 	AnimationTimeline        string
@@ -848,10 +848,6 @@ func defaultStyleInit() ComputedStyle {
 		ContainIntrinsicHeight: -1,
 		TextWrap:               "wrap",
 		LineClamp:              0,
-		ViewTransitionName:     "none",
-		ScrollTimelineName:     "none",
-		ScrollTimelineAxis:     "block",
-		ViewTimelineName:       "none",
 		ViewTimelineAxis:       "block",
 		ViewTimelineInset:      "auto",
 		AnimationTimeline:      "auto",
@@ -3866,10 +3862,15 @@ func isSizeProperty(prop string) bool {
 }
 
 func resetSizeSlots(cs *ComputedStyle) {
-	cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, IntrinsicSizeNone, ""
+	cs.Width, cs.WidthCalc, cs.WidthIntrinsic = -1, DeferredLength{}, IntrinsicSizeNone
 	cs.WidthStretch = false
-	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
+	cs.Height, cs.HeightCalc = -1, DeferredLength{}
 	cs.HeightStretch = false
+	if cs.Rare != nil {
+		r := cs.ensureRare()
+		r.WidthAnchor = ""
+		r.HeightAnchor = ""
+	}
 	cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = 0, DeferredLength{}, true
 	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
 	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
@@ -3905,29 +3906,38 @@ func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varEx
 
 func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 	if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
-		cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, kw, ""
+		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = -1, DeferredLength{}, kw
+		if cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = ""
+		}
 		cs.WidthStretch = false
 		return
 	}
 	cs.WidthIntrinsic = IntrinsicSizeNone
 	cs.WidthStretch = false
 	if isAnchorSizeFunc(value) {
-		cs.WidthAnchor = extractAnchorArgs(value)
+		cs.ensureRare().WidthAnchor = extractAnchorArgs(value)
 		cs.WidthCalc = DeferredLength{}
 		cs.Width = -1
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.WidthCalc, cs.Width = d, -1
-		cs.WidthAnchor = ""
+		if cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = ""
+		}
 	} else {
 		cs.WidthCalc = DeferredLength{}
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "stretch", "fill-available", "-webkit-fill-available", "-moz-available":
 			cs.Width = -1
 			cs.WidthStretch = true
-			cs.WidthAnchor = ""
+			if cs.Rare != nil {
+				cs.ensureRare().WidthAnchor = ""
+			}
 		default:
 			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
-			cs.WidthAnchor = ""
+			if cs.Rare != nil {
+				cs.ensureRare().WidthAnchor = ""
+			}
 		}
 	}
 }
@@ -3935,7 +3945,7 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 	cs.HeightContentSized = false
 	if isAnchorSizeFunc(value) {
-		cs.HeightAnchor = extractAnchorArgs(value)
+		cs.ensureRare().HeightAnchor = extractAnchorArgs(value)
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.HeightCalc, cs.Height = d, -1
 	} else {
@@ -4054,23 +4064,44 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 		}
 		return
 	}
+	var srcAnchor string
 	if destHeight {
 		if srcHeight {
 			cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
-			cs.HeightAnchor = src.HeightAnchor
+			if src.Rare != nil {
+				srcAnchor = src.Rare.HeightAnchor
+			}
+			if srcAnchor != "" || cs.Rare != nil {
+				cs.ensureRare().HeightAnchor = srcAnchor
+			}
 			cs.HeightStretch = src.HeightStretch
 		} else {
 			cs.Height, cs.HeightCalc = src.Width, src.WidthCalc
-			cs.HeightAnchor = src.WidthAnchor
+			if src.Rare != nil {
+				srcAnchor = src.Rare.WidthAnchor
+			}
+			if srcAnchor != "" || cs.Rare != nil {
+				cs.ensureRare().HeightAnchor = srcAnchor
+			}
 			cs.HeightStretch = src.WidthStretch
 		}
 	} else if srcHeight {
 		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Height, src.HeightCalc, IntrinsicSizeNone
-		cs.WidthAnchor = src.HeightAnchor
+		if src.Rare != nil {
+			srcAnchor = src.Rare.HeightAnchor
+		}
+		if srcAnchor != "" || cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = srcAnchor
+		}
 		cs.WidthStretch = src.HeightStretch
 	} else {
 		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Width, src.WidthCalc, src.WidthIntrinsic
-		cs.WidthAnchor = src.WidthAnchor
+		if src.Rare != nil {
+			srcAnchor = src.Rare.WidthAnchor
+		}
+		if srcAnchor != "" || cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = srcAnchor
+		}
 		cs.WidthStretch = src.WidthStretch
 	}
 }
@@ -5437,11 +5468,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			}
 		}
 	case "anchor-name":
-		cs.AnchorName = strings.TrimSpace(value)
+		cs.ensureRare().AnchorName = strings.TrimSpace(value)
 	case "position-anchor":
-		cs.PositionAnchor = strings.TrimSpace(value)
+		cs.ensureRare().PositionAnchor = strings.TrimSpace(value)
 	case "position-area":
-		cs.PositionArea = strings.ToLower(strings.TrimSpace(value))
+		cs.ensureRare().PositionArea = strings.ToLower(strings.TrimSpace(value))
 	case "text-wrap", "text-wrap-mode", "text-wrap-style":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "wrap" || val == "nowrap" || val == "balance" || val == "pretty" {
@@ -5457,29 +5488,29 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "view-transition-name":
 		val := strings.TrimSpace(value)
 		if strings.EqualFold(val, "none") {
-			cs.ViewTransitionName = "none"
+			cs.ensureRare().ViewTransitionName = "none"
 		} else {
-			cs.ViewTransitionName = val
+			cs.ensureRare().ViewTransitionName = val
 		}
 	case "scroll-timeline-name":
-		cs.ScrollTimelineName = strings.TrimSpace(value)
+		cs.ensureRare().ScrollTimelineName = strings.TrimSpace(value)
 	case "scroll-timeline-axis":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "block" || val == "inline" || val == "x" || val == "y" {
-			cs.ScrollTimelineAxis = val
+			cs.ensureRare().ScrollTimelineAxis = val
 		}
 	case "scroll-timeline":
 		fields := strings.Fields(strings.TrimSpace(value))
 		for _, f := range fields {
 			lower := strings.ToLower(f)
 			if lower == "block" || lower == "inline" || lower == "x" || lower == "y" {
-				cs.ScrollTimelineAxis = lower
+				cs.ensureRare().ScrollTimelineAxis = lower
 			} else {
-				cs.ScrollTimelineName = f
+				cs.ensureRare().ScrollTimelineName = f
 			}
 		}
 	case "view-timeline-name":
-		cs.ViewTimelineName = strings.TrimSpace(value)
+		cs.ensureRare().ViewTimelineName = strings.TrimSpace(value)
 	case "view-timeline-axis":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "block" || val == "inline" || val == "x" || val == "y" {
@@ -5494,7 +5525,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			if lower == "block" || lower == "inline" || lower == "x" || lower == "y" {
 				cs.ViewTimelineAxis = lower
 			} else {
-				cs.ViewTimelineName = f
+				cs.ensureRare().ViewTimelineName = f
 			}
 		}
 	case "animation-timeline":
@@ -6106,7 +6137,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		applyBorderImageShorthand(cs, value)
 	case "top":
 		if isAnchorFunc(value) {
-			cs.TopAnchor = extractAnchorArgs(value)
+			cs.ensureRare().TopAnchor = extractAnchorArgs(value)
 			cs.HasTop = true
 		} else {
 			cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6122,7 +6153,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "right":
 		if isAnchorFunc(value) {
-			cs.RightAnchor = extractAnchorArgs(value)
+			cs.ensureRare().RightAnchor = extractAnchorArgs(value)
 			cs.HasRight = true
 		} else {
 			cs.Right = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6138,7 +6169,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "bottom":
 		if isAnchorFunc(value) {
-			cs.BottomAnchor = extractAnchorArgs(value)
+			cs.ensureRare().BottomAnchor = extractAnchorArgs(value)
 			cs.HasBottom = true
 		} else {
 			cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6154,7 +6185,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "left":
 		if isAnchorFunc(value) {
-			cs.LeftAnchor = extractAnchorArgs(value)
+			cs.ensureRare().LeftAnchor = extractAnchorArgs(value)
 			cs.HasLeft = true
 		} else {
 			cs.Left = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)

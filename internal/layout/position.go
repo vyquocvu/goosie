@@ -86,8 +86,8 @@ func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 		if obj.Node != nil && obj.Style != nil {
 			anchorNodes[obj.Node.ID] = ObjectID(i)
 		}
-		if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.AnchorName != "" {
-			anchors[obj.Style.AnchorName] = ObjectID(i)
+		if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.Rare != nil && obj.Style.Rare.AnchorName != "" {
+			anchors[obj.Style.Rare.AnchorName] = ObjectID(i)
 		}
 	}
 	positionSubtree(a, root, icb, icb, icb, anchors, anchorNodes, nil)
@@ -1091,8 +1091,15 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		}
 	}
 
-	if s.WidthAnchor != "" {
-		if asz, ok := resolveAnchorSize(a, s.WidthAnchor, s.PositionAnchor, anchors, false); ok {
+	var widthAnchor, heightAnchor, topAnchor, bottomAnchor, leftAnchor, rightAnchor, posAnchor string
+	if s.Rare != nil {
+		widthAnchor, heightAnchor = s.Rare.WidthAnchor, s.Rare.HeightAnchor
+		topAnchor, bottomAnchor = s.Rare.TopAnchor, s.Rare.BottomAnchor
+		leftAnchor, rightAnchor = s.Rare.LeftAnchor, s.Rare.RightAnchor
+		posAnchor = s.Rare.PositionAnchor
+	}
+	if widthAnchor != "" {
+		if asz, ok := resolveAnchorSize(a, widthAnchor, posAnchor, anchors, false); ok {
 			w = asz - extra
 			if w < 0 {
 				w = 0
@@ -1100,8 +1107,8 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			shrinkW = false
 		}
 	}
-	if s.HeightAnchor != "" {
-		if asz, ok := resolveAnchorSize(a, s.HeightAnchor, s.PositionAnchor, anchors, true); ok {
+	if heightAnchor != "" {
+		if asz, ok := resolveAnchorSize(a, heightAnchor, posAnchor, anchors, true); ok {
 			h = asz - vExtra
 			if h < 0 {
 				h = 0
@@ -1110,16 +1117,16 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		}
 	}
 
-	if s.TopAnchor != "" {
-		if ay, ok := resolveAnchor(a, s.TopAnchor, s.PositionAnchor, anchors, true); ok {
+	if topAnchor != "" {
+		if ay, ok := resolveAnchor(a, topAnchor, posAnchor, anchors, true); ok {
 			y = ay + obj.MarginTop
 		}
 	}
-	if s.BottomAnchor != "" {
-		if ay, ok := resolveAnchor(a, s.BottomAnchor, s.PositionAnchor, anchors, true); ok {
+	if bottomAnchor != "" {
+		if ay, ok := resolveAnchor(a, bottomAnchor, posAnchor, anchors, true); ok {
 			if explicitH {
 				y = ay - (h + vExtra) - obj.MarginBottom
-			} else if s.TopAnchor != "" {
+			} else if topAnchor != "" {
 				h = ay - y - vExtra - obj.MarginBottom
 				if h < 0 {
 					h = 0
@@ -1128,16 +1135,16 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 			}
 		}
 	}
-	if s.LeftAnchor != "" {
-		if ax, ok := resolveAnchor(a, s.LeftAnchor, s.PositionAnchor, anchors, false); ok {
+	if leftAnchor != "" {
+		if ax, ok := resolveAnchor(a, leftAnchor, posAnchor, anchors, false); ok {
 			x = ax + obj.MarginLeft
 		}
 	}
-	if s.RightAnchor != "" {
-		if ax, ok := resolveAnchor(a, s.RightAnchor, s.PositionAnchor, anchors, false); ok {
+	if rightAnchor != "" {
+		if ax, ok := resolveAnchor(a, rightAnchor, posAnchor, anchors, false); ok {
 			if !shrinkW {
 				x = ax - (w + extra) - obj.MarginRight
-			} else if s.LeftAnchor != "" {
+			} else if leftAnchor != "" {
 				w = ax - x - extra - obj.MarginRight
 				if w < 0 {
 					w = 0
@@ -1154,7 +1161,7 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	case shrinkW:
 		measureW = maxFlexMeasureWidth
 	case !stretched:
-		if s.WidthAnchor != "" {
+		if widthAnchor != "" {
 			measureW = w
 		} else {
 			measureW = cb.w
@@ -1197,14 +1204,14 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 	}
 	inlineInto(a, id)
 	obj = a.Get(id)
-	if s.WidthAnchor != "" {
+	if widthAnchor != "" {
 		obj.W = w
 	}
-	if s.HeightAnchor != "" {
+	if heightAnchor != "" {
 		obj.H = h
 	}
 
-	if !shrinkW && obj.W != w && s.HasRight && !s.HasLeft && !stretched && s.WidthAnchor == "" {
+	if !shrinkW && obj.W != w && s.HasRight && !s.HasLeft && !stretched && widthAnchor == "" {
 		shiftSubtree(a, id, cb.x0+cb.w-obj.MarginRight-insetR-(obj.W+extra)-obj.X, 0)
 		obj = a.Get(id)
 	}
@@ -1342,15 +1349,15 @@ func placeOutOfFlow(a *Arena, id ObjectID, cb containingBlock, anchors map[strin
 		shiftSubtree(a, id, x-obj.X, y-obj.Y)
 		obj = a.Get(id)
 	}
-	if s.PositionArea != "" {
+	if s.Rare != nil && s.Rare.PositionArea != "" {
 		var anchorID ObjectID
 		if s.PositionAnchorNodeID != 0 {
 			anchorID = anchorNodes[s.PositionAnchorNodeID]
-		} else if s.PositionAnchor != "" && s.PositionAnchor != "auto" {
-			anchorID = anchors[s.PositionAnchor]
+		} else if s.Rare.PositionAnchor != "" && s.Rare.PositionAnchor != "auto" {
+			anchorID = anchors[s.Rare.PositionAnchor]
 		}
 		if anchor := a.Get(anchorID); anchor != nil {
-			area := strings.Fields(s.PositionArea)
+			area := strings.Fields(s.Rare.PositionArea)
 			if dx, dy, ok := positionAreaOffset(area, obj, anchor); ok {
 				shiftSubtree(a, id, dx, dy)
 			}
