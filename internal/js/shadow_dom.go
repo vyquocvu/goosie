@@ -577,7 +577,7 @@ func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 		}
 		ev.SetInPassiveListener(listener.passive)
 		_ = event.Set("__passiveListener", listener.passive)
-		r.withCurrentEvent(event, func() {
+		r.withCurrentEvent(goja.Undefined(), func() {
 			if listener.fn != nil {
 				_, _ = listener.fn(root, event)
 			} else if object, ok := listener.value.(*goja.Object); ok {

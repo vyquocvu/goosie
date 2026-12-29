@@ -407,7 +407,11 @@ func (r *Runtime) dispatchGenericEvent(call goja.FunctionCall) goja.Value {
 		_ = event.Set("__passiveListener", listener.passive)
 		var callbackErr error
 		r.withEventListenerInvocation(func() {
-			r.withCurrentEvent(event, func() {
+			currentEv := goja.Value(event)
+			if _, sr := r.shadowRootFromValue(target); sr != nil {
+				currentEv = goja.Undefined()
+			}
+			r.withCurrentEvent(currentEv, func() {
 				if listener.fn != nil {
 					_, callbackErr = listener.fn(target, event)
 				} else {
