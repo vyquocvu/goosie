@@ -1,5 +1,43 @@
 package frame
 
+import "image"
+
+type Glyph struct {
+	Mask    *image.Alpha
+	Bounds  Rect
+	Advance int32
+	Ok      bool
+	Missing bool
+	Layers  []ColorLayer
+}
+
+type ColorLayer struct {
+	Mask       *image.Alpha
+	Bounds     Rect
+	Color      Color
+	Foreground bool
+}
+
+func (g Glyph) Bytes() int64 {
+	var total int64
+	if g.Mask != nil {
+		total += int64(len(g.Mask.Pix))
+	}
+	for _, layer := range g.Layers {
+		if layer.Mask != nil {
+			total += int64(len(layer.Mask.Pix))
+		}
+	}
+	return total
+}
+
+type FontSource interface {
+	Available() bool
+	Glyph(size int32, r rune, slot FontSlot) Glyph
+	GlyphAdvanceFixed(size int32, r rune, slot FontSlot) int32
+	LineMetrics(size int32, slot FontSlot) (int32, int32, int32)
+}
+
 type FontFamily uint8
 
 const (

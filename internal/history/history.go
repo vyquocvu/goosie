@@ -5,10 +5,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vyquocvu/goosie/internal/atomicfile"
 )
 
 const MaxEntries = 5000
@@ -188,25 +189,5 @@ func (s *Store) Save() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.path, data, ".history-*")
-}
-
-func writeFileAtomic(path string, data []byte, tempPattern string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, tempPattern)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(s.path, data, ".history-*")
 }
