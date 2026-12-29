@@ -321,6 +321,11 @@ type RareStyle struct {
 	FontLanguageOverride   string
 	MathStyle              string
 	MathDepth              int
+	BackfaceVisibility     string
+	TransformStyle         string
+	Perspective            string
+	Scale                  string
+	Rotate                 string
 	inheritedOnly          bool
 }
 
@@ -395,11 +400,6 @@ type ComputedStyle struct {
 	TextShadow               []css.TextShadow
 	Transitions              []css.Transition
 	Transform                []css.TransformFunc
-	BackfaceVisibility       string
-	TransformStyle           string
-	Perspective              string
-	Scale                    string
-	Rotate                   string
 	Filter                   []css.FilterFunc
 	BackdropFilter           []css.FilterFunc
 	Quotes                   []string
@@ -724,8 +724,13 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 	if s == nil {
 		return false
 	}
-	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 || (s.Perspective != "" && s.Perspective != "none") || (s.Scale != "" && s.Scale != "none") || (s.Rotate != "" && s.Rotate != "none") {
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
 		return true
+	}
+	if r := s.Rare; r != nil {
+		if (r.Perspective != "" && r.Perspective != "none") || (r.Scale != "" && r.Scale != "none") || (r.Rotate != "" && r.Rotate != "none") {
+			return true
+		}
 	}
 	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
 		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
@@ -7079,30 +7084,30 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "backface-visibility":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "visible", "hidden":
-			cs.BackfaceVisibility = strings.ToLower(strings.TrimSpace(value))
+			cs.ensureRare().BackfaceVisibility = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "transform-style":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "flat", "preserve-3d":
-			cs.TransformStyle = strings.ToLower(strings.TrimSpace(value))
+			cs.ensureRare().TransformStyle = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "perspective":
 		v := strings.TrimSpace(value)
 		lower := strings.ToLower(v)
 		if lower == "none" {
-			cs.Perspective = "none"
+			cs.ensureRare().Perspective = "none"
 		} else if lower == "0" {
-			cs.Perspective = "0px"
+			cs.ensureRare().Perspective = "0px"
 		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
-			cs.Perspective = v
+			cs.ensureRare().Perspective = v
 		}
 	case "scale":
 		if canonical, ok := css.ParseScaleProperty(value); ok {
-			cs.Scale = canonical
+			cs.ensureRare().Scale = canonical
 		}
 	case "rotate":
 		if _, computed, ok := css.ParseRotateProperty(value); ok {
-			cs.Rotate = computed
+			cs.ensureRare().Rotate = computed
 		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
