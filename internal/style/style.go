@@ -7597,9 +7597,9 @@ func parseDisplay(v string) (Display, bool) {
 		return DisplayInline, true
 	case "inline-block":
 		return DisplayInlineBlock, true
-	case "flex":
+	case "flex", "-webkit-flex":
 		return DisplayFlex, true
-	case "inline-flex":
+	case "inline-flex", "-webkit-inline-flex":
 		return DisplayInlineFlex, true
 	case "grid":
 		return DisplayGrid, true
