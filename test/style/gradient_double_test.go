@@ -7,7 +7,7 @@ import (
 func TestGradientDoublePositionStops(t *testing.T) {
 	s := styleFor(t, `<html><body><div>x</div></body></html>`,
 		`div { background-image: linear-gradient(to right, yellow 0% 25%, purple 25% 50%, yellow 50% 75%, purple 75% 100%); }`, "div")
-	got := s.BackgroundGradient.Stops
+	got := s.BgGradient().Stops
 	want := []float32{0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1}
 	if len(got) != len(want) {
 		t.Fatalf("stops = %v, want 8 band edges", got)

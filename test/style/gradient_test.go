@@ -87,7 +87,7 @@ func TestEmLineHeightResolvesAgainstOwnFontSize(t *testing.T) {
 func TestBackgroundGradientRamp(t *testing.T) {
 	s := styleFor(t, `<html><body><div class="box">x</div></body></html>`,
 		`.box { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) }`, "div")
-	g := s.BackgroundGradient
+	g := s.BgGradient()
 	if g.Angle != 135 {
 		t.Errorf("angle = %v, want 135", g.Angle)
 	}
@@ -110,7 +110,7 @@ func TestBackgroundGradientRamp(t *testing.T) {
 func TestGradientStopsWithoutPositionsSpreadEvenly(t *testing.T) {
 	s := styleFor(t, `<html><body><div class="box">x</div></body></html>`,
 		`.box { background-image: linear-gradient(to right, red, green, blue) }`, "div")
-	g := s.BackgroundGradient
+	g := s.BgGradient()
 	if g.Angle != 90 {
 		t.Errorf("angle = %v, want 90", g.Angle)
 	}
@@ -127,10 +127,10 @@ func TestGradientStopsWithoutPositionsSpreadEvenly(t *testing.T) {
 func TestGradientWithAlphaFunctionStops(t *testing.T) {
 	s := styleFor(t, `<html><body><div class="box">x</div></body></html>`,
 		`.box { background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.25)) }`, "div")
-	if len(s.BackgroundGradient.Stops) != 2 {
-		t.Fatalf("stops = %+v, want two", s.BackgroundGradient.Stops)
+	if len(s.BgGradient().Stops) != 2 {
+		t.Fatalf("stops = %+v, want two", s.BgGradient().Stops)
 	}
-	if got := s.BackgroundGradient.Stops[0].Color.A; got != 128 {
+	if got := s.BgGradient().Stops[0].Color.A; got != 128 {
 		t.Errorf("first stop alpha = %v, want 128", got)
 	}
 }
@@ -138,8 +138,8 @@ func TestGradientWithAlphaFunctionStops(t *testing.T) {
 func TestFlatBackgroundIsNotAGradient(t *testing.T) {
 	s := styleFor(t, `<html><body><div class="box">x</div></body></html>`,
 		`.box { background: #0a0b0c }`, "div")
-	if !s.BackgroundGradient.Empty() {
-		t.Errorf("gradient = %+v, want none", s.BackgroundGradient)
+	if !s.BgGradient().Empty() {
+		t.Errorf("gradient = %+v, want none", s.BgGradient())
 	}
 	if want := (css.Color{R: 0x0a, G: 0x0b, B: 0x0c, A: 255}); s.BackgroundColor != want {
 		t.Errorf("colour = %+v, want %+v", s.BackgroundColor, want)

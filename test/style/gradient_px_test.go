@@ -6,7 +6,7 @@ import "testing"
 func TestGradientPxStopPositionsRideTheStopUnresolved(t *testing.T) {
 	s := styleFor(t, `<html><body><div>x</div></body></html>`,
 		`div { background: linear-gradient(180deg,#0a0 0px,#a00 60px); }`, "div")
-	stops := s.BackgroundGradient.Stops
+	stops := s.BgGradient().Stops
 	if len(stops) != 2 {
 		t.Fatalf("stops = %d, want two: a px position is a legal <length-percentage>, not a parse failure", len(stops))
 	}
@@ -24,7 +24,7 @@ func TestGradientPxStopPositionsRideTheStopUnresolved(t *testing.T) {
 func TestGradientMixedLengthAndFractionRampDefersDistribution(t *testing.T) {
 	s := styleFor(t, `<html><body><div>x</div></body></html>`,
 		`div { background: linear-gradient(#0a0 0%, #a00 30px, #00b); }`, "div")
-	stops := s.BackgroundGradient.Stops
+	stops := s.BgGradient().Stops
 	if len(stops) != 3 {
 		t.Fatalf("stops = %d, want three", len(stops))
 	}

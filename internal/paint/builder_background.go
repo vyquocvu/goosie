@@ -22,7 +22,7 @@ func (b *Builder) paintFirstLineBackground(obj *layout.Object, paint boxPaintCon
 	if !ok || fl == nil || solidTextClip(fl) {
 		return
 	}
-	if fl.BackgroundColor.A == 0 && fl.BackgroundGradient.Empty() && fl.BackgroundRadialGradient.Empty() {
+	if fl.BackgroundColor.A == 0 && !fl.HasAnyBgGradient() {
 		return
 	}
 	generator := b.arena.Get(gen)
@@ -42,8 +42,8 @@ func (b *Builder) paintFirstLineBackground(obj *layout.Object, paint boxPaintCon
 	shadow := *obj
 	shadow.Style = fl
 	b.appendBgFill(&shadow, paint.rect, frame.Corners{}, convertColor(fl.BackgroundColor), paint.opacity)
-	if !fl.BackgroundGradient.Empty() || !fl.BackgroundRadialGradient.Empty() {
-		b.paintGradientTiles(&shadow, paint.rect, frame.Corners{}, &fl.BackgroundGradient, &fl.BackgroundRadialGradient, paint.opacity)
+	if fl.HasAnyBgGradient() {
+		b.paintGradientTiles(&shadow, paint.rect, frame.Corners{}, fl.BgGradientPtr(), fl.BgRadialGradientPtr(), paint.opacity)
 	}
 }
 
@@ -74,8 +74,8 @@ func samePaintBackground(a, b *style.ComputedStyle) bool {
 		return true
 	}
 	return a.BackgroundColor == b.BackgroundColor &&
-		sameGradient(a.BackgroundGradient, b.BackgroundGradient) &&
-		sameRadialGradient(a.BackgroundRadialGradient, b.BackgroundRadialGradient)
+		sameGradient(a.BgGradient(), b.BgGradient()) &&
+		sameRadialGradient(a.BgRadialGradient(), b.BgRadialGradient())
 }
 
 func sameGradient(a, b style.Gradient) bool {
@@ -392,7 +392,7 @@ func objectHasBackground(obj *layout.Object) bool {
 		return false
 	}
 	s := obj.Style
-	if s.BackgroundColor.A > 0 || !s.BackgroundGradient.Empty() || !s.BackgroundRadialGradient.Empty() {
+	if s.BackgroundColor.A > 0 || s.HasAnyBgGradient() {
 		return true
 	}
 	_, ok := obj.BgImage.(image.Image)
@@ -893,12 +893,12 @@ func multiBackgroundLayers(obj *layout.Object) ([]bgLayerPaint, bool) {
 	var layers []bgLayerPaint
 	if len(parts) == 0 {
 		switch {
-		case !s.BackgroundGradient.Empty():
+		case s.HasBgGradient():
 			clip, hasText := clipFor(0)
-			layers = append(layers, bgLayerPaint{kind: bgLayerGradient, grad: s.BackgroundGradient, clip: clip, clipText: hasText, blendValue: blendFor(0)})
-		case !s.BackgroundRadialGradient.Empty():
+			layers = append(layers, bgLayerPaint{kind: bgLayerGradient, grad: s.BgGradient(), clip: clip, clipText: hasText, blendValue: blendFor(0)})
+		case s.HasBgRadialGradient():
 			clip, hasText := clipFor(0)
-			layers = append(layers, bgLayerPaint{kind: bgLayerRadial, rgrad: s.BackgroundRadialGradient, clip: clip, clipText: hasText, blendValue: blendFor(0)})
+			layers = append(layers, bgLayerPaint{kind: bgLayerRadial, rgrad: s.BgRadialGradient(), clip: clip, clipText: hasText, blendValue: blendFor(0)})
 		case bgLayerImageAt(obj, 0) != nil:
 			clip, hasText := clipFor(0)
 			layers = append(layers, bgLayerPaint{kind: bgLayerImage, img: bgLayerImageAt(obj, 0), clip: clip, clipText: hasText, blendValue: blendFor(0)})
