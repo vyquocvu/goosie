@@ -605,10 +605,6 @@ func collectByTagInSubtreeForDocument(root *dom.Node, tag string, htmlDocument b
 	return result
 }
 
-func collectByTagRecur(n *dom.Node, tag string, result *[]*dom.Node) {
-	collectByTagRecurForDocument(n, tag, n.Doc == nil || !n.Doc.IsXML, result)
-}
-
 func collectByTagRecurForDocument(n *dom.Node, tag string, htmlDocument bool, result *[]*dom.Node) {
 	if n.Element() {
 		if matchesDOMTagNameInDocument(n, tag, htmlDocument) {
@@ -618,10 +614,6 @@ func collectByTagRecurForDocument(n *dom.Node, tag string, htmlDocument bool, re
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		collectByTagRecurForDocument(c, tag, htmlDocument, result)
 	}
-}
-
-func matchesDOMTagName(node *dom.Node, tag string) bool {
-	return matchesDOMTagNameInDocument(node, tag, node == nil || node.Doc == nil || !node.Doc.IsXML)
 }
 
 func matchesDOMTagNameInDocument(node *dom.Node, tag string, htmlDocument bool) bool {
