@@ -833,8 +833,8 @@ func drawText(out *frame.Bitmap, c *paint.DisplayCmd, dx, dy int32, clip frame.R
 			mr := glyph.Mask.Bounds()
 			*ink = ink.Union(frame.RectAt(origin, frame.Size{W: int32(mr.Dx()), H: int32(mr.Dy())}))
 		}
-		if c.Text.HasGradientRect && (!c.Text.Gradient.Empty() || !c.Text.RadialGradient.Empty()) {
-			blitGradientMask(out, glyph.Mask, origin, c.Text.GradientRect.Translate(dx, dy), &c.Text.Gradient, &c.Text.RadialGradient, clip, c.Opacity)
+		if tg := c.Text.Gradient; tg != nil && (!tg.Linear.Empty() || !tg.Radial.Empty()) {
+			blitGradientMask(out, glyph.Mask, origin, tg.Rect.Translate(dx, dy), &tg.Linear, &tg.Radial, clip, c.Opacity)
 			continue
 		}
 		out.BlitMask(glyph.Mask, origin, col, clip, nil)

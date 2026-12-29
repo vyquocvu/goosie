@@ -131,10 +131,11 @@ func (b *Builder) applyTextGradient(cmd *DisplayCmd) {
 	if b.textGradient == nil {
 		return
 	}
-	cmd.Text.Gradient = b.textGradient.linear
-	cmd.Text.RadialGradient = b.textGradient.radial
-	cmd.Text.GradientRect = b.textGradient.rect
-	cmd.Text.HasGradientRect = true
+	cmd.Text.Gradient = &TextGradient{
+		Linear: b.textGradient.linear,
+		Radial: b.textGradient.radial,
+		Rect:   b.textGradient.rect,
+	}
 }
 
 func (b *Builder) appendRun(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32) {
