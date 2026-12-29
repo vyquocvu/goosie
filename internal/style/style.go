@@ -339,6 +339,7 @@ type RareStyle struct {
 	ScrollTimelineName     string
 	ScrollTimelineAxis     string
 	ViewTimelineName       string
+	BorderImage            css.BorderImage
 	inheritedOnly          bool
 }
 
@@ -403,7 +404,6 @@ type ComputedStyle struct {
 	rareShared               bool
 	FlexBasisRaw             string
 	Animations               css.AnimationList
-	BorderImage              css.BorderImage
 	BackgroundRadialGradient RadialGradient
 	AnimationTiming          css.TimingFunc
 	inheritedFont            fontGroup
@@ -710,7 +710,7 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
-	s.BorderImage = css.BorderImage{}
+	s.ClearBorderImage()
 	resetAnonymousItemStyle(s)
 }
 
@@ -790,7 +790,7 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.BackgroundGradient = Gradient{}
 	s.BackgroundRadialGradient = RadialGradient{}
 	s.BoxShadow = nil
-	s.BorderImage = css.BorderImage{}
+	s.ClearBorderImage()
 	resetAnonymousItemStyle(&s)
 	return &s
 }
@@ -5206,59 +5206,6 @@ func resolveComputedCalcTokens(value string, fontSize float32, asLength bool) st
 	}
 	return strings.Join(tokens, " ")
 }
-func mergeBorderImage(dst *css.BorderImage, src css.BorderImage) {
-	if src.HasSlice {
-		dst.Slice, dst.SlicePct, dst.HasSlice, dst.Fill = src.Slice, src.SlicePct, src.HasSlice, src.Fill
-	}
-	if src.HasWidth {
-		dst.Width, dst.WidthU, dst.WidthPct, dst.HasWidth = src.Width, src.WidthU, src.WidthPct, src.HasWidth
-	}
-	if src.HasOutset {
-		dst.Outset, dst.OutsetN, dst.HasOutset = src.Outset, src.OutsetN, src.HasOutset
-	}
-	if src.HasRepeat {
-		dst.RepeatX, dst.RepeatY, dst.HasRepeat = src.RepeatX, src.RepeatY, src.HasRepeat
-	}
-}
-
-func applyBorderImageShorthand(cs *ComputedStyle, value string) {
-	source, slice, width, outset, repeat, ok := css.ParseBorderImageShorthand(value)
-	if !ok {
-		return
-	}
-	var bi css.BorderImage
-	bi.Source = css.ParseBorderImageSource(source)
-	bi.SourceRaw = strings.TrimSpace(source)
-	if slice != "" {
-		s, ok := css.ParseBorderImageSlice(slice)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, s)
-	}
-	if width != "" {
-		w, ok := css.ParseBorderImageWidth(width)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, w)
-	}
-	if outset != "" {
-		o, ok := css.ParseBorderImageOutset(outset)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, o)
-	}
-	if repeat != "" {
-		r, ok := css.ParseBorderImageRepeat(repeat)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, r)
-	}
-	cs.BorderImage = bi
-}
 
 func acceptedFirstLineFontSize(v css.Value) bool {
 	switch v.Type {
@@ -6105,36 +6052,8 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		}
-	case "border-image-source":
-		cs.BorderImage.Source = css.ParseBorderImageSource(value)
-		cs.BorderImage.SourceRaw = strings.TrimSpace(value)
-	case "border-image-slice":
-		if bi, ok := css.ParseBorderImageSlice(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.SliceComputed = resolveComputedCalcTokens(value, cs.FontSize, false)
-		}
-	case "border-image-width":
-		if bi, ok := css.ParseBorderImageWidth(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.WidthComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
-		}
-	case "border-image-outset":
-		if bi, ok := css.ParseBorderImageOutset(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.OutsetComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
-		}
-	case "border-image-repeat":
-		if bi, ok := css.ParseBorderImageRepeat(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-	case "border-image":
-		applyBorderImageShorthand(cs, value)
+	case "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat", "border-image":
+		cs.applyBorderImageDeclaration(prop, value)
 	case "top":
 		if isAnchorFunc(value) {
 			cs.ensureRare().TopAnchor = extractAnchorArgs(value)
@@ -11088,7 +11007,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.StrokeColor = src.StrokeColor
 	case "border-image", "border-image-source", "border-image-slice", "border-image-width",
 		"border-image-outset", "border-image-repeat":
-		cs.BorderImage = src.BorderImage
+		cs.SetBorderImage(src.BorderImageValue())
 	case "border-collapse":
 		cs.BorderCollapse = src.BorderCollapse
 	case "border-spacing":

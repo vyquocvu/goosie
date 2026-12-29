@@ -205,7 +205,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		BorderTopWidth: s.BorderTopWidth, BorderRightWidth: s.BorderRightWidth,
 		BorderBottomWidth: s.BorderBottomWidth, BorderLeftWidth: s.BorderLeftWidth,
 		BorderTopStyle: s.BorderTopStyle, BorderRightStyle: s.BorderRightStyle,
-		BorderBottomStyle: s.BorderBottomStyle, BorderLeftStyle: s.BorderLeftStyle, BorderImage: s.BorderImage,
+		BorderBottomStyle: s.BorderBottomStyle, BorderLeftStyle: s.BorderLeftStyle, BorderImage: s.BorderImageValue(),
 		Top: s.Top, Right: s.Right, Bottom: s.Bottom, Left: s.Left,
 		HasTop: s.HasTop, HasRight: s.HasRight, HasBottom: s.HasBottom, HasLeft: s.HasLeft,
 		FontSlot: s.FontSlot(), FontSize: s.FontSize, LineHeight: s.LineHeight,
@@ -335,7 +335,7 @@ func layoutStyleKeyEqual(a, b *style.ComputedStyle) bool {
 		a.AnimationName == b.AnimationName && a.AnimationDuration == b.AnimationDuration && a.AnimationDelay == b.AnimationDelay &&
 		a.AnimationIterCount == b.AnimationIterCount && a.AnimationDirection == b.AnimationDirection &&
 		a.AnimationFillMode == b.AnimationFillMode && a.AnimationTimeline == b.AnimationTimeline &&
-		a.BorderImage == b.BorderImage
+		a.BorderImageValue() == b.BorderImageValue()
 }
 
 func rareAnchorFieldsEqual(a, b *style.RareStyle) bool {

@@ -2183,7 +2183,7 @@ func (s *Session) collectImageRefs() []imgRef {
 		}
 		if st, ok := s.Styles[n.ID]; ok {
 			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true, cors: true}, st.MaskImage)
-			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImage.Source)
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImageValue().Source)
 		}
 		return nil
 	})

@@ -158,10 +158,10 @@ func (b *Builder) paintOutline(s *style.ComputedStyle, rect frame.Rect, opacity 
 
 func (b *Builder) paintBorderImage(obj *layout.Object, rect frame.Rect, opacity float32) bool {
 	s := obj.Style
-	if s == nil || s.BorderImage.Source == "" {
+	if !s.HasBorderImage() {
 		return false
 	}
-	bi := s.BorderImage
+	bi := s.BorderImageValue()
 	src, _ := obj.BorderImage.(image.Image)
 	if src == nil {
 		src = rasterizeBorderImageSource(bi.Source, obj, rect, b.scale)
@@ -382,7 +382,7 @@ func rasterizeBorderImageSource(source string, obj *layout.Object, rect frame.Re
 	w := int(rect.W())
 	h := int(rect.H())
 	if obj != nil && obj.Style != nil {
-		bi := obj.Style.BorderImage
+		bi := obj.Style.BorderImageValue()
 		bw := obj.Style.UsedBorderWidths()
 		ox := [4]float32{}
 		if bi.HasOutset {

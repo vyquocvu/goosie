@@ -202,7 +202,7 @@ func filterFirstLineProperties(cs *ComputedStyle) {
 	cs.BorderBottomColor = css.Color{}
 	cs.BorderLeftColor = css.Color{}
 	cs.BorderRadius = [4][2]float32{}
-	cs.BorderImage = css.BorderImage{}
+	cs.ClearBorderImage()
 
 	cs.Width = 0
 	cs.WidthIntrinsic = IntrinsicSizeNone
