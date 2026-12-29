@@ -974,6 +974,8 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	} else {
 		put("transform-origin", "50% 50%")
 	}
+	put("backface-visibility", defaultKeyword(cs.BackfaceVisibility, "visible"))
+	put("transform-style", defaultKeyword(cs.TransformStyle, "flat"))
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
@@ -6463,6 +6465,28 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		}
 		_, ok := canonicalFlexWrap(value)
 		return ok
+	}
+	if prop == "backface-visibility" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "visible", "hidden":
+			return true
+		default:
+			return false
+		}
+	}
+	if prop == "transform-style" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "flat", "preserve-3d":
+			return true
+		default:
+			return false
+		}
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {

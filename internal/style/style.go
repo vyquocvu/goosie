@@ -395,6 +395,8 @@ type ComputedStyle struct {
 	TextShadow               []css.TextShadow
 	Transitions              []css.Transition
 	Transform                []css.TransformFunc
+	BackfaceVisibility       string
+	TransformStyle           string
 	Filter                   []css.FilterFunc
 	BackdropFilter           []css.FilterFunc
 	Quotes                   []string
@@ -7071,6 +7073,16 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.Transform = css.ParseTransform(value)
 	case "transform-origin":
 		cs.TransformOrigin = css.ParseTransformOrigin(value)
+	case "backface-visibility":
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "visible", "hidden":
+			cs.BackfaceVisibility = strings.ToLower(strings.TrimSpace(value))
+		}
+	case "transform-style":
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "flat", "preserve-3d":
+			cs.TransformStyle = strings.ToLower(strings.TrimSpace(value))
+		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
 

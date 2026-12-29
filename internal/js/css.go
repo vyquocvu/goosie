@@ -179,6 +179,12 @@ func evalSupportsProperty(prop, val string) bool {
 	case "font":
 		_, ok := css.FontShorthandValue(val)
 		return ok
+	case "backface-visibility":
+		lower := strings.ToLower(val)
+		return lower == "visible" || lower == "hidden" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer"
+	case "transform-style":
+		lower := strings.ToLower(val)
+		return lower == "flat" || lower == "preserve-3d" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer"
 	}
 	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",
