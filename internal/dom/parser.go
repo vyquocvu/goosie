@@ -1648,16 +1648,6 @@ func (tb *treeBuilder) ensureHead() {
 	}
 }
 
-func (tb *treeBuilder) headPhase() bool {
-	if tb.bodyElem != nil {
-		return false
-	}
-	if tb.headElem == nil {
-		return true
-	}
-	return tb.onStack(tb.headElem)
-}
-
 func (tb *treeBuilder) hasOpenTag(tag string) bool {
 	for _, o := range tb.openStack {
 		if o.Data == tag {
