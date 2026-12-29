@@ -16,6 +16,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
+	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
@@ -966,6 +967,13 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("content", content)
 	put("will-change", defaultKeyword(cs.WillChange, "auto"))
+	put("transform", computedTransformValue(cs, boxW, boxH))
+	if hasBox {
+		ox, oy := cs.TransformOrigin.ResolveOrigin(boxW, boxH)
+		put("transform-origin", px(ox)+" "+px(oy))
+	} else {
+		put("transform-origin", "50% 50%")
+	}
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
@@ -7606,4 +7614,44 @@ func formatAlphaByte(alpha uint8) string {
 		}
 	}
 	return formatCSSNumber(float64(alpha) / 255)
+}
+
+func computedTransformValue(cs *style.ComputedStyle, boxW, boxH float32) string {
+	if cs == nil || len(cs.Transform) == 0 {
+		return "none"
+	}
+	m := paint.ResolveTransform4At(cs.Transform, css.TransformOrigin{}, 0, 0, boxW, boxH).M
+	const eps = 1e-6
+	is2D := math.Abs(m[2]) < eps && math.Abs(m[6]) < eps &&
+		math.Abs(m[8]) < eps && math.Abs(m[9]) < eps &&
+		math.Abs(m[10]-1) < eps && math.Abs(m[11]) < eps &&
+		math.Abs(m[12]) < eps && math.Abs(m[13]) < eps &&
+		math.Abs(m[14]) < eps && math.Abs(m[15]-1) < eps
+	if is2D {
+		return "matrix(" +
+			formatTransformNum(m[0]) + ", " +
+			formatTransformNum(m[4]) + ", " +
+			formatTransformNum(m[1]) + ", " +
+			formatTransformNum(m[5]) + ", " +
+			formatTransformNum(m[3]) + ", " +
+			formatTransformNum(m[7]) + ")"
+	}
+	return "matrix3d(" +
+		formatTransformNum(m[0]) + ", " + formatTransformNum(m[4]) + ", " + formatTransformNum(m[8]) + ", " + formatTransformNum(m[12]) + ", " +
+		formatTransformNum(m[1]) + ", " + formatTransformNum(m[5]) + ", " + formatTransformNum(m[9]) + ", " + formatTransformNum(m[13]) + ", " +
+		formatTransformNum(m[2]) + ", " + formatTransformNum(m[6]) + ", " + formatTransformNum(m[10]) + ", " + formatTransformNum(m[14]) + ", " +
+		formatTransformNum(m[3]) + ", " + formatTransformNum(m[7]) + ", " + formatTransformNum(m[11]) + ", " + formatTransformNum(m[15]) + ")"
+}
+
+func formatTransformNum(v float64) string {
+	if math.Abs(v) < 1e-6 {
+		return "0"
+	}
+	s := strconv.FormatFloat(v, 'f', 6, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimRight(s, ".")
+	if s == "-0" || s == "" {
+		return "0"
+	}
+	return s
 }

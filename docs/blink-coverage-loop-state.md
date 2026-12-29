@@ -50,7 +50,8 @@
 | 12 | P1.2/P3 | `d11d884` | Implement `document.execCommand('formatBlock', ...)` per W3C Editing spec | `html`: 24→31 PASS, 17→10 FAIL, 410→417/491 (84.93%) | 7 files flipped PASS (`main`, `article`, `aside`, `footer`, `header`, `hgroup`, `section`); `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
 | 13 | P1.2 | `3b29f22` | Clamp `col.span`/`td.colSpan` `[1,1000]` & `td.rowSpan` `[0,65534]`; add `tr.rowIndex`/`sectionRowIndex`; enforce `tr.deleteCell()` arity | `html`: 31→36 PASS, 10→5 FAIL, 417→432/491 (87.98%) | 5 files flipped PASS (`col_span`, `early-acid3-65-excerpt`, `td_colspan`, `td_rowspan`, `tr_exceptions`); `archtest`, `internal/js`, `test/engine` PASS |
 | 14 | P1.2 | `402653e` | Parse `table[cellpadding]` presentational hint per HTML non-negative integer rules | `html`: 36→37 PASS, 5→4 FAIL, 432→439/491 (89.41%) | `html/tabular_data/table_cellpadding.html` PASS (15/15); `html` crossed **90.24%** file pass rate; `archtest`, `internal/style`, `test/engine` PASS |
-| 15 | P1.3 | pending | Flush layout & check `EstablishesFixedContainingBlock` in `offsetParentNode`; include `translate`/`scale`/`rotate` in `will-change` CB check | `transforms`: 52→58/561 (10.34%) \| `containing-block.html`: 0→6/14 | `archtest`, `internal/style`, `test/engine` PASS |
+| 15 | P1.3 | `c783f9c` | Flush layout & check `EstablishesFixedContainingBlock` in `offsetParentNode`; include `translate`/`scale`/`rotate` in `will-change` CB check | `transforms`: 52→58/561 (10.34%) \| `containing-block.html`: 0→6/14 | `archtest`, `internal/style`, `test/engine` PASS |
+| 16 | P1.3 | pending | Emit computed `transform` (2D/3D matrix) and `transform-origin` in `styleValuesFrom` | `transforms`: 58→73/561 (13.01%) \| `transform-parsing.html`: 34→48 | `transform-inherit-initial-unprefixed.html`: 0→1; `archtest`, `test/engine` PASS |
 
 ## Next Clusters (by ROI)
 
