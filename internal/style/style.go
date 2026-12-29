@@ -728,7 +728,8 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 	}
 	willChange := s.WillChange
 	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
-		strings.Contains(willChange, "perspective")
+		strings.Contains(willChange, "perspective") || strings.Contains(willChange, "translate") ||
+		strings.Contains(willChange, "scale") || strings.Contains(willChange, "rotate")
 }
 
 func resetAnonymousItemStyle(s *ComputedStyle) {
