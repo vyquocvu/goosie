@@ -477,6 +477,25 @@ func shadowRootContains(sr *dom.ShadowRoot, target *dom.Node) bool {
 	return sr != nil && contains(sr.FirstChild)
 }
 
+func shadowRootContainsDeep(sr *dom.ShadowRoot, target *dom.Node) bool {
+	var contains func(*dom.Node) bool
+	contains = func(node *dom.Node) bool {
+		for child := node; child != nil; child = child.NextSibling {
+			if child == target {
+				return true
+			}
+			if child.ShadowRoot != nil && contains(child.ShadowRoot.FirstChild) {
+				return true
+			}
+			if contains(child.FirstChild) {
+				return true
+			}
+		}
+		return false
+	}
+	return sr != nil && contains(sr.FirstChild)
+}
+
 func retargetDocumentActiveElement(active *dom.Node) *dom.Node {
 	current := active
 	for active != nil && active.Doc != nil {
@@ -491,7 +510,7 @@ func retargetDocumentActiveElement(active *dom.Node) *dom.Node {
 
 func shadowHostContaining(nodes, target *dom.Node) *dom.Node {
 	for node := nodes; node != nil; node = node.NextSibling {
-		if node.ShadowRoot != nil && shadowRootContains(node.ShadowRoot, target) {
+		if node.ShadowRoot != nil && shadowRootContainsDeep(node.ShadowRoot, target) {
 			if nested := shadowHostContaining(node.ShadowRoot.FirstChild, target); nested != nil {
 				return nested
 			}
@@ -576,12 +595,12 @@ func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 }
 
 func retargetShadowActiveElement(active, host *dom.Node, root *dom.ShadowRoot) *dom.Node {
-	if active == nil || host == nil || root == nil || !shadowRootContains(root, active) {
+	if active == nil || host == nil || root == nil || !shadowRootContainsDeep(root, active) {
 		return nil
 	}
 	current := active
 	for parent := currentParent(current); parent != nil && parent != host; parent = currentParent(parent) {
-		if parent.ShadowRoot != nil && shadowRootContains(parent.ShadowRoot, current) {
+		if parent.ShadowRoot != nil && shadowRootContainsDeep(parent.ShadowRoot, current) {
 			current = parent
 		}
 	}
