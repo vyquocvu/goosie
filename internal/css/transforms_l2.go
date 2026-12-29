@@ -241,3 +241,228 @@ func formatTransformScalar(v float64) string {
 	}
 	return s
 }
+
+func ParseRotateProperty(value string) (specified, computed string, ok bool) {
+	v := strings.TrimSpace(value)
+	if v == "" || strings.ContainsRune(v, ',') {
+		return "", "", false
+	}
+	if strings.EqualFold(v, "none") {
+		return "none", "none", true
+	}
+	tokens := splitTopLevelCSSValues(v)
+	if len(tokens) == 0 || len(tokens) > 4 {
+		return "", "", false
+	}
+	angleIdx := -1
+	var angleSpec, angleComp string
+	for i, tok := range tokens {
+		if spec, comp, isAng := parseAngleToken(tok); isAng {
+			if angleIdx >= 0 {
+				return "", "", false
+			}
+			angleIdx = i
+			angleSpec = spec
+			angleComp = comp
+		}
+	}
+	if angleIdx < 0 {
+		return "", "", false
+	}
+	if len(tokens) == 1 {
+		return angleSpec, angleComp, true
+	}
+	var axis []string
+	for i, tok := range tokens {
+		if i != angleIdx {
+			axis = append(axis, tok)
+		}
+	}
+	if len(axis) == 1 {
+		ax := strings.ToLower(axis[0])
+		switch ax {
+		case "x", "y":
+			return ax + " " + angleSpec, ax + " " + angleComp, true
+		case "z":
+			return angleSpec, angleComp, true
+		default:
+			return "", "", false
+		}
+	}
+	if len(axis) != 3 {
+		return "", "", false
+	}
+	var vals [3]float64
+	var specs [3]string
+	hasCalc := false
+	for i, tok := range axis {
+		n, isCalc, valid := parseRotateAxisNumber(tok)
+		if !valid {
+			return "", "", false
+		}
+		vals[i] = n
+		if isCalc {
+			hasCalc = true
+			specs[i] = "calc(" + formatTransformScalar(n) + ")"
+		} else {
+			specs[i] = formatTransformScalar(n)
+		}
+	}
+	if !hasCalc {
+		if vals[0] == 0 && vals[1] == 0 && vals[2] > 0 {
+			return angleSpec, angleComp, true
+		}
+		if vals[0] > 0 && vals[1] == 0 && vals[2] == 0 {
+			return "x " + angleSpec, "x " + angleComp, true
+		}
+		if vals[0] == 0 && vals[1] > 0 && vals[2] == 0 {
+			return "y " + angleSpec, "y " + angleComp, true
+		}
+	}
+	spec := specs[0] + " " + specs[1] + " " + specs[2] + " " + angleSpec
+	comp := formatTransformScalar(vals[0]) + " " + formatTransformScalar(vals[1]) + " " + formatTransformScalar(vals[2]) + " " + angleComp
+	return spec, comp, true
+}
+
+func parseRotateAxisNumber(tok string) (val float64, isCalc, ok bool) {
+	tok = strings.TrimSpace(tok)
+	if strings.ContainsRune(tok, '%') {
+		return 0, false, false
+	}
+	lower := strings.ToLower(tok)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(tok, ")") {
+		p := calcExprParser{src: tok[5 : len(tok)-1]}
+		v, valid := p.parseAddSub()
+		p.skipWS()
+		if !valid || p.pos != len(p.src) || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false, false
+		}
+		return v, true, true
+	}
+	n, err := strconv.ParseFloat(tok, 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, false, false
+	}
+	return n, false, true
+}
+
+func parseAngleToken(tok string) (spec, comp string, ok bool) {
+	tok = strings.TrimSpace(tok)
+	lower := strings.ToLower(tok)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(tok, ")") {
+		p := angleCalcParser{src: tok[5 : len(tok)-1]}
+		deg, valid := p.parseAddSub()
+		p.skipWS()
+		if !valid || p.pos != len(p.src) || math.IsNaN(deg) || math.IsInf(deg, 0) {
+			return "", "", false
+		}
+		comp = formatAngleDeg(deg)
+		return "calc(" + comp + ")", comp, true
+	}
+	deg, valid := parsePlainAngle(lower)
+	if !valid {
+		return "", "", false
+	}
+	return lower, formatAngleDeg(deg), true
+}
+
+func parsePlainAngle(lower string) (float64, bool) {
+	switch {
+	case strings.HasSuffix(lower, "turn"):
+		n, err := strconv.ParseFloat(lower[:len(lower)-4], 64)
+		return n * 360, err == nil
+	case strings.HasSuffix(lower, "grad"):
+		n, err := strconv.ParseFloat(lower[:len(lower)-4], 64)
+		return n * 0.9, err == nil
+	case strings.HasSuffix(lower, "rad"):
+		n, err := strconv.ParseFloat(lower[:len(lower)-3], 64)
+		return n * 180 / math.Pi, err == nil
+	case strings.HasSuffix(lower, "deg"):
+		n, err := strconv.ParseFloat(lower[:len(lower)-3], 64)
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func formatAngleDeg(deg float64) string {
+	if math.Abs(deg) < 1e-6 {
+		return "0deg"
+	}
+	s := strconv.FormatFloat(deg, 'f', 4, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimRight(s, ".")
+	if s == "-0" || s == "" {
+		return "0deg"
+	}
+	return s + "deg"
+}
+
+type angleCalcParser struct {
+	src string
+	pos int
+}
+
+func (p *angleCalcParser) skipWS() {
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+			p.pos++
+			continue
+		}
+		break
+	}
+}
+
+func (p *angleCalcParser) parseAddSub() (float64, bool) {
+	left, ok := p.parsePrimary()
+	if !ok {
+		return 0, false
+	}
+	for {
+		p.skipWS()
+		if p.pos >= len(p.src) {
+			return left, true
+		}
+		op := p.src[p.pos]
+		if op != '+' && op != '-' {
+			return left, true
+		}
+		if p.pos == 0 || (p.src[p.pos-1] != ' ' && p.src[p.pos-1] != '\t') || p.pos+1 >= len(p.src) || (p.src[p.pos+1] != ' ' && p.src[p.pos+1] != '\t') {
+			return left, true
+		}
+		p.pos++
+		right, ok := p.parsePrimary()
+		if !ok {
+			return 0, false
+		}
+		if op == '+' {
+			left += right
+		} else {
+			left -= right
+		}
+	}
+}
+
+func (p *angleCalcParser) parsePrimary() (float64, bool) {
+	p.skipWS()
+	if p.pos >= len(p.src) {
+		return 0, false
+	}
+	if p.src[p.pos] == '(' {
+		p.pos++
+		v, ok := p.parseAddSub()
+		p.skipWS()
+		if !ok || p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return 0, false
+		}
+		p.pos++
+		return v, true
+	}
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] != ' ' && p.src[p.pos] != '\t' && p.src[p.pos] != ')' {
+		p.pos++
+	}
+	tok := strings.ToLower(p.src[start:p.pos])
+	return parsePlainAngle(tok)
+}

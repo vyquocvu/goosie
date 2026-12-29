@@ -199,6 +199,13 @@ func evalSupportsProperty(prop, val string) bool {
 		}
 		_, ok := css.ParseScaleProperty(val)
 		return ok
+	case "rotate":
+		lower := strings.ToLower(val)
+		if lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" {
+			return true
+		}
+		_, _, ok := css.ParseRotateProperty(val)
+		return ok
 	}
 	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",

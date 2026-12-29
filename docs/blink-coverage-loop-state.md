@@ -52,7 +52,17 @@
 | 14 | P1.2 | `402653e` | Parse `table[cellpadding]` presentational hint per HTML non-negative integer rules | `html`: 36→37 PASS, 5→4 FAIL, 432→439/491 (89.41%) | `html/tabular_data/table_cellpadding.html` PASS (15/15); `html` crossed **90.24%** file pass rate; `archtest`, `internal/style`, `test/engine` PASS |
 | 15 | P1.3 | `c783f9c` | Flush layout & check `EstablishesFixedContainingBlock` in `offsetParentNode`; include `translate`/`scale`/`rotate` in `will-change` CB check | `transforms`: 52→58/561 (10.34%) \| `containing-block.html`: 0→6/14 | `archtest`, `internal/style`, `test/engine` PASS |
 | 16 | P1.3 | `2cda287` | Emit computed `transform` (2D/3D matrix) and `transform-origin` in `styleValuesFrom` | `transforms`: 58→73/561 (13.01%) \| `transform-parsing.html`: 34→48 | `transform-inherit-initial-unprefixed.html`: 0→1; `archtest`, `test/engine` PASS |
-| 17 | P1.3 | pending | Support `backface-visibility` and `transform-style` in parser/cascade/CSSOM/`CSS.supports`/computed style | `transforms`: **0→2 PASS**, 17→15 FAIL, 73→92/561 (16.40%) | `backface-visibility-parsing.html` & `transform-style-parsing.html` PASS (9/9 each); `archtest`, `js`, `style`, `test/engine` PASS |
+| 17 | P1.3 | `12fbf9c` | Support `backface-visibility` and `transform-style` in parser/cascade/CSSOM/`CSS.supports`/computed style | `transforms`: **0→2 PASS**, 17→15 FAIL, 73→92/561 (16.40%) | `backface-visibility-parsing.html` & `transform-style-parsing.html` PASS (9/9 each); `archtest`, `js`, `style`, `test/engine` PASS |
+| 18 | P1.3 | `ba8b301` | Canonicalize unitless `flex-basis: 0` to `0px` | `css3/flexbox/flex-longhand-parsing.html` **PASS (30/30)** | `css3`: 888→890/1527 |
+| 19 | P1.3 | `3028808` | Accept `-webkit-flex` and `-webkit-inline-flex` `display` aliases | `css3`: **7→8 PASS**, 30→29 FAIL, 890→891/1527 (58.35%) | `css3/flexbox/display-flexbox-set-get.html` **PASS (2/2)** |
+| 20 | P1.5 | `ebaac98` | Define `ShadowRoot.isConnected` accessor | `shadow-dom`: **12→13 PASS**, 21→20 FAIL, 55→56/108 (51.85%) | `shadow-dom/node-isConnected.html` **PASS (4/4)** |
+| 21 | P1.5 | `e5a288f` | Traverse nested shadow roots in `activeElement` retargeting | `shadow-dom`: **13→14 PASS**, 20→19 FAIL, 56→57/108 (52.78%) | `shadow-dom/active-element.html` **PASS (4/4)** |
+| 22 | P1.5 | `e2b4961` | Leave `window.event` `undefined` on `ShadowRoot` targets | `shadow-dom`: **14→15 PASS**, 19→18 FAIL, 57→58/108 (53.70%) | `shadow-dom/window-event.html` **PASS (2/2)** |
+| 23 | P1.5 | `457a1df` | Implement `ShadowRoot.getRootNode` | `shadow-dom`: **15→16 PASS**, 18→17 FAIL, 58→60/108 (55.56%) | `shadow-dom/node-getRootNode.html` **PASS (3/3)** |
+| 24 | P1.5 | `6c7da3e` | Only assign `Element` and `Text` slotables in `AssignedNodes` | `shadow-dom`: **16→17 PASS**, 17→16 FAIL, 60→61/108 (56.48%) | `shadow-dom/slots-text-nodes.html` **PASS (2/2)** |
+| 25 | P1.3 | `f65539a` | Support `perspective` property and containing block | `transforms`: **2→3 PASS**, 15→14 FAIL, 92→111/561 (19.79%) | `perspective-parsing.html` **PASS (18/18)**; `containing-block.html` 6→7/14 |
+| 26 | P1.3 | `adb6a9e` | Support `scale` property (`internal/css/transforms_l2.go`) and containing block | `transforms`: **3→4 PASS**, 14→13 FAIL, 111→145/561 (25.85%) | `scale-parsing.html` **PASS (33/33)**; `containing-block.html` 7→8/14 |
+| 27 | P1.3 | pending | Support `rotate` property (`ParseRotateProperty`) and containing block | `transforms`: **4→5 PASS**, 13→12 FAIL, 145→189/561 (33.69%) | `rotate-parsing.html` **PASS (43/43)**; `containing-block.html` 8→9/14; `archtest`, `css`, `dom`, `style`, `js`, `test/engine` PASS |
 
 ## Next Clusters (by ROI)
 

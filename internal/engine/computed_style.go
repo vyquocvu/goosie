@@ -978,6 +978,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("transform-style", defaultKeyword(cs.TransformStyle, "flat"))
 	put("perspective", defaultKeyword(cs.Perspective, "none"))
 	put("scale", defaultKeyword(cs.Scale, "none"))
+	put("rotate", defaultKeyword(cs.Rotate, "none"))
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
@@ -6188,6 +6189,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	case "scale":
 		canonical, ok := css.ParseScaleProperty(value)
 		return canonical, ok
+	case "rotate":
+		spec, _, ok := css.ParseRotateProperty(value)
+		return spec, ok
 	case "flex-wrap":
 		if canonical, ok := canonicalFlexWrap(value); ok {
 			return canonical, true
@@ -6517,6 +6521,13 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		_, ok := css.ParseScaleProperty(value)
+		return ok
+	}
+	if prop == "rotate" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, _, ok := css.ParseRotateProperty(value)
 		return ok
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))

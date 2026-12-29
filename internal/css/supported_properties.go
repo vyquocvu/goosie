@@ -310,6 +310,7 @@ var supportedProperties = map[string]bool{
 	"quotes":                             true,
 	"resize":                             true,
 	"right":                              true,
+	"rotate":                             true,
 	"row-gap":                            true,
 	"scale":                              true,
 	"scroll-behavior":                    true,

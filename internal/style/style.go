@@ -399,6 +399,7 @@ type ComputedStyle struct {
 	TransformStyle           string
 	Perspective              string
 	Scale                    string
+	Rotate                   string
 	Filter                   []css.FilterFunc
 	BackdropFilter           []css.FilterFunc
 	Quotes                   []string
@@ -723,7 +724,7 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 	if s == nil {
 		return false
 	}
-	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 || (s.Perspective != "" && s.Perspective != "none") || (s.Scale != "" && s.Scale != "none") {
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 || (s.Perspective != "" && s.Perspective != "none") || (s.Scale != "" && s.Scale != "none") || (s.Rotate != "" && s.Rotate != "none") {
 		return true
 	}
 	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
@@ -7098,6 +7099,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "scale":
 		if canonical, ok := css.ParseScaleProperty(value); ok {
 			cs.Scale = canonical
+		}
+	case "rotate":
+		if _, computed, ok := css.ParseRotateProperty(value); ok {
+			cs.Rotate = computed
 		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
