@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/js"
@@ -61,7 +62,7 @@ func formatUnresponsivePageHTML(target string, count int) string {
       </p>
       <p style="color:#5f6368;font-size:13px;">Reloading without scripts may leave parts of the page missing. The longer limit gives the page's own code more time to finish.</p>
     </div>`, lead, html.EscapeString(stopHref), html.EscapeString(waitHref), unresponsiveRetryBudget.String())
-	return internalPageTemplate("", "Unresponsive Script", body)
+	return browser.PageTemplate("", "Unresponsive Script", body)
 }
 
 func buildUnresponsivePageHTML(rawURL string) (title, htmlContent string) {

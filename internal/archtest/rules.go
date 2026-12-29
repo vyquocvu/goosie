@@ -35,8 +35,9 @@ var Allowed = map[string][]string{
 	"internal/image":             nil,
 	"internal/js":                {"internal/css", "internal/dom", "internal/media", "internal/net"},
 	"internal/media":             nil,
-	"internal/bookmarks":         nil,
-	"internal/history":           nil,
+	"internal/atomicfile":        nil,
+	"internal/bookmarks":         {"internal/atomicfile"},
+	"internal/history":           {"internal/atomicfile"},
 	"internal/userscript":        nil,
 	"internal/pdf":               nil,
 	"internal/manifest":          nil,
@@ -44,11 +45,12 @@ var Allowed = map[string][]string{
 	"internal/flags":             nil,
 	"internal/perms":             nil,
 	"internal/preferences":       nil,
+	"internal/browser":           {"internal/ax", "internal/bookmarks", "internal/dom", "internal/download", "internal/flags", "internal/frame", "internal/history", "internal/js", "internal/net", "internal/perms", "internal/preferences", "internal/session", "internal/userscript", "internal/viewsource"},
 	"internal/style":             {"internal/css", "internal/dom", "internal/frame"},
 	"internal/layout":            {"internal/dom", "internal/style", "internal/frame"},
 	"internal/engine":            {"internal/ax", "internal/dom", "internal/css", "internal/style", "internal/layout", "internal/paint", "internal/frame", "internal/image", "internal/js", "internal/media", "internal/userscript"},
-	"internal/toolbar":           {"internal/frame", "internal/raster", "internal/surface"},
-	"internal/tabs":              {"internal/frame", "internal/toolbar", "internal/raster", "internal/engine", "internal/manifest"},
+	"internal/toolbar":           {"internal/frame", "internal/surface"},
+	"internal/tabs":              {"internal/frame", "internal/toolbar", "internal/engine", "internal/manifest"},
 }
 
 var FreeDirs = []string{"test/", "cmd/"}

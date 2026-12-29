@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/download"
 	"github.com/vyquocvu/goosie/internal/engine"
@@ -25,238 +26,6 @@ import (
 	"github.com/vyquocvu/goosie/internal/tabs"
 	"github.com/vyquocvu/goosie/internal/userscript"
 )
-
-func internalNavHeader(active string) string {
-	links := []struct {
-		ID   string
-		Name string
-		URL  string
-	}{
-		{"version", "About", "goosie://version"},
-		{"bookmarks", "Bookmarks", "goosie://bookmarks"},
-		{"history", "History", "goosie://history"},
-		{"downloads", "Downloads", "goosie://downloads"},
-		{"inspect", "Inspector", "goosie://inspect"},
-		{"extensions", "Extensions", "goosie://extensions"},
-		{"flags", "Flags", "goosie://flags"},
-		{"settings", "Settings", "goosie://settings"},
-	}
-
-	var b strings.Builder
-	b.WriteString(`<div class="header">
-  <div class="logo">Goosie Browser</div>
-  <div class="nav-links">`)
-	for _, l := range links {
-		cls := "nav-link"
-		if l.ID == active {
-			cls += " active"
-		}
-		b.WriteString(fmt.Sprintf(`<a class="%s" href="%s">%s</a>`, cls, l.URL, l.Name))
-	}
-	b.WriteString(`</div></div>`)
-	return b.String()
-}
-
-func internalPageTemplate(activeTab, title, bodyHTML string) string {
-	nav := internalNavHeader(activeTab)
-	return fmt.Sprintf(`<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>%s</title>
-<style>
-body {
-  font-family: sans-serif;
-  background-color: #f8f9fa;
-  color: #202124;
-  margin: 0;
-  padding: 0;
-}
-.header {
-  background-color: #ffffff;
-  border-bottom: 1px solid #dadce0;
-  padding: 16px 32px;
-  margin-bottom: 24px;
-}
-.logo {
-  font-size: 20px;
-  font-weight: 700;
-  color: #1a73e8;
-  margin-bottom: 12px;
-}
-.nav-links {
-  margin-top: 4px;
-}
-.nav-link {
-  display: inline-block;
-  color: #5f6368;
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 500;
-  margin-right: 20px;
-  padding-bottom: 4px;
-}
-.nav-link.active {
-  color: #1a73e8;
-  border-bottom: 2px solid #1a73e8;
-  font-weight: 700;
-}
-.container {
-  max-width: 800px;
-  margin: 0 auto;
-  padding: 0 24px 48px 24px;
-}
-.card {
-  background-color: #ffffff;
-  border: 1px solid #dadce0;
-  border-radius: 8px;
-  padding: 24px;
-  margin-bottom: 20px;
-}
-h1 {
-  font-size: 22px;
-  font-weight: 600;
-  margin-top: 0;
-  margin-bottom: 16px;
-  color: #202124;
-}
-h2 {
-  font-size: 16px;
-  font-weight: 600;
-  margin-top: 20px;
-  margin-bottom: 12px;
-  color: #3c4043;
-}
-table {
-  width: 100%%;
-  border-collapse: collapse;
-}
-td {
-  padding: 8px 12px;
-  font-size: 14px;
-  border-bottom: 1px solid #f1f3f4;
-}
-td.label {
-  color: #5f6368;
-  width: 240px;
-  font-weight: 500;
-}
-td.val {
-  color: #202124;
-  font-family: monospace;
-}
-.list-item {
-  padding: 12px;
-  border-bottom: 1px solid #f1f3f4;
-}
-.list-title {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-.list-link {
-  color: #1a73e8;
-  text-decoration: none;
-}
-.list-meta {
-  font-size: 12px;
-  color: #5f6368;
-}
-.empty-state {
-  text-align: center;
-  padding: 40px;
-  color: #5f6368;
-  font-size: 15px;
-}
-.btn-action {
-  display: inline-block;
-  background-color: #1a73e8;
-  color: #ffffff;
-  padding: 4px 10px;
-  border-radius: 4px;
-  text-decoration: none;
-  font-size: 12px;
-  font-weight: 500;
-  margin-right: 6px;
-}
-.btn-action.secondary {
-  background-color: #f1f3f4;
-  color: #3c4043;
-  border: 1px solid #dadce0;
-}
-.btn-action.danger {
-  background-color: #fce8e6;
-  color: #c5221f;
-  border: 1px solid #fad2cf;
-}
-.badge {
-  display: inline-block;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-.badge-active { background: #e8f0fe; color: #1a73e8; }
-.badge-paused { background: #fef7e0; color: #b06000; }
-.badge-completed { background: #e6f4ea; color: #137333; }
-.badge-failed { background: #fce8e6; color: #c5221f; }
-.badge-canceled { background: #f1f3f4; color: #5f6368; }
-.progress-track {
-  background-color: #e8eaed;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  margin-top: 8px;
-}
-.progress-bar {
-  background-color: #1a73e8;
-  height: 100%%;
-}
-.progress-track.indeterminate .progress-bar {
-  width: 35%%;
-  animation: goosie-progress 1.2s linear infinite;
-}
-@keyframes goosie-progress {
-  from { margin-left: -35%%; }
-  to { margin-left: 100%%; }
-}
-@media (prefers-color-scheme: dark) {
-  body { background-color: #121212; color: #e8eaed; }
-  .header { background-color: #1e1e1e; border-bottom: 1px solid #333333; }
-  .logo { color: #8ab4f8; }
-  .nav-link { color: #9aa0a6; }
-  .nav-link.active { color: #8ab4f8; border-bottom: 2px solid #8ab4f8; }
-  .card { background-color: #1e1e1e; border: 1px solid #333333; }
-  h1 { color: #e8eaed; }
-  h2 { color: #bdc1c6; }
-  td { border-bottom: 1px solid #2d2e30; }
-  td.label { color: #9aa0a6; }
-  td.val { color: #e8eaed; }
-  .list-item { border-bottom: 1px solid #2d2e30; }
-  .list-link { color: #8ab4f8; }
-  .list-meta { color: #9aa0a6; }
-  .empty-state { color: #9aa0a6; }
-  .btn-action.secondary { background-color: #2d2e30; color: #e8eaed; border: 1px solid #3c4043; }
-  .badge-paused { background: #3d2e00; color: #fdd663; }
-  .badge-completed { background: #0d381e; color: #81c995; }
-  .badge-failed { background: #441210; color: #f28b82; }
-  .badge-canceled { background: #2d2e30; color: #9aa0a6; }
-}
-@media (prefers-contrast: more) {
-  body { font-weight: 500; }
-  .card { border: 2px solid #000000; }
-}
-</style>
-</head>
-<body>
-%s
-<div class="container">
-%s
-</div>
-</body>
-</html>`, html.EscapeString(title), nav, bodyHTML)
-}
 
 func buildVersionPageHTML(f *framePath) (string, string) {
 	tabCount := 0
@@ -331,43 +100,7 @@ func buildVersionPageHTML(f *framePath) (string, string) {
 		f.theme, f.isDarkMode(), f.isHighContrast(),
 		tabCount, closedCount, bmCount, histCount)
 
-	return "About Goosie", internalPageTemplate("version", "About Goosie", body)
-}
-
-func mgmtNoticeHTML(kind, msg string) string {
-	bg, border, fg := "#e6f4ea", "#34a853", "#137333"
-	if kind == "err" {
-		bg, border, fg = "#fce8e6", "#ea4335", "#c5221f"
-	}
-	return fmt.Sprintf(`<div role="status" style="background:%s;border:1px solid %s;color:%s;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px;">%s</div>`,
-		bg, border, fg, html.EscapeString(msg))
-}
-
-func mgmtSearchFormHTML(page, placeholder, query string) string {
-	return fmt.Sprintf(`
-      <form action="goosie://%s" method="GET" style="display:flex;gap:8px;margin-bottom:16px;max-width:480px;">
-        <input type="text" name="q" value="%s" placeholder="%s" aria-label="%s" style="flex:1;padding:6px 10px;border:1px solid #dadce0;border-radius:4px;font-size:13px;">
-        <button type="submit" class="btn-action" style="border:none;cursor:pointer;">Search</button>
-      </form>`, page, html.EscapeString(query), placeholder, placeholder)
-}
-
-func isLinkableURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "file":
-		return true
-	}
-	return false
-}
-
-func mgmtEntryTitleHTML(targetURL, title string) string {
-	if isLinkableURL(targetURL) {
-		return fmt.Sprintf(`<a class="list-link" href="%s">%s</a>`, html.EscapeString(targetURL), html.EscapeString(title))
-	}
-	return fmt.Sprintf(`<span>%s</span>`, html.EscapeString(title))
+	return "About Goosie", browser.PageTemplate("version", "About Goosie", body)
 }
 
 func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
@@ -385,44 +118,44 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
 
 	if f.bookmarks == nil {
 		b.WriteString(`<div class="empty-state">Bookmark storage is unavailable in this session.<br><small style="margin-top: 8px; display:inline-block;">Private sessions never read or write your profile's bookmarks.</small></div></div>`)
-		return "Bookmarks", internalPageTemplate("bookmarks", "Bookmarks", b.String())
+		return "Bookmarks", browser.PageTemplate("bookmarks", "Bookmarks", b.String())
 	}
 
 	notice := ""
 	switch action {
 	case "delete":
 		if targetURL == "" {
-			notice = mgmtNoticeHTML("err", "Delete failed: no bookmark URL was provided.")
+			notice = browser.NoticeHTML("err", "Delete failed: no bookmark URL was provided.")
 		} else if f.bookmarks.Delete(targetURL) {
 			if err := f.bookmarks.Save(); err != nil {
-				notice = mgmtNoticeHTML("err", fmt.Sprintf("Bookmark removed for this session, but saving to disk failed: %v", err))
+				notice = browser.NoticeHTML("err", fmt.Sprintf("Bookmark removed for this session, but saving to disk failed: %v", err))
 			} else {
-				notice = mgmtNoticeHTML("ok", "Bookmark removed and saved.")
+				notice = browser.NoticeHTML("ok", "Bookmark removed and saved.")
 			}
 		} else {
-			notice = mgmtNoticeHTML("err", "Bookmark not found; it may already have been removed.")
+			notice = browser.NoticeHTML("err", "Bookmark not found; it may already have been removed.")
 		}
 	case "rename":
 		trimmed := strings.TrimSpace(newTitle)
 		if targetURL == "" || trimmed == "" {
-			notice = mgmtNoticeHTML("err", "Rename failed: a bookmark URL and a non-empty title are required.")
+			notice = browser.NoticeHTML("err", "Rename failed: a bookmark URL and a non-empty title are required.")
 		} else if f.bookmarks.Rename(targetURL, trimmed) {
 			if err := f.bookmarks.Save(); err != nil {
-				notice = mgmtNoticeHTML("err", fmt.Sprintf("Title updated for this session, but saving to disk failed: %v", err))
+				notice = browser.NoticeHTML("err", fmt.Sprintf("Title updated for this session, but saving to disk failed: %v", err))
 			} else {
-				notice = mgmtNoticeHTML("ok", "Bookmark title updated and saved.")
+				notice = browser.NoticeHTML("ok", "Bookmark title updated and saved.")
 			}
 		} else {
-			notice = mgmtNoticeHTML("err", "Bookmark not found; it may already have been removed.")
+			notice = browser.NoticeHTML("err", "Bookmark not found; it may already have been removed.")
 		}
 	case "add":
 		trimmedURL := strings.TrimSpace(targetURL)
 		trimmedTitle := strings.TrimSpace(newTitle)
 		lowerURL := strings.ToLower(trimmedURL)
 		if trimmedURL == "" {
-			notice = mgmtNoticeHTML("err", "Add failed: a bookmark URL is required.")
+			notice = browser.NoticeHTML("err", "Add failed: a bookmark URL is required.")
 		} else if !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") && !strings.HasPrefix(lowerURL, "goosie://") {
-			notice = mgmtNoticeHTML("err", "Add failed: only http://, https://, and goosie:// URLs can be bookmarked.")
+			notice = browser.NoticeHTML("err", "Add failed: only http://, https://, and goosie:// URLs can be bookmarked.")
 		} else {
 			if trimmedTitle == "" {
 				trimmedTitle = trimmedURL
@@ -433,9 +166,9 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
 				f.bookmarks.Toggle(trimmedURL, trimmedTitle)
 			}
 			if err := f.bookmarks.Save(); err != nil {
-				notice = mgmtNoticeHTML("err", fmt.Sprintf("Bookmark added for this session, but saving to disk failed: %v", err))
+				notice = browser.NoticeHTML("err", fmt.Sprintf("Bookmark added for this session, but saving to disk failed: %v", err))
 			} else {
-				notice = mgmtNoticeHTML("ok", "Bookmark added and saved.")
+				notice = browser.NoticeHTML("ok", "Bookmark added and saved.")
 			}
 		}
 	}
@@ -448,7 +181,7 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
       <button type="submit" class="btn-action" style="border:none;cursor:pointer;">Add Bookmark</button>
     </form>`)
 
-	b.WriteString(mgmtSearchFormHTML("bookmarks", "Search bookmarks by title or URL...", query))
+	b.WriteString(browser.SearchFormHTML("bookmarks", "Search bookmarks by title or URL...", query))
 	if query != "" {
 		b.WriteString(fmt.Sprintf(`<p style="font-size:13px;color:#5f6368;margin:-8px 0 14px 0;">Filtered by "%s" &bull; <a class="list-link" href="goosie://bookmarks">Clear search</a></p>`, html.EscapeString(query)))
 	}
@@ -494,7 +227,7 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
           <div style="white-space:nowrap;"><a class="btn-action danger" href="%s">Delete</a></div>
         </div>
       </div>`,
-			mgmtEntryTitleHTML(bm.URL, title),
+			browser.EntryTitleHTML(bm.URL, title),
 			dateStr, html.EscapeString(bm.URL),
 			html.EscapeString(bm.URL),
 			qHidden,
@@ -502,7 +235,7 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
 			delLink))
 	}
 	b.WriteString(`</div>`)
-	return "Bookmarks", internalPageTemplate("bookmarks", "Bookmarks", b.String())
+	return "Bookmarks", browser.PageTemplate("bookmarks", "Bookmarks", b.String())
 }
 
 func buildHistoryPageHTML(f *framePath, rawURL string) (string, string) {
@@ -527,7 +260,7 @@ func buildHistoryPageHTML(f *framePath, rawURL string) (string, string) {
 
 	if f.history == nil {
 		b.WriteString(`<div class="empty-state">History storage is unavailable in this session.<br><small style="margin-top: 8px; display:inline-block;">Private sessions never read or write your profile's history.</small></div></div>`)
-		return "Browsing History", internalPageTemplate("history", "Browsing History", b.String())
+		return "Browsing History", browser.PageTemplate("history", "Browsing History", b.String())
 	}
 
 	notice := ""
@@ -536,23 +269,23 @@ func buildHistoryPageHTML(f *framePath, rawURL string) (string, string) {
 		at, err := time.Parse(time.RFC3339Nano, atParam)
 		switch {
 		case targetURL == "" || atParam == "" || err != nil:
-			notice = mgmtNoticeHTML("err", "Delete failed: the history entry reference was missing or malformed.")
+			notice = browser.NoticeHTML("err", "Delete failed: the history entry reference was missing or malformed.")
 		case f.history.DeleteEntry(targetURL, at):
 			if err := f.history.Save(); err != nil {
-				notice = mgmtNoticeHTML("err", fmt.Sprintf("Entry removed for this session, but saving to disk failed: %v", err))
+				notice = browser.NoticeHTML("err", fmt.Sprintf("Entry removed for this session, but saving to disk failed: %v", err))
 			} else {
-				notice = mgmtNoticeHTML("ok", "History entry removed and saved.")
+				notice = browser.NoticeHTML("ok", "History entry removed and saved.")
 			}
 		default:
-			notice = mgmtNoticeHTML("err", "History entry not found; it may already have been removed.")
+			notice = browser.NoticeHTML("err", "History entry not found; it may already have been removed.")
 		}
 	case "clear":
 		if confirm == "1" {
 			f.history.Clear()
 			if err := f.history.Save(); err != nil {
-				notice = mgmtNoticeHTML("err", fmt.Sprintf("History cleared for this session, but saving to disk failed: %v", err))
+				notice = browser.NoticeHTML("err", fmt.Sprintf("History cleared for this session, but saving to disk failed: %v", err))
 			} else {
-				notice = mgmtNoticeHTML("ok", "Browsing history cleared and saved.")
+				notice = browser.NoticeHTML("ok", "Browsing history cleared and saved.")
 			}
 		} else {
 			count := len(f.history.Entries())
@@ -567,7 +300,7 @@ func buildHistoryPageHTML(f *framePath, rawURL string) (string, string) {
 	}
 	b.WriteString(notice)
 
-	b.WriteString(mgmtSearchFormHTML("history", "Search history by title or URL...", query))
+	b.WriteString(browser.SearchFormHTML("history", "Search history by title or URL...", query))
 	if query != "" {
 		b.WriteString(fmt.Sprintf(`<p style="font-size:13px;color:#5f6368;margin:-8px 0 14px 0;">Filtered by "%s" &bull; <a class="list-link" href="goosie://history">Clear search</a></p>`, html.EscapeString(query)))
 	}
@@ -604,77 +337,18 @@ func buildHistoryPageHTML(f *framePath, rawURL string) (string, string) {
           <div style="white-space:nowrap;"><a class="btn-action danger" href="%s">Delete</a></div>
         </div>
       </div>`,
-			mgmtEntryTitleHTML(h.URL, title),
+			browser.EntryTitleHTML(h.URL, title),
 			dateStr, html.EscapeString(h.URL),
 			delLink))
 	}
 	b.WriteString(`</div>`)
-	return "Browsing History", internalPageTemplate("history", "Browsing History", b.String())
-}
-
-func (f *framePath) runDownloadPageAction(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	action := u.Query().Get("action")
-	switch action {
-	case "open", "reveal":
-		path := u.Query().Get("path")
-		if id := u.Query().Get("id"); id != "" {
-			if f.downloads == nil {
-				return mgmtNoticeHTML("err", "Download action rejected: download storage is unavailable.")
-			}
-			item := f.downloads.Get(id)
-			if item == nil || item.Status != download.StatusCompleted || item.LocalPath == "" {
-				return mgmtNoticeHTML("err", "Download action rejected: the completed download was not found.")
-			}
-			path = item.LocalPath
-		}
-		if f.downloads == nil {
-			return mgmtNoticeHTML("err", "Download action rejected: download storage is unavailable.")
-		}
-		if path == "" {
-			return mgmtNoticeHTML("err", "Download action rejected: no file path was provided.")
-		}
-		var err error
-		message := "Downloaded file opened."
-		if action == "open" {
-			err = f.downloads.OpenFile(path)
-		} else {
-			err = f.downloads.ShowInFolder(path)
-			message = "Downloaded file revealed."
-		}
-		if err != nil {
-			return mgmtNoticeHTML("err", "Download action rejected: "+err.Error()+".")
-		}
-		return mgmtNoticeHTML("ok", message)
-	case "clear":
-		if f.downloads != nil {
-			f.downloads.ClearCompleted()
-		}
-	case "cancel":
-		id := u.Query().Get("id")
-		if f.downloads != nil && id != "" {
-			f.downloads.Cancel(id)
-		}
-	case "pause":
-		id := u.Query().Get("id")
-		if f.downloads != nil && id != "" {
-			f.downloads.Pause(id)
-		}
-	case "resume":
-		id := u.Query().Get("id")
-		if f.downloads != nil && id != "" {
-			f.downloads.Resume(id)
-		}
-	}
-	return ""
+	return "Browsing History", browser.PageTemplate("history", "Browsing History", b.String())
 }
 
 func buildDownloadsPageHTML(f *framePath, rawURL string) (string, string) {
 	notice := ""
 	if u, err := url.Parse(rawURL); err == nil {
-		notice = f.runDownloadPageAction(u)
+		notice = browser.RunDownloadPageAction(f.downloads, u)
 	}
 
 	var b strings.Builder
@@ -687,13 +361,11 @@ func buildDownloadsPageHTML(f *framePath, rawURL string) (string, string) {
     </div>`)
 	b.WriteString(notice)
 
-	dir := f.downloadDirectory()
-	if f.downloads != nil && f.downloads.Dir() != "" {
-		dir = f.downloads.Dir()
+	managerDir := ""
+	if f.downloads != nil {
+		managerDir = f.downloads.Dir()
 	}
-	if dir == "" {
-		dir = "~/Downloads"
-	}
+	dir := browser.DownloadPageDir(managerDir, f.downloadDirectory())
 	b.WriteString(fmt.Sprintf(`<p style="color: #5f6368; font-size: 13px; margin-bottom: 18px;">Save directory: <code style="background: #f1f3f4; padding: 2px 6px; border-radius: 3px;">%s</code></p>`, html.EscapeString(dir)))
 
 	renderedFiles := make(map[string]bool)
@@ -787,7 +459,7 @@ func buildDownloadsPageHTML(f *framePath, rawURL string) (string, string) {
 			continue
 		}
 		hasItems = true
-		sizeStr := formatFileSize(info.Size())
+		sizeStr := browser.FormatFileSize(info.Size())
 		modStr := info.ModTime().Format("Jan 02, 2006 15:04")
 		b.WriteString(fmt.Sprintf(`
       <div class="list-item">
@@ -809,30 +481,11 @@ func buildDownloadsPageHTML(f *framePath, rawURL string) (string, string) {
 		b.WriteString(`<div class="empty-state">No downloaded files found.</div>`)
 	}
 	b.WriteString(`</div>`)
-	return "Downloads", internalPageTemplate("downloads", "Downloads", b.String())
-}
-
-func formatFileSize(bytes int64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	return "Downloads", browser.PageTemplate("downloads", "Downloads", b.String())
 }
 
 func buildSettingsPageHTML(f *framePath, rawURL string) (title, htmlContent string) {
-	settings := f.currentPreferences()
-	if settings.SearchURLTemplate == "" {
-		settings = preferences.Defaults()
-	}
-	if settings.DownloadDir == "" {
-		settings.DownloadDir = f.downloadDirectory()
-	}
+	settings := browser.SettingsWithDefaults(f.currentPreferences(), f.downloadDirectory())
 	notice := ""
 	u, err := url.Parse(rawURL)
 	values := url.Values{}
@@ -840,35 +493,24 @@ func buildSettingsPageHTML(f *framePath, rawURL string) (title, htmlContent stri
 		values = u.Query()
 	}
 	if err != nil {
-		notice = mgmtNoticeHTML("err", "The settings request could not be parsed.")
+		notice = browser.NoticeHTML("err", "The settings request could not be parsed.")
 	} else if u.Query().Get("save") == "1" {
 		if f.config.private {
-			notice = mgmtNoticeHTML("err", "Private sessions cannot change profile settings.")
+			notice = browser.NoticeHTML("err", "Private sessions cannot change profile settings.")
 		} else {
-			candidate := preferences.Settings{
-				SearchURLTemplate:   u.Query().Get("searchURLTemplate"),
-				DownloadDir:         strings.TrimSpace(u.Query().Get("downloadDir")),
-				StartupMode:         u.Query().Get("startupMode"),
-				AskDownloadLocation: u.Query().Get("askDownloadLocation") == "1",
-			}
-			if candidate.DownloadDir == "" {
-				candidate.DownloadDir = settings.DownloadDir
-			}
-			if candidate.StartupMode == "" {
-				candidate.StartupMode = settings.StartupMode
-			}
+			candidate := browser.SettingsFromValues(u.Query(), settings)
 			if err := preferences.ValidateSearchURLTemplate(candidate.SearchURLTemplate); err != nil {
-				notice = mgmtNoticeHTML("err", "Search URL was not saved: "+err.Error()+".")
+				notice = browser.NoticeHTML("err", "Search URL was not saved: "+err.Error()+".")
 			} else if err := preferences.ValidateDownloadDir(candidate.DownloadDir); err != nil {
-				notice = mgmtNoticeHTML("err", "Download directory was not saved: "+err.Error()+".")
+				notice = browser.NoticeHTML("err", "Download directory was not saved: "+err.Error()+".")
 			} else if err := preferences.ValidateStartupMode(candidate.StartupMode); err != nil {
-				notice = mgmtNoticeHTML("err", "Startup behavior was not saved: "+err.Error()+".")
+				notice = browser.NoticeHTML("err", "Startup behavior was not saved: "+err.Error()+".")
 			} else if err := preferences.Save(f.config.preferencesFile, candidate); err != nil {
-				notice = mgmtNoticeHTML("err", "Search URL could not be saved: "+err.Error()+".")
+				notice = browser.NoticeHTML("err", "Search URL could not be saved: "+err.Error()+".")
 			} else {
 				settings = candidate
 				f.setPreferences(candidate)
-				notice = mgmtNoticeHTML("ok", "Settings saved for this profile.")
+				notice = browser.NoticeHTML("ok", "Settings saved for this profile.")
 			}
 		}
 	}
@@ -902,13 +544,13 @@ func buildSettingsPageHTML(f *framePath, rawURL string) (title, htmlContent stri
 	}
 	b.WriteString(`<p style="color:#5f6368;font-size:13px;margin-top:12px;">Example: <code>https://www.google.com/search?q={query}</code></p></div>`)
 	b.WriteString(f.buildPrivacySettingsCard(values))
-	return "Settings", internalPageTemplate("settings", "Settings", b.String())
+	return "Settings", browser.PageTemplate("settings", "Settings", b.String())
 }
 
 func (f *framePath) buildInternalPageHTML(rawURL string) (title, htmlContent string) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "Error", internalPageTemplate("", "Error", `<div class="card"><h1>Invalid URL</h1><p>Malformed goosie:// URL.</p></div>`)
+		return "Error", browser.PageTemplate("", "Error", `<div class="card"><h1>Invalid URL</h1><p>Malformed goosie:// URL.</p></div>`)
 	}
 
 	host := strings.ToLower(u.Host)
@@ -960,7 +602,7 @@ func (f *framePath) buildInternalPageHTML(rawURL string) (title, htmlContent str
         <li><a class="list-link" href="goosie://restore">goosie://restore</a> &mdash; Session Crash Recovery &amp; Restore Prompt</li>
       </ul>
     </div>`
-		return "Goosie Pages", internalPageTemplate("", "Goosie Pages", body)
+		return "Goosie Pages", browser.PageTemplate("", "Goosie Pages", body)
 	}
 }
 
@@ -1065,7 +707,7 @@ func buildInspectPageHTML(f *framePath, rawURL string) (title, htmlContent strin
       <p style="color: #5f6368;">No active web document found to inspect.</p>
       <p>Navigate to any webpage (e.g. <code>https://news.ycombinator.com</code>) in a browser tab, then press <code>Cmd+Option+I</code> to inspect its live DOM tree, computed CSS box model, and JavaScript runtime.</p>
     </div>`
-		return "Web Inspector", internalPageTemplate("inspect", "Web Inspector", body)
+		return "Web Inspector", browser.PageTemplate("inspect", "Web Inspector", body)
 	}
 
 	sess := targetTab.Session()
@@ -1514,7 +1156,7 @@ func buildInspectPageHTML(f *framePath, rawURL string) (title, htmlContent strin
 	}
 	b.WriteString(`</tbody></table></div>`)
 
-	return "Web Inspector", internalPageTemplate("inspect", "Web Inspector", b.String())
+	return "Web Inspector", browser.PageTemplate("inspect", "Web Inspector", b.String())
 }
 
 func buildReaderPageHTML(f *framePath, rawURL string) (title, htmlContent string) {
@@ -1555,7 +1197,7 @@ func buildReaderPageHTML(f *framePath, rawURL string) (title, htmlContent string
       <p style="color: #5f6368;">No readable document is currently available.</p>
       <p>Navigate to an article or blog post in any tab and press <code>Cmd+Shift+R</code> to view it in distraction-free Reader Mode.</p>
     </div>`
-		return "Reader Mode", internalPageTemplate("", "Reader Mode", body)
+		return "Reader Mode", browser.PageTemplate("", "Reader Mode", body)
 	}
 
 	art := ExtractArticle(targetTab.Session().Doc, targetURL, theme)
@@ -1583,7 +1225,7 @@ func buildRestorePageHTML(f *framePath, rawURL string) (title, htmlContent strin
       <p style="color: #5f6368; font-size: 15px;">Successfully restored %d tabs from your previous session.</p>
       <p style="margin-top: 16px;"><a class="list-link" href="goosie://version">About Goosie</a> &bull; <a class="list-link" href="goosie://history">History</a></p>
     </div>`, len(crashed.Tabs))
-			return "Session Restored - Goosie", internalPageTemplate("restore", "Session Restored - Goosie", body)
+			return "Session Restored - Goosie", browser.PageTemplate("restore", "Session Restored - Goosie", body)
 		}
 	} else if action == "dismiss" {
 		f.setCrashedSession(nil)
@@ -1595,7 +1237,7 @@ func buildRestorePageHTML(f *framePath, rawURL string) (title, htmlContent strin
       <p style="color: #5f6368; font-size: 15px;">Previous session data has been discarded.</p>
       <p style="margin-top: 16px;"><a class="list-link" href="goosie://version">About Goosie</a> &bull; <a class="list-link" href="goosie://bookmarks">Bookmarks</a></p>
     </div>`
-		return "Session Dismissed - Goosie", internalPageTemplate("restore", "Session Dismissed - Goosie", body)
+		return "Session Dismissed - Goosie", browser.PageTemplate("restore", "Session Dismissed - Goosie", body)
 	}
 
 	if crashedSession == nil || len(crashedSession.Tabs) == 0 {
@@ -1604,7 +1246,7 @@ func buildRestorePageHTML(f *framePath, rawURL string) (title, htmlContent strin
       <p style="color: #5f6368; font-size: 15px;">No crashed session was detected. All tabs were closed normally.</p>
       <p style="margin-top: 16px;"><a class="list-link" href="goosie://version">About Goosie</a> &bull; <a class="list-link" href="goosie://history">History</a></p>
     </div>`
-		return "Session Restore - Goosie", internalPageTemplate("restore", "Session Restore - Goosie", body)
+		return "Session Restore - Goosie", browser.PageTemplate("restore", "Session Restore - Goosie", body)
 	}
 
 	var b strings.Builder
@@ -1641,7 +1283,7 @@ func buildRestorePageHTML(f *framePath, rawURL string) (title, htmlContent strin
 	}
 	b.WriteString(`</div>`)
 
-	return "Restore Session - Goosie", internalPageTemplate("restore", "Restore Session - Goosie", b.String())
+	return "Restore Session - Goosie", browser.PageTemplate("restore", "Restore Session - Goosie", b.String())
 }
 
 func buildExtensionsPageHTML(f *framePath, rawURL string) (title, htmlContent string) {
@@ -1684,7 +1326,7 @@ func buildExtensionsPageHTML(f *framePath, rawURL string) (title, htmlContent st
       <p style="font-size: 16px; font-weight: 500; margin-bottom: 8px;">No User Scripts Installed</p>
       <p style="color: #5f6368; font-size: 13px;">Save Greasemonkey / Tampermonkey compatible <code>.user.js</code> files to your userscripts directory to customize any website.</p>
     </div>`)
-		return "Extensions - Goosie", internalPageTemplate("extensions", "Extensions - Goosie", b.String())
+		return "Extensions - Goosie", browser.PageTemplate("extensions", "Extensions - Goosie", b.String())
 	}
 
 	b.WriteString(`<div class="card">
@@ -1737,7 +1379,7 @@ func buildExtensionsPageHTML(f *framePath, rawURL string) (title, htmlContent st
 	}
 	b.WriteString(`</div>`)
 
-	return "Extensions - Goosie", internalPageTemplate("extensions", "Extensions - Goosie", b.String())
+	return "Extensions - Goosie", browser.PageTemplate("extensions", "Extensions - Goosie", b.String())
 }
 
 func buildFlagsPageHTML(f *framePath, rawURL string) (title, htmlContent string) {
@@ -1807,7 +1449,7 @@ func buildFlagsPageHTML(f *framePath, rawURL string) (title, htmlContent string)
         <p style="font-size: 15px; font-weight: 500;">No flags match your search query.</p>
         <p style="color: #5f6368; font-size: 13px; margin-top: 6px;"><a href="goosie://flags" style="color: #1a73e8;">Clear search</a> to view all available feature flags.</p>
       </div>`)
-		return "Experiments - Goosie", internalPageTemplate("flags", "Experiments - Goosie", b.String())
+		return "Experiments - Goosie", browser.PageTemplate("flags", "Experiments - Goosie", b.String())
 	}
 
 	b.WriteString(`<div class="card">
@@ -1866,7 +1508,7 @@ func buildFlagsPageHTML(f *framePath, rawURL string) (title, htmlContent string)
 	}
 
 	b.WriteString(`</div>`)
-	return "Experiments - Goosie", internalPageTemplate("flags", "Experiments - Goosie", b.String())
+	return "Experiments - Goosie", browser.PageTemplate("flags", "Experiments - Goosie", b.String())
 }
 
 func renderDOMTreeHTML(b *strings.Builder, n *dom.Node, depth, limit int, selected dom.NodeID, tabID uint64) int {

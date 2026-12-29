@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
@@ -40,7 +41,7 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 	if activated {
 		if tab.Session().PressFocusChanged() {
 			f.setWindowIME(tab.Session().FocusedEditable())
-			if !tab.Session().CanDeferControlEditReflow() && (tab.Session().HasPseudoClassRule("focus") || tab.Session().HasPseudoClassRule("focus-within") || tab.Session().HasPseudoClassRule("focus-visible")) {
+			if !tab.Session().CanDeferControlEditReflow() && browser.HasFocusObservingRule(tab.Session().HasPseudoClassRule, false) {
 				if err := tab.Session().RestyleAndReflow(float32(f.contentWidth())); err != nil {
 					fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
 				}
@@ -62,7 +63,7 @@ func (f *framePath) focusClick(contentX, contentY int32) bool {
 	}
 	f.setWindowIME(sess.FocusedEditable())
 	didReflow := false
-	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible") || sess.HasPseudoClassRule("active")) {
+	if !sess.CanDeferControlEditReflow() && browser.HasFocusObservingRule(sess.HasPseudoClassRule, true) {
 		didReflow = true
 		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
 			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
@@ -92,7 +93,7 @@ func (f *framePath) afterAuxPress(tab *tabs.Tab) {
 		return
 	}
 	f.setWindowIME(sess.FocusedEditable())
-	if !sess.CanDeferControlEditReflow() && (sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible")) {
+	if !sess.CanDeferControlEditReflow() && browser.HasFocusObservingRule(sess.HasPseudoClassRule, false) {
 		if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
 			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
 		}
@@ -199,9 +200,7 @@ func (f *framePath) pointerDrag(action surface.PointerAction, contentX, contentY
 		if g == nil {
 			return false
 		}
-		dx := float64(contentX - g.startX)
-		dy := float64(contentY - g.startY)
-		if !g.started && dx*dx+dy*dy < 25 {
+		if !g.started && !browser.DragThresholdExceeded(g.startX, g.startY, contentX, contentY) {
 			return true
 		}
 		if !g.started && !g.startAttempt {
@@ -337,7 +336,7 @@ func (f *framePath) syncContentFocus(tab *tabs.Tab) {
 	if tab == nil || tab.Session() == nil || f.toolbar == nil {
 		return
 	}
-	if tab.Session().Focused() != nil && f.toolbar.GetFocus() == toolbar.FocusAddress {
+	if browser.ShouldBlurAddressBar(tab.Session().Focused() != nil, f.toolbar.GetFocus() == toolbar.FocusAddress) {
 		f.toolbar.Blur()
 	}
 	f.setWindowIME(tab.Session().FocusedEditable())
@@ -348,19 +347,34 @@ func (f *framePath) imeEvent(ev surface.Event) bool {
 	if tab == nil || tab.Session() == nil {
 		return false
 	}
+	var action browser.IMEAction
 	switch ev.IME {
 	case surface.IMEMarked:
-		if tab.Session().SetMarked(ev.Text) {
+		action = browser.IMEActionMarked
+	case surface.IMECommit:
+		action = browser.IMEActionCommit
+	default:
+		return false
+	}
+	switch action {
+	case browser.IMEActionMarked:
+		plan := browser.PlanIMEAction(action, tab.Session().SetMarked(ev.Text))
+		if plan.Reflow {
 			f.reflowAfterControlEdit(tab)
+		}
+		if plan.Repaint {
 			f.repaintTab(tab, frame.Rect{})
 		}
-		return true
-	case surface.IMECommit:
-		if tab.Session().CommitText(ev.Text) {
+		return plan.Handled
+	case browser.IMEActionCommit:
+		plan := browser.PlanIMEAction(action, tab.Session().CommitText(ev.Text))
+		if plan.Reflow {
 			f.reflowAfterControlEdit(tab)
 		}
-		f.repaintTab(tab, frame.Rect{})
-		return true
+		if plan.Repaint {
+			f.repaintTab(tab, frame.Rect{})
+		}
+		return plan.Handled
 	}
 	return false
 }
@@ -475,63 +489,6 @@ func (f *framePath) reflowAfterControlEdit(tab *tabs.Tab) {
 	}
 }
 
-func contentKeyName(key rune) string {
-	switch key {
-	case '\t':
-		return "Tab"
-	case '\r', '\n':
-		return "Enter"
-	case 0xF700:
-		return "ArrowUp"
-	case 0xF701:
-		return "ArrowDown"
-	case 0xF702:
-		return "ArrowLeft"
-	case 0xF703:
-		return "ArrowRight"
-	case 0xF704:
-		return "Home"
-	case 0xF705:
-		return "End"
-	case keyPageUp:
-		return "PageUp"
-	case keyPageDown:
-		return "PageDown"
-	case 0x7f, '\b':
-		return "Backspace"
-	case 0xF728:
-		return "Delete"
-	case 0x1b:
-		return "Escape"
-	case ' ':
-		return " "
-	default:
-		return string(key)
-	}
-}
-
-func modifierKeyForCode(keyCode uint16) (string, string, bool) {
-	switch surface.MacKeyCodeToUIEventsCode(keyCode) {
-	case "ShiftLeft":
-		return "Shift", "ShiftLeft", true
-	case "ShiftRight":
-		return "Shift", "ShiftRight", true
-	case "ControlLeft":
-		return "Control", "ControlLeft", true
-	case "ControlRight":
-		return "Control", "ControlRight", true
-	case "AltLeft":
-		return "Alt", "AltLeft", true
-	case "AltRight":
-		return "Alt", "AltRight", true
-	case "MetaLeft":
-		return "Meta", "MetaLeft", true
-	case "MetaRight":
-		return "Meta", "MetaRight", true
-	}
-	return "", "", false
-}
-
 func (f *framePath) pressModifierKey(key, code string, mods surface.KeyMod) bool {
 	if f.tabMgr == nil {
 		return false
@@ -561,21 +518,23 @@ func (f *framePath) releaseModifierKey(key, code string, mods surface.KeyMod) bo
 }
 
 func (f *framePath) contentKeyAction(ev surface.Event) bool {
-	if ev.IMEHandled && ev.KeyAction != surface.KeyRelease {
-		return f.contentKeyIMEHandled(ev)
-	}
+	key, code := "", ""
+	hasModifier := false
 	if ev.Key == 0 {
-		if key, code, ok := modifierKeyForCode(ev.KeyCode); ok {
-			if ev.KeyAction == surface.KeyRelease {
-				return f.releaseModifierKey(key, code, ev.Mods)
-			}
-			return f.pressModifierKey(key, code, ev.Mods)
-		}
+		key, code, hasModifier = browser.ModifierKeyForUIEventsCode(surface.MacKeyCodeToUIEventsCode(ev.KeyCode))
 	}
-	if ev.KeyAction == surface.KeyRelease {
+	switch browser.RouteContentKey(ev.IMEHandled, ev.KeyAction == surface.KeyRelease, ev.Key == 0, hasModifier) {
+	case browser.ContentKeyRouteIMEHandled:
+		return f.contentKeyIMEHandled(ev)
+	case browser.ContentKeyRouteModifierPress:
+		return f.pressModifierKey(key, code, ev.Mods)
+	case browser.ContentKeyRouteModifierRelease:
+		return f.releaseModifierKey(key, code, ev.Mods)
+	case browser.ContentKeyRouteKeyRelease:
 		return f.releaseContentKey(ev.Key, ev.Mods)
+	default:
+		return f.contentKey(ev.Key, ev.Mods)
 	}
-	return f.contentKey(ev.Key, ev.Mods)
 }
 
 func (f *framePath) contentKeyIMEHandled(ev surface.Event) bool {
@@ -605,7 +564,7 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 	alt := mods&surface.ModOption != 0
 	meta := mods&surface.ModCommand != 0
 	cmd := ctrl || meta
-	keyName := contentKeyName(key)
+	keyName := browser.ContentKeyName(key)
 	if !cmd {
 		focused := sess.Focused()
 		enter := key == '\r' || key == '\n'
@@ -624,7 +583,7 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 		oldFocus := sess.Focused()
 		sess.PressKey("Tab", shift, ctrl, alt, meta)
 		focusChanged := sess.Focused() != oldFocus
-		observesFocus := sess.HasPseudoClassRule("focus") || sess.HasPseudoClassRule("focus-within") || sess.HasPseudoClassRule("focus-visible")
+		observesFocus := browser.HasFocusObservingRule(sess.HasPseudoClassRule, false)
 		if focusChanged && observesFocus && !sess.CanDeferControlEditReflow() {
 			if err := sess.RestyleAndReflow(float32(f.contentWidth())); err != nil {
 				fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
@@ -638,11 +597,8 @@ func (f *framePath) contentKey(key rune, mods surface.KeyMod) bool {
 	if sess.KeyDownCancelled(keyName, shift, ctrl, alt, meta) {
 		return true
 	}
-	if sess.Composing() {
-		switch keyName {
-		case "Enter", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":
-			return true
-		}
+	if sess.Composing() && browser.IsComposingSwallowedKeyName(keyName) {
+		return true
 	}
 	if !cmd && f.mediaKey(tab, key) {
 		return true
@@ -806,7 +762,7 @@ func (f *framePath) releaseContentKey(key rune, mods surface.KeyMod) bool {
 		return false
 	}
 	sess := tab.Session()
-	keyName := contentKeyName(key)
+	keyName := browser.ContentKeyName(key)
 	if !sess.HasKeyDown(keyName) {
 		return false
 	}
@@ -856,37 +812,16 @@ func (f *framePath) finishKeyActivation(tab *tabs.Tab, focused *dom.Node, enter 
 	return true
 }
 
-func scrollScreenHeight(h int32) int32 {
-	page := h * 9 / 10
-	if page < 1 {
-		page = 1
-	}
-	return page
-}
-
 func (f *framePath) scrollContentKey(tab *tabs.Tab, key rune, shift bool) bool {
 	if f.sched == nil || tab == nil || tab.Layer() == nil {
 		return false
 	}
 	vp := f.sched.Viewport()
-	page := scrollScreenHeight(vp.Size.H)
-	switch key {
-	case ' ':
-		if shift {
-			return f.scrollContentTo(tab, vp, vp.Offset.Y-page)
-		}
-		return f.scrollContentTo(tab, vp, vp.Offset.Y+page)
-	case keyPageUp:
-		return f.scrollContentTo(tab, vp, vp.Offset.Y-page)
-	case keyPageDown:
-		return f.scrollContentTo(tab, vp, vp.Offset.Y+page)
-	case 0xF704:
-		return f.scrollContentTo(tab, vp, 0)
-	case 0xF705:
-		return f.scrollContentTo(tab, vp, tab.Layer().Bounds.Y1-vp.Size.H)
-	default:
+	targetY, ok := browser.ScrollKeyTargetY(key, shift, vp.Offset.Y, vp.Size.H, tab.Layer().Bounds.Y1)
+	if !ok {
 		return false
 	}
+	return f.scrollContentTo(tab, vp, targetY)
 }
 
 func (f *framePath) scrollContentArrow(tab *tabs.Tab, key rune) bool {
@@ -898,18 +833,11 @@ func (f *framePath) scrollContentArrow(tab *tabs.Tab, key rune) bool {
 	if step < 1 {
 		step = 1
 	}
-	switch key {
-	case 0xF700:
-		return f.scrollContentToXY(tab, vp, vp.Offset.X, vp.Offset.Y-step)
-	case 0xF701:
-		return f.scrollContentToXY(tab, vp, vp.Offset.X, vp.Offset.Y+step)
-	case 0xF702:
-		return f.scrollContentToXY(tab, vp, vp.Offset.X-step, vp.Offset.Y)
-	case 0xF703:
-		return f.scrollContentToXY(tab, vp, vp.Offset.X+step, vp.Offset.Y)
-	default:
+	dx, dy, ok := browser.ArrowScrollDelta(key, step)
+	if !ok {
 		return false
 	}
+	return f.scrollContentToXY(tab, vp, vp.Offset.X+dx, vp.Offset.Y+dy)
 }
 
 func (f *framePath) scrollContentTo(tab *tabs.Tab, vp frame.Viewport, y int32) bool {
@@ -921,24 +849,7 @@ func (f *framePath) scrollContentToXY(tab *tabs.Tab, vp frame.Viewport, x, y int
 		return false
 	}
 	bounds := tab.Layer().Bounds
-	maxX := bounds.X1 - vp.Size.W
-	if maxX < 0 {
-		maxX = 0
-	}
-	if x < 0 {
-		x = 0
-	} else if x > maxX {
-		x = maxX
-	}
-	maxY := bounds.Y1 - vp.Size.H
-	if maxY < 0 {
-		maxY = 0
-	}
-	if y < 0 {
-		y = 0
-	} else if y > maxY {
-		y = maxY
-	}
+	x, y = browser.ClampScrollXY(x, y, bounds.X1, bounds.Y1, vp.Size.W, vp.Size.H)
 	if vp.Offset.X != x || vp.Offset.Y != y {
 		vp.Offset.X = x
 		vp.Offset.Y = y
@@ -1218,20 +1129,10 @@ func (f *framePath) printActiveTabToPDF() {
 }
 
 const (
-	minZoom  = 0.25
-	maxZoom  = 5.0
-	zoomStep = 0.1
+	minZoom  = browser.MinZoom
+	maxZoom  = browser.MaxZoom
+	zoomStep = browser.ZoomStep
 )
-
-func clampZoom(z float64) float64 {
-	if z < minZoom {
-		return minZoom
-	}
-	if z > maxZoom {
-		return maxZoom
-	}
-	return z
-}
 
 func (f *framePath) ZoomReset() {
 	f.handleZoom(0)
@@ -1242,16 +1143,7 @@ func (f *framePath) ZoomPercent() string {
 }
 
 func (f *framePath) handleZoom(delta float64) {
-	if f.zoom <= 0 || math.IsNaN(f.zoom) || math.IsInf(f.zoom, 0) {
-		f.zoom = 1.0
-	}
-	switch {
-	case delta == 0:
-		f.zoom = 1.0
-	case math.IsNaN(delta):
-	default:
-		f.zoom = clampZoom(f.zoom + delta)
-	}
+	f.zoom = browser.NextZoom(f.zoom, delta)
 	if f.toolbar != nil {
 		f.toolbar.SetZoom(f.zoom)
 	}
@@ -1286,27 +1178,13 @@ func (f *framePath) handleLinkActivation(activation linkActivation) {
 	if targetURL == "" {
 		return
 	}
-	if strings.EqualFold(activation.target, "_blank") || (activation.target != "" && !strings.HasPrefix(activation.target, "_")) {
-		name := activation.target
-		if strings.EqualFold(name, "_blank") || noOpenerRel(activation.rel) {
-			name = ""
-		}
+	disposition, name := browser.ClassifyLinkTarget(activation.target, activation.rel)
+	switch disposition {
+	case browser.LinkDispositionNewTab:
 		f.openLinkInNewTab(tab, targetURL, name)
-		return
-	}
-	if activation.target == "" || strings.EqualFold(activation.target, "_self") ||
-		strings.EqualFold(activation.target, "_parent") || strings.EqualFold(activation.target, "_top") {
+	case browser.LinkDispositionSameTab:
 		f.navigateTabTransitionWithTrust(targetURL, history.TransitionLink, f.navigationTrustForTarget(tab, targetURL))
 	}
-}
-
-func noOpenerRel(rel string) bool {
-	for _, token := range strings.Fields(strings.ToLower(rel)) {
-		if token == "noopener" || token == "noreferrer" {
-			return true
-		}
-	}
-	return false
 }
 
 func (f *framePath) findNamedTab(name string) *tabs.Tab {

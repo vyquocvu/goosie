@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/download"
 	"github.com/vyquocvu/goosie/internal/engine"
@@ -47,7 +48,72 @@ func documentDeviceViewport(viewportW, viewportH int, scale float32) frame.Size 
 	}
 }
 
+type loadOptions struct {
+	mgr               *download.Manager
+	storageReg        *js.OriginStorageRegistry
+	sessionID         string
+	appMode           appearanceMode
+	userscriptMgr     *userscript.Manager
+	permsMgr          *perms.Manager
+	broadcastHub      *js.BroadcastHub
+	clipboardProvider js.ClipboardProvider
+	mediaBackend      media.Backend
+	savePathPicker    platform.SavePathPicker
+	policy            scriptPolicy
+	request           navRequest
+	seed              historySeed
+	window            windowSeed
+	contexts          *browsingContextRegistry
+}
+
+func (o *loadOptions) setInterfaceValue(value any) {
+	switch v := value.(type) {
+	case js.ClipboardProvider:
+		o.clipboardProvider = v
+	case media.Backend:
+		o.mediaBackend = v
+	case platform.SavePathPicker:
+		o.savePathPicker = v
+	}
+}
+
 func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawURL string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, extra ...any) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
+	var opts loadOptions
+	for _, ex := range extra {
+		switch v := ex.(type) {
+		case *download.Manager:
+			opts.mgr = v
+		case *js.OriginStorageRegistry:
+			opts.storageReg = v
+		case string:
+			opts.sessionID = v
+		case appearanceMode:
+			opts.appMode = v
+		case *userscript.Manager:
+			opts.userscriptMgr = v
+		case *perms.Manager:
+			opts.permsMgr = v
+		case *js.BroadcastHub:
+			opts.broadcastHub = v
+		case js.ClipboardProvider, media.Backend, platform.SavePathPicker:
+			opts.setInterfaceValue(v)
+		case scriptPolicy:
+			opts.policy = v
+		case navRequest:
+			opts.request = v
+		case historySeed:
+			opts.seed = v
+			opts.window = v.Window
+		case windowSeed:
+			opts.window = v
+		case *browsingContextRegistry:
+			opts.contexts = v
+		}
+	}
+	return loadDocument(ctx, client, fonts, rawURL, viewportW, viewportH, scale, downloadDir, deferImages, deferFonts, opts)
+}
+
+func loadDocument(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawURL string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, opts loadOptions) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
 	if err := engine.ValidateViewport(viewportW, viewportH, float64(scale)); err != nil {
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", fmt.Errorf("goosie: viewport: %w", err)
 	}
@@ -59,57 +125,22 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	if isViewSource {
 		fetchURL = targetURL
 	}
-	var mgr *download.Manager
-	var storageReg *js.OriginStorageRegistry
-	var sessionID string
-	var appMode appearanceMode
-	var userscriptMgr *userscript.Manager
-	var permsMgr *perms.Manager
-	var broadcastHub *js.BroadcastHub
-	var clipboardProvider js.ClipboardProvider
-	var mediaBackend media.Backend
-	var savePathPicker platform.SavePathPicker
-	var policy scriptPolicy
-	var request navRequest
-	var seed historySeed
-	var window windowSeed
-	var contexts *browsingContextRegistry
+	mgr := opts.mgr
+	storageReg := opts.storageReg
+	sessionID := opts.sessionID
+	appMode := opts.appMode
+	userscriptMgr := opts.userscriptMgr
+	permsMgr := opts.permsMgr
+	broadcastHub := opts.broadcastHub
+	clipboardProvider := opts.clipboardProvider
+	mediaBackend := opts.mediaBackend
+	savePathPicker := opts.savePathPicker
+	policy := opts.policy
+	request := opts.request
+	seed := opts.seed
+	window := opts.window
+	contexts := opts.contexts
 	var rt *js.Runtime
-	for _, ex := range extra {
-		switch v := ex.(type) {
-		case *download.Manager:
-			mgr = v
-		case *js.OriginStorageRegistry:
-			storageReg = v
-		case string:
-			sessionID = v
-		case appearanceMode:
-			appMode = v
-		case *userscript.Manager:
-			userscriptMgr = v
-		case *perms.Manager:
-			permsMgr = v
-		case *js.BroadcastHub:
-			broadcastHub = v
-		case js.ClipboardProvider:
-			clipboardProvider = v
-		case media.Backend:
-			mediaBackend = v
-		case platform.SavePathPicker:
-			savePathPicker = v
-		case scriptPolicy:
-			policy = v
-		case navRequest:
-			request = v
-		case historySeed:
-			seed = v
-			window = v.Window
-		case windowSeed:
-			window = v
-		case *browsingContextRegistry:
-			contexts = v
-		}
-	}
 	if window.OpaqueID == "" && contexts != nil {
 		window.OpaqueID = contexts.newOpaqueID()
 	}
@@ -283,7 +314,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 				it := mgr.CreateItem(resp.URL, name, stream.ContentLength)
 				itemID = it.ID
 				mgr.SetCancel(itemID, func() {
-					cancel(errDownloadCanceled)
+					cancel(browser.ErrDownloadCanceled)
 					stream.Cancel()
 				})
 				mgr.SetPause(itemID, func() {
@@ -310,18 +341,18 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 			cancel(nil)
 			if errors.Is(saveErr, download.ErrPaused) {
 				if mgr != nil && itemID != "" {
-					plan := &resumeDownloadPlan{
-						mgr:        mgr,
-						client:     client,
-						itemID:     itemID,
-						url:        resp.URL,
-						tempPath:   result.TempPath,
-						received:   result.Bytes,
-						targetPath: targetPath,
-						dir:        downloadDir,
-						name:       name,
+					plan := &browser.ResumeDownloadPlan{
+						Mgr:        mgr,
+						Client:     client,
+						ItemID:     itemID,
+						URL:        resp.URL,
+						TempPath:   result.TempPath,
+						Received:   result.Bytes,
+						TargetPath: targetPath,
+						Dir:        downloadDir,
+						Name:       name,
 					}
-					plan.register()
+					plan.Register()
 				}
 				return nil, paint.SceneSpec{}, frame.Color(0), nil, "", downloadPaused{id: itemID}
 			}
@@ -365,7 +396,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 		}
 		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", downloadDone{path: savedPath, url: resp.URL, contentType: contentType, contentDisposition: contentDisposition}
 	}
-	csp := documentCSP(resp)
+	csp := browser.DocumentCSP(resp)
 	cssCtx, cssCancel := context.WithTimeout(ctx, engine.CSSFetchBudget)
 	defer cssCancel()
 	var imgLoadMu sync.Mutex
@@ -544,7 +575,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 				err = nil
 			}
 		default:
-			frameDoc = makeTextDocument(text)
+			frameDoc = browser.MakeTextDocument(text)
 			err = nil
 		}
 		if err != nil {
@@ -620,7 +651,7 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 				Attributes: engine.MaxAttributes, AttributeBytes: engine.MaxAttributeBytes,
 			})
 		} else {
-			frameDoc = makeTextDocument(text)
+			frameDoc = browser.MakeTextDocument(text)
 		}
 		if err != nil {
 			return nil, err
@@ -886,33 +917,6 @@ func loadURLCtx(ctx context.Context, client net.HTTP, fonts *raster.Fonts, rawUR
 	return layer, paint.SceneSpec{DocHeight: extent.H()}, sess.BackgroundColor(), sess, resp.URL, nil
 }
 
-func documentCSP(resp *net.Response) *js.CSPPolicy {
-	if resp == nil {
-		return nil
-	}
-	var policies []*js.CSPPolicy
-	for _, header := range responseHeaderValues(resp, "Content-Security-Policy") {
-		if strings.TrimSpace(header) != "" {
-			policies = append(policies, js.ParseCSP(header))
-		}
-	}
-	return js.ComposeCSP(policies...)
-}
-
-func responseHeaderValues(resp *net.Response, name string) []string {
-	for key, values := range resp.HeaderValues {
-		if strings.EqualFold(key, name) {
-			return values
-		}
-	}
-	for key, value := range resp.Headers {
-		if strings.EqualFold(key, name) && value != "" {
-			return []string{value}
-		}
-	}
-	return nil
-}
-
 func textualDocument(contentType string) bool {
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -933,24 +937,6 @@ func textualDocument(contentType string) bool {
 
 func textDocumentHTML(text string) string {
 	return "<!doctype html><html><head></head><body><pre>" + html.EscapeString(text) + "</pre></body></html>"
-}
-
-func makeTextDocument(text string) *dom.Document {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	doc := dom.NewDocument()
-	html := doc.NewElement("html")
-	head := doc.NewElement("head")
-	body := doc.NewElement("body")
-	pre := doc.NewElement("pre")
-	pre.AppendChild(doc.NewText(text))
-	body.AppendChild(pre)
-	html.AppendChild(head)
-	html.AppendChild(body)
-	doc.Node.AppendChild(html)
-	doc.HTML, doc.Head, doc.Body = html, head, body
-	doc.ContentType = "text/plain"
-	return doc
 }
 
 func reportScriptErrors(w io.Writer, rawURL string, sess *engine.Session) {

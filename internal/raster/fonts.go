@@ -22,34 +22,8 @@ import (
 
 const faceDPI = 72
 
-type Glyph struct {
-	Mask    *image.Alpha
-	Bounds  frame.Rect
-	Advance int32
-	Ok      bool
-	Missing bool
-	Layers  []ColorLayer
-}
-
-type ColorLayer struct {
-	Mask       *image.Alpha
-	Bounds     frame.Rect
-	Color      frame.Color
-	Foreground bool
-}
-
-func (g Glyph) Bytes() int64 {
-	var total int64
-	if g.Mask != nil {
-		total += int64(len(g.Mask.Pix))
-	}
-	for _, layer := range g.Layers {
-		if layer.Mask != nil {
-			total += int64(len(layer.Mask.Pix))
-		}
-	}
-	return total
-}
+type Glyph = frame.Glyph
+type ColorLayer = frame.ColorLayer
 
 type faceKey struct {
 	slot frame.FontSlot
@@ -1596,6 +1570,10 @@ func (f *Fonts) presentationFaceLocked(size int32, slot frame.FontSlot, r rune) 
 
 func (f *Fonts) Glyph(size int32, r rune, slot frame.FontSlot) Glyph {
 	return f.GlyphSubpixel(size, r, slot, 0)
+}
+
+func (f *Fonts) Available() bool {
+	return f != nil
 }
 
 func (f *Fonts) GlyphSubpixel(size int32, r rune, slot frame.FontSlot, sub int32) Glyph {

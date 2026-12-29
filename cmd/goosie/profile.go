@@ -3,9 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/vyquocvu/goosie/internal/bookmarks"
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/download"
 	"github.com/vyquocvu/goosie/internal/flags"
 	"github.com/vyquocvu/goosie/internal/history"
@@ -36,68 +36,49 @@ type profile struct {
 }
 
 func buildProfile(c config) (*profile, error) {
-	profilePreferences, prefErr := preferences.Load(c.preferencesFile)
-	if prefErr != nil {
-		fmt.Fprintf(os.Stderr, "goosie: preferences: %v\n", prefErr)
+	profilePreferences, effectiveDir, warning, err := browser.LoadProfilePreferences(c.preferencesFile, c.downloadDir, c.downloadDirExplicit)
+	if warning != "" {
+		fmt.Fprintf(os.Stderr, "goosie: %s\n", warning)
 	}
-	effectiveDir, err := effectiveDownloadDir(c.downloadDir, c.downloadDirExplicit, profilePreferences.DownloadDir)
 	if err != nil {
 		return nil, fmt.Errorf("goosie: download directory: %w", err)
 	}
-	profilePreferences.DownloadDir = effectiveDir
 
 	fonts, err := raster.NewFonts()
 	if err != nil {
 		return nil, fmt.Errorf("goosie: %w", err)
 	}
 
-	var client net.HTTP
-	if c.private {
-		client = net.DefaultPrivateClient()
-	} else {
-		persistent, cerr := net.DefaultClientWithCookies(c.cookieFile)
-		if cerr != nil {
-			fmt.Fprintf(os.Stderr, "goosie: cookies: %v\n", cerr)
-			client = net.DefaultClient()
-		} else {
-			client = persistent
-		}
-	}
-
-	var bookmarkStore *bookmarks.Store
-	var historyStore *history.Store
-	if !c.private {
-		bookmarkStore, err = bookmarks.Load(c.bookmarkFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "goosie: bookmarks: %v\n", err)
-			bookmarkStore = nil
-		}
-		historyStore, err = history.Load(c.historyFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "goosie: history: %v\n", err)
-			historyStore = nil
-		}
+	stores := browser.NewProfileStores(browser.ProfileConfig{
+		Private:       c.private,
+		CookieFile:    c.cookieFile,
+		BookmarkFile:  c.bookmarkFile,
+		HistoryFile:   c.historyFile,
+		StateDir:      c.stateDir(),
+		UserscriptDir: c.userscriptDir,
+		FlagsFile:     c.flagsFile,
+		PermsFile:     c.permsFile,
+	}, effectiveDir)
+	for _, w := range stores.Warnings {
+		fmt.Fprintf(os.Stderr, "goosie: %s\n", w)
 	}
 
 	p := &profile{
-		client:                client,
-		privateClient:         net.DefaultPrivateClient(),
+		client:                stores.Client,
+		privateClient:         stores.PrivateClient,
 		fonts:                 fonts,
-		bookmarks:             bookmarkStore,
-		history:               historyStore,
-		downloads:             download.NewManager(effectiveDir),
-		storage:               js.NewOriginStorageRegistry(filepath.Join(c.stateDir(), "storage"), false),
-		incognitoStorage:      js.NewOriginStorageRegistry("", true),
-		broadcastHub:          js.NewBroadcastHub(),
-		incognitoBroadcastHub: js.NewBroadcastHub(),
-		theme:                 c.theme,
-		userscripts:           userscript.NewManager(c.userscriptDir),
-		flags:                 flags.NewManager(c.flagsFile),
-		perms:                 perms.NewManager(c.permsFile),
+		bookmarks:             stores.Bookmarks,
+		history:               stores.History,
+		downloads:             stores.Downloads,
+		storage:               stores.Storage,
+		incognitoStorage:      stores.IncognitoStorage,
+		broadcastHub:          stores.BroadcastHub,
+		incognitoBroadcastHub: stores.IncognitoBroadcastHub,
+		perms:                 stores.Perms,
 		preferences:           profilePreferences,
-	}
-	if p.theme == "" {
-		p.theme = "system"
+		flags:                 stores.Flags,
+		userscripts:           stores.Userscripts,
+		theme:                 browser.DefaultTheme(c.theme),
 	}
 	if !c.paced() && p.userscripts != nil {
 		_ = p.userscripts.Load()

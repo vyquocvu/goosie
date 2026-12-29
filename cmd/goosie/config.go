@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/platform"
@@ -52,30 +53,12 @@ type config struct {
 }
 
 func (c config) stateDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ".goosie"
-	}
-	base := filepath.Join(home, ".goosie")
-	if c.profile == "" {
-		return base
-	}
-	return filepath.Join(base, "profiles", c.profile)
+	home, _ := os.UserHomeDir()
+	return browser.StateDir(home, c.profile)
 }
 
 func effectiveDownloadDir(cliDir string, explicit bool, profileDir string) (string, error) {
-	dir := cliDir
-	if !explicit && profileDir != "" {
-		dir = profileDir
-	}
-	if dir != "" && !filepath.IsAbs(dir) {
-		absolute, err := filepath.Abs(dir)
-		if err != nil {
-			return "", err
-		}
-		dir = absolute
-	}
-	return dir, nil
+	return browser.EffectiveDownloadDir(cliDir, explicit, profileDir)
 }
 
 func (c config) devSize() frame.Size {

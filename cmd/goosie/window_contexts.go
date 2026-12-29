@@ -1,11 +1,10 @@
 package main
 
 import (
-	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/js"
 )
@@ -202,23 +201,6 @@ func (r *browsingContextRegistry) handleForTab(tabID uint64) js.WindowHandle {
 	return ctx.handle
 }
 
-func allowedWindowMessages(ctx *browsingContext, messages []js.WindowMessage) []js.WindowMessage {
-	if ctx == nil || ctx.origin == "" {
-		return nil
-	}
-	allowed := make([]js.WindowMessage, 0, len(messages))
-	for _, message := range messages {
-		ok := js.TargetOriginAllows(message.TargetOrigin, ctx.origin, message.Origin)
-		if ctx.origin == "null" && message.TargetOrigin == "/" {
-			ok = message.SourceKey == ctx.opaqueKey
-		}
-		if ok {
-			allowed = append(allowed, message)
-		}
-	}
-	return allowed
-}
-
 func (r *browsingContextRegistry) bindSession(handle js.WindowHandle, session *engine.Session, origin string) {
 	if r == nil {
 		return
@@ -264,15 +246,6 @@ func (r *browsingContextRegistry) deliver(message js.WindowMessage) {
 	ctx.pending = append(ctx.pending, message)
 }
 
-func redirectWindowMessages(ctx *browsingContext, messages []js.WindowMessage) {
-	if ctx == nil {
-		return
-	}
-	for i := range messages {
-		messages[i].Target = ctx.handle
-	}
-}
-
 func (r *browsingContextRegistry) takePending(tabID uint64) (*engine.Session, []js.WindowMessage) {
 	if r == nil {
 		return nil, nil
@@ -283,12 +256,12 @@ func (r *browsingContextRegistry) takePending(tabID uint64) (*engine.Session, []
 	if ctx == nil || ctx.session == nil || len(ctx.pending) == 0 {
 		return nil, nil
 	}
-	pending := allowedWindowMessages(ctx, ctx.pending)
+	pending := browser.AllowedWindowMessages(ctx.origin, ctx.opaqueKey, ctx.pending)
 	ctx.pending = nil
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	redirectWindowMessages(ctx, pending)
+	browser.RedirectWindowMessages(ctx.handle, pending)
 	return ctx.session, pending
 }
 
@@ -307,12 +280,12 @@ func (r *browsingContextRegistry) flushAll() bool {
 		if ctx.session == nil || len(ctx.pending) == 0 {
 			continue
 		}
-		messages := allowedWindowMessages(ctx, ctx.pending)
+		messages := browser.AllowedWindowMessages(ctx.origin, ctx.opaqueKey, ctx.pending)
 		ctx.pending = nil
 		if len(messages) == 0 {
 			continue
 		}
-		redirectWindowMessages(ctx, messages)
+		browser.RedirectWindowMessages(ctx.handle, messages)
 		deliveries = append(deliveries, pendingWindowDelivery{session: ctx.session, messages: messages})
 	}
 	r.mu.Unlock()
@@ -405,29 +378,4 @@ func (r *browsingContextRegistry) tabIDForHandle(handle js.WindowHandle) uint64 
 		return 0
 	}
 	return ctx.tabID
-}
-
-func browsingContextOrigin(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u == nil || u.Host == "" {
-		return "null"
-	}
-	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
-	if (scheme == "http" || scheme == "ws") && port == "80" {
-		port = ""
-	}
-	if (scheme == "https" || scheme == "wss") && port == "443" {
-		port = ""
-	}
-	if port != "" {
-		host += ":" + port
-	}
-	switch scheme {
-	case "http", "https", "ws", "wss":
-		return scheme + "://" + host
-	default:
-		return "null"
-	}
 }

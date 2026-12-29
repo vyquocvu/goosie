@@ -1,11 +1,9 @@
 package tabs
 
 import (
-	"math"
 	"strings"
 
 	"github.com/vyquocvu/goosie/internal/frame"
-	"github.com/vyquocvu/goosie/internal/raster"
 )
 
 var (
@@ -74,7 +72,7 @@ func tabPaletteFor(theme string) tabPalette {
 	}
 }
 
-func DrawTabBar(buf *frame.Bitmap, mgr *TabManager, scrollOffset int32, fonts *raster.Fonts, scale int32) {
+func DrawTabBar(buf *frame.Bitmap, mgr *TabManager, scrollOffset int32, fonts frame.FontSource, scale int32) {
 	if buf == nil || buf.Empty() {
 		return
 	}
@@ -142,7 +140,7 @@ func DrawTabBar(buf *frame.Bitmap, mgr *TabManager, scrollOffset int32, fonts *r
 	}
 }
 
-func drawTabBody(buf *frame.Bitmap, tab *Tab, lr, r frame.Rect, active bool, fonts *raster.Fonts, scale int32, p tabPalette) {
+func drawTabBody(buf *frame.Bitmap, tab *Tab, lr, r frame.Rect, active bool, fonts frame.FontSource, scale int32, p tabPalette) {
 	textColor := p.text
 	isIncognito := tab.Incognito()
 
@@ -215,14 +213,14 @@ func drawTabPlaceholderIcon(buf *frame.Bitmap, r frame.Rect, c frame.Color, scal
 	y0 := float64(r.Y0) + insetY
 	x1 := float64(r.X1) - insetX
 	y1 := float64(r.Y1) - insetY
-	drawLineAA(buf, x0, y0, x1, y0, thick, c)
-	drawLineAA(buf, x0, y0, x0, y1, thick, c)
-	drawLineAA(buf, x0, y1, x1, y1, thick, c)
-	drawLineAA(buf, x1, y0, x1, y1, thick, c)
+	frame.DrawLineAA(buf, x0, y0, x1, y0, thick, c)
+	frame.DrawLineAA(buf, x0, y0, x0, y1, thick, c)
+	frame.DrawLineAA(buf, x0, y1, x1, y1, thick, c)
+	frame.DrawLineAA(buf, x1, y0, x1, y1, thick, c)
 	mid := (y0 + y1) / 2
 	step := float64(scale) * 2
-	drawLineAA(buf, x0+3*float64(scale), mid-step, x1-2*float64(scale), mid-step, thick, c)
-	drawLineAA(buf, x0+3*float64(scale), mid+step, x1-2*float64(scale), mid+step, thick, c)
+	frame.DrawLineAA(buf, x0+3*float64(scale), mid-step, x1-2*float64(scale), mid-step, thick, c)
+	frame.DrawLineAA(buf, x0+3*float64(scale), mid+step, x1-2*float64(scale), mid+step, thick, c)
 }
 
 func fillRoundedTop(buf *frame.Bitmap, r frame.Rect, radius int32, c frame.Color) {
@@ -236,8 +234,8 @@ func fillRoundedTop(buf *frame.Bitmap, r frame.Rect, radius int32, c frame.Color
 	buf.FillRounded(r, rad, c, nil)
 }
 
-func tabBaseline(tabRect frame.Rect, size int32, fonts *raster.Fonts) int32 {
-	if fonts != nil {
+func tabBaseline(tabRect frame.Rect, size int32, fonts frame.FontSource) int32 {
+	if fonts != nil && fonts.Available() {
 		asc, desc, _ := fonts.LineMetrics(size, frame.FontSlot{})
 		if asc+desc > 0 {
 			if desc < 0 {
@@ -249,8 +247,8 @@ func tabBaseline(tabRect frame.Rect, size int32, fonts *raster.Fonts) int32 {
 	return tabRect.Y0 + (tabRect.H()-size)/2 + size*4/5
 }
 
-func drawTabText(buf *frame.Bitmap, text string, tabRect frame.Rect, color frame.Color, fonts *raster.Fonts, scale int32) {
-	if fonts == nil {
+func drawTabText(buf *frame.Bitmap, text string, tabRect frame.Rect, color frame.Color, fonts frame.FontSource, scale int32) {
+	if fonts == nil || !fonts.Available() {
 		return
 	}
 	size := titleSize * scale
@@ -296,45 +294,6 @@ func drawTabText(buf *frame.Bitmap, text string, tabRect frame.Rect, color frame
 	}
 }
 
-func blendDot(buf *frame.Bitmap, x, y int, c frame.Color, cov float64) {
-	if cov <= 0 {
-		return
-	}
-	if cov > 1 {
-		cov = 1
-	}
-	buf.Set(x, y, frame.BlendOver(buf.At(x, y), frame.ScaleColor(c, float32(cov))))
-}
-
-func drawLineAA(buf *frame.Bitmap, x0, y0, x1, y1, thick float64, c frame.Color) {
-	minX := int(math.Floor(math.Min(x0, x1) - thick/2 - 1))
-	maxX := int(math.Ceil(math.Max(x0, x1) + thick/2 + 1))
-	minY := int(math.Floor(math.Min(y0, y1) - thick/2 - 1))
-	maxY := int(math.Ceil(math.Max(y0, y1) + thick/2 + 1))
-	dx := x1 - x0
-	dy := y1 - y0
-	len2 := dx*dx + dy*dy
-	for py := minY; py <= maxY; py++ {
-		for px := minX; px <= maxX; px++ {
-			fx := float64(px) + 0.5
-			fy := float64(py) + 0.5
-			t := 0.0
-			if len2 > 0 {
-				t = ((fx-x0)*dx + (fy-y0)*dy) / len2
-				if t < 0 {
-					t = 0
-				} else if t > 1 {
-					t = 1
-				}
-			}
-			ddx := fx - (x0 + t*dx)
-			ddy := fy - (y0 + t*dy)
-			dist := math.Sqrt(ddx*ddx + ddy*ddy)
-			blendDot(buf, px, py, c, thick/2+0.5-dist)
-		}
-	}
-}
-
 func drawCloseButton(buf *frame.Bitmap, r frame.Rect, c frame.Color, scale int32) {
 	size := r.W()
 	if size < 4*scale {
@@ -352,8 +311,8 @@ func drawCloseButton(buf *frame.Bitmap, r frame.Rect, c frame.Color, scale int32
 	if thick < 1.5 {
 		thick = 1.5
 	}
-	drawLineAA(buf, x0, y0, x1, y1, thick, c)
-	drawLineAA(buf, x1, y0, x0, y1, thick, c)
+	frame.DrawLineAA(buf, x0, y0, x1, y1, thick, c)
+	frame.DrawLineAA(buf, x1, y0, x0, y1, thick, c)
 }
 
 func drawChevron(buf *frame.Bitmap, r frame.Rect, dir int32, c frame.Color, scale int32) {
@@ -367,8 +326,8 @@ func drawChevron(buf *frame.Bitmap, r frame.Rect, dir int32, c frame.Color, scal
 	}
 	tipX := cx + float64(dir)*arm
 	endX := cx - float64(dir)*arm
-	drawLineAA(buf, tipX, cy, endX, cy-half, thick, c)
-	drawLineAA(buf, tipX, cy, endX, cy+half, thick, c)
+	frame.DrawLineAA(buf, tipX, cy, endX, cy-half, thick, c)
+	frame.DrawLineAA(buf, tipX, cy, endX, cy+half, thick, c)
 }
 
 func drawNewTabButton(buf *frame.Bitmap, r frame.Rect, c frame.Color, scale int32) {
@@ -379,6 +338,6 @@ func drawNewTabButton(buf *frame.Bitmap, r frame.Rect, c frame.Color, scale int3
 	if thick < 1.5 {
 		thick = 1.5
 	}
-	drawLineAA(buf, cx-half, cy, cx+half, cy, thick, c)
-	drawLineAA(buf, cx, cy-half, cx, cy+half, thick, c)
+	frame.DrawLineAA(buf, cx-half, cy, cx+half, cy, thick, c)
+	frame.DrawLineAA(buf, cx, cy-half, cx, cy+half, thick, c)
 }

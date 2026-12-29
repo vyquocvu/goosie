@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/frame"
-	"github.com/vyquocvu/goosie/internal/raster"
 	"github.com/vyquocvu/goosie/internal/surface"
 )
 
@@ -237,14 +236,14 @@ type State struct {
 	ZoomBadgeUntil time.Time
 	OnResetZoom    func()
 
-	fonts      *raster.Fonts
+	fonts      frame.FontSource
 	scale      int32
 	palette    chromePalette
 	dragging   bool
 	dragAnchor int
 }
 
-func NewState(width int32, fonts *raster.Fonts) *State {
+func NewState(width int32, fonts frame.FontSource) *State {
 	return &State{
 		History:         NewHistory(),
 		Bounds:          frame.Rect4(0, 0, width, ToolbarHeight),
@@ -631,7 +630,7 @@ func (s *State) hitCursorDev(devX int32, toolbarW int32) int {
 	if devX <= textX {
 		return 0
 	}
-	if s.fonts == nil {
+	if s.fonts == nil || !s.fonts.Available() {
 		adv := int32(7) * sc
 		if adv <= 0 {
 			adv = 1
@@ -1192,7 +1191,7 @@ func (s *State) drawMenuIcon(backing *frame.Bitmap, ox, oy, cx, cy, sc int32, c 
 	halfW := 7.0 * float64(sc)
 	for _, dy := range []float64{-5, 0, 5} {
 		y := fcy + dy*float64(sc)
-		drawLineAA(backing, fcx-halfW, y, fcx+halfW, y, thick, c)
+		frame.DrawLineAA(backing, fcx-halfW, y, fcx+halfW, y, thick, c)
 	}
 }
 
@@ -1207,13 +1206,13 @@ func (s *State) drawDownloads(backing *frame.Bitmap, ox, oy, cx, cy, sc int32, c
 	trayHalfW := 6.0 * float64(sc)
 	trayBottomY := fcy + 4.5*float64(sc)
 	trayTopY := fcy + 1.5*float64(sc)
-	drawLineAA(backing, fcx-trayHalfW, trayBottomY, fcx+trayHalfW, trayBottomY, thick, c)
-	drawLineAA(backing, fcx-trayHalfW, trayTopY, fcx-trayHalfW, trayBottomY, thick, c)
-	drawLineAA(backing, fcx+trayHalfW, trayTopY, fcx+trayHalfW, trayBottomY, thick, c)
+	frame.DrawLineAA(backing, fcx-trayHalfW, trayBottomY, fcx+trayHalfW, trayBottomY, thick, c)
+	frame.DrawLineAA(backing, fcx-trayHalfW, trayTopY, fcx-trayHalfW, trayBottomY, thick, c)
+	frame.DrawLineAA(backing, fcx+trayHalfW, trayTopY, fcx+trayHalfW, trayBottomY, thick, c)
 
 	stemTopY := fcy - 6.0*float64(sc)
 	stemBottomY := fcy + 1.0*float64(sc)
-	drawLineAA(backing, fcx, stemTopY, fcx, stemBottomY, thick, c)
+	frame.DrawLineAA(backing, fcx, stemTopY, fcx, stemBottomY, thick, c)
 
 	tipY := fcy + 3.0*float64(sc)
 	baseY := fcy - 0.5*float64(sc)
@@ -1257,7 +1256,7 @@ func (s *State) drawArrow(backing *frame.Bitmap, ox, oy, x, y, dir, sc int32, c 
 	}
 	x0 := baseX
 	x1 := baseX - float64(dir)*stemLen
-	drawLineAA(backing, x0, fy, x1, fy, thick, c)
+	frame.DrawLineAA(backing, x0, fy, x1, fy, thick, c)
 	_ = clip
 }
 
@@ -1294,7 +1293,7 @@ func (s *State) drawReload(backing *frame.Bitmap, ox, oy, cx, cy, sc int32, c fr
 				continue
 			}
 			cov := thick/2 + 0.5 - dist
-			blendDot(backing, px, py, c, cov)
+			frame.BlendDot(backing, px, py, c, cov)
 		}
 	}
 
@@ -1312,46 +1311,6 @@ func (s *State) drawReload(backing *frame.Bitmap, ox, oy, cx, cy, sc int32, c fr
 		bx+px_*headHalf, by+py_*headHalf,
 		bx-px_*headHalf, by-py_*headHalf, c)
 	_ = clip
-}
-
-func blendDot(backing *frame.Bitmap, x, y int, c frame.Color, cov float64) {
-	if cov <= 0 {
-		return
-	}
-	if cov > 1 {
-		cov = 1
-	}
-	backing.Set(x, y, frame.BlendOver(backing.At(x, y), frame.ScaleColor(c, float32(cov))))
-}
-
-func drawLineAA(backing *frame.Bitmap, x0, y0, x1, y1, thick float64, c frame.Color) {
-	minX := int(floorF(minF(x0, x1) - thick/2 - 1))
-	maxX := int(ceilF(maxF(x0, x1) + thick/2 + 1))
-	minY := int(floorF(minF(y0, y1) - thick/2 - 1))
-	maxY := int(ceilF(maxF(y0, y1) + thick/2 + 1))
-	dx := x1 - x0
-	dy := y1 - y0
-	len2 := dx*dx + dy*dy
-	for py := minY; py <= maxY; py++ {
-		for px := minX; px <= maxX; px++ {
-			fx := float64(px) + 0.5
-			fy := float64(py) + 0.5
-			t := 0.0
-			if len2 > 0 {
-				t = ((fx-x0)*dx + (fy-y0)*dy) / len2
-				if t < 0 {
-					t = 0
-				} else if t > 1 {
-					t = 1
-				}
-			}
-			ddx := fx - (x0 + t*dx)
-			ddy := fy - (y0 + t*dy)
-			dist := sqrtF(ddx*ddx + ddy*ddy)
-			cov := thick/2 + 0.5 - dist
-			blendDot(backing, px, py, c, cov)
-		}
-	}
 }
 
 func fillTriangleAA(backing *frame.Bitmap, ax, ay, bx, by, cx, cy float64, c frame.Color) {
@@ -1390,7 +1349,7 @@ func fillTriangleAA(backing *frame.Bitmap, ax, ay, bx, by, cx, cy float64, c fra
 			d2 := absF(c2) / bcLen
 			d3 := absF(c3) / caLen
 			m := minF(d1, minF(d2, d3))
-			blendDot(backing, px, py, c, m+0.5)
+			frame.BlendDot(backing, px, py, c, m+0.5)
 		}
 	}
 }
@@ -1610,11 +1569,11 @@ func (s *State) drawPadlock(backing *frame.Bitmap, fcx, fcy float64, sc int32, c
 			if ang < lo || ang > 360 {
 				continue
 			}
-			blendDot(backing, px, py, c, thick/2+0.5-dist)
+			frame.BlendDot(backing, px, py, c, thick/2+0.5-dist)
 		}
 	}
 	if open {
-		drawLineAA(backing, fcx+rMid, fcy-1, fcx+rMid, fcy+3*fsc, thick, c)
+		frame.DrawLineAA(backing, fcx+rMid, fcy-1, fcx+rMid, fcy+3*fsc, thick, c)
 	}
 	body := frame.Rect4(int32(fcx-5*fsc+0.5), int32(fcy+0.5), int32(fcx+5*fsc+0.5), int32(fcy+8*fsc+0.5))
 	rad := frame.Corners{
@@ -1648,7 +1607,7 @@ func (s *State) drawRoundedRect(backing *frame.Bitmap, r frame.Rect, radius int3
 }
 
 func (s *State) baselineY(r frame.Rect, size int32) int32 {
-	if s.fonts != nil {
+	if s.fonts != nil && s.fonts.Available() {
 		asc, desc, _ := s.fonts.LineMetrics(size, frame.FontSlot{})
 		if asc+desc > 0 {
 			if desc < 0 {
@@ -1661,7 +1620,7 @@ func (s *State) baselineY(r frame.Rect, size int32) int32 {
 }
 
 func (s *State) drawText(backing *frame.Bitmap, text string, x, y int32, c frame.Color, clip frame.Rect) {
-	if s.fonts == nil {
+	if s.fonts == nil || !s.fonts.Available() {
 		return
 	}
 	size := int32(textSize) * s.sc()
@@ -1681,7 +1640,7 @@ func (s *State) drawText(backing *frame.Bitmap, text string, x, y int32, c frame
 }
 
 func (s *State) measureText(text string) int32 {
-	if s.fonts == nil {
+	if s.fonts == nil || !s.fonts.Available() {
 		return int32(len(text)) * 7 * s.sc()
 	}
 	size := int32(textSize) * s.sc()

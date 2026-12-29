@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/pprof"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/bookmarks"
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/download"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/flags"
@@ -39,8 +39,8 @@ import (
 
 const (
 	gateScrollStep            = 100
-	keyPageUp            rune = 0xF706
-	keyPageDown          rune = 0xF707
+	keyPageUp            rune = browser.KeyPageUp
+	keyPageDown          rune = browser.KeyPageDown
 	defaultFrames             = 600
 	displayPeriod             = 16 * time.Millisecond
 	benchPeriod               = time.Microsecond
@@ -53,23 +53,6 @@ const (
 var processStart = time.Now()
 
 var errUsage = errors.New("usage")
-
-func blankLayer(dev frame.Size) (*paint.LayerDL, *frame.Layer) {
-	list := paint.NewList(1)
-	list.Append(paint.DisplayCmd{
-		Kind:  paint.CmdFill,
-		Rect:  frame.Rect4(0, 0, dev.W, dev.H),
-		Color: frame.RGB(255, 255, 255),
-	})
-	dl := list.Build(1)
-	cols := (dev.W + frame.TileSize - 1) / frame.TileSize
-	rows := (dev.H + frame.TileSize - 1) / frame.TileSize
-	budgetTiles := int64(rows*cols) + 8
-	pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, int(budgetTiles))
-	layer := frame.NewLayer(1, dl.Extent(), budgetTiles*frame.TileSizeBytes(), pool)
-	layer.SetContent(dl)
-	return dl, layer
-}
 
 type framePath struct {
 	window                surface.Window
@@ -342,99 +325,8 @@ func buildWindow(c config, p *profile) (*framePath, error) {
 	return f, nil
 }
 
-func (f *framePath) isDarkMode() bool {
-	if f == nil {
-		return false
-	}
-	switch strings.ToLower(f.theme) {
-	case "dark":
-		return true
-	case "light", "high-contrast":
-		return false
-	default:
-		return false
-	}
-}
-
-func (f *framePath) isHighContrast() bool {
-	if f == nil {
-		return false
-	}
-	return strings.ToLower(f.theme) == "high-contrast"
-}
-
-func (f *framePath) chromeTabBG() frame.Color {
-	switch {
-	case f.isDarkMode():
-		return frame.RGB(24, 24, 24)
-	case f.isHighContrast():
-		return frame.RGB(0, 0, 0)
-	default:
-		return frame.RGB(255, 255, 255)
-	}
-}
-
-func (f *framePath) setTheme(theme string) {
-	if f == nil {
-		return
-	}
-	f.theme = strings.ToLower(strings.TrimSpace(theme))
-	if f.toolbar != nil {
-		f.toolbar.SetTheme(f.theme)
-	}
-	if f.tabMgr != nil {
-		f.tabMgr.SetTheme(f.theme)
-		for _, tab := range f.tabMgr.Tabs() {
-			if tab.Incognito() {
-				tab.SetBGColor(frame.RGB(40, 44, 52))
-			} else {
-				tab.SetBGColor(f.chromeTabBG())
-			}
-			if s := tab.Session(); s != nil {
-				s.SetDarkMode(f.isDarkMode())
-				s.SetHighContrast(f.isHighContrast())
-			}
-		}
-	}
-	if f.client != nil {
-		f.reloadTab()
-	}
-}
-
-func (f *framePath) currentPreferences() preferences.Settings {
-	f.preferencesMu.RLock()
-	defer f.preferencesMu.RUnlock()
-	return f.preferences
-}
-
-func (f *framePath) setPreferences(settings preferences.Settings) {
-	f.preferencesMu.Lock()
-	f.preferences = settings
-	f.preferencesMu.Unlock()
-	if f.downloads != nil {
-		f.downloads.SetDir(settings.DownloadDir)
-	}
-}
-
-func (f *framePath) downloadDirectory() string {
-	if dir := f.currentPreferences().DownloadDir; dir != "" {
-		return dir
-	}
-	return f.config.downloadDir
-}
-
 func shouldRestoreSession(private bool, startupMode string) bool {
-	return !private && startupMode != preferences.StartupNewTab
-}
-
-func sessionWindowStates(st session.State) []session.WindowState {
-	if len(st.Windows) > 0 {
-		return st.Windows
-	}
-	if len(st.Tabs) == 0 {
-		return nil
-	}
-	return []session.WindowState{{Tabs: st.Tabs, Active: st.Active}}
+	return browser.ShouldRestoreSession(private, startupMode, preferences.StartupNewTab)
 }
 
 func currentWindowSessionState(f *framePath) session.State {
@@ -489,57 +381,18 @@ func (f *framePath) querySuggestions(query string) []toolbar.Suggestion {
 	if q == "" {
 		return nil
 	}
-	lowerQ := strings.ToLower(q)
-	var out []toolbar.Suggestion
-	seen := make(map[string]bool)
-
 	searchURL, err := preferences.SearchURL(f.currentPreferences().SearchURLTemplate, q)
 	if err != nil {
 		searchURL = "https://www.google.com/search?q=" + url.QueryEscape(q)
 	}
-	out = append(out, toolbar.Suggestion{
-		Title: "Search the web for " + q,
-		URL:   searchURL,
-		Kind:  toolbar.SuggestSearch,
-	})
-	seen[searchURL] = true
-
-	internalPages := []struct {
-		Title string
-		URL   string
-	}{
-		{"About Goosie (Version & Diagnostics)", "goosie://version"},
-		{"Bookmarks Manager", "goosie://bookmarks"},
-		{"Browsing History", "goosie://history"},
-		{"Downloads Manager", "goosie://downloads"},
-		{"Browser Settings", "goosie://settings"},
+	input := browser.SuggestionsInput{
+		Query:     q,
+		SearchURL: searchURL,
 	}
-	now := time.Now()
-	candidates := make(map[string]*suggestionCandidate)
-	order := 0
-	for _, p := range internalPages {
-		pagePath := strings.TrimPrefix(p.URL, "goosie://")
-		matchScheme := strings.HasPrefix(lowerQ, "goosie") || strings.HasPrefix(lowerQ, "about")
-		matchContent := strings.Contains(strings.ToLower(p.Title), lowerQ) || strings.Contains(pagePath, lowerQ)
-		if matchScheme || matchContent {
-			addSuggestionCandidate(candidates, toolbar.Suggestion{
-				Title: p.Title,
-				URL:   p.URL,
-				Kind:  toolbar.SuggestBookmark,
-			}, bookmarkFrecency, time.Time{}, &order)
-		}
-	}
-
 	if !f.omniboxIsPrivate() {
 		if f.bookmarks != nil {
 			for _, bm := range f.bookmarks.List() {
-				if suggestionMatches(lowerQ, bm.URL, bm.Title) {
-					addSuggestionCandidate(candidates, toolbar.Suggestion{
-						Title: bm.Title,
-						URL:   bm.URL,
-						Kind:  toolbar.SuggestBookmark,
-					}, bookmarkFrecency, time.Time{}, &order)
-				}
+				input.Bookmarks = append(input.Bookmarks, browser.SuggestionEntry{Title: bm.Title, URL: bm.URL})
 			}
 		}
 		if f.history != nil {
@@ -548,80 +401,27 @@ func (f *framePath) querySuggestions(query string) []toolbar.Suggestion {
 			for _, h := range entries {
 				counts[h.URL]++
 			}
+			now := time.Now()
 			for _, h := range entries {
-				if !suggestionMatches(lowerQ, h.URL, h.Title) {
-					continue
-				}
 				visits := h.Visits
 				if visits <= 0 {
 					visits = counts[h.URL]
 				}
-				addSuggestionCandidate(candidates, toolbar.Suggestion{
-					Title: h.Title,
-					URL:   h.URL,
-					Kind:  toolbar.SuggestHistory,
-				}, history.FrecencyScore(visits, h.At, now), h.At, &order)
+				input.History = append(input.History, browser.ScoredHistoryEntry{
+					Title:  h.Title,
+					URL:    h.URL,
+					Score:  history.FrecencyScore(visits, h.At, now),
+					Recent: h.At,
+				})
 			}
 		}
 	}
-
-	ranked := make([]*suggestionCandidate, 0, len(candidates))
-	for _, c := range candidates {
-		ranked = append(ranked, c)
+	found := browser.QuerySuggestions(input)
+	suggestions := make([]toolbar.Suggestion, len(found))
+	for i, s := range found {
+		suggestions[i] = toolbar.Suggestion{Title: s.Title, URL: s.URL, Kind: toolbar.SuggestionKind(s.Kind)}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		if ranked[i].score != ranked[j].score {
-			return ranked[i].score > ranked[j].score
-		}
-		if !ranked[i].recent.Equal(ranked[j].recent) {
-			return ranked[i].recent.After(ranked[j].recent)
-		}
-		return ranked[i].order < ranked[j].order
-	})
-	for _, c := range ranked {
-		if seen[c.suggestion.URL] {
-			continue
-		}
-		seen[c.suggestion.URL] = true
-		out = append(out, c.suggestion)
-		if len(out) >= 8 {
-			return out
-		}
-	}
-
-	return out
-}
-
-const bookmarkFrecency = 1.0
-
-type suggestionCandidate struct {
-	suggestion toolbar.Suggestion
-	score      float64
-	recent     time.Time
-	order      int
-}
-
-func addSuggestionCandidate(pool map[string]*suggestionCandidate, s toolbar.Suggestion, score float64, recent time.Time, order *int) {
-	if c, ok := pool[s.URL]; ok {
-		if score > c.score {
-			c.score = score
-		}
-		if recent.After(c.recent) {
-			c.recent = recent
-		}
-		if c.suggestion.Kind == toolbar.SuggestHistory && s.Kind == toolbar.SuggestBookmark {
-			c.suggestion.Title = s.Title
-			c.suggestion.Kind = toolbar.SuggestBookmark
-		}
-		return
-	}
-	*order++
-	pool[s.URL] = &suggestionCandidate{
-		suggestion: s,
-		score:      score,
-		recent:     recent,
-		order:      *order,
-	}
+	return suggestions
 }
 
 func (f *framePath) omniboxIsPrivate() bool {
@@ -634,10 +434,6 @@ func (f *framePath) omniboxIsPrivate() bool {
 		}
 	}
 	return false
-}
-
-func suggestionMatches(lowerQ, entryURL, title string) bool {
-	return strings.Contains(strings.ToLower(entryURL), lowerQ) || strings.Contains(strings.ToLower(title), lowerQ)
 }
 
 func (f *framePath) openWindow() error {
@@ -736,37 +532,6 @@ func (f *framePath) openWindow() error {
 	f.publishAccessibility()
 	f.loop = surface.NewLoop(f.window, &accessibilityFrameScheduler{Scheduler: f.sched, path: f}, f.composer, f.rec)
 	return nil
-}
-
-const programLabel = "goosie: "
-
-func programErrorLine(err error) string {
-	msg := err.Error()
-	for strings.HasPrefix(msg, programLabel) {
-		msg = strings.TrimPrefix(msg, programLabel)
-	}
-	return programLabel + msg
-}
-
-var errScreenshotDownload = errors.New("screenshot response routed to downloader")
-
-type screenshotDownloadError struct{ dd downloadDone }
-
-func (e screenshotDownloadError) Error() string {
-	return fmt.Sprintf("goosie: no screenshot for %s: the response was routed to the downloader (%s), saved to %s; nothing to paint", e.dd.url, e.dd.trigger(), e.dd.path)
-}
-
-func (e screenshotDownloadError) Unwrap() error { return errScreenshotDownload }
-
-func exitCodeFor(err error) int {
-	switch {
-	case errors.Is(err, errUsage):
-		return 2
-	case errors.Is(err, errScreenshotDownload):
-		return 3
-	default:
-		return 1
-	}
 }
 
 func main() {
@@ -952,7 +717,7 @@ func run(args []string) (runErr error) {
 			}, f.zoom, backend)
 			seq.setScroll(seqScroll{
 				Screens: c.seqScrollScreens,
-				Screen:  func() int32 { return scrollScreenHeight(f.sched.Viewport().Size.H) },
+				Screen:  func() int32 { return browser.ScrollScreenHeight(f.sched.Viewport().Size.H) },
 				Scroll: func(dy int32) {
 					vp := f.sched.Viewport()
 					vp.Offset.Y += dy

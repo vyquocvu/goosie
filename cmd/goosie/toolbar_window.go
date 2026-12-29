@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"strconv"
 	"strings"
 	"sync"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/vyquocvu/goosie/internal/ax"
 	"github.com/vyquocvu/goosie/internal/bookmarks"
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/platform"
 	"github.com/vyquocvu/goosie/internal/raster"
@@ -210,22 +210,11 @@ func (cw *chromeWindow) SetAccessibility(nodes []ax.Node) {
 		return
 	}
 	if offset := cw.chromeHeight() / cw.sc(); offset > 0 {
-		nodes = shiftAccessibilityY(nodes, float32(offset))
+		nodes = browser.ShiftAccessibilityY(nodes, float32(offset))
 	}
 	combined := cw.accessibilityChrome()
 	combined = append(combined, nodes...)
 	aw.SetAccessibility(combined)
-}
-
-func shiftAccessibilityY(nodes []ax.Node, dy float32) []ax.Node {
-	out := make([]ax.Node, len(nodes))
-	for i, node := range nodes {
-		node.Y0 += dy
-		node.Y1 += dy
-		node.Children = shiftAccessibilityY(node.Children, dy)
-		out[i] = node
-	}
-	return out
 }
 
 func (cw *chromeWindow) accessibilityChrome() []ax.Node {
@@ -306,7 +295,7 @@ func (cw *chromeWindow) accessibilityChrome() []ax.Node {
 	toolY := int32(tabs.TabBarHeight)
 	toolChildren := make([]ax.Node, 0, 6)
 	appendTool := func(role ax.Role, id, label, value string, r frame.Rect, disabled, addressBar bool) {
-		r, visible := clip(translateAxRect(r, toolY), width)
+		r, visible := clip(browser.TranslateAxRect(r, toolY), width)
 		if !visible {
 			return
 		}
@@ -322,7 +311,7 @@ func (cw *chromeWindow) accessibilityChrome() []ax.Node {
 		reloadLabel = "Stop loading"
 	}
 	appendTool(ax.RoleButton, "goosie.reload", reloadLabel, "", toolbar.ButtonRect(toolbar.ButtonReload, width), false, false)
-	if addressRect, visible := clip(translateAxRect(toolbar.AddressBarRect(width), toolY), width); visible {
+	if addressRect, visible := clip(browser.TranslateAxRect(toolbar.AddressBarRect(width), toolY), width); visible {
 		label := "Address and search"
 		if findActive {
 			label = "Find in page"
@@ -344,12 +333,6 @@ func (cw *chromeWindow) accessibilityChrome() []ax.Node {
 	roots = append(roots, ax.Node{Role: ax.RoleGroup, ID: "goosie.toolbar", Label: "Browser toolbar",
 		X0: 0, Y0: float32(toolY), X1: float32(width), Y1: float32(toolY + toolbar.ToolbarHeight), Children: toolChildren})
 	return roots
-}
-
-func translateAxRect(r frame.Rect, dy int32) frame.Rect {
-	r.Y0 += dy
-	r.Y1 += dy
-	return r
 }
 
 func (cw *chromeWindow) isStandalone() bool {
@@ -375,7 +358,7 @@ func (cw *chromeWindow) chromeHeight() int32 {
 
 func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	chromeH := cw.chromeHeight()
-	contentFull := damageCovers(buf.Bounds(), damage)
+	contentFull := browser.DamageCovers(buf.Bounds(), damage)
 	if cw.fullscreen || cw.isStandalone() {
 		if cw.outBitmap == nil || cw.outBitmap.W != buf.W || cw.outBitmap.H != buf.H {
 			nb := frame.NewBitmap(buf.W, buf.H)
@@ -435,7 +418,7 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	cw.setPresentedSize(int32(buf.W), outH)
 	out := cw.outBitmap
 	chromeHeightChanged := cw.lastChromeH != chromeH
-	chromeChanged := outResized || chromeHeightChanged || !bitmapRegionEqual(cw.chromeBitmap, out, chromeH)
+	chromeChanged := outResized || chromeHeightChanged || !browser.BitmapRegionEqual(cw.chromeBitmap, out, chromeH)
 	fullCopy := outResized || chromeHeightChanged || contentFull
 
 	if fullCopy || chromeChanged {
@@ -444,10 +427,10 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 		}
 	}
 	if fullCopy {
-		copyBitmapRegion(out, buf, buf.Bounds(), chromeH)
+		browser.CopyBitmapRegion(out, buf, buf.Bounds(), chromeH)
 	} else {
 		for _, r := range damage {
-			copyBitmapRegion(out, buf, r, chromeH)
+			browser.CopyBitmapRegion(out, buf, r, chromeH)
 		}
 	}
 
@@ -490,68 +473,6 @@ func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	}
 	cw.lastChromeH = chromeH
 	return cw.Window.Present(out, merged)
-}
-
-func damageCovers(bounds frame.Rect, damage []frame.Rect) bool {
-	for _, r := range damage {
-		if r.X0 <= bounds.X0 && r.Y0 <= bounds.Y0 && r.X1 >= bounds.X1 && r.Y1 >= bounds.Y1 {
-			return true
-		}
-	}
-	return false
-}
-
-func bitmapRegionEqual(a, b *frame.Bitmap, rows int32) bool {
-	if a == nil || b == nil || a.W != b.W || rows < 0 || rows > int32(a.H) || rows > int32(b.H) {
-		return false
-	}
-	rowBytes := int(a.W) * 4
-	for y := 0; y < int(rows); y++ {
-		aStart := y * a.Stride
-		bStart := y * b.Stride
-		if !bytes.Equal(a.RGBA[aStart:aStart+rowBytes], b.RGBA[bStart:bStart+rowBytes]) {
-			return false
-		}
-	}
-	return true
-}
-
-func copyBitmapRegion(dst, src *frame.Bitmap, r frame.Rect, dy int32) {
-	if dst == nil || src == nil || r.Empty() {
-		return
-	}
-	x0, y0 := r.X0, r.Y0
-	x1, y1 := r.X1, r.Y1
-	if x0 < 0 {
-		x0 = 0
-	}
-	if y0 < 0 {
-		y0 = 0
-	}
-	if x1 > int32(src.W) {
-		x1 = int32(src.W)
-	}
-	if x1 > int32(dst.W) {
-		x1 = int32(dst.W)
-	}
-	if y1 > int32(src.H) {
-		y1 = int32(src.H)
-	}
-	if y0+dy < 0 {
-		y0 = -dy
-	}
-	if y1+dy > int32(dst.H) {
-		y1 = int32(dst.H) - dy
-	}
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	rowBytes := int(x1-x0) * 4
-	for y := y0; y < y1; y++ {
-		srcStart := int(y)*src.Stride + int(x0)*4
-		dstStart := int(y+dy)*dst.Stride + int(x0)*4
-		copy(dst.RGBA[dstStart:dstStart+rowBytes], src.RGBA[srcStart:srcStart+rowBytes])
-	}
 }
 
 func (cw *chromeWindow) Events() <-chan surface.Event {
@@ -900,7 +821,7 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 			cw.toggleFullscreen()
 			return true
 		}
-		if cw.toolbar.GetFocus() == toolbar.FocusAddress && addressEditKey(ev.Key, ev.Mods) {
+		if cw.toolbar.GetFocus() == toolbar.FocusAddress && browser.AddressEditKey(ev.Key, ev.Mods&surface.ModCommand != 0, ev.Mods&surface.ModControl != 0) {
 			cw.toolbar.HandleKeyEvent(ev.Key, ev.Mods)
 			cw.notifyAccessibilityChanged()
 			return true
@@ -1148,195 +1069,164 @@ func (cw *chromeWindow) handleTabBarRelease(pos frame.Point) {
 }
 
 func (cw *chromeWindow) handleTabShortcut(key rune, mods surface.KeyMod) bool {
-	cmd := mods&surface.ModCommand != 0
-	if !cmd {
-		return false
+	findActive := false
+	if cw.toolbar != nil {
+		findActive, _, _ = cw.toolbar.FindCounts()
 	}
-	shift := mods&surface.ModShift != 0
-
-	switch {
-	case key == 'l' || key == 'L':
-		if cw.toolbar != nil {
-			cw.toolbar.FocusURL()
-			cw.SetIME(false)
-			cw.notifyAccessibilityChanged()
-			return true
-		}
-	case key == 't' || key == 'T':
-		if shift {
-			if cw.onReopenTab != nil {
-				cw.onReopenTab()
-				return true
-			}
-		} else if cw.onNewTab != nil {
+	var tabList []*tabs.Tab
+	tabCount, activeIndex := 0, 0
+	if cw.tabMgr != nil {
+		tabList = cw.tabMgr.Tabs()
+		tabCount = len(tabList)
+		activeIndex = cw.tabMgr.ActiveIndex()
+	}
+	action, arg := browser.TabShortcutAction(key, mods&surface.ModCommand != 0, mods&surface.ModShift != 0, mods&surface.ModOption != 0, cw.toolbar != nil, findActive, tabCount, activeIndex)
+	switch action {
+	case browser.TabShortcutFocusAddress:
+		cw.toolbar.FocusURL()
+		cw.SetIME(false)
+		cw.notifyAccessibilityChanged()
+		return true
+	case browser.TabShortcutNewTab:
+		if cw.onNewTab != nil {
 			cw.onNewTab()
 			return true
 		}
-	case (key == 'n' || key == 'N') && shift:
-		if cw.onNewIncognitoTab != nil {
-			cw.onNewIncognitoTab()
+	case browser.TabShortcutReopenTab:
+		if cw.onReopenTab != nil {
+			cw.onReopenTab()
 			return true
 		}
-	case (key == 'n' || key == 'N') && !shift:
+	case browser.TabShortcutNewWindow:
 		if cw.onNewWindow != nil {
 			cw.onNewWindow()
 			return true
 		}
-	case key == 'p' || key == 'P':
-		if shift {
-			if cw.onNewIncognitoTab != nil {
-				cw.onNewIncognitoTab()
-				return true
-			}
-		} else {
-			if cw.onPrintPDF != nil {
-				cw.onPrintPDF()
-				return true
-			}
+	case browser.TabShortcutNewIncognitoTab:
+		if cw.onNewIncognitoTab != nil {
+			cw.onNewIncognitoTab()
+			return true
 		}
-	case (key == 'b' || key == 'B') && shift:
+	case browser.TabShortcutPrintPDF:
+		if cw.onPrintPDF != nil {
+			cw.onPrintPDF()
+			return true
+		}
+	case browser.TabShortcutToggleBookmarksBar:
 		cw.toggleBookmarksBar()
 		return true
-	case key == 'f' || key == 'F':
-		if shift {
-			cw.toggleFullscreen()
-			return true
-		}
-		if cw.toolbar != nil {
-			cw.toolbar.OpenFind()
-			cw.SetIME(false)
-			cw.notifyAccessibilityChanged()
-			return true
-		}
-	case key == 'g' || key == 'G':
-		if cw.toolbar == nil {
-			return false
-		}
-		if active, _, _ := cw.toolbar.FindCounts(); active {
-			cw.toolbar.StepFind(shift)
-			return true
-		}
+	case browser.TabShortcutToggleFullscreen:
+		cw.toggleFullscreen()
+		return true
+	case browser.TabShortcutOpenFind:
 		cw.toolbar.OpenFind()
 		cw.SetIME(false)
 		cw.notifyAccessibilityChanged()
-		if shift {
+		return true
+	case browser.TabShortcutFindStep:
+		cw.toolbar.StepFind(arg != 0)
+		return true
+	case browser.TabShortcutFindOpen:
+		cw.toolbar.OpenFind()
+		cw.SetIME(false)
+		cw.notifyAccessibilityChanged()
+		if arg != 0 {
 			cw.toolbar.StepFind(true)
 		}
 		return true
-	case (key == 'm' || key == 'M') && shift:
+	case browser.TabShortcutDeviceEmulation:
 		if cw.onDeviceEmulation != nil {
 			cw.onDeviceEmulation()
 			return true
 		}
-
-	case key == 'd' || key == 'D':
-		if shift {
-			if cw.onDuplicateTab != nil {
-				cw.onDuplicateTab()
-				return true
-			}
-		} else if cw.onBookmark != nil {
+	case browser.TabShortcutDuplicateTab:
+		if cw.onDuplicateTab != nil {
+			cw.onDuplicateTab()
+			return true
+		}
+	case browser.TabShortcutBookmarkPage:
+		if cw.onBookmark != nil {
 			cw.onBookmark()
 			return true
 		}
-	case key == 'r' || key == 'R':
-		if shift {
-			if cw.onReaderMode != nil {
-				cw.onReaderMode()
-				return true
-			}
-		} else if cw.onReload != nil {
+	case browser.TabShortcutReaderMode:
+		if cw.onReaderMode != nil {
+			cw.onReaderMode()
+			return true
+		}
+	case browser.TabShortcutReload:
+		if cw.onReload != nil {
 			cw.onReload()
 			return true
 		}
-	case (key == 'i' || key == 'I') && (mods&surface.ModOption != 0):
+	case browser.TabShortcutInspect:
 		if cw.onInspect != nil {
 			cw.onInspect()
 			return true
 		}
-	case (key == 'u' || key == 'U') && (mods&surface.ModOption != 0):
+	case browser.TabShortcutViewSource:
 		if cw.onViewSource != nil {
 			cw.onViewSource()
 			return true
 		}
-	case (key == 'b' || key == 'B') && (mods&surface.ModOption != 0):
+	case browser.TabShortcutOpenBookmarks:
 		if cw.onBookmarks != nil {
 			cw.onBookmarks()
 			return true
 		}
-	case key == 'y' || key == 'Y':
+	case browser.TabShortcutHistory:
 		if cw.onHistory != nil {
 			cw.onHistory()
 			return true
 		}
-	case key == 'j' || key == 'J':
+	case browser.TabShortcutDownloads:
 		if cw.onDownloads != nil {
 			cw.onDownloads()
 			return true
 		}
-	case key == ',':
+	case browser.TabShortcutSettings:
 		if cw.onSettings != nil {
 			cw.onSettings()
 			return true
 		}
-	case key == 'c' || key == 'C':
+	case browser.TabShortcutCopy:
 		if cw.onCopy != nil && cw.onCopy() {
 			return true
 		}
-	case key == 'w' || key == 'W':
-		active := cw.tabMgr.Active()
-		if active != nil && cw.onCloseTab != nil {
-			cw.onCloseTab(active.ID())
-			return true
+	case browser.TabShortcutCloseActiveTab:
+		if cw.tabMgr != nil {
+			if active := cw.tabMgr.Active(); active != nil && cw.onCloseTab != nil {
+				cw.onCloseTab(active.ID())
+				return true
+			}
 		}
-	case key == '\t':
-		tabList := cw.tabMgr.Tabs()
-		if len(tabList) <= 1 {
-			return true
-		}
-		idx := cw.tabMgr.ActiveIndex()
-		if shift {
-			idx = (idx - 1 + len(tabList)) % len(tabList)
-		} else {
-			idx = (idx + 1) % len(tabList)
-		}
+	case browser.TabShortcutSwitchTabCycle:
 		if cw.onSwitch != nil {
-			cw.onSwitch(tabList[idx].ID())
+			cw.onSwitch(tabList[arg].ID())
 		}
 		return true
-	case key >= '1' && key <= '9':
-		tabList := cw.tabMgr.Tabs()
-		n := int(key - '1')
-		if n < len(tabList) && cw.onSwitch != nil {
-			cw.onSwitch(tabList[n].ID())
+	case browser.TabShortcutSwitchTabNumber:
+		if cw.onSwitch != nil {
+			cw.onSwitch(tabList[arg].ID())
 			return true
 		}
-	case key == '=' || key == '+':
+	case browser.TabShortcutConsumeNoop:
+		return true
+	case browser.TabShortcutZoomIn:
 		if cw.onZoom != nil {
 			cw.onZoom(zoomStep)
 			return true
 		}
-	case key == '-':
+	case browser.TabShortcutZoomOut:
 		if cw.onZoom != nil {
 			cw.onZoom(-zoomStep)
 			return true
 		}
-	case key == '0':
+	case browser.TabShortcutZoomReset:
 		if cw.onZoom != nil {
 			cw.onZoom(0)
 			return true
 		}
-	}
-	return false
-}
-
-func addressEditKey(key rune, mods surface.KeyMod) bool {
-	if mods&(surface.ModCommand|surface.ModControl) == 0 {
-		return false
-	}
-	switch key {
-	case 'a', 'A', 'c', 'C', 'v', 'V', 'x', 'X', 'z', 'Z', 'y', 'Y':
-		return true
 	}
 	return false
 }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/history"
@@ -69,7 +70,7 @@ func formatResubmitPageHTML(target string, req toolbar.Request) string {
       </p>
       <p style="color:#5f6368;font-size:13px;">Cancel leaves the page you were reading unchanged.</p>
     </div>`, shown, html.EscapeString(method))
-	return internalPageTemplate("", resubmitPageTitle, body)
+	return browser.PageTemplate("", resubmitPageTitle, body)
 }
 
 func (f *framePath) buildResubmitPage(target string, req toolbar.Request) (*frame.Layer, *engine.Session, frame.Color) {

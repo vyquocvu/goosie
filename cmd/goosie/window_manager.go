@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/platform"
 	"github.com/vyquocvu/goosie/internal/session"
 )
@@ -222,7 +223,7 @@ func (m *windowManager) start() error {
 		fmt.Fprintf(os.Stderr, "goosie: session: %v\n", err)
 		return nil
 	}
-	windows := sessionWindowStates(st)
+	windows := browser.SessionWindowStates(st)
 	if len(windows) <= 1 {
 		return nil
 	}
