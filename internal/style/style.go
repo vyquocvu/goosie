@@ -397,6 +397,7 @@ type ComputedStyle struct {
 	Transform                []css.TransformFunc
 	BackfaceVisibility       string
 	TransformStyle           string
+	Perspective              string
 	Filter                   []css.FilterFunc
 	BackdropFilter           []css.FilterFunc
 	Quotes                   []string
@@ -721,7 +722,7 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 	if s == nil {
 		return false
 	}
-	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
+	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 || (s.Perspective != "" && s.Perspective != "none") {
 		return true
 	}
 	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
@@ -7082,6 +7083,16 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "flat", "preserve-3d":
 			cs.TransformStyle = strings.ToLower(strings.TrimSpace(value))
+		}
+	case "perspective":
+		v := strings.TrimSpace(value)
+		lower := strings.ToLower(v)
+		if lower == "none" {
+			cs.Perspective = "none"
+		} else if lower == "0" {
+			cs.Perspective = "0px"
+		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
+			cs.Perspective = v
 		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)

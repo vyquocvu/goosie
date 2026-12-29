@@ -185,6 +185,13 @@ func evalSupportsProperty(prop, val string) bool {
 	case "transform-style":
 		lower := strings.ToLower(val)
 		return lower == "flat" || lower == "preserve-3d" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer"
+	case "perspective":
+		lower := strings.ToLower(val)
+		if lower == "none" || lower == "0" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" || strings.HasPrefix(lower, "calc(") {
+			return true
+		}
+		p := css.ParseValue(val)
+		return p.Type == css.ValueLength && p.Num >= 0
 	}
 	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",

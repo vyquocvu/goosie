@@ -976,6 +976,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("backface-visibility", defaultKeyword(cs.BackfaceVisibility, "visible"))
 	put("transform-style", defaultKeyword(cs.TransformStyle, "flat"))
+	put("perspective", defaultKeyword(cs.Perspective, "none"))
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
@@ -6178,6 +6179,11 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
 		}
+	case "perspective":
+		if strings.TrimSpace(value) == "0" {
+			return "0px", true
+		}
+		return strings.TrimSpace(value), true
 	case "flex-wrap":
 		if canonical, ok := canonicalFlexWrap(value); ok {
 			return canonical, true
@@ -6490,6 +6496,17 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		default:
 			return false
 		}
+	}
+	if prop == "perspective" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		lower := strings.ToLower(strings.TrimSpace(value))
+		if lower == "none" || lower == "0" || strings.HasPrefix(lower, "calc(") {
+			return true
+		}
+		p := css.ParseValue(value)
+		return p.Type == css.ValueLength && p.Num >= 0
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
 	if (strings.HasSuffix(prop, "color") && prop != "border-color") || prop == "color" {
