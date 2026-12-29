@@ -83,6 +83,24 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return r.wrapNode(retargetShadowActiveElement(active, host, root))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.shadowRootProto.Set("getRootNode", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Null()
+		}
+		composed := false
+		if len(call.Arguments) > 0 {
+			if obj, ok := call.Arguments[0].(*goja.Object); ok {
+				if v := obj.Get("composed"); v != nil {
+					composed = v.ToBoolean()
+				}
+			}
+		}
+		if !composed {
+			return call.This
+		}
+		return r.wrapNode(r.getRootNode(host, true))
+	})
 	_ = r.shadowRootProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		rootNode, root := r.shadowRootFromValue(call.This)
 		if rootNode == nil || root == nil || len(call.Arguments) == 0 {
