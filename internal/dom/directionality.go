@@ -153,6 +153,9 @@ func (n *Node) AssignedNodes() []*Node {
 	}
 	var assigned []*Node
 	for child := host.FirstChild; child != nil; child = child.NextSibling {
+		if !child.Element() && child.Type != NodeText {
+			continue
+		}
 		childName := ""
 		if child.Element() {
 			childName, _ = child.NullAttribute("slot")
