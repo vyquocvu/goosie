@@ -80,12 +80,12 @@ func TestDynamicImportModuleExecutesAfterTick(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	s := &Session{jsRT: rt, scriptFetch: func(base, target string) ([]byte, error) {
+	s := &Session{scriptRuntimeState: scriptRuntimeState{jsRT: rt}, scriptSourceState: scriptSourceState{scriptFetch: func(base, target string) ([]byte, error) {
 		if target != "https://example.test/chunk.js" {
 			t.Fatalf("unexpected module fetch base=%q url=%q", base, target)
 		}
 		return []byte(`export const msg = "chunked";`), nil
-	}}
+	}}}
 	graphBytes, moduleCount := 0, 0
 	err = s.executeDefaultImportModule(rt, `import("./chunk.js").then(function(m){ window.chunkMsg = m.msg; });`, "https://example.test/runtime.js", "runtime.js", time.Now().Add(time.Second), &graphBytes, &moduleCount)
 	if err != nil {
@@ -103,12 +103,12 @@ func TestModuleScriptSupportsNamedExportSyntax(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	s := &Session{jsRT: rt, scriptFetch: func(base, target string) ([]byte, error) {
+	s := &Session{scriptRuntimeState: scriptRuntimeState{jsRT: rt}, scriptSourceState: scriptSourceState{scriptFetch: func(base, target string) ([]byte, error) {
 		if target != "https://example.test/a.js" {
 			t.Fatalf("unexpected module fetch %q", target)
 		}
 		return []byte(`export const answer = 42;`), nil
-	}}
+	}}}
 	graphBytes, moduleCount := 0, 0
 	deadline := time.Now().Add(time.Second)
 	if err := s.executeDefaultImportModule(rt, `import { answer } from "./a.js"; window.moduleAnswer = answer;`, "https://example.test/main.js", "main.js", deadline, &graphBytes, &moduleCount); err != nil {

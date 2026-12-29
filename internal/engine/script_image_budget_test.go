@@ -8,7 +8,7 @@ import (
 )
 
 func TestScriptImageBudgetResetsBetweenWaves(t *testing.T) {
-	s := &Session{sub: &subBudget{}}
+	s := &Session{styleCacheState: styleCacheState{sub: &subBudget{}}}
 	if !s.beginScriptImage() {
 		t.Fatal("first attempt refused on an empty wave")
 	}

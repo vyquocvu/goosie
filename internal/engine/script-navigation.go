@@ -1,46 +1,57 @@
 package engine
 
-import "github.com/vyquocvu/goosie/internal/js"
+import (
+	"sync"
+
+	"github.com/vyquocvu/goosie/internal/js"
+)
 
 const maxPendingNavigations = 64
 
 const maxPendingNavigationStateBytes = js.MaxHistoryStateBytes
 
+type navigationState struct {
+	mu           sync.Mutex
+	pending      []js.NavigationRequest
+	pendingBytes int
+	closed       bool
+}
+
 func (s *Session) queueScriptNavigation(request js.NavigationRequest) {
-	s.navigationMu.Lock()
-	defer s.navigationMu.Unlock()
-	if s.navigationClosed || len(s.pendingNavigations) >= maxPendingNavigations {
+	s.navigation.mu.Lock()
+	defer s.navigation.mu.Unlock()
+	if s.navigation.closed || len(s.navigation.pending) >= maxPendingNavigations {
 		return
 	}
 	stateLen := len(request.State)
-	if s.pendingNavigationBytes+stateLen > maxPendingNavigationStateBytes {
+	if s.navigation.pendingBytes+stateLen > maxPendingNavigationStateBytes {
 		return
 	}
 	request.State = append([]byte(nil), request.State...)
-	s.pendingNavigations = append(s.pendingNavigations, request)
-	s.pendingNavigationBytes += stateLen
+	s.navigation.pending = append(s.navigation.pending, request)
+	s.navigation.pendingBytes += stateLen
 }
 
 func (s *Session) PopNavigation() (js.NavigationRequest, bool) {
-	s.navigationMu.Lock()
-	defer s.navigationMu.Unlock()
-	if s.navigationClosed || len(s.pendingNavigations) == 0 {
+	s.navigation.mu.Lock()
+	defer s.navigation.mu.Unlock()
+	if s.navigation.closed || len(s.navigation.pending) == 0 {
 		return js.NavigationRequest{}, false
 	}
-	request := s.pendingNavigations[0]
-	s.pendingNavigations[0] = js.NavigationRequest{}
-	s.pendingNavigations = s.pendingNavigations[1:]
-	s.pendingNavigationBytes -= len(request.State)
+	request := s.navigation.pending[0]
+	s.navigation.pending[0] = js.NavigationRequest{}
+	s.navigation.pending = s.navigation.pending[1:]
+	s.navigation.pendingBytes -= len(request.State)
 	return request, true
 }
 
 func (s *Session) closeScriptNavigations() {
-	s.navigationMu.Lock()
-	s.navigationClosed = true
-	clear(s.pendingNavigations)
-	s.pendingNavigations = nil
-	s.pendingNavigationBytes = 0
-	s.navigationMu.Unlock()
+	s.navigation.mu.Lock()
+	s.navigation.closed = true
+	clear(s.navigation.pending)
+	s.navigation.pending = nil
+	s.navigation.pendingBytes = 0
+	s.navigation.mu.Unlock()
 }
 
 func (s *Session) SetHistorySnapshot(urls []string, states [][]byte, index int) {
