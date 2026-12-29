@@ -9,7 +9,7 @@ import (
 func wordWithText(arena *layout.Arena, text string) *layout.Object {
 	for i := range arena.Objects {
 		obj := &arena.Objects[i]
-		if obj.Node != nil && obj.Node.Text() && obj.Node.DataContent == text {
+		if obj.Node != nil && obj.Node.Text() && obj.TextContent() == text {
 			return obj
 		}
 	}

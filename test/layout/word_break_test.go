@@ -47,7 +47,7 @@ func TestTextTransformFullWidth(t *testing.T) {
 	for i := range sess.Arena.Objects {
 		obj := &sess.Arena.Objects[i]
 		if obj.Node != nil && obj.Node.Text() {
-			for _, r := range obj.Node.DataContent {
+			for _, r := range obj.TextContent() {
 				if r == 0xFF41 || r == 0xFF01 {
 					foundFullWidth = true
 					break

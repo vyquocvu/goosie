@@ -252,9 +252,12 @@ func (r *Runtime) installNodeTreeMethods() {
 		return goja.Undefined()
 	})
 	_ = r.nodeProto.Set("isEqualNode", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(r.vm.NewTypeError("Failed to execute 'isEqualNode' on 'Node': 1 argument required, but only 0 present."))
+		}
 		this := r.getNode(call.This)
-		if this == nil || len(call.Arguments) == 0 {
-			return r.vm.ToValue(this == nil && (len(call.Arguments) == 0 || goja.IsNull(call.Arguments[0])))
+		if this == nil {
+			return r.vm.ToValue(goja.IsNull(call.Arguments[0]))
 		}
 		return r.vm.ToValue(nodesEqual(this, r.getNode(call.Arguments[0])))
 	})
@@ -297,7 +300,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'lookupNamespaceURI' on 'Node': 1 argument required, but only 0 present."))
 		}
 		prefix := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
@@ -325,7 +328,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("lookupPrefix", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'lookupPrefix' on 'Node': 1 argument required, but only 0 present."))
 		}
 		ns := call.Arguments[0].String()
 		if ns == "" {
@@ -353,7 +356,7 @@ func (r *Runtime) installNodeTreeMethods() {
 	})
 	_ = r.nodeProto.Set("isDefaultNamespace", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return r.vm.ToValue(false)
+			panic(r.vm.NewTypeError("Failed to execute 'isDefaultNamespace' on 'Node': 1 argument required, but only 0 present."))
 		}
 		ns := ""
 		if v := call.Arguments[0]; !goja.IsUndefined(v) && !goja.IsNull(v) {
@@ -1048,13 +1051,7 @@ func (r *Runtime) jsAfter(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	}
 
-	for _, node := range inserted {
-		for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
-			if ancestor == node {
-				panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
-			}
-		}
-	}
+	r.requireNoAncestorInsertion(parent, inserted)
 
 	fragment := doc.NewDocumentFragment()
 	reference := target.NextSibling
@@ -1124,6 +1121,7 @@ func (r *Runtime) jsBefore(call goja.FunctionCall) goja.Value {
 	if len(inserted) == 0 {
 		return goja.Undefined()
 	}
+	r.requireNoAncestorInsertion(parent, inserted)
 	fragment := doc.NewDocumentFragment()
 	oldDocuments := captureOwnerDocuments(inserted)
 	wasConnected := captureConnectedState(inserted)
@@ -1311,6 +1309,12 @@ func (r *Runtime) jsReplaceChild(call goja.FunctionCall) goja.Value {
 
 func (r *Runtime) requireNoAncestorInsertion(parent *dom.Node, inserted []*dom.Node) {
 	for _, node := range inserted {
+		if node == nil {
+			continue
+		}
+		if node.Type == dom.NodeDocument || (parent.Type != dom.NodeDocument && node.Type == dom.NodeDoctype) {
+			panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
+		}
 		for ancestor := parent; ancestor != nil; ancestor = ancestor.Parent {
 			if ancestor == node {
 				panic(r.domError("HierarchyRequestError", "The node cannot be inserted at this position."))
@@ -1489,7 +1493,17 @@ func (r *Runtime) cloneDocumentWrapper(source, cloneNode *dom.Node) *dom.Documen
 
 func (r *Runtime) jsContains(call goja.FunctionCall) goja.Value {
 	node := r.getNode(call.This)
-	other := r.getNode(call.Argument(0))
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'contains' on 'Node': 1 argument required, but only 0 present."))
+	}
+	arg := call.Arguments[0]
+	if arg == nil || goja.IsNull(arg) || goja.IsUndefined(arg) {
+		return r.vm.ToValue(false)
+	}
+	other := r.getNode(arg)
+	if other == nil {
+		panic(r.vm.NewTypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'."))
+	}
 	return r.vm.ToValue(node.Contains(other))
 }
 

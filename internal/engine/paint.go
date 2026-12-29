@@ -36,7 +36,7 @@ func (s *Session) Paint(scale float32) *paint.List {
 	capHint := 0
 	if s.Arena != nil {
 		if n := len(s.Arena.Objects); n > 0 {
-			capHint = n*4/5 + 32
+			capHint = n/2 + 32
 		}
 	}
 	list := paint.NewList(capHint)

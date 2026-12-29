@@ -117,7 +117,7 @@ func layoutRefsOf(s *style.ComputedStyle) layoutStyleRefs {
 		CounterSet:       s.CounterSet,
 		CounterIncrement: s.CounterIncrement,
 		Quotes:           s.Quotes,
-		Animations:       s.Animations,
+		Animations:       s.AnimationList(),
 		WidthCalc:        s.WidthCalc,
 		HeightCalc:       s.HeightCalc,
 		MinWidthCalc:     s.MinWidthCalc,
@@ -178,6 +178,12 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 	if s == nil {
 		return layoutStyleKey{}
 	}
+	var anchorName, positionAnchor, positionArea, topAnchor, rightAnchor, bottomAnchor, leftAnchor, widthAnchor, heightAnchor, viewTransitionName string
+	if s.Rare != nil {
+		anchorName, positionAnchor, positionArea = s.Rare.AnchorName, s.Rare.PositionAnchor, s.Rare.PositionArea
+		topAnchor, rightAnchor, bottomAnchor, leftAnchor = s.Rare.TopAnchor, s.Rare.RightAnchor, s.Rare.BottomAnchor, s.Rare.LeftAnchor
+		widthAnchor, heightAnchor, viewTransitionName = s.Rare.WidthAnchor, s.Rare.HeightAnchor, s.Rare.ViewTransitionName
+	}
 	return layoutStyleKey{
 		Display: uint8(s.Display), Position: uint8(s.Position), Float: uint8(s.Float), Clear: uint8(s.Clear),
 		FlowRoot: s.FlowRoot,
@@ -185,10 +191,10 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		Overflow: uint8(s.Overflow), OverflowX: uint8(s.OverflowX), OverflowY: uint8(s.OverflowY), BoxSizing: uint8(s.BoxSizing),
 		Visibility: s.Visibility, ContentVisibility: s.ContentVisibility,
 		ContainIntrinsicWidth: s.ContainIntrinsicWidth, ContainIntrinsicHeight: s.ContainIntrinsicHeight,
-		AnchorName: s.AnchorName, PositionAnchor: s.PositionAnchor, PositionAnchorNodeID: s.PositionAnchorNodeID, PositionArea: s.PositionArea,
-		TopAnchor: s.TopAnchor, RightAnchor: s.RightAnchor,
-		BottomAnchor: s.BottomAnchor, LeftAnchor: s.LeftAnchor, WidthAnchor: s.WidthAnchor, HeightAnchor: s.HeightAnchor,
-		TextWrap: s.TextWrap, ViewTransitionName: s.ViewTransitionName, ShapeOutside: s.ShapeOutside,
+		AnchorName: anchorName, PositionAnchor: positionAnchor, PositionAnchorNodeID: s.PositionAnchorNodeID, PositionArea: positionArea,
+		TopAnchor: topAnchor, RightAnchor: rightAnchor,
+		BottomAnchor: bottomAnchor, LeftAnchor: leftAnchor, WidthAnchor: widthAnchor, HeightAnchor: heightAnchor,
+		TextWrap: s.TextWrap, ViewTransitionName: viewTransitionName, ShapeOutside: s.ShapeOutside,
 		LineClamp: s.LineClamp, ShapeMargin: s.ShapeMargin,
 		Width: s.Width, Height: s.Height, MinWidth: s.MinWidth, MinHeight: s.MinHeight, MaxWidth: s.MaxWidth, MaxHeight: s.MaxHeight,
 		WidthStretch: s.WidthStretch, HeightStretch: s.HeightStretch,
@@ -199,7 +205,7 @@ func makeLayoutStyleKey(s *style.ComputedStyle) layoutStyleKey {
 		BorderTopWidth: s.BorderTopWidth, BorderRightWidth: s.BorderRightWidth,
 		BorderBottomWidth: s.BorderBottomWidth, BorderLeftWidth: s.BorderLeftWidth,
 		BorderTopStyle: s.BorderTopStyle, BorderRightStyle: s.BorderRightStyle,
-		BorderBottomStyle: s.BorderBottomStyle, BorderLeftStyle: s.BorderLeftStyle, BorderImage: s.BorderImage,
+		BorderBottomStyle: s.BorderBottomStyle, BorderLeftStyle: s.BorderLeftStyle, BorderImage: s.BorderImageValue(),
 		Top: s.Top, Right: s.Right, Bottom: s.Bottom, Left: s.Left,
 		HasTop: s.HasTop, HasRight: s.HasRight, HasBottom: s.HasBottom, HasLeft: s.HasLeft,
 		FontSlot: s.FontSlot(), FontSize: s.FontSize, LineHeight: s.LineHeight,
@@ -319,10 +325,7 @@ func layoutStyleKeyEqual(a, b *style.ComputedStyle) bool {
 		a.JustifyItems == b.JustifyItems && a.TableLayout == b.TableLayout && a.BorderCollapse == b.BorderCollapse &&
 		a.BorderSpacingH == b.BorderSpacingH && a.BorderSpacingV == b.BorderSpacingV &&
 		a.Content == b.Content && a.AspectRatio == b.AspectRatio && a.LineClamp == b.LineClamp &&
-		a.TextWrap == b.TextWrap && a.ViewTransitionName == b.ViewTransitionName && a.ShapeOutside == b.ShapeOutside && a.ShapeMargin == b.ShapeMargin &&
-		a.AnchorName == b.AnchorName && a.PositionAnchor == b.PositionAnchor && a.PositionAnchorNodeID == b.PositionAnchorNodeID && a.PositionArea == b.PositionArea &&
-		a.TopAnchor == b.TopAnchor && a.RightAnchor == b.RightAnchor && a.BottomAnchor == b.BottomAnchor && a.LeftAnchor == b.LeftAnchor &&
-		a.WidthAnchor == b.WidthAnchor && a.HeightAnchor == b.HeightAnchor &&
+		a.TextWrap == b.TextWrap && rareAnchorFieldsEqual(a.Rare, b.Rare) && a.PositionAnchorNodeID == b.PositionAnchorNodeID && a.ShapeOutside == b.ShapeOutside && a.ShapeMargin == b.ShapeMargin &&
 		a.OffsetPath == b.OffsetPath && a.OffsetRotate == b.OffsetRotate && a.OffsetDistance == b.OffsetDistance &&
 		a.ScrollPaddingTop == b.ScrollPaddingTop && a.ScrollPaddingRight == b.ScrollPaddingRight &&
 		a.ScrollPaddingBottom == b.ScrollPaddingBottom && a.ScrollPaddingLeft == b.ScrollPaddingLeft &&
@@ -332,5 +335,26 @@ func layoutStyleKeyEqual(a, b *style.ComputedStyle) bool {
 		a.AnimationName == b.AnimationName && a.AnimationDuration == b.AnimationDuration && a.AnimationDelay == b.AnimationDelay &&
 		a.AnimationIterCount == b.AnimationIterCount && a.AnimationDirection == b.AnimationDirection &&
 		a.AnimationFillMode == b.AnimationFillMode && a.AnimationTimeline == b.AnimationTimeline &&
-		a.BorderImage == b.BorderImage
+		a.BorderImageValue() == b.BorderImageValue()
+}
+
+func rareAnchorFieldsEqual(a, b *style.RareStyle) bool {
+	if a == b {
+		return true
+	}
+	if a == nil {
+		return b.ViewTransitionName == "" && b.AnchorName == "" && b.PositionAnchor == "" && b.PositionArea == "" &&
+			b.TopAnchor == "" && b.RightAnchor == "" && b.BottomAnchor == "" && b.LeftAnchor == "" &&
+			b.WidthAnchor == "" && b.HeightAnchor == ""
+	}
+	if b == nil {
+		return a.ViewTransitionName == "" && a.AnchorName == "" && a.PositionAnchor == "" && a.PositionArea == "" &&
+			a.TopAnchor == "" && a.RightAnchor == "" && a.BottomAnchor == "" && a.LeftAnchor == "" &&
+			a.WidthAnchor == "" && a.HeightAnchor == ""
+	}
+	return a.ViewTransitionName == b.ViewTransitionName && a.AnchorName == b.AnchorName &&
+		a.PositionAnchor == b.PositionAnchor && a.PositionArea == b.PositionArea &&
+		a.TopAnchor == b.TopAnchor && a.RightAnchor == b.RightAnchor &&
+		a.BottomAnchor == b.BottomAnchor && a.LeftAnchor == b.LeftAnchor &&
+		a.WidthAnchor == b.WidthAnchor && a.HeightAnchor == b.HeightAnchor
 }

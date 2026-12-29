@@ -877,7 +877,7 @@ func inlineVerticalEligible(a *Arena, id ObjectID) bool {
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
-				if strings.ContainsFunc(k.Node.DataContent, isBidiStrongRTL) {
+				if strings.ContainsFunc(k.TextContent(), isBidiStrongRTL) {
 					ok = false
 					return
 				}
@@ -1101,7 +1101,7 @@ func flexVerticalBlockContent(a *Arena, id ObjectID) float32 {
 			continue
 		}
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) == "" {
+			if strings.TrimSpace(k.TextContent()) == "" {
 				continue
 			}
 			return -1
@@ -1282,7 +1282,7 @@ func verticalContentExtents(a *Arena, id ObjectID, genericOnly bool) (float32, f
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
-				text := k.Node.DataContent
+				text := k.TextContent()
 				if k.Style.TextTransform != "" {
 					text = applyTextTransform(text, k.Style.TextTransform)
 				}
@@ -1772,7 +1772,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 		return
 	}
 	if k.Node != nil && k.Node.Text() {
-		text := k.Node.DataContent
+		text := k.TextContent()
 		if k.Style.TextTransform != "" {
 			text = applyTextTransform(text, k.Style.TextTransform)
 		}
@@ -1856,7 +1856,8 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				}
 				if len(words) > 1 {
 					nlID, nlObj := a.Alloc()
-					nlObj.Node = a.allocWordNode(k.Node, "\n")
+					nlObj.Node = k.Node
+					nlObj.SetWordText("\n")
 					nlObj.Style = k.Style
 					nlObj.Parent = a.Get(nodeID).Parent
 					if lastWordID == 0 {
@@ -1908,7 +1909,7 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 				}
 			}
 			wordID := nodeID
-			if len(words) == 1 && k.Node.DataContent == word {
+			if len(words) == 1 && k.TextContent() == word {
 				k.Style = wordStyle
 				k.X, k.Y, k.W, k.H = 0, 0, 0, 0
 				k.Baseline = 0
@@ -1916,10 +1917,10 @@ func collectInline(a *Arena, nodeID ObjectID, lines *[]lineBox, current *lineBox
 			} else {
 				var wordObj *Object
 				wordID, wordObj = a.Alloc()
-				wordNode := a.allocWordNode(k.Node, word)
-				wordObj.Node = wordNode
+				wordObj.Node = k.Node
+				wordObj.SetWordText(word)
 				if a.wordSeq < ^uint16(0) {
-					a.setKey(wordID, NewBoxKey(uint32(wordNode.ID), BoxKindWord, a.wordSeq))
+					a.setKey(wordID, NewBoxKey(uint32(k.Node.ID), BoxKindWord, a.wordSeq))
 					a.wordSeq++
 				}
 				wordObj.Style = wordStyle
@@ -2352,7 +2353,7 @@ func hasInFlowLineBoxes(a *Arena, id ObjectID) bool {
 			return
 		}
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) != "" {
+			if strings.TrimSpace(k.TextContent()) != "" {
 				found = true
 				return
 			}
@@ -2926,7 +2927,7 @@ func applyTakenSoftHyphens(a *Arena, lines []lineBox) {
 		last.w = newW
 		last.text = replaced
 		if obj.Node != nil {
-			obj.Node.DataContent = replaced
+			obj.SetTextContent(replaced)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 func textObject(arena *layout.Arena, text string) *layout.Object {
 	for i := range arena.Objects {
 		o := &arena.Objects[i]
-		if o.Node != nil && o.Node.Text() && o.Node.DataContent == text {
+		if o.Node != nil && o.Node.Text() && o.TextContent() == text {
 			return o
 		}
 	}

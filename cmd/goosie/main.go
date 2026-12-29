@@ -694,6 +694,11 @@ func (f *framePath) openWindow() error {
 			cw.onViewSource = f.viewSourceCurrentTab
 			cw.onDuplicateTab = func() { f.duplicateTab() }
 			cw.onReaderMode = func() { f.toggleReaderMode() }
+			cw.onReload = func() { f.reloadTab() }
+			cw.onHistory = func() { f.navigateTab("goosie://history") }
+			cw.onDownloads = func() { f.navigateTab("goosie://downloads") }
+			cw.onBookmarks = func() { f.navigateTab("goosie://bookmarks") }
+			cw.onSettings = func() { f.navigateTab("goosie://settings") }
 			cw.bookmarks = f.bookmarks
 			cw.onContextMenu = f.handleContextMenu
 			cw.onRightPress = f.rightPress

@@ -16,7 +16,7 @@ func (r *Runtime) setupCSS() {
 
 	cssObj.Set("escape", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
-			return r.vm.ToValue("")
+			panic(r.vm.NewTypeError("Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present."))
 		}
 		s := call.Argument(0).String()
 		return r.vm.ToValue(escapeCSSIdent(s))
@@ -178,6 +178,33 @@ func evalSupportsProperty(prop, val string) bool {
 		return ok
 	case "font":
 		_, ok := css.FontShorthandValue(val)
+		return ok
+	case "backface-visibility":
+		lower := strings.ToLower(val)
+		return lower == "visible" || lower == "hidden" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer"
+	case "transform-style":
+		lower := strings.ToLower(val)
+		return lower == "flat" || lower == "preserve-3d" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer"
+	case "perspective":
+		lower := strings.ToLower(val)
+		if lower == "none" || lower == "0" || lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" || strings.HasPrefix(lower, "calc(") {
+			return true
+		}
+		p := css.ParseValue(val)
+		return p.Type == css.ValueLength && p.Num >= 0
+	case "scale":
+		lower := strings.ToLower(val)
+		if lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" {
+			return true
+		}
+		_, ok := css.ParseScaleProperty(val)
+		return ok
+	case "rotate":
+		lower := strings.ToLower(val)
+		if lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" {
+			return true
+		}
+		_, _, ok := css.ParseRotateProperty(val)
 		return ok
 	}
 	switch prop {

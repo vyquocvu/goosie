@@ -59,8 +59,10 @@ func TestGetComputedStyleReportsTheSessionsOwnResolve(t *testing.T) {
 		{"zero margin is a length", `getComputedStyle(document.getElementById("cascaded")).marginTop`, "0px"},
 		{"inline beats cascade", `getComputedStyle(document.getElementById("cascaded")).color`, "rgb(238, 0, 0)"},
 		{"inline beats cascade by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("color")`, "rgb(238, 0, 0)"},
-		{"unmodelled by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("transform")`, ""},
-		{"unmodelled as property", `typeof getComputedStyle(document.getElementById("cascaded")).transform`, "undefined"},
+		{"initial transform is none", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("transform")`, "none"},
+		{"transform property type", `typeof getComputedStyle(document.getElementById("cascaded")).transform`, "string"},
+		{"unmodelled by name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("text-emphasis")`, ""},
+		{"unmodelled as property", `typeof getComputedStyle(document.getElementById("cascaded")).textEmphasis`, "undefined"},
 		{"unknown name", `getComputedStyle(document.getElementById("cascaded")).getPropertyValue("not-a-property")`, ""},
 	}
 	for _, c := range cases {

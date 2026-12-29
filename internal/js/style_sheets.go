@@ -886,6 +886,9 @@ func styleSheetOwners(doc *dom.Document) []*dom.Node {
 	nodes := make([]*dom.Node, 0, len(candidates))
 	for _, node := range candidates {
 		if node.Data == "style" {
+			if typ := strings.TrimSpace(node.GetAttribute("type")); typ != "" && !strings.EqualFold(typ, "text/css") {
+				continue
+			}
 			nodes = append(nodes, node)
 		} else if _, ok := linkedSheetReference(node); ok {
 			nodes = append(nodes, node)
@@ -924,6 +927,33 @@ func (r *Runtime) installSheetAccessor(p *goja.Object) {
 	_ = p.DefineAccessorProperty("sheet", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		return r.ownerStyleSheet(r.getNode(call.This))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+}
+
+func (r *Runtime) installStyleDisabledAccessor(p *goja.Object) {
+	_ = p.DefineAccessorProperty("disabled", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		sheet := r.ownerStyleSheet(node)
+		if sheet == nil || goja.IsNull(sheet) {
+			return r.vm.ToValue(false)
+		}
+		return r.vm.ToValue(r.sheetDisabled[node] || r.sheetRuleView(node).disabled)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		sheet := r.ownerStyleSheet(node)
+		if sheet == nil || goja.IsNull(sheet) {
+			return goja.Undefined()
+		}
+		disabled := call.Argument(0).ToBoolean()
+		if r.sheetDisabled == nil {
+			r.sheetDisabled = make(map[*dom.Node]bool)
+		}
+		if r.sheetDisabled[node] != disabled {
+			r.sheetDisabled[node] = disabled
+			r.markCSSOMDirty()
+			r.notifyMutation()
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (r *Runtime) ownerStyleSheet(node *dom.Node) goja.Value {
@@ -1135,6 +1165,16 @@ func cssomMediaSegment(piece string) *css.Rule {
 	}
 	condition := strings.TrimSpace(trimmed[len("@media") : open-1])
 	inner := cssRulesForCSSOM(trimmed[open:close])
+	if len(inner) > 0 {
+		filtered := inner[:0]
+		for _, r := range inner {
+			if r.Import != nil {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		inner = filtered
+	}
 	return &css.Rule{SelectorStrs: []string{"@media"}, Media: &css.MediaRule{Condition: condition, Rules: inner}}
 }
 

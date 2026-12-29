@@ -803,7 +803,7 @@ func blockIntoInner(a *Arena, id ObjectID, containingW float32, resolve bool) fl
 			obj.H = replacedH
 		}
 		if obj.H == 0 && obj.Node != nil && obj.Node.Text() &&
-			strings.TrimSpace(obj.Node.DataContent) != "" && !isTableStructure(obj.Style) {
+			strings.TrimSpace(obj.TextContent()) != "" && !isTableStructure(obj.Style) {
 			lineH, _ := runHeights(a.Metrics, obj.Style.FontSize, obj.Style.FontSlot(), obj.Style.LineHeight)
 			obj.H = lineH
 		}
@@ -882,7 +882,7 @@ func edgeTextSpace(a *Arena, id ObjectID, last bool) bool {
 	if found == nil || found.Node == nil {
 		return false
 	}
-	s := found.Node.DataContent
+	s := found.TextContent()
 	if s == "" {
 		return false
 	}
@@ -982,7 +982,7 @@ func vertSelfCollapsing(a *Arena, id ObjectID) bool {
 	if obj == nil || obj.Style == nil || obj.BorderW() > 0 {
 		return false
 	}
-	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.Node.DataContent) != "" {
+	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.TextContent()) != "" {
 		return false
 	}
 	s := obj.Style
@@ -1453,7 +1453,7 @@ func layoutFlexRow(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if k.Node != nil && !k.Node.Element() {
 			if k.Node.Text() {
-				k.Node.DataContent = ""
+				k.SetTextContent("")
 			}
 			continue
 		}
@@ -3110,7 +3110,7 @@ func anonymousOnlyWhitespace(a *Arena, id ObjectID) bool {
 			continue
 		}
 		if c.Node != nil && c.Node.Text() {
-			if strings.TrimSpace(c.Node.DataContent) != "" {
+			if strings.TrimSpace(c.TextContent()) != "" {
 				return false
 			}
 			continue
@@ -3304,7 +3304,7 @@ func layoutFlexColumn(a *Arena, id ObjectID, containingW float32) float32 {
 		}
 		if k.Node != nil && !k.Node.Element() {
 			if k.Node.Text() {
-				k.Node.DataContent = ""
+				k.SetTextContent("")
 			}
 			continue
 		}
@@ -4463,7 +4463,7 @@ func inlineExtentWalk(a *Arena, id ObjectID, trimEmptySpace bool) (minX, maxX fl
 			continue
 		}
 		text := k.Node != nil && k.Node.Text()
-		if text && k.W <= 0 && k.BorderW() <= 0 && strings.TrimSpace(k.Node.DataContent) == "" {
+		if text && k.W <= 0 && k.BorderW() <= 0 && strings.TrimSpace(k.TextContent()) == "" {
 			continue
 		}
 		if !text && isOutOfFlow(k.Style) {
@@ -4570,7 +4570,7 @@ func inlineMinWidth(a *Arena, id ObjectID, containingW float32) float32 {
 				flush()
 			}
 			if k.Node != nil && k.Node.Text() {
-				if isSpaceWord(k.Node.DataContent) {
+				if isSpaceWord(k.TextContent()) {
 					if nowrap && run > 0 {
 						run += intrinsicTextExtent(a, k, vertical)
 					}
@@ -4670,7 +4670,7 @@ func intrinsicTextExtent(a *Arena, k *Object, vertical bool) float32 {
 	if vertical {
 		return k.H
 	}
-	text := k.Node.DataContent
+	text := k.TextContent()
 	if k.Style.TextTransform != "" {
 		text = applyTextTransform(text, k.Style.TextTransform)
 	}
@@ -4720,7 +4720,7 @@ func intrinsicMinTextExtent(a *Arena, k *Object, vertical bool) float32 {
 	if vertical {
 		return k.H
 	}
-	text := k.Node.DataContent
+	text := k.TextContent()
 	if k.Style.TextTransform != "" {
 		text = applyTextTransform(text, k.Style.TextTransform)
 	}
@@ -4807,7 +4807,7 @@ func flexItemNeedsMeasurement(a *Arena, id ObjectID) bool {
 	if obj.FirstKid != 0 {
 		return true
 	}
-	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.Node.DataContent) != "" {
+	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.TextContent()) != "" {
 		return true
 	}
 	return isReplacedElement(obj)
@@ -4850,7 +4850,7 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 		return 0
 	}
 	if obj.Node != nil && obj.Node.Text() {
-		return measureWord(obj.Node.DataContent, obj.Style.FontSize, a.Metrics, obj.Style.FontSlot(), obj.Style.LetterSpacing)
+		return measureWord(obj.TextContent(), obj.Style.FontSize, a.Metrics, obj.Style.FontSlot(), obj.Style.LetterSpacing)
 	}
 	if obj.Style != nil && flexWritingVertical(obj.Style) {
 		return clampIntrinsicContentWidth(a, obj, verticalMaxContentBlock(a, id))
@@ -4904,7 +4904,7 @@ func maxContentW(a *Arena, id ObjectID, probed bool) float32 {
 			}
 			if k.Node != nil && k.Node.Text() {
 				wordW := intrinsicTextExtent(a, k, false)
-				if isSpaceWord(k.Node.DataContent) && run == 0 && shouldCollapseWhitespace(k) {
+				if isSpaceWord(k.TextContent()) && run == 0 && shouldCollapseWhitespace(k) {
 					continue
 				}
 				run += wordW
@@ -5371,10 +5371,10 @@ func columnFlexMaxContentW(a *Arena, id ObjectID) float32 {
 		}
 		var inner float32
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) == "" || isSpaceWord(k.Node.DataContent) {
+			if strings.TrimSpace(k.TextContent()) == "" || isSpaceWord(k.TextContent()) {
 				continue
 			}
-			inner = measureWord(k.Node.DataContent, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+			inner = measureWord(k.TextContent(), k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
 		} else {
 			inner = maxContentW(a, kid, true)
 			if own := declaredOuterW(k.Style); own > inner {
@@ -5489,10 +5489,10 @@ func rowFlexIntrinsic(a *Arena, id ObjectID, useMin bool) float32 {
 		}
 		var it flexIntrinsicItem
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) == "" || isSpaceWord(k.Node.DataContent) {
+			if strings.TrimSpace(k.TextContent()) == "" || isSpaceWord(k.TextContent()) {
 				continue
 			}
-			inner := measureWord(k.Node.DataContent, k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
+			inner := measureWord(k.TextContent(), k.Style.FontSize, a.Metrics, k.Style.FontSlot(), k.Style.LetterSpacing)
 			lead, trail := intrinsicHorizontalEdges(a, k)
 			it = flexIntrinsicItem{
 				lead:       lead,
@@ -5681,13 +5681,13 @@ func reflowInlineWords(a *Arena, id ObjectID, finalW, baseX, baseY float32) (flo
 		if wd.W <= 0 {
 			continue
 		}
-		leadingSpace := x == 0 && isSpaceWord(wd.Node.DataContent)
+		leadingSpace := x == 0 && isSpaceWord(wd.TextContent())
 		if x > 0 && x+wd.W > finalW {
 			cur.to = i
 			lines = append(lines, cur)
 			cur = reLine{from: i}
 			x = 0
-			leadingSpace = isSpaceWord(wd.Node.DataContent)
+			leadingSpace = isSpaceWord(wd.TextContent())
 		}
 		lh, _ := runHeights(a.Metrics, wd.Style.FontSize, wd.Style.FontSlot(), wd.Style.LineHeight)
 		if lh > cur.h {
@@ -5707,7 +5707,7 @@ func reflowInlineWords(a *Arena, id ObjectID, finalW, baseX, baseY float32) (flo
 		for _, wd := range words[ln.from:ln.to] {
 			wd.X = xx
 			wd.Y = y + (ln.h-wd.H)/2
-			if !(xx == baseX && isSpaceWord(wd.Node.DataContent)) {
+			if !(xx == baseX && isSpaceWord(wd.TextContent())) {
 				xx += wd.W
 			}
 		}
@@ -6720,7 +6720,7 @@ func flowsInlineContent(a *Arena, obj *Object) bool {
 			continue
 		}
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) != "" {
+			if strings.TrimSpace(k.TextContent()) != "" {
 				return true
 			}
 			continue
@@ -6835,7 +6835,7 @@ func selfCollapsingBox(a *Arena, id ObjectID) bool {
 	if obj == nil || obj.Style == nil || obj.BorderH() > 0 {
 		return false
 	}
-	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.Node.DataContent) != "" {
+	if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.TextContent()) != "" {
 		return false
 	}
 	s := obj.Style

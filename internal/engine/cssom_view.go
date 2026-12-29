@@ -580,6 +580,7 @@ func (s *Session) offsetParentNode(n *dom.Node) *dom.Node {
 	if s == nil || n == nil {
 		return nil
 	}
+	s.refreshLayoutForCSSOMRead()
 	s.opMu.Lock()
 	styles := s.Styles
 	s.opMu.Unlock()
@@ -594,7 +595,7 @@ func (s *Session) offsetParentNode(n *dom.Node) *dom.Node {
 		if cs == nil {
 			continue
 		}
-		if cs.Position != style.PositionStatic {
+		if cs.Position != style.PositionStatic || style.EstablishesFixedContainingBlock(cs) {
 			return p
 		}
 		switch p.Data {

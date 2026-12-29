@@ -27,10 +27,10 @@ func checkTextWithin(t *testing.T, a *layout.Arena, o *layout.Object, minY, maxR
 		if k.Node != nil && k.Node.Text() && k.W > 0 {
 			count++
 			if k.Y <= minY {
-				t.Fatalf("expected nowrap text %q on next line: Y=%.1f minY=%.1f", k.Node.DataContent, k.Y, minY)
+				t.Fatalf("expected nowrap text %q on next line: Y=%.1f minY=%.1f", k.TextContent(), k.Y, minY)
 			}
 			if k.X+k.W > maxRight+1 {
-				t.Fatalf("nowrap text %q overflows box: [%.1f,%.1f] > %.1f", k.Node.DataContent, k.X, k.X+k.W, maxRight)
+				t.Fatalf("nowrap text %q overflows box: [%.1f,%.1f] > %.1f", k.TextContent(), k.X, k.X+k.W, maxRight)
 			}
 		}
 		count += checkTextWithin(t, a, k, minY, maxRight)

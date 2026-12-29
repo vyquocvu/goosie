@@ -160,7 +160,7 @@ func captionVerticalMinInlineH(a *Arena, id ObjectID) float32 {
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
-				text := k.Node.DataContent
+				text := k.TextContent()
 				if shouldCollapseWhitespace(k) {
 					text = collapseWhitespace(text)
 				}
@@ -2521,9 +2521,18 @@ func tableSpan(a *Arena, id ObjectID, name string) int {
 	if obj.Node == nil {
 		return 1
 	}
-	v, err := strconv.Atoi(obj.Node.GetAttribute(name))
+	v, err := strconv.Atoi(strings.TrimSpace(obj.Node.GetAttribute(name)))
 	if err != nil || v < 1 {
 		return 1
+	}
+	if name == "rowspan" {
+		if v > 65534 {
+			return 65534
+		}
+		return v
+	}
+	if v > 1000 {
+		return 1000
 	}
 	return v
 }
@@ -4097,7 +4106,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 			continue
 		}
 		if k.Node != nil && k.Node.Type == dom.NodeText {
-			text := k.Node.DataContent
+			text := k.TextContent()
 			if k.Style.WhiteSpace == style.WhiteSpacePreline {
 				text = collapseWhitespacePreserveNewlines(text)
 			} else if shouldCollapseWhitespace(k) {

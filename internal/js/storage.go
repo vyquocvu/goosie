@@ -196,7 +196,7 @@ func (r *Runtime) installStorage(name string, storage *storageObj) {
 
 	_ = obj.Set("getItem", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'getItem' on 'Storage': 1 argument required, but only 0 present."))
 		}
 		key := call.Arguments[0].String()
 		storage.mu.RLock()
@@ -210,7 +210,11 @@ func (r *Runtime) installStorage(name string, storage *storageObj) {
 
 	_ = obj.Set("setItem", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 2 {
-			return goja.Undefined()
+			msg := "Failed to execute 'setItem' on 'Storage': 2 arguments required, but only 0 present."
+			if len(call.Arguments) == 1 {
+				msg = "Failed to execute 'setItem' on 'Storage': 2 arguments required, but only 1 present."
+			}
+			panic(r.vm.NewTypeError(msg))
 		}
 		key := call.Arguments[0].String()
 		value := call.Arguments[1].String()
@@ -242,7 +246,7 @@ func (r *Runtime) installStorage(name string, storage *storageObj) {
 
 	_ = obj.Set("removeItem", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
-			return goja.Undefined()
+			panic(r.vm.NewTypeError("Failed to execute 'removeItem' on 'Storage': 1 argument required, but only 0 present."))
 		}
 		key := call.Arguments[0].String()
 
@@ -286,7 +290,7 @@ func (r *Runtime) installStorage(name string, storage *storageObj) {
 
 	_ = obj.Set("key", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
-			return goja.Null()
+			panic(r.vm.NewTypeError("Failed to execute 'key' on 'Storage': 1 argument required, but only 0 present."))
 		}
 		index := int(call.Arguments[0].ToInteger())
 

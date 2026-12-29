@@ -18,8 +18,12 @@ func TestTextWrapAndLineClampProperties(t *testing.T) {
 	if st.LineClamp != 3 {
 		t.Errorf("LineClamp = %d, want 3", st.LineClamp)
 	}
-	if st.ViewTransitionName != "main-header" {
-		t.Errorf("ViewTransitionName = %q, want %q", st.ViewTransitionName, "main-header")
+	if st.Rare == nil || st.Rare.ViewTransitionName != "main-header" {
+		got := ""
+		if st.Rare != nil {
+			got = st.Rare.ViewTransitionName
+		}
+		t.Errorf("ViewTransitionName = %q, want %q", got, "main-header")
 	}
 }
 

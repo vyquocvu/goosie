@@ -10,7 +10,7 @@ func textCenter(t *testing.T, s *engine.Session, content string) (float32, float
 	t.Helper()
 	for i := range s.Arena.Objects {
 		obj := &s.Arena.Objects[i]
-		if obj.Node != nil && obj.Node.DataContent == content {
+		if obj.Node != nil && obj.TextContent() == content {
 			x0, y0, x1, y1 := obj.BorderRect()
 			if x0 >= x1 || y0 >= y1 {
 				t.Fatalf("word %q has an empty box", content)

@@ -1363,8 +1363,14 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installAnchorInterface(p)
 	case "HTMLAreaElement":
 		r.installAreaInterface(p)
+		r.installBoolReflection(p, "noHref", "nohref")
+	case "HTMLDListElement":
+		r.installBoolReflection(p, "compact", "compact")
+	case "HTMLHRElement":
+		r.installBoolReflection(p, "noShade", "noshade")
 	case "HTMLImageElement":
 		r.installImageInterface(p)
+		r.installURLReflection(p, "lowsrc", "lowsrc")
 	case "HTMLCanvasElement":
 		r.installUnsignedReflection(p, "width", "width", 300, nil)
 		r.installUnsignedReflection(p, "height", "height", 150, nil)
@@ -1388,6 +1394,7 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLStyleElement":
 		r.installStringReflection(p, "media", "media")
 		r.installStringReflection(p, "type", "type")
+		r.installStyleDisabledAccessor(p)
 		r.installSheetAccessor(p)
 	case "HTMLTitleElement":
 		_ = p.DefineAccessorProperty("text", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1443,6 +1450,9 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installBoolReflection(p, "reversed", "reversed")
 		r.installLongReflection(p, "start", "start", 1)
 		r.installEnumReflection(p, "type", "type", "1", []string{"1", "a", "A", "i", "I"})
+		r.installBoolReflection(p, "compact", "compact")
+	case "HTMLUListElement", "HTMLMenuElement":
+		r.installBoolReflection(p, "compact", "compact")
 	case "HTMLModElement":
 		r.installURLReflection(p, "cite", "cite")
 		r.installStringReflection(p, "dateTime", "datetime")
@@ -1468,18 +1478,25 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLTimeElement":
 		r.installStringReflection(p, "dateTime", "datetime")
 	case "HTMLTableColElement":
-		r.installUnsignedReflection(p, "span", "span", 1, nil)
+		r.installClampedUnsignedReflection(p, "span", "span", 1, 1, 1000)
 		r.installStringReflection(p, "width", "width")
 	case "HTMLAudioElement", "HTMLVideoElement":
 		r.installMediaElementInterface(p)
+		if iface == "HTMLVideoElement" {
+			r.installURLReflection(p, "poster", "poster")
+		}
 	case "HTMLFormElement":
 		r.installHTMLFormElementInterface(p)
 	case "HTMLButtonElement":
 		r.installButtonInterface(p)
+		r.installBoolReflection(p, "formNoValidate", "formnovalidate")
+		r.installURLReflection(p, "formAction", "formaction")
 	case "HTMLFieldSetElement", "HTMLObjectElement", "HTMLSelectElement", "HTMLTextAreaElement":
 		r.installFormOwnerReflection(p)
 		if iface == "HTMLObjectElement" {
 			r.installStringReflection(p, "name", "name")
+			r.installURLReflection(p, "data", "data")
+			r.installBoolReflection(p, "declare", "declare")
 		}
 		if iface == "HTMLSelectElement" {
 			r.installSelectSelectednessInterface(p)
@@ -1514,13 +1531,17 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLInputElement":
 		r.installInputInterface(p)
 		r.installAutocompleteReflection(p, false)
+		r.installBoolReflection(p, "formNoValidate", "formnovalidate")
+		r.installURLReflection(p, "formAction", "formaction")
 	case "HTMLOptionElement":
 		r.installOptionInterface(p)
 	case "HTMLIFrameElement":
 		r.installIFrameInterface(p)
+		r.installBoolReflection(p, "allowFullscreen", "allowfullscreen")
 	case "HTMLFrameElement":
 		r.installStringReflection(p, "name", "name")
 		r.installURLReflection(p, "src", "src")
+		r.installBoolReflection(p, "noResize", "noresize")
 		r.installFrameContentAccessors(p)
 	case "HTMLSlotElement":
 		r.installSlotInterface(p)
@@ -1533,11 +1554,12 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 	case "HTMLTableRowElement":
 		r.installTableRowInterface(p)
 	case "HTMLTableCellElement":
-		r.installUnsignedReflection(p, "colSpan", "colspan", 1, nil)
-		r.installUnsignedReflection(p, "rowSpan", "rowspan", 1, nil)
+		r.installClampedUnsignedReflection(p, "colSpan", "colspan", 1, 1, 1000)
+		r.installClampedUnsignedReflection(p, "rowSpan", "rowspan", 1, 0, 65534)
 		r.installStringReflection(p, "headers", "headers")
 		r.installStringReflection(p, "scope", "scope")
 		r.installStringReflection(p, "abbr", "abbr")
+		r.installBoolReflection(p, "noWrap", "nowrap")
 	}
 }
 
@@ -2185,6 +2207,67 @@ func (r *Runtime) installUnsignedReflection(p *goja.Object, prop, attr string, d
 		return goja.Undefined()
 	})
 	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) installClampedUnsignedReflection(p *goja.Object, prop, attr string, def, minVal, maxVal int64) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(def)
+		}
+		raw, _ := node.NullAttribute(attr)
+		v, ok := parseHTMLNonNegativeClamped(raw, maxVal)
+		if !ok {
+			return r.vm.ToValue(def)
+		}
+		if v < minVal {
+			return r.vm.ToValue(minVal)
+		}
+		return r.vm.ToValue(v)
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		v := call.Argument(0).ToInteger()
+		if v < minVal {
+			v = minVal
+		} else if v > maxVal {
+			v = maxVal
+		}
+		r.setReflectedAttribute(node, attr, strconv.FormatInt(v, 10), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func parseHTMLNonNegativeClamped(s string, maxVal int64) (int64, bool) {
+	s = strings.TrimLeft(s, " \t\n\r\f")
+	if s == "" {
+		return 0, false
+	}
+	i := 0
+	if s[0] == '+' {
+		i++
+	} else if s[0] == '-' {
+		return 0, false
+	}
+	start := i
+	var n int64
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		if n <= maxVal {
+			n = n*10 + int64(s[i]-'0')
+			if n > maxVal {
+				n = maxVal
+			}
+		}
+		i++
+	}
+	if i == start {
+		return 0, false
+	}
+	return n, true
 }
 
 func (r *Runtime) installLongReflection(p *goja.Object, prop, attr string, def int64) {
@@ -4432,6 +4515,9 @@ func (r *Runtime) namedNodeMapItem(call goja.FunctionCall) goja.Value {
 	if node == nil {
 		return goja.Null()
 	}
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'item': 1 argument required"))
+	}
 	index := int(call.Argument(0).ToInteger())
 	if index < 0 || index >= len(node.Attr) {
 		return goja.Null()
@@ -4443,6 +4529,9 @@ func (r *Runtime) namedNodeMapGetNamedItem(call goja.FunctionCall) goja.Value {
 	node := r.namedNodeMapForValue(call.This)
 	if node == nil {
 		return goja.Null()
+	}
+	if len(call.Arguments) < 1 {
+		panic(r.vm.NewTypeError("Failed to execute 'getNamedItem': 1 argument required"))
 	}
 	lookup := attributeNameForLookup(node, call.Argument(0).String())
 	for i, attr := range node.Attr {

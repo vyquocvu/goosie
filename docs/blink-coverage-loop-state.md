@@ -1,0 +1,80 @@
+# Goosie Autonomous Blink Web Tests Coverage Loop State
+
+- **Upstream:** `chromium/chromium` `third_party/blink/web_tests` @ commit `44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7`
+- **Local checkout:** `/tmp/chromium-blink/third_party/blink/web_tests`
+- **Runner:** `cmd/blink-runner/main.go`
+- **Curated regression suite:** `testdata/chromium-blink-tests/manifest.json` (17 tests) + `test/chromecompat/blink_test.go`
+
+## Baseline (2026-12-28)
+
+- **Directories completed:** 74 / 79
+- **Directories timed out (>60s):** `animations`, `content_extraction`, `crypto`, `css-parser`, `fast`
+- **Total HTML files scanned:** 11,232 (excl. `external/wpt`, `platform`, `virtual`, `http`, `inspector-protocol`, `wpt_internal`, `FlagExpectations`, `flag-specific`, `resources`, `TestLists`)
+- **Runnable (JS harness):** 3,509
+  - **PASS:** 398
+  - **FAIL:** 2,172
+  - **ERROR:** 7 (`paint`: 1, `css3`: 3 T7 security blocks, `svg`: 2, `accessibility`: 1)
+  - **PANIC:** 0
+  - **TIMEOUT (>2s):** 1 (`css1`)
+  - **NO ASSERTIONS:** 931
+- **Skipped:** 1,261 (Blink internal API) + 6,462 (non-JS / reftest)
+- **Assertions PASS:** 3,680 / 32,090 (**11.47%**)
+- **File PASS rate (with assertions):** 398 / 2,578 (**15.44%**)
+- **Regression gates (Chrome `/usr/bin/google-chrome`):**
+  - `TestParityRef_`: 7/7 PASS
+  - `TestLayoutParityWithChromium`: 9/9 PASS
+  - Render Parity (148 fixtures `testdata/render/`, 800×600, DPR 1, ±30/channel, ≥90%): 129/148 PASS, mean 94.99%
+  - Curated Blink suite (`go test -v ./test/chromecompat/`): 6/17 files PASS, 332/468 assertions PASS (70.9%)
+
+## Current Phase & Active Cluster
+
+- **Phase:** P0 — Phủ đủ 79/79 thư mục & làm sạch harness trung thực
+- **Active Cluster:** P0.1–P0.3 (`cmd/blink-runner`: `expected_security_block`, `SkipReason`, verified Blink-only filter, isolate 5 timed-out dirs & inspect 4 non-T7 ERRORs + 1 css1 TIMEOUT)
+
+## Iteration Log
+
+| Iter | Phase | Commit | Cluster / Scope | Delta (Files / Assertions / Err / Tout / Panic) | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Base | `03bffe3` | Baseline captured | 74/79 dirs \| 398/2,578 pass \| 3,680/32,090 (11.47%) \| Err 7 \| Tout 1 \| Panic 0 | 5 dirs timed out >60s |
+| 1 | P0 | `a5af1ad` | `tableSpan` HTML spec clamp + T7 classifier | 79/79 dirs \| 1,304/4,779 pass (27.29%) \| 23,576/61,298 (38.46%) \| Err 3 (all T7) \| Tout 2 \| Panic 0 | `fast/table/large-col-span-crash.html` hang fixed |
+| 2 | P1.1 | `2a58484` | `ChildNode` hierarchy & `NamedNodeMap` arity | `dom`: 28→31 PASS, 9→6 FAIL, 318→327/370 (88.38%) | `Comment.after/before/replaceWith` HierarchyRequestError + `item/getNamedItem` arity |
+| 3 | P1.2/P1.6 | `eb83071` | `HTMLStyleElement.disabled`, `Storage.key()`, `Node.contains()` arity | `dom`: 327→332/370 (89.73%) \| `html`: 402→405/491 (82.48%) \| `storage`: 13→12 FAIL (80.06%) | `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 4 | P1.1 | `ed4412a` | HTML boolean & URL reflections (`lowsrc`, `compact`, `poster`, `formNoValidate`, `formAction`, `data`, `declare`, `noWrap`, `noHref`, `noShade`, `allowFullscreen`, `noResize`) | `chromecompat`: 6→8/17 files PASS, 332→381/468 (81.4%) | `boolean-attribute-reflection.html` 108/108 PASS; `NamedNodeMap-missing-arguments.html` PASS |
+| 5 | P1.3 | `bad750a` | `CSS.escape()` arity, `isolation` property, `will-change` validation | `css3`: 6→7 PASS, 31→30 FAIL, 887→888/1527 (58.15%) \| T7 blocks 3 | `css`, `style`, `js`, `archtest`, `ParityRef`, `LayoutParity` PASS |
+| 6 | P4 | `890d9d4` | Final 79/79 sweep & report | 79/79 dirs \| 1,313/4,775 pass (27.50%) \| 23,659/61,295 (38.60%) \| Err 0 \| T7 37 \| Tout 2 \| Panic 0 | Report saved to `docs/blink-test-report-latest.md` |
+| 7 | P1.1 | `0c3bd41` | `Node` WebIDL arity (`isEqualNode`, `lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace`) | `dom`: 31→32 PASS, 6→5 FAIL, 332→352/370 (95.14%) | `dom/node/missing-arguments.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 8 | P1.6 | `5c37b75` | `Storage` WebIDL arity (`getItem`, `setItem`, `removeItem`) + `js-test` `shouldThrow` eval | `storage`: 269→273/336 (81.25%) | `archtest`, `internal/js` PASS |
+| 9 | P1.2/P1.4 | `05000c4` | `HTMLStyleElement.disabled` spec accessor + `cssom_overlay` `Disabled` → `Apply=false` | `html`: 405→409/491 (83.30%) \| `cssom`: 0→1 PASS, 6→5 FAIL, 40→41/148 (27.70%) | `cssom/stylesheetlist-01.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 10 | P1.4 | `f272a63` | Drop nested `@import` inside `@media` in `cssomMediaSegment` | `cssom`: 1→2 PASS, 5→4 FAIL, 41→42/148 (28.38%) | `cssom/cssimportrule-nested.html` PASS; `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 11 | P1.2 | `6d8df8f` | Filter non-CSS `<style type="...">` elements in `styleSheetOwners` | `html`: 23→24 PASS, 18→17 FAIL, 409→410/491 (83.50%) | `html/document_metadata/style-disabled.html` PASS; `archtest`, `internal/js`, `test/engine` PASS |
+| 12 | P1.2/P3 | `d11d884` | Implement `document.execCommand('formatBlock', ...)` per W3C Editing spec | `html`: 24→31 PASS, 17→10 FAIL, 410→417/491 (84.93%) | 7 files flipped PASS (`main`, `article`, `aside`, `footer`, `header`, `hgroup`, `section`); `archtest`, `internal/js`, `ParityRef`, `LayoutParity` PASS |
+| 13 | P1.2 | `3b29f22` | Clamp `col.span`/`td.colSpan` `[1,1000]` & `td.rowSpan` `[0,65534]`; add `tr.rowIndex`/`sectionRowIndex`; enforce `tr.deleteCell()` arity | `html`: 31→36 PASS, 10→5 FAIL, 417→432/491 (87.98%) | 5 files flipped PASS (`col_span`, `early-acid3-65-excerpt`, `td_colspan`, `td_rowspan`, `tr_exceptions`); `archtest`, `internal/js`, `test/engine` PASS |
+| 14 | P1.2 | `402653e` | Parse `table[cellpadding]` presentational hint per HTML non-negative integer rules | `html`: 36→37 PASS, 5→4 FAIL, 432→439/491 (89.41%) | `html/tabular_data/table_cellpadding.html` PASS (15/15); `html` crossed **90.24%** file pass rate; `archtest`, `internal/style`, `test/engine` PASS |
+| 15 | P1.3 | `c783f9c` | Flush layout & check `EstablishesFixedContainingBlock` in `offsetParentNode`; include `translate`/`scale`/`rotate` in `will-change` CB check | `transforms`: 52→58/561 (10.34%) \| `containing-block.html`: 0→6/14 | `archtest`, `internal/style`, `test/engine` PASS |
+| 16 | P1.3 | `2cda287` | Emit computed `transform` (2D/3D matrix) and `transform-origin` in `styleValuesFrom` | `transforms`: 58→73/561 (13.01%) \| `transform-parsing.html`: 34→48 | `transform-inherit-initial-unprefixed.html`: 0→1; `archtest`, `test/engine` PASS |
+| 17 | P1.3 | `12fbf9c` | Support `backface-visibility` and `transform-style` in parser/cascade/CSSOM/`CSS.supports`/computed style | `transforms`: **0→2 PASS**, 17→15 FAIL, 73→92/561 (16.40%) | `backface-visibility-parsing.html` & `transform-style-parsing.html` PASS (9/9 each); `archtest`, `js`, `style`, `test/engine` PASS |
+| 18 | P1.3 | `ba8b301` | Canonicalize unitless `flex-basis: 0` to `0px` | `css3/flexbox/flex-longhand-parsing.html` **PASS (30/30)** | `css3`: 888→890/1527 |
+| 19 | P1.3 | `3028808` | Accept `-webkit-flex` and `-webkit-inline-flex` `display` aliases | `css3`: **7→8 PASS**, 30→29 FAIL, 890→891/1527 (58.35%) | `css3/flexbox/display-flexbox-set-get.html` **PASS (2/2)** |
+| 20 | P1.5 | `ebaac98` | Define `ShadowRoot.isConnected` accessor | `shadow-dom`: **12→13 PASS**, 21→20 FAIL, 55→56/108 (51.85%) | `shadow-dom/node-isConnected.html` **PASS (4/4)** |
+| 21 | P1.5 | `e5a288f` | Traverse nested shadow roots in `activeElement` retargeting | `shadow-dom`: **13→14 PASS**, 20→19 FAIL, 56→57/108 (52.78%) | `shadow-dom/active-element.html` **PASS (4/4)** |
+| 22 | P1.5 | `e2b4961` | Leave `window.event` `undefined` on `ShadowRoot` targets | `shadow-dom`: **14→15 PASS**, 19→18 FAIL, 57→58/108 (53.70%) | `shadow-dom/window-event.html` **PASS (2/2)** |
+| 23 | P1.5 | `457a1df` | Implement `ShadowRoot.getRootNode` | `shadow-dom`: **15→16 PASS**, 18→17 FAIL, 58→60/108 (55.56%) | `shadow-dom/node-getRootNode.html` **PASS (3/3)** |
+| 24 | P1.5 | `6c7da3e` | Only assign `Element` and `Text` slotables in `AssignedNodes` | `shadow-dom`: **16→17 PASS**, 17→16 FAIL, 60→61/108 (56.48%) | `shadow-dom/slots-text-nodes.html` **PASS (2/2)** |
+| 25 | P1.3 | `f65539a` | Support `perspective` property and containing block | `transforms`: **2→3 PASS**, 15→14 FAIL, 92→111/561 (19.79%) | `perspective-parsing.html` **PASS (18/18)**; `containing-block.html` 6→7/14 |
+| 26 | P1.3 | `adb6a9e` | Support `scale` property (`internal/css/transforms_l2.go`) and containing block | `transforms`: **3→4 PASS**, 14→13 FAIL, 111→145/561 (25.85%) | `scale-parsing.html` **PASS (33/33)**; `containing-block.html` 7→8/14 |
+| 27 | P1.3 | pending | Support `rotate` property (`ParseRotateProperty`) and containing block | `transforms`: **4→5 PASS**, 13→12 FAIL, 145→189/561 (33.69%) | `rotate-parsing.html` **PASS (43/43)**; `containing-block.html` 8→9/14; `archtest`, `css`, `dom`, `style`, `js`, `test/engine` PASS |
+
+## Next Clusters (by ROI)
+
+1. **P0.1/P0.2/P0.3:** `cmd/blink-runner` honest classification (`expected_security_block`, `SkipReason`, verified Blink-only globals) + isolate 5 timed-out dirs (`animations`, `content_extraction`, `crypto`, `css-parser`, `fast`) + check 4 non-T7 ERRORs & 1 `css1` TIMEOUT.
+2. **P0.4:** Audit `NO ASSERTIONS` (931 files: `storage` 213, `custom-elements` 23, `css3` 57, `media` 181, `svg` 113, `accessibility` 82, `editing` 65, `webaudio` 57) for shim lifecycle bugs.
+3. **P1.1 (DOM):** `ChildNode` hierarchy checks (`Comment.after/before/replaceWith` with `Document` → `HierarchyRequestError`), `NamedNodeMap.getNamedItem/item` arity, boolean/URL reflection.
+4. **P1.2 (HTML):** `HTMLStyleElement.disabled`, `iframe.contentWindow.document.firstChild.firstChild` (`head-check.html`), `<main>` element parsing (`main-element.html`).
+5. **P1.3 (CSS3 / Flexbox / Transforms):** `isolation: auto`, `will-change` invalid rejection, `transform` containing block, `webkitTransformOrigin`, `backface-visibility: initial`, `flex-flow` invalid preservation, `align-items: normal`.
+6. **P1.4 (CSSOM):** `cssimportrule-nested.html`, `DOMMatrix` / `CSSTranslate.toMatrix`.
+7. **P1.5 (Shadow DOM):** `activeElement` in nested shadow tree, focus navigation through shadow host, `<link>` href change in shadow tree.
+8. **P1.6 (Storage):** `localStorage.key()` arity check; assess `indexedDB.deleteDatabase`.
+
+## Blocked / Out of Scope / Needs RFC
+
+- *(none yet)*

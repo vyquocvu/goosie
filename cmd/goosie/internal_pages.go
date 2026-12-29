@@ -415,8 +415,38 @@ func buildBookmarksPageHTML(f *framePath, rawURL string) (string, string) {
 		} else {
 			notice = mgmtNoticeHTML("err", "Bookmark not found; it may already have been removed.")
 		}
+	case "add":
+		trimmedURL := strings.TrimSpace(targetURL)
+		trimmedTitle := strings.TrimSpace(newTitle)
+		lowerURL := strings.ToLower(trimmedURL)
+		if trimmedURL == "" {
+			notice = mgmtNoticeHTML("err", "Add failed: a bookmark URL is required.")
+		} else if !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") && !strings.HasPrefix(lowerURL, "goosie://") {
+			notice = mgmtNoticeHTML("err", "Add failed: only http://, https://, and goosie:// URLs can be bookmarked.")
+		} else {
+			if trimmedTitle == "" {
+				trimmedTitle = trimmedURL
+			}
+			if f.bookmarks.Contains(trimmedURL) {
+				f.bookmarks.Rename(trimmedURL, trimmedTitle)
+			} else {
+				f.bookmarks.Toggle(trimmedURL, trimmedTitle)
+			}
+			if err := f.bookmarks.Save(); err != nil {
+				notice = mgmtNoticeHTML("err", fmt.Sprintf("Bookmark added for this session, but saving to disk failed: %v", err))
+			} else {
+				notice = mgmtNoticeHTML("ok", "Bookmark added and saved.")
+			}
+		}
 	}
 	b.WriteString(notice)
+
+	b.WriteString(`<form action="goosie://bookmarks" method="GET" style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+      <input type="hidden" name="action" value="add">
+      <input type="text" name="url" placeholder="https://example.com" aria-label="Bookmark URL" style="flex:2;min-width:200px;padding:8px 10px;border:1px solid #dadce0;border-radius:4px;font-size:13px;">
+      <input type="text" name="title" placeholder="Title (optional)" aria-label="Bookmark Title" style="flex:1;min-width:140px;padding:8px 10px;border:1px solid #dadce0;border-radius:4px;font-size:13px;">
+      <button type="submit" class="btn-action" style="border:none;cursor:pointer;">Add Bookmark</button>
+    </form>`)
 
 	b.WriteString(mgmtSearchFormHTML("bookmarks", "Search bookmarks by title or URL...", query))
 	if query != "" {
@@ -1022,6 +1052,10 @@ func buildInspectPageHTML(f *framePath, rawURL string) (title, htmlContent strin
 				f.perms.Set(orig, p, st)
 				_ = f.perms.Save()
 			}
+		case "console_clear":
+			if targetTab != nil && targetTab.Session() != nil {
+				targetTab.Session().ClearConsoleLogs()
+			}
 		}
 	}
 
@@ -1321,7 +1355,28 @@ func buildInspectPageHTML(f *framePath, rawURL string) (title, htmlContent strin
 	b.WriteString(`</div>`)
 
 	b.WriteString(`<div class="card">`)
-	b.WriteString(`<h2>Console REPL</h2>`)
+	b.WriteString(`<h2>Console &amp; REPL</h2>`)
+	logs := sess.ConsoleLogs()
+	if len(logs) == 0 {
+		b.WriteString(`<p style="color: #5f6368; font-size: 13px;">No console messages recorded yet.</p>`)
+	} else {
+		b.WriteString(`<div style="background: #f8f9fa; border: 1px solid #e8eaed; border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; max-height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px;">`)
+		for _, entry := range logs {
+			badgeBg, badgeFg := "#e8eaed", "#3c4043"
+			switch entry.Level {
+			case "warn":
+				badgeBg, badgeFg = "#fef7e0", "#b06000"
+			case "error":
+				badgeBg, badgeFg = "#fce8e6", "#c5221f"
+			case "info":
+				badgeBg, badgeFg = "#e8f0fe", "#1a73e8"
+			}
+			b.WriteString(fmt.Sprintf(`<div style="padding: 3px 0; border-bottom: 1px solid #f1f3f4;"><span style="display: inline-block; min-width: 44px; text-align: center; padding: 1px 5px; border-radius: 3px; font-weight: bold; font-size: 10px; background: %s; color: %s; margin-right: 8px;">%s</span><span style="color: #80868b; margin-right: 8px;">%s</span><span>%s</span></div>`,
+				badgeBg, badgeFg, html.EscapeString(strings.ToUpper(entry.Level)), entry.Timestamp.Format("15:04:05"), html.EscapeString(entry.Message)))
+		}
+		b.WriteString(`</div>`)
+		b.WriteString(fmt.Sprintf(`<div style="margin-bottom: 12px;"><a class="btn-action secondary" href="goosie://inspect?action=console_clear&tab=%d">Clear Console</a></div>`, targetTab.ID()))
+	}
 	if evalExpr != "" {
 		res, err := sess.EvaluateJS(evalExpr)
 		b.WriteString(fmt.Sprintf(`<div style="background: #f1f3f4; padding: 10px; border-radius: 4px; font-family: monospace; margin-bottom: 12px;"><b>&gt;</b> %s</div>`, html.EscapeString(evalExpr)))

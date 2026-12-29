@@ -9,7 +9,7 @@ import (
 func radialOf(t *testing.T, css string) style.RadialGradient {
 	t.Helper()
 	s := styleFor(t, `<html><body><div>x</div></body></html>`, css, "div")
-	return s.BackgroundRadialGradient
+	return s.BgRadialGradient()
 }
 
 // qc:BR-074

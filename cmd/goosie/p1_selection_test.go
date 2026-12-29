@@ -34,7 +34,7 @@ func selectionWordRect(t *testing.T, s *engine.Session, text string) frame.Rect 
 	found := false
 	for i := range s.Arena.Objects {
 		obj := &s.Arena.Objects[i]
-		if obj.Node != nil && obj.Node.Type == 2 && obj.Node.DataContent == text {
+		if obj.Node != nil && obj.Node.Type == 2 && obj.TextContent() == text {
 			x0, y0, x1, y1 := obj.BorderRect()
 			out = frame.Rect{X0: int32(x0), Y0: int32(y0), X1: int32(x1), Y1: int32(y1)}
 			found = true

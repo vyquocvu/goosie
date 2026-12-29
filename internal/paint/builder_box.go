@@ -353,7 +353,7 @@ func textClipColor(s *style.ComputedStyle) (css.Color, bool) {
 	}
 	raw := strings.TrimSpace(s.BackgroundImageRaw)
 	lower := strings.ToLower(raw)
-	hasURL := raw != "" && s.BackgroundGradient.Empty() && s.BackgroundRadialGradient.Empty()
+	hasURL := raw != "" && !s.HasAnyBgGradient()
 	if hasURL {
 		return css.Color{}, false
 	}
@@ -364,11 +364,11 @@ func textClipColor(s *style.ComputedStyle) (css.Color, bool) {
 	if gradientCount > 1 {
 		return css.Color{}, false
 	}
-	if !s.BackgroundGradient.Empty() {
-		return uniformStopsColor(s.BackgroundGradient.Stops)
+	if s.HasBgGradient() {
+		return uniformStopsColor(s.BgGradient().Stops)
 	}
-	if !s.BackgroundRadialGradient.Empty() {
-		return uniformStopsColor(s.BackgroundRadialGradient.Stops)
+	if s.HasBgRadialGradient() {
+		return uniformStopsColor(s.BgRadialGradient().Stops)
 	}
 	if raw == "" && s.BackgroundColor.A > 0 {
 		return s.BackgroundColor, true
@@ -405,19 +405,21 @@ func (b *Builder) textClipGradientFor(obj *layout.Object) *textClipGradient {
 			if rect.Empty() {
 				return nil
 			}
-			if !s.BackgroundGradient.Empty() {
+			if s.HasBgGradient() {
+				bg := s.BgGradient()
 				w, h := x1-x0, y1-y0
-				lineLen := gradientLineLength(s.BackgroundGradient.Angle, w, h)
-				g := gradient(s.BackgroundGradient, lineLen, 1)
+				lineLen := gradientLineLength(bg.Angle, w, h)
+				g := gradient(bg, lineLen, 1)
 				if !g.Empty() {
 					return &textClipGradient{linear: g, rect: rect}
 				}
 				return nil
 			}
-			if !s.BackgroundRadialGradient.Empty() {
+			if s.HasBgRadialGradient() {
+				brg := s.BgRadialGradient()
 				w, h := x1-x0, y1-y0
-				rx, ry, cx, cy := radialRadii(s.BackgroundRadialGradient, w, h)
-				rg := radialGradient(s.BackgroundRadialGradient, rx, ry, cx, cy, 1)
+				rx, ry, cx, cy := radialRadii(brg, w, h)
+				rg := radialGradient(brg, rx, ry, cx, cy, 1)
 				if !rg.Empty() {
 					rg.Rx = rx * b.scale
 					rg.Ry = ry * b.scale
@@ -449,11 +451,11 @@ func (b *Builder) paintBoxBackground(obj *layout.Object, paint boxPaintContext) 
 	if computed.BackgroundColor.A > 0 && !paint.backgroundClip.Empty() {
 		b.appendBgFill(obj, paint.backgroundClip, paint.clipRadius, convertColor(computed.BackgroundColor), paint.opacity)
 	}
-	if !computed.BackgroundGradient.Empty() {
-		b.paintGradientTiles(obj, paint.backgroundClip, paint.clipRadius, &computed.BackgroundGradient, nil, paint.opacity)
+	if computed.HasBgGradient() {
+		b.paintGradientTiles(obj, paint.backgroundClip, paint.clipRadius, computed.BgGradientPtr(), nil, paint.opacity)
 	}
-	if !computed.BackgroundRadialGradient.Empty() {
-		b.paintGradientTiles(obj, paint.backgroundClip, paint.clipRadius, nil, &computed.BackgroundRadialGradient, paint.opacity)
+	if computed.HasBgRadialGradient() {
+		b.paintGradientTiles(obj, paint.backgroundClip, paint.clipRadius, nil, computed.BgRadialGradientPtr(), paint.opacity)
 	}
 	b.paintBackground(obj, paint.opacity)
 }
@@ -467,7 +469,7 @@ func (b *Builder) paintOwnBackground(obj *layout.Object, paint boxPaintContext, 
 }
 
 func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip *frame.Rect) {
-	if obj.Node != nil && obj.Node.Text() && (obj.Node.DataContent != "" || b.composingTextareaText(obj)) {
+	if obj.Node != nil && obj.Node.Text() && (obj.TextContent() != "" || b.composingTextareaText(obj)) {
 		b.paintText(obj, box.rect, box.opacity, clip)
 	}
 	b.paintInput(obj, box, clip)

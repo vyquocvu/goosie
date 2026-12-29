@@ -175,6 +175,9 @@ func (r *Runtime) cssomOverlaySnapshot() CSSOMOverlay {
 			sheet.Apply = r.allowsInlineStyleSheet(owner)
 		}
 		sheet.Disabled = sheet.Disabled || r.sheetDisabled[owner] || view.disabled
+		if sheet.Disabled {
+			sheet.Apply = false
+		}
 		sheet.Overlay = view.effective != view.text || hasDynamicText
 		out.Sheets = append(out.Sheets, sheet)
 	}

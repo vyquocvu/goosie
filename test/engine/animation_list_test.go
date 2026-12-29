@@ -59,7 +59,7 @@ div { animation: size 2s linear -2s 1 forwards, tint 2s linear -2s 1 forwards }
 	if cs == nil {
 		t.Fatal("div#box has no computed style")
 	}
-	if got := cs.Animations.Count(); got != 2 {
+	if got := cs.AnimationList().Count(); got != 2 {
 		t.Fatalf("Animations.Count() = %d, want 2", got)
 	}
 	if sess.Animations == nil {
@@ -96,16 +96,16 @@ div { animation: a 1s linear; animation-name: a, b; }
 	if cs == nil {
 		t.Fatal("div#box has no computed style")
 	}
-	if got := cs.Animations.Count(); got != 2 {
+	if got := cs.AnimationList().Count(); got != 2 {
 		t.Fatalf("Animations.Count() = %d, want 2", got)
 	}
-	if got := cs.Animations.At(0).Name; got != "a" {
+	if got := cs.AnimationList().At(0).Name; got != "a" {
 		t.Errorf("At(0).Name = %q, want a", got)
 	}
-	if got := cs.Animations.At(1).Name; got != "b" {
+	if got := cs.AnimationList().At(1).Name; got != "b" {
 		t.Errorf("At(1).Name = %q, want b", got)
 	}
-	if got := cs.Animations.At(1).Duration; got != time.Second {
+	if got := cs.AnimationList().At(1).Duration; got != time.Second {
 		t.Errorf("At(1).Duration = %v, want the shorthand's 1s repeated", got)
 	}
 }

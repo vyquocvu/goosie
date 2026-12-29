@@ -136,8 +136,7 @@ func FirstLinePaint(base, firstLine *ComputedStyle) *ComputedStyle {
 	effective := *base
 	effective.Color = firstLine.Color
 	effective.BackgroundColor = firstLine.BackgroundColor
-	effective.BackgroundGradient = firstLine.BackgroundGradient
-	effective.BackgroundRadialGradient = firstLine.BackgroundRadialGradient
+	effective.SetBgGradients(firstLine.BgGradient(), firstLine.BgRadialGradient())
 	effective.BackgroundImage = firstLine.BackgroundImage
 	effective.BackgroundRepeat = firstLine.BackgroundRepeat
 	effective.BackgroundRepeatY = firstLine.BackgroundRepeatY
@@ -166,8 +165,8 @@ func FirstLinePaint(base, firstLine *ComputedStyle) *ComputedStyle {
 
 func sameFirstLinePaint(a, b ComputedStyle) bool {
 	return a.Color == b.Color && a.BackgroundColor == b.BackgroundColor &&
-		reflect.DeepEqual(a.BackgroundGradient, b.BackgroundGradient) &&
-		reflect.DeepEqual(a.BackgroundRadialGradient, b.BackgroundRadialGradient) &&
+		reflect.DeepEqual(a.BgGradient(), b.BgGradient()) &&
+		reflect.DeepEqual(a.BgRadialGradient(), b.BgRadialGradient()) &&
 		a.BackgroundImage == b.BackgroundImage && a.BackgroundRepeat == b.BackgroundRepeat && a.BackgroundRepeatY == b.BackgroundRepeatY &&
 		a.BackgroundSize == b.BackgroundSize && a.BackgroundOrigin == b.BackgroundOrigin && a.BackgroundClip == b.BackgroundClip &&
 		a.BgSizeW == b.BgSizeW && a.BgSizeH == b.BgSizeH && a.BgSizeWPct == b.BgSizeWPct && a.BgSizeHPct == b.BgSizeHPct &&
@@ -202,7 +201,7 @@ func filterFirstLineProperties(cs *ComputedStyle) {
 	cs.BorderBottomColor = css.Color{}
 	cs.BorderLeftColor = css.Color{}
 	cs.BorderRadius = [4][2]float32{}
-	cs.BorderImage = css.BorderImage{}
+	cs.ClearBorderImage()
 
 	cs.Width = 0
 	cs.WidthIntrinsic = IntrinsicSizeNone

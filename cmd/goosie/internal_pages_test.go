@@ -651,3 +651,83 @@ func TestInspectInternalPageNetworkActivity(t *testing.T) {
 		t.Error("expected html to contain BLOCKED badge for blocked request")
 	}
 }
+
+func TestInspectConsoleLogsAndClear(t *testing.T) {
+	f := newNavTestPath(t)
+	f.config = config{width: 800, height: 600, dpr: 1}
+
+	tab := f.tabMgr.Active()
+	tab.SetURL("https://example.com/app")
+	rt, err := js.New(js.Options{})
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	sess, err := engine.NewSession(`<html><body><script>
+		console.log("boot", 42);
+		console.warn("slow query");
+		console.error("failed fetch");
+		console.info("ready");
+	</script></body></html>`, nil, 800, engine.WithJS(rt))
+	if err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	tab.SetSession(sess)
+
+	_, htmlContent := f.buildInternalPageHTML("goosie://inspect")
+	for _, want := range []string{"LOG", "boot 42", "WARN", "slow query", "ERROR", "failed fetch", "INFO", "ready", "Clear Console"} {
+		if !strings.Contains(htmlContent, want) {
+			t.Errorf("expected inspect HTML to contain %q", want)
+		}
+	}
+
+	_, clearedHTML := f.buildInternalPageHTML("goosie://inspect?action=console_clear")
+	if !strings.Contains(clearedHTML, "No console messages recorded yet.") {
+		t.Errorf("expected cleared console message, got: %s", clearedHTML)
+	}
+	if got := sess.ConsoleLogs(); len(got) != 0 {
+		t.Errorf("expected 0 console logs after clear, got %d", len(got))
+	}
+}
+
+func TestBrowserNavigationShortcuts(t *testing.T) {
+	var reloaded, hist, dl, bm, settings bool
+	cw := &chromeWindow{
+		onReload:    func() { reloaded = true },
+		onHistory:   func() { hist = true },
+		onDownloads: func() { dl = true },
+		onBookmarks: func() { bm = true },
+		onSettings:  func() { settings = true },
+	}
+	if !cw.handleTabShortcut('r', surface.ModCommand) || !reloaded {
+		t.Fatal("Cmd+R did not trigger onReload")
+	}
+	if !cw.handleTabShortcut('y', surface.ModCommand) || !hist {
+		t.Fatal("Cmd+Y did not trigger onHistory")
+	}
+	if !cw.handleTabShortcut('j', surface.ModCommand) || !dl {
+		t.Fatal("Cmd+J did not trigger onDownloads")
+	}
+	if !cw.handleTabShortcut('b', surface.ModCommand|surface.ModOption) || !bm {
+		t.Fatal("Cmd+Option+B did not trigger onBookmarks")
+	}
+	if !cw.handleTabShortcut(',', surface.ModCommand) || !settings {
+		t.Fatal("Cmd+, did not trigger onSettings")
+	}
+}
+
+func TestBookmarksAddAction(t *testing.T) {
+	f := newNavTestPath(t)
+	f.bookmarks = bookmarks.NewStore(filepath.Join(t.TempDir(), "bookmarks.json"))
+	_, htmlBad := f.buildInternalPageHTML("goosie://bookmarks?action=add&url=javascript%3Aalert%281%29")
+	if !strings.Contains(htmlBad, "only http://, https://, and goosie:// URLs") {
+		t.Fatalf("expected unsafe scheme rejection, got: %s", htmlBad)
+	}
+	_, htmlOK := f.buildInternalPageHTML("goosie://bookmarks?action=add&url=https%3A%2F%2Fgoosie.dev&title=Goosie+Home")
+	if !strings.Contains(htmlOK, "Bookmark added and saved.") || !strings.Contains(htmlOK, "Goosie Home") {
+		t.Fatalf("expected added bookmark in HTML, got: %s", htmlOK)
+	}
+	if !f.bookmarks.Contains("https://goosie.dev") {
+		t.Fatal("expected bookmark store to contain https://goosie.dev")
+	}
+}

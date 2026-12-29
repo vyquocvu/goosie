@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/dop251/goja"
 )
@@ -29,10 +30,25 @@ type intlRelativeTimeState struct {
 	numeric string
 }
 
+type intlDisplayNamesState struct {
+	locale          string
+	style           string
+	typ             string
+	fallback        string
+	languageDisplay string
+}
+
+type intlSegmenterState struct {
+	locale      string
+	granularity string
+}
+
 func (r *Runtime) installIntlExtras(intlObj *goja.Object) {
 	r.installIntlCollator(intlObj)
 	r.installIntlPluralRules(intlObj)
 	r.installIntlRelativeTimeFormat(intlObj)
+	r.installIntlDisplayNames(intlObj)
+	r.installIntlSegmenter(intlObj)
 }
 
 func (r *Runtime) installIntlCollator(intlObj *goja.Object) {
@@ -604,4 +620,350 @@ func (st *intlRelativeTimeState) formatToParts(r *Runtime, val float64, unit str
 		makePart("integer", numStr, true),
 		makePart("literal", " "+label, false),
 	)
+}
+
+func (r *Runtime) installIntlDisplayNames(intlObj *goja.Object) {
+	states := make(map[*goja.Object]*intlDisplayNamesState)
+
+	ctor := func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		r.intlRequireNew(obj, "Intl.DisplayNames")
+		states[obj] = r.parseIntlDisplayNames(call.Arguments)
+		return nil
+	}
+	ctorObj := r.intlNamedConstructor("DisplayNames", "Intl.DisplayNames", r.vm.ToValue(ctor)).(*goja.Object)
+	proto := ctorObj.Get("prototype").(*goja.Object)
+
+	_ = proto.Set("of", func(call goja.FunctionCall) goja.Value {
+		st := states[r.asObject(call.This)]
+		if st == nil {
+			panic(r.vm.NewTypeError("Intl.DisplayNames.prototype.of called on incompatible receiver"))
+		}
+		if len(call.Arguments) == 0 || goja.IsUndefined(call.Arguments[0]) {
+			panic(r.vm.NewTypeError("Intl.DisplayNames.prototype.of requires a code argument"))
+		}
+		code := call.Arguments[0].String()
+		if name, ok := lookupIntlDisplayName(st.typ, st.style, code); ok {
+			return r.vm.ToValue(name)
+		}
+		if st.fallback == "none" {
+			return goja.Undefined()
+		}
+		return r.vm.ToValue(code)
+	})
+	_ = proto.Set("resolvedOptions", func(call goja.FunctionCall) goja.Value {
+		st := states[r.asObject(call.This)]
+		if st == nil {
+			panic(r.vm.NewTypeError("Intl.DisplayNames.prototype.resolvedOptions called on incompatible receiver"))
+		}
+		out := r.vm.NewObject()
+		_ = out.Set("locale", st.locale)
+		_ = out.Set("style", st.style)
+		_ = out.Set("type", st.typ)
+		_ = out.Set("fallback", st.fallback)
+		if st.typ == "language" {
+			_ = out.Set("languageDisplay", st.languageDisplay)
+		}
+		return out
+	})
+	_ = proto.SetSymbol(goja.SymToStringTag, "Intl.DisplayNames")
+	_ = ctorObj.Set("supportedLocalesOf", r.intlSupportedLocalesOf)
+	_ = intlObj.Set("DisplayNames", ctorObj)
+}
+
+func intlEnumOption(opts *goja.Object, key string, allowed []string, def string, panicRange func(string)) string {
+	if opts == nil {
+		return def
+	}
+	v := opts.Get(key)
+	if v == nil || goja.IsUndefined(v) {
+		return def
+	}
+	s := v.String()
+	for _, a := range allowed {
+		if s == a {
+			return s
+		}
+	}
+	panicRange(fmt.Sprintf("invalid %s option %q", key, s))
+	return def
+}
+
+func (r *Runtime) intlFirstLocale(localesArg goja.Value) string {
+	if localesArg == nil || goja.IsUndefined(localesArg) {
+		return "en-US"
+	}
+	locales := r.intlCanonicalLocaleList(r.intlLocaleStrings(localesArg))
+	if len(locales) > 0 {
+		return locales[0]
+	}
+	return "en-US"
+}
+
+func (r *Runtime) parseIntlDisplayNames(args []goja.Value) *intlDisplayNamesState {
+	var localesArg, optsArg goja.Value
+	if len(args) > 0 {
+		localesArg = args[0]
+	}
+	if len(args) > 1 {
+		optsArg = args[1]
+	}
+	opts := r.intlOptionsObject(optsArg)
+	if opts == nil {
+		panic(r.vm.NewTypeError("Intl.DisplayNames requires an options object"))
+	}
+	rangePanic := func(msg string) { panic(r.newRangeError(msg)) }
+	typ := intlEnumOption(opts, "type", []string{"language", "region", "script", "currency", "calendar", "dateTimeField"}, "", rangePanic)
+	if typ == "" {
+		panic(r.newRangeError("Intl.DisplayNames requires a valid type option"))
+	}
+	style := intlEnumOption(opts, "style", []string{"long", "short", "narrow"}, "long", rangePanic)
+	fallback := intlEnumOption(opts, "fallback", []string{"code", "none"}, "code", rangePanic)
+	langDisplay := intlEnumOption(opts, "languageDisplay", []string{"dialect", "standard"}, "dialect", rangePanic)
+	return &intlDisplayNamesState{
+		locale:          r.intlFirstLocale(localesArg),
+		style:           style,
+		typ:             typ,
+		fallback:        fallback,
+		languageDisplay: langDisplay,
+	}
+}
+
+func lookupIntlDisplayName(typ, style, code string) (string, bool) {
+	switch typ {
+	case "language":
+		base := strings.ToLower(strings.SplitN(code, "-", 2)[0])
+		names := map[string]string{
+			"en": "English", "vi": "Vietnamese", "fr": "French", "de": "German",
+			"es": "Spanish", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
+			"pt": "Portuguese", "it": "Italian", "ru": "Russian", "ar": "Arabic",
+			"hi": "Hindi", "th": "Thai", "id": "Indonesian", "nl": "Dutch",
+		}
+		if name, ok := names[base]; ok {
+			return name, true
+		}
+	case "region":
+		names := map[string]string{
+			"US": "United States", "VN": "Vietnam", "GB": "United Kingdom", "JP": "Japan",
+			"KR": "South Korea", "CN": "China", "FR": "France", "DE": "Germany",
+			"CA": "Canada", "AU": "Australia", "SG": "Singapore", "IN": "India",
+		}
+		if name, ok := names[strings.ToUpper(code)]; ok {
+			return name, true
+		}
+	case "currency":
+		upper := strings.ToUpper(code)
+		if style == "narrow" || style == "short" {
+			syms := map[string]string{"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "VND": "₫"}
+			if s, ok := syms[upper]; ok {
+				return s, true
+			}
+		}
+		names := map[string]string{
+			"USD": "US Dollar", "EUR": "Euro", "GBP": "British Pound", "JPY": "Japanese Yen",
+			"VND": "Vietnamese Dong", "CNY": "Chinese Yuan", "KRW": "South Korean Won",
+			"AUD": "Australian Dollar", "CAD": "Canadian Dollar", "SGD": "Singapore Dollar",
+		}
+		if name, ok := names[upper]; ok {
+			return name, true
+		}
+	case "script":
+		names := map[string]string{
+			"Latn": "Latin", "Cyrl": "Cyrillic", "Arab": "Arabic", "Hans": "Simplified",
+			"Hant": "Traditional", "Hani": "Han", "Kana": "Katakana", "Hira": "Hiragana",
+		}
+		if name, ok := names[code]; ok {
+			return name, true
+		}
+	case "calendar":
+		names := map[string]string{
+			"gregory": "Gregorian Calendar", "iso8601": "ISO-8601 Calendar",
+			"japanese": "Japanese Calendar", "buddhist": "Buddhist Calendar",
+		}
+		if name, ok := names[strings.ToLower(code)]; ok {
+			return name, true
+		}
+	case "dateTimeField":
+		names := map[string]string{
+			"era": "era", "year": "year", "quarter": "quarter", "month": "month",
+			"weekOfYear": "week", "weekday": "day of the week", "day": "day",
+			"dayPeriod": "AM/PM", "hour": "hour", "minute": "minute", "second": "second",
+			"timeZoneName": "time zone",
+		}
+		if name, ok := names[code]; ok {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+type intlSegment struct {
+	segment    string
+	index      int
+	isWordLike bool
+}
+
+func (r *Runtime) installIntlSegmenter(intlObj *goja.Object) {
+	states := make(map[*goja.Object]*intlSegmenterState)
+
+	ctor := func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		r.intlRequireNew(obj, "Intl.Segmenter")
+		states[obj] = r.parseIntlSegmenter(call.Arguments)
+		return nil
+	}
+	ctorObj := r.intlNamedConstructor("Segmenter", "Intl.Segmenter", r.vm.ToValue(ctor)).(*goja.Object)
+	proto := ctorObj.Get("prototype").(*goja.Object)
+
+	_ = proto.Set("segment", func(call goja.FunctionCall) goja.Value {
+		st := states[r.asObject(call.This)]
+		if st == nil {
+			panic(r.vm.NewTypeError("Intl.Segmenter.prototype.segment called on incompatible receiver"))
+		}
+		input := ""
+		if len(call.Arguments) > 0 && !goja.IsUndefined(call.Arguments[0]) {
+			input = call.Arguments[0].String()
+		}
+		segs := computeIntlSegments(input, st.granularity)
+		segmentsObj := r.vm.NewObject()
+		toSegmentValue := func(seg intlSegment) *goja.Object {
+			o := r.vm.NewObject()
+			_ = o.Set("segment", seg.segment)
+			_ = o.Set("index", seg.index)
+			_ = o.Set("input", input)
+			if st.granularity == "word" {
+				_ = o.Set("isWordLike", seg.isWordLike)
+			}
+			return o
+		}
+		_ = segmentsObj.Set("containing", func(c goja.FunctionCall) goja.Value {
+			idx := 0
+			if len(c.Arguments) > 0 && !goja.IsUndefined(c.Arguments[0]) {
+				idx = int(c.Arguments[0].ToInteger())
+			}
+			totalUTF16 := len(utf16.Encode([]rune(input)))
+			if idx < 0 || idx >= totalUTF16 {
+				return goja.Undefined()
+			}
+			for i, seg := range segs {
+				nextIdx := totalUTF16
+				if i+1 < len(segs) {
+					nextIdx = segs[i+1].index
+				}
+				if idx >= seg.index && idx < nextIdx {
+					return toSegmentValue(seg)
+				}
+			}
+			return goja.Undefined()
+		})
+		_ = segmentsObj.SetSymbol(goja.SymIterator, func(goja.FunctionCall) goja.Value {
+			pos := 0
+			iter := r.vm.NewObject()
+			_ = iter.Set("next", func(goja.FunctionCall) goja.Value {
+				res := r.vm.NewObject()
+				if pos >= len(segs) {
+					_ = res.Set("value", goja.Undefined())
+					_ = res.Set("done", true)
+					return res
+				}
+				_ = res.Set("value", toSegmentValue(segs[pos]))
+				_ = res.Set("done", false)
+				pos++
+				return res
+			})
+			return iter
+		})
+		return segmentsObj
+	})
+	_ = proto.Set("resolvedOptions", func(call goja.FunctionCall) goja.Value {
+		st := states[r.asObject(call.This)]
+		if st == nil {
+			panic(r.vm.NewTypeError("Intl.Segmenter.prototype.resolvedOptions called on incompatible receiver"))
+		}
+		out := r.vm.NewObject()
+		_ = out.Set("locale", st.locale)
+		_ = out.Set("granularity", st.granularity)
+		return out
+	})
+	_ = proto.SetSymbol(goja.SymToStringTag, "Intl.Segmenter")
+	_ = ctorObj.Set("supportedLocalesOf", r.intlSupportedLocalesOf)
+	_ = intlObj.Set("Segmenter", ctorObj)
+}
+
+func (r *Runtime) parseIntlSegmenter(args []goja.Value) *intlSegmenterState {
+	var localesArg, optsArg goja.Value
+	if len(args) > 0 {
+		localesArg = args[0]
+	}
+	if len(args) > 1 {
+		optsArg = args[1]
+	}
+	opts := r.intlOptionsObject(optsArg)
+	granularity := intlEnumOption(opts, "granularity", []string{"grapheme", "word", "sentence"}, "grapheme", func(msg string) {
+		panic(r.newRangeError(msg))
+	})
+	return &intlSegmenterState{
+		locale:      r.intlFirstLocale(localesArg),
+		granularity: granularity,
+	}
+}
+
+func computeIntlSegments(input, granularity string) []intlSegment {
+	if input == "" {
+		return nil
+	}
+	runes := []rune(input)
+	utf16Offsets := make([]int, len(runes)+1)
+	for i, ru := range runes {
+		utf16Offsets[i+1] = utf16Offsets[i] + len(utf16.Encode([]rune{ru}))
+	}
+	switch granularity {
+	case "word":
+		var out []intlSegment
+		i := 0
+		for i < len(runes) {
+			wordLike := unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_'
+			j := i + 1
+			if wordLike {
+				for j < len(runes) && (unicode.IsLetter(runes[j]) || unicode.IsDigit(runes[j]) || runes[j] == '_') {
+					j++
+				}
+			} else if unicode.IsSpace(runes[i]) {
+				for j < len(runes) && unicode.IsSpace(runes[j]) {
+					j++
+				}
+			}
+			out = append(out, intlSegment{
+				segment:    string(runes[i:j]),
+				index:      utf16Offsets[i],
+				isWordLike: wordLike,
+			})
+			i = j
+		}
+		return out
+	case "sentence":
+		var out []intlSegment
+		start := 0
+		for i := 0; i < len(runes); i++ {
+			if runes[i] == '.' || runes[i] == '!' || runes[i] == '?' {
+				j := i + 1
+				for j < len(runes) && unicode.IsSpace(runes[j]) {
+					j++
+				}
+				out = append(out, intlSegment{segment: string(runes[start:j]), index: utf16Offsets[start]})
+				start = j
+				i = j - 1
+			}
+		}
+		if start < len(runes) {
+			out = append(out, intlSegment{segment: string(runes[start:]), index: utf16Offsets[start]})
+		}
+		return out
+	default:
+		out := make([]intlSegment, len(runes))
+		for i, ru := range runes {
+			out[i] = intlSegment{segment: string(ru), index: utf16Offsets[i]}
+		}
+		return out
+	}
 }

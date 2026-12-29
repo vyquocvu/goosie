@@ -2183,7 +2183,7 @@ func (s *Session) collectImageRefs() []imgRef {
 		}
 		if st, ok := s.Styles[n.ID]; ok {
 			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, mask: true, cors: true}, st.MaskImage)
-			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImage.Source)
+			s.appendImageRef(&refs, &uniq, seen, imgRef{id: n.ID, bg: true, border: true}, st.BorderImageValue().Source)
 		}
 		return nil
 	})
@@ -3785,7 +3785,7 @@ func (s *Session) find(query string, caseSensitive bool) ([]Match, bool) {
 		}
 		var words []*layout.Object
 		for _, o := range run {
-			if strings.TrimSpace(o.Node.DataContent) != "" {
+			if strings.TrimSpace(o.TextContent()) != "" {
 				words = append(words, o)
 			}
 		}
@@ -3797,9 +3797,9 @@ func (s *Session) find(query string, caseSensitive bool) ([]Match, bool) {
 		off := make([]int, len(words))
 		pos := 0
 		for i, o := range words {
-			texts[i] = o.Node.DataContent
+			texts[i] = o.TextContent()
 			if !caseSensitive {
-				texts[i] = strings.ToLower(o.Node.DataContent)
+				texts[i] = strings.ToLower(o.TextContent())
 			}
 			off[i] = pos
 			pos += len(texts[i]) + 1
@@ -3961,7 +3961,7 @@ func matchRect(words []*layout.Object, off []int, start, end int) (Match, int) {
 	}
 	x0, y0, x1, y1 := words[first].BorderRect()
 	if first == last {
-		if w := len(words[first].Node.DataContent); w > 0 {
+		if w := len(words[first].TextContent()); w > 0 {
 			sx := x0 + (x1-x0)*float32(start-off[first])/float32(w)
 			ex := x0 + (x1-x0)*float32(end-off[first])/float32(w)
 			return Match{X0: sx, Y0: y0, X1: ex, Y1: y1}, first
@@ -3969,10 +3969,10 @@ func matchRect(words []*layout.Object, off []int, start, end int) (Match, int) {
 		return Match{X0: x0, Y0: y0, X1: x1, Y1: y1}, first
 	}
 	lx0, ly0, lx1, ly1 := words[last].BorderRect()
-	if w := len(words[first].Node.DataContent); w > 0 {
+	if w := len(words[first].TextContent()); w > 0 {
 		x0 = x0 + (x1-x0)*float32(start-off[first])/float32(w)
 	}
-	if w := len(words[last].Node.DataContent); w > 0 {
+	if w := len(words[last].TextContent()); w > 0 {
 		x1 = lx0 + (lx1-lx0)*float32(end-off[last])/float32(w)
 	} else {
 		x1 = lx1
@@ -4660,8 +4660,9 @@ func (s *Session) startAnimations() {
 	}
 	hasAnimations := false
 	for _, cs := range s.Styles {
-		for i := 0; i < cs.Animations.Count(); i++ {
-			name := cs.Animations.At(i).Name
+		al := cs.AnimationList()
+		for i := 0; i < al.Count(); i++ {
+			name := al.At(i).Name
 			if name == "" || strings.EqualFold(name, "none") {
 				continue
 			}
@@ -4682,8 +4683,9 @@ func (s *Session) startAnimations() {
 	}
 	now := time.Now()
 	for id, cs := range s.Styles {
-		for i := 0; i < cs.Animations.Count(); i++ {
-			a := cs.Animations.At(i)
+		al := cs.AnimationList()
+		for i := 0; i < al.Count(); i++ {
+			a := al.At(i)
 			if a.Name == "" || strings.EqualFold(a.Name, "none") {
 				continue
 			}
@@ -4761,6 +4763,25 @@ func (s *Session) EvaluateJS(expr string) (string, error) {
 		_ = s.flushCSSOMStyles(true)
 	}
 	return res, err
+}
+
+func (s *Session) ConsoleLogs() []js.ConsoleEntry {
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt == nil {
+		return nil
+	}
+	return rt.ConsoleLogs()
+}
+
+func (s *Session) ClearConsoleLogs() {
+	s.opMu.Lock()
+	rt := s.jsRT
+	s.opMu.Unlock()
+	if rt != nil {
+		rt.ClearConsoleLogs()
+	}
 }
 
 func (s *Session) DarkMode() bool {

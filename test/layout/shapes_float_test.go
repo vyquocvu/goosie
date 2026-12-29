@@ -19,9 +19,9 @@ func TestFloatShapeOutsideContour(t *testing.T) {
 	for i := range arena.Objects {
 		o := &arena.Objects[i]
 		if o.Node != nil && o.Node.Text() {
-			if o.Node.DataContent == "TopWord" {
+			if o.TextContent() == "TopWord" {
 				topWord = o
-			} else if o.Node.DataContent == "MiddleWord" {
+			} else if o.TextContent() == "MiddleWord" {
 				midWord = o
 			}
 		}

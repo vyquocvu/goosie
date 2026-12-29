@@ -70,7 +70,7 @@ func TestLayoutWordWidthFromMetrics(t *testing.T) {
 	var word *layout.Object
 	for i := range sess.Arena.Objects {
 		o := &sess.Arena.Objects[i]
-		if o.Node != nil && o.Node.Type == dom.NodeText && o.Node.DataContent == "WWWW" {
+		if o.Node != nil && o.Node.Type == dom.NodeText && o.TextContent() == "WWWW" {
 			word = o
 		}
 	}

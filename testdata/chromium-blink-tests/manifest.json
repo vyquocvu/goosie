@@ -1,0 +1,109 @@
+{
+  "source": "https://github.com/chromium/chromium",
+  "commit": "44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7",
+  "path_prefix": "third_party/blink/web_tests/",
+  "tests": [
+    {
+      "path": "fast/dom/XMLHttpRequest-constants.html",
+      "harness": "js-test",
+      "sha256": "1111cb4dc1966e2333ee4d22220ff7fab0f1c555ca61bad764e7f0ee60806515",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/XMLHttpRequest-constants.html"
+    },
+    {
+      "path": "fast/dom/XMLHttpRequest-legacy-event-listener.html",
+      "harness": "js-test",
+      "sha256": "47d94582f0978b15925cfffccf50021aafbe0112dc04739448c00acd73120a53",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/XMLHttpRequest-legacy-event-listener.html"
+    },
+    {
+      "path": "fast/dom/boolean-attribute-reflection.html",
+      "harness": "js-test",
+      "sha256": "f6a5da92445669485f37e4f1be439ea8db0529984a7b3e099774f702a9510cf8",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/boolean-attribute-reflection.html"
+    },
+    {
+      "path": "fast/dom/URL-attribute-reflection.html",
+      "harness": "js-test",
+      "sha256": "c93af1a2493a75f6786f4d846542468d455299c089d28a810df21efb100bc693",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/URL-attribute-reflection.html"
+    },
+    {
+      "path": "fast/dom/allowed-children.html",
+      "harness": "js-test",
+      "sha256": "fd6f4d938f29772e41b38d8d5584fbfbba685b85471d62aab1c3f7391ca802d3",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/allowed-children.html"
+    },
+    {
+      "path": "fast/dom/DOMError-constructor.html",
+      "harness": "js-test",
+      "sha256": "b8424985a2864623122a5bb1dd76aa1951478e25de29b47f508e42f730391d35",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/DOMError-constructor.html"
+    },
+    {
+      "path": "fast/dom/NamedNodeMap-missing-arguments.html",
+      "harness": "js-test",
+      "sha256": "f518cf974334adc078832b4fda2b7f434ab9818bcd73f627fdf4f0f905f03b55",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/NamedNodeMap-missing-arguments.html"
+    },
+    {
+      "path": "fast/dom/dataset-gc.html",
+      "harness": "js-test",
+      "sha256": "873d2567cde5991cd1ebd55ed9b1c3871397834df48c31b954a5aa3ed721887c",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/dom/dataset-gc.html"
+    },
+    {
+      "path": "fast/html/hidden-attr-dom.html",
+      "harness": "js-test",
+      "sha256": "f9a7fb9299a592f46c66d203870cc8d6fc312bd79ea6f226dbf55154ac61c4b8",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/html/hidden-attr-dom.html"
+    },
+    {
+      "path": "fast/html/eventhandler-attribute-non-callable.html",
+      "harness": "js-test",
+      "sha256": "8f6904c75171ca4a212a97fd2d1f53f912ec79501c4d57f361e67dbac04f354d",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/html/eventhandler-attribute-non-callable.html"
+    },
+    {
+      "path": "fast/html/import-node-into-quirks-document.html",
+      "harness": "js-test",
+      "sha256": "bfb5829b21e279ea6b578e72eb977beec5993def421dfdc306dc3a3fb5cae764",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/html/import-node-into-quirks-document.html"
+    },
+    {
+      "path": "fast/css/access-namespace-rule-after-delete-rule.html",
+      "harness": "testharness",
+      "sha256": "ab10d0913e059d4050a7498f26fe441f90452711b427f04db17b597f19a590ef",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/css/access-namespace-rule-after-delete-rule.html"
+    },
+    {
+      "path": "fast/css/css-escaped-identifier.html",
+      "harness": "testharness",
+      "sha256": "36e668b2a8ff891e4ba76740cdc0fb06b15095f567f6558cde161162aa451e56",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/css/css-escaped-identifier.html"
+    },
+    {
+      "path": "fast/css/getComputedStyle/computed-style-border-image.html",
+      "harness": "js-test",
+      "sha256": "cb5d556071acae6994021ed8721ed81fd26c4c5d339b6d5bb1a999b0bce277e0",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/fast/css/getComputedStyle/computed-style-border-image.html"
+    },
+    {
+      "path": "css3/flexbox/display-flexbox-set-get.html",
+      "harness": "testharness",
+      "sha256": "acc4a168dc1f68f7eaaeb6434e89e356756c8b6693f6a16831f1387694f6f262",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/css3/flexbox/display-flexbox-set-get.html"
+    },
+    {
+      "path": "css3/flexbox/flex-algorithm.html",
+      "harness": "testharness",
+      "sha256": "62d49042484b3fd86503d1ed6a8e75ed9cb04ffbc777e90fc290ca9eb3628eae",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/css3/flexbox/flex-algorithm.html"
+    },
+    {
+      "path": "css3/flexbox/css-properties.html",
+      "harness": "js-test",
+      "sha256": "92c504d53dc6b0274c3df0d556f0a45b0ceae9fc5b9dfb89fce7c72688bf818f",
+      "url": "https://github.com/chromium/chromium/blob/44e6b740b1417c1dd55330c9b9aa45f1bb0cdff7/third_party/blink/web_tests/css3/flexbox/css-properties.html"
+    }
+  ]
+}

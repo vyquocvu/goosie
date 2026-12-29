@@ -43,6 +43,11 @@ type chromeWindow struct {
 	onViewSource      func()
 	onDuplicateTab    func()
 	onReaderMode      func()
+	onReload          func()
+	onHistory         func()
+	onDownloads       func()
+	onBookmarks       func()
+	onSettings        func()
 	onFocusClick      func(contentX, contentY int32) bool
 	onContentKey      func(ev surface.Event) bool
 	onDragSelect      func(action surface.PointerAction, contentX, contentY int32) bool
@@ -1240,6 +1245,9 @@ func (cw *chromeWindow) handleTabShortcut(key rune, mods surface.KeyMod) bool {
 				cw.onReaderMode()
 				return true
 			}
+		} else if cw.onReload != nil {
+			cw.onReload()
+			return true
 		}
 	case (key == 'i' || key == 'I') && (mods&surface.ModOption != 0):
 		if cw.onInspect != nil {
@@ -1249,6 +1257,26 @@ func (cw *chromeWindow) handleTabShortcut(key rune, mods surface.KeyMod) bool {
 	case (key == 'u' || key == 'U') && (mods&surface.ModOption != 0):
 		if cw.onViewSource != nil {
 			cw.onViewSource()
+			return true
+		}
+	case (key == 'b' || key == 'B') && (mods&surface.ModOption != 0):
+		if cw.onBookmarks != nil {
+			cw.onBookmarks()
+			return true
+		}
+	case key == 'y' || key == 'Y':
+		if cw.onHistory != nil {
+			cw.onHistory()
+			return true
+		}
+	case key == 'j' || key == 'J':
+		if cw.onDownloads != nil {
+			cw.onDownloads()
+			return true
+		}
+	case key == ',':
+		if cw.onSettings != nil {
+			cw.onSettings()
 			return true
 		}
 	case key == 'c' || key == 'C':

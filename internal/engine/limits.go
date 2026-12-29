@@ -560,8 +560,10 @@ func walkDocumentCore(doc *dom.Document, sc *walkScratch, collectStats bool, vis
 	return stats, nil
 }
 
+const maxGeometryF32Bits uint32 = 0x4a000000
+
 func safeF32(v float32) bool {
-	if v >= -MaxGeometry && v <= MaxGeometry {
+	if math.Float32bits(v)&0x7fffffff <= maxGeometryF32Bits {
 		return true
 	}
 	return v <= -10000 && v >= -math.MaxFloat32

@@ -125,7 +125,7 @@ func runGeneratesContent(a *Arena, kids []ObjectID) bool {
 			}
 			return true
 		}
-		if strings.TrimSpace(k.Node.DataContent) != "" {
+		if strings.TrimSpace(k.TextContent()) != "" {
 			return true
 		}
 	}
@@ -133,7 +133,7 @@ func runGeneratesContent(a *Arena, kids []ObjectID) bool {
 }
 
 func isWhitespaceText(k *Object) bool {
-	return k.Node != nil && !k.Node.Element() && strings.TrimSpace(k.Node.DataContent) == ""
+	return k.Node != nil && !k.Node.Element() && strings.TrimSpace(k.TextContent()) == ""
 }
 
 func isFlowBlock(obj *Object) bool {

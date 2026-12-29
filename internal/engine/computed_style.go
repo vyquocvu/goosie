@@ -16,6 +16,7 @@ import (
 	"github.com/vyquocvu/goosie/internal/dom"
 	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/layout"
+	"github.com/vyquocvu/goosie/internal/paint"
 	"github.com/vyquocvu/goosie/internal/style"
 )
 
@@ -922,11 +923,12 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("outline-color", cssColor(cs.OutlineColor))
 	put("outline-offset", px(cs.OutlineOffset))
 	put("outline", px(cs.OutlineWidth)+" "+defaultKeyword(cs.OutlineStyle, "none")+" "+cssColor(cs.OutlineColor))
-	put("border-image-source", borderImageSourceValue(cs.BorderImage, cs.Color, cs.FontSize, cs.LineHeight, cs.UsedColorScheme()))
-	put("border-image-slice", borderImageSliceValue(cs.BorderImage))
-	put("border-image-width", borderImageWidthValue(cs.BorderImage))
-	put("border-image-outset", borderImageOutsetValue(cs.BorderImage))
-	put("border-image-repeat", borderImageRepeatValue(cs.BorderImage))
+	bi := cs.BorderImageValue()
+	put("border-image-source", borderImageSourceValue(bi, cs.Color, cs.FontSize, cs.LineHeight, cs.UsedColorScheme()))
+	put("border-image-slice", borderImageSliceValue(bi))
+	put("border-image-width", borderImageWidthValue(bi))
+	put("border-image-outset", borderImageOutsetValue(bi))
+	put("border-image-repeat", borderImageRepeatValue(bi))
 	put("box-shadow", boxShadowValue(cs))
 	put("text-shadow", textShadowValue(cs.TextShadow))
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))
@@ -966,6 +968,26 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	}
 	put("content", content)
 	put("will-change", defaultKeyword(cs.WillChange, "auto"))
+	put("transform", computedTransformValue(cs, boxW, boxH))
+	if hasBox {
+		ox, oy := cs.TransformOrigin.ResolveOrigin(boxW, boxH)
+		put("transform-origin", px(ox)+" "+px(oy))
+	} else {
+		put("transform-origin", "50% 50%")
+	}
+	if cs.Rare != nil {
+		put("backface-visibility", defaultKeyword(cs.Rare.BackfaceVisibility, "visible"))
+		put("transform-style", defaultKeyword(cs.Rare.TransformStyle, "flat"))
+		put("perspective", defaultKeyword(cs.Rare.Perspective, "none"))
+		put("scale", defaultKeyword(cs.Rare.Scale, "none"))
+		put("rotate", defaultKeyword(cs.Rare.Rotate, "none"))
+	} else {
+		put("backface-visibility", "visible")
+		put("transform-style", "flat")
+		put("perspective", "none")
+		put("scale", "none")
+		put("rotate", "none")
+	}
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))
 	put("counter-increment", counterRawValue(rare.CounterIncrementRaw, 1, cs.CounterIncrement))
@@ -6162,9 +6184,23 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 			return strings.TrimSpace(value), true
 		}
 	case "flex-basis":
+		if strings.TrimSpace(value) == "0" {
+			return "0px", true
+		}
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
 		}
+	case "perspective":
+		if strings.TrimSpace(value) == "0" {
+			return "0px", true
+		}
+		return strings.TrimSpace(value), true
+	case "scale":
+		canonical, ok := css.ParseScaleProperty(value)
+		return canonical, ok
+	case "rotate":
+		spec, _, ok := css.ParseRotateProperty(value)
+		return spec, ok
 	case "flex-wrap":
 		if canonical, ok := canonicalFlexWrap(value); ok {
 			return canonical, true
@@ -6454,6 +6490,53 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		_, ok := canonicalFlexWrap(value)
+		return ok
+	}
+	if prop == "backface-visibility" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "visible", "hidden":
+			return true
+		default:
+			return false
+		}
+	}
+	if prop == "transform-style" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "flat", "preserve-3d":
+			return true
+		default:
+			return false
+		}
+	}
+	if prop == "perspective" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		lower := strings.ToLower(strings.TrimSpace(value))
+		if lower == "none" || lower == "0" || strings.HasPrefix(lower, "calc(") {
+			return true
+		}
+		p := css.ParseValue(value)
+		return p.Type == css.ValueLength && p.Num >= 0
+	}
+	if prop == "scale" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, ok := css.ParseScaleProperty(value)
+		return ok
+	}
+	if prop == "rotate" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, _, ok := css.ParseRotateProperty(value)
 		return ok
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
@@ -7606,4 +7689,44 @@ func formatAlphaByte(alpha uint8) string {
 		}
 	}
 	return formatCSSNumber(float64(alpha) / 255)
+}
+
+func computedTransformValue(cs *style.ComputedStyle, boxW, boxH float32) string {
+	if cs == nil || len(cs.Transform) == 0 {
+		return "none"
+	}
+	m := paint.ResolveTransform4At(cs.Transform, css.TransformOrigin{}, 0, 0, boxW, boxH).M
+	const eps = 1e-6
+	is2D := math.Abs(m[2]) < eps && math.Abs(m[6]) < eps &&
+		math.Abs(m[8]) < eps && math.Abs(m[9]) < eps &&
+		math.Abs(m[10]-1) < eps && math.Abs(m[11]) < eps &&
+		math.Abs(m[12]) < eps && math.Abs(m[13]) < eps &&
+		math.Abs(m[14]) < eps && math.Abs(m[15]-1) < eps
+	if is2D {
+		return "matrix(" +
+			formatTransformNum(m[0]) + ", " +
+			formatTransformNum(m[4]) + ", " +
+			formatTransformNum(m[1]) + ", " +
+			formatTransformNum(m[5]) + ", " +
+			formatTransformNum(m[3]) + ", " +
+			formatTransformNum(m[7]) + ")"
+	}
+	return "matrix3d(" +
+		formatTransformNum(m[0]) + ", " + formatTransformNum(m[4]) + ", " + formatTransformNum(m[8]) + ", " + formatTransformNum(m[12]) + ", " +
+		formatTransformNum(m[1]) + ", " + formatTransformNum(m[5]) + ", " + formatTransformNum(m[9]) + ", " + formatTransformNum(m[13]) + ", " +
+		formatTransformNum(m[2]) + ", " + formatTransformNum(m[6]) + ", " + formatTransformNum(m[10]) + ", " + formatTransformNum(m[14]) + ", " +
+		formatTransformNum(m[3]) + ", " + formatTransformNum(m[7]) + ", " + formatTransformNum(m[11]) + ", " + formatTransformNum(m[15]) + ")"
+}
+
+func formatTransformNum(v float64) string {
+	if math.Abs(v) < 1e-6 {
+		return "0"
+	}
+	s := strconv.FormatFloat(v, 'f', 6, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimRight(s, ".")
+	if s == "-0" || s == "" {
+		return "0"
+	}
+	return s
 }

@@ -19,10 +19,10 @@ func bidiWords(t *testing.T, sess *engine.Session) []string {
 		if o.Node == nil || o.Node.Type != dom.NodeText {
 			continue
 		}
-		if strings.TrimSpace(o.Node.DataContent) == "" {
+		if strings.TrimSpace(o.TextContent()) == "" {
 			continue
 		}
-		out = append(out, o.Node.DataContent)
+		out = append(out, o.TextContent())
 	}
 	sort.SliceStable(out, func(i, j int) bool { return wordX(t, sess, out[i]) < wordX(t, sess, out[j]) })
 	return out
@@ -38,7 +38,7 @@ func wordBox(t *testing.T, sess *engine.Session, word string) *layout.Object {
 	var best *layout.Object
 	for i := range sess.Arena.Objects {
 		o := &sess.Arena.Objects[i]
-		if o.Node == nil || o.Node.Type != dom.NodeText || o.Node.DataContent != word {
+		if o.Node == nil || o.Node.Type != dom.NodeText || o.TextContent() != word {
 			continue
 		}
 		if best == nil || o.X < best.X {
@@ -56,7 +56,7 @@ func lineEdges(t *testing.T, sess *engine.Session) (left, right float32) {
 	left, right = 1e9, -1e9
 	for i := range sess.Arena.Objects {
 		o := &sess.Arena.Objects[i]
-		if o.Node == nil || o.Node.Type != dom.NodeText || strings.TrimSpace(o.Node.DataContent) == "" {
+		if o.Node == nil || o.Node.Type != dom.NodeText || strings.TrimSpace(o.TextContent()) == "" {
 			continue
 		}
 		if o.X < left {

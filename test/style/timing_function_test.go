@@ -42,10 +42,10 @@ func TestAnimationTimingFunctionStepsComputedStyle(t *testing.T) {
 	s := styleFor(t,
 		`<html><body><div class="box">x</div></body></html>`,
 		`.box { animation: pulse 4s steps(2, end) }`, "div")
-	if got := s.AnimationTiming.Eval(0.25); math.Abs(got-0) > 1e-9 {
+	if got := s.AnimationTimingFunc().Eval(0.25); math.Abs(got-0) > 1e-9 {
 		t.Errorf("steps(2, end).Eval(0.25) = %v, want 0", got)
 	}
-	if got := s.AnimationTiming.Eval(0.75); math.Abs(got-0.5) > 1e-9 {
+	if got := s.AnimationTimingFunc().Eval(0.75); math.Abs(got-0.5) > 1e-9 {
 		t.Errorf("steps(2, end).Eval(0.75) = %v, want 0.5", got)
 	}
 }

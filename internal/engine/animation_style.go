@@ -167,21 +167,22 @@ func (s *Session) syncNodeAnimations(id dom.NodeID, cs *style.ComputedStyle, now
 	if s == nil || cs == nil {
 		return
 	}
+	al := cs.AnimationList()
 	if s.Animations != nil {
-		keep := make(map[string]bool, cs.Animations.Count())
-		for i := 0; i < cs.Animations.Count(); i++ {
-			name := cs.Animations.At(i).Name
+		keep := make(map[string]bool, al.Count())
+		for i := 0; i < al.Count(); i++ {
+			name := al.At(i).Name
 			if name != "" && !strings.EqualFold(name, "none") {
 				keep[name] = true
 			}
 		}
 		s.Animations.CancelExcept(id, keep)
 	}
-	if cs.Animations.Count() == 0 {
+	if al.Count() == 0 {
 		return
 	}
-	for i := 0; i < cs.Animations.Count(); i++ {
-		a := cs.Animations.At(i)
+	for i := 0; i < al.Count(); i++ {
+		a := al.At(i)
 		if a.Name == "" || strings.EqualFold(a.Name, "none") {
 			continue
 		}

@@ -12,7 +12,7 @@ import (
 )
 
 func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32, clip *frame.Rect) {
-	text := obj.Node.DataContent
+	text := obj.TextContent()
 	order := obj.GlyphOrder
 	levels := obj.BidiLevels
 	if b.composingTextareaText(obj) {
@@ -169,10 +169,11 @@ func (b *Builder) applyTextGradient(cmd *DisplayCmd) {
 	if b.textGradient == nil {
 		return
 	}
-	cmd.Text.Gradient = b.textGradient.linear
-	cmd.Text.RadialGradient = b.textGradient.radial
-	cmd.Text.GradientRect = b.textGradient.rect
-	cmd.Text.HasGradientRect = true
+	cmd.Text.Gradient = &TextGradient{
+		Linear: b.textGradient.linear,
+		Radial: b.textGradient.radial,
+		Rect:   b.textGradient.rect,
+	}
 }
 
 func (b *Builder) appendRun(text string, rect frame.Rect, s *style.ComputedStyle, color frame.Color, opacity float32) {

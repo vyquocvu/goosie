@@ -8,7 +8,7 @@ func stopPositions(t *testing.T, css string) []float32 {
 	t.Helper()
 	s := styleFor(t, `<html><body><div>x</div></body></html>`, css, "div")
 	var at []float32
-	for _, st := range s.BackgroundGradient.Stops {
+	for _, st := range s.BgGradient().Stops {
 		at = append(at, st.At)
 	}
 	return at
@@ -28,7 +28,7 @@ func TestGradientUnitlessZeroStopPosition(t *testing.T) {
 	}
 	s := styleFor(t, `<html><body><div>x</div></body></html>`,
 		`div { background: linear-gradient(180deg,#0a0 0,#a00 100%); }`, "div")
-	first, last := s.BackgroundGradient.Stops[0].Color, s.BackgroundGradient.Stops[1].Color
+	first, last := s.BgGradient().Stops[0].Color, s.BgGradient().Stops[1].Color
 	if first.G != 170 || last.R != 170 {
 		t.Errorf("ramp colours are %+v and %+v, want rgb(0,170,0) then rgb(170,0,0)", first, last)
 	}

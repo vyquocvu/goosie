@@ -31,8 +31,8 @@ func firstLineWords(t *testing.T, html string) ([]firstLineWord, *layout.Object)
 	var walk func(layout.ObjectID)
 	walk = func(current layout.ObjectID) {
 		obj := arena.Get(current)
-		if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.Node.DataContent) != "" {
-			word := firstLineWord{text: obj.Node.DataContent, x: obj.X, y: obj.Y, w: obj.W, h: obj.H}
+		if obj.Node != nil && obj.Node.Text() && strings.TrimSpace(obj.TextContent()) != "" {
+			word := firstLineWord{text: obj.TextContent(), x: obj.X, y: obj.Y, w: obj.W, h: obj.H}
 			if obj.Style != nil {
 				word.fontSize = obj.Style.FontSize
 				word.lineHeight = obj.Style.LineHeight

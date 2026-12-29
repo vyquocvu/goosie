@@ -65,6 +65,13 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return r.wrapDetachedDocument(host.Doc)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.shadowRootProto.DefineAccessorProperty("isConnected", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		host, root := r.shadowRootFromValue(call.This)
+		if host == nil || root == nil {
+			return r.vm.ToValue(false)
+		}
+		return r.vm.ToValue(host.IsConnected())
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.shadowRootProto.DefineAccessorProperty("activeElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		host, root := r.shadowRootFromValue(call.This)
 		if host == nil || root == nil || r.opts.ActiveElement == nil {
@@ -76,6 +83,24 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return r.wrapNode(retargetShadowActiveElement(active, host, root))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.shadowRootProto.Set("getRootNode", func(call goja.FunctionCall) goja.Value {
+		host, sr := r.shadowRootFromValue(call.This)
+		if host == nil || sr == nil {
+			return goja.Null()
+		}
+		composed := false
+		if len(call.Arguments) > 0 {
+			if obj, ok := call.Arguments[0].(*goja.Object); ok {
+				if v := obj.Get("composed"); v != nil {
+					composed = v.ToBoolean()
+				}
+			}
+		}
+		if !composed {
+			return call.This
+		}
+		return r.wrapNode(r.getRootNode(host, true))
+	})
 	_ = r.shadowRootProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		rootNode, root := r.shadowRootFromValue(call.This)
 		if rootNode == nil || root == nil || len(call.Arguments) == 0 {
@@ -470,6 +495,25 @@ func shadowRootContains(sr *dom.ShadowRoot, target *dom.Node) bool {
 	return sr != nil && contains(sr.FirstChild)
 }
 
+func shadowRootContainsDeep(sr *dom.ShadowRoot, target *dom.Node) bool {
+	var contains func(*dom.Node) bool
+	contains = func(node *dom.Node) bool {
+		for child := node; child != nil; child = child.NextSibling {
+			if child == target {
+				return true
+			}
+			if child.ShadowRoot != nil && contains(child.ShadowRoot.FirstChild) {
+				return true
+			}
+			if contains(child.FirstChild) {
+				return true
+			}
+		}
+		return false
+	}
+	return sr != nil && contains(sr.FirstChild)
+}
+
 func retargetDocumentActiveElement(active *dom.Node) *dom.Node {
 	current := active
 	for active != nil && active.Doc != nil {
@@ -484,7 +528,7 @@ func retargetDocumentActiveElement(active *dom.Node) *dom.Node {
 
 func shadowHostContaining(nodes, target *dom.Node) *dom.Node {
 	for node := nodes; node != nil; node = node.NextSibling {
-		if node.ShadowRoot != nil && shadowRootContains(node.ShadowRoot, target) {
+		if node.ShadowRoot != nil && shadowRootContainsDeep(node.ShadowRoot, target) {
 			if nested := shadowHostContaining(node.ShadowRoot.FirstChild, target); nested != nil {
 				return nested
 			}
@@ -551,7 +595,7 @@ func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 		}
 		ev.SetInPassiveListener(listener.passive)
 		_ = event.Set("__passiveListener", listener.passive)
-		r.withCurrentEvent(event, func() {
+		r.withCurrentEvent(goja.Undefined(), func() {
 			if listener.fn != nil {
 				_, _ = listener.fn(root, event)
 			} else if object, ok := listener.value.(*goja.Object); ok {
@@ -569,12 +613,12 @@ func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 }
 
 func retargetShadowActiveElement(active, host *dom.Node, root *dom.ShadowRoot) *dom.Node {
-	if active == nil || host == nil || root == nil || !shadowRootContains(root, active) {
+	if active == nil || host == nil || root == nil || !shadowRootContainsDeep(root, active) {
 		return nil
 	}
 	current := active
 	for parent := currentParent(current); parent != nil && parent != host; parent = currentParent(parent) {
-		if parent.ShadowRoot != nil && shadowRootContains(parent.ShadowRoot, current) {
+		if parent.ShadowRoot != nil && shadowRootContainsDeep(parent.ShadowRoot, current) {
 			current = parent
 		}
 	}

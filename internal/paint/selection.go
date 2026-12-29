@@ -19,7 +19,7 @@ func SelectionHighlightColor() frame.Color {
 }
 
 func (b *Builder) paintSelectionHighlight(obj *layout.Object, rect frame.Rect, s *style.ComputedStyle, sp SelSpan, opacity float32) {
-	runes := []rune(obj.Node.DataContent)
+	runes := []rune(obj.TextContent())
 	start, end := sp.Start, sp.End
 	if start < 0 {
 		start = 0
@@ -30,8 +30,8 @@ func (b *Builder) paintSelectionHighlight(obj *layout.Object, rect frame.Rect, s
 	if start >= end {
 		return
 	}
-	xa := runeX(obj.Node.DataContent, rect, s, start, b.scale, b.metrics, obj.GlyphOrder)
-	xb := runeX(obj.Node.DataContent, rect, s, end, b.scale, b.metrics, obj.GlyphOrder)
+	xa := runeX(obj.TextContent(), rect, s, start, b.scale, b.metrics, obj.GlyphOrder)
+	xb := runeX(obj.TextContent(), rect, s, end, b.scale, b.metrics, obj.GlyphOrder)
 	x0, x1 := xa, xb
 	if x1 < x0 {
 		x0, x1 = x1, x0

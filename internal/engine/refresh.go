@@ -88,7 +88,7 @@ func arenaNeedsScrollPositioning(a *layout.Arena) bool {
 		if st.Position == style.PositionSticky {
 			return true
 		}
-		if st.PositionAnchorNodeID != 0 || (st.PositionAnchor != "" && st.PositionAnchor != "auto") {
+		if st.PositionAnchorNodeID != 0 || (st.Rare != nil && st.Rare.PositionAnchor != "" && st.Rare.PositionAnchor != "auto") {
 			return true
 		}
 	}

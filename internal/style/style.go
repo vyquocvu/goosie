@@ -278,50 +278,73 @@ type StartingStyle struct {
 }
 
 type RareStyle struct {
-	MaskRadialGradient     RadialGradient
-	MaskGradient           Gradient
-	ClipPath               string
-	TopCalc                string
-	RightCalc              string
-	BottomCalc             string
-	LeftCalc               string
-	BackgroundOriginRaw    string
-	BackgroundClipRaw      string
-	BackgroundSizeRaw      string
-	BackgroundPositionRaw  string
-	BackgroundPositionXRaw string
-	BackgroundPositionYRaw string
-	BackgroundRepeatRaw    string
-	ListStylePosition      string
-	FlexBasisRaw           string
-	CounterResetRaw        string
-	CounterSetRaw          string
-	CounterIncrementRaw    string
-	ScrollBehavior         string
-	TouchAction            string
-	FontVariant            string
-	FontVariantCaps        string
-	FontVariantLigatures   string
-	FontVariantEastAsian   string
-	FontVariantAlternates  string
-	FontVariantPosition    string
-	FontVariantEmoji       string
-	FontFeatureSettings    string
-	FontVariationSettings  string
-	FontKerning            string
-	FontOpticalSizing      string
-	FontSizeAdjust         string
-	FontSynthesis          string
-	FontSynthesisWeight    string
-	FontSynthesisStyle     string
-	FontSynthesisSmallCaps string
-	FontSynthesisPosition  string
-	FontStretch            string
-	FontWidth              string
-	FontLanguageOverride   string
-	MathStyle              string
-	MathDepth              int
-	inheritedOnly          bool
+	MaskRadialGradient       RadialGradient
+	MaskGradient             Gradient
+	ClipPath                 string
+	TopCalc                  string
+	RightCalc                string
+	BottomCalc               string
+	LeftCalc                 string
+	BackgroundOriginRaw      string
+	BackgroundClipRaw        string
+	BackgroundSizeRaw        string
+	BackgroundPositionRaw    string
+	BackgroundPositionXRaw   string
+	BackgroundPositionYRaw   string
+	BackgroundRepeatRaw      string
+	ListStylePosition        string
+	FlexBasisRaw             string
+	CounterResetRaw          string
+	CounterSetRaw            string
+	CounterIncrementRaw      string
+	ScrollBehavior           string
+	TouchAction              string
+	FontVariant              string
+	FontVariantCaps          string
+	FontVariantLigatures     string
+	FontVariantEastAsian     string
+	FontVariantAlternates    string
+	FontVariantPosition      string
+	FontVariantEmoji         string
+	FontFeatureSettings      string
+	FontVariationSettings    string
+	FontKerning              string
+	FontOpticalSizing        string
+	FontSizeAdjust           string
+	FontSynthesis            string
+	FontSynthesisWeight      string
+	FontSynthesisStyle       string
+	FontSynthesisSmallCaps   string
+	FontSynthesisPosition    string
+	FontStretch              string
+	FontWidth                string
+	FontLanguageOverride     string
+	MathStyle                string
+	MathDepth                int
+	BackfaceVisibility       string
+	TransformStyle           string
+	Perspective              string
+	Scale                    string
+	Rotate                   string
+	AnchorName               string
+	PositionAnchor           string
+	PositionArea             string
+	TopAnchor                string
+	RightAnchor              string
+	BottomAnchor             string
+	LeftAnchor               string
+	WidthAnchor              string
+	HeightAnchor             string
+	ViewTransitionName       string
+	ScrollTimelineName       string
+	ScrollTimelineAxis       string
+	ViewTimelineName         string
+	BorderImage              css.BorderImage
+	BackgroundRadialGradient RadialGradient
+	BackgroundGradient       Gradient
+	Animations               css.AnimationList
+	AnimationTiming          css.TimingFunc
+	inheritedOnly            bool
 }
 
 func (r *RareStyle) hasInherited() bool {
@@ -381,291 +404,273 @@ func (s *ComputedStyle) cloneRare() {
 }
 
 type ComputedStyle struct {
-	Rare                     *RareStyle
-	rareShared               bool
-	FlexBasisRaw             string
-	Animations               css.AnimationList
-	BorderImage              css.BorderImage
-	BackgroundRadialGradient RadialGradient
-	AnimationTiming          css.TimingFunc
-	inheritedFont            fontGroup
-	BackgroundGradient       Gradient
-	ContentParts             []ContentPart
-	BoxShadow                []css.BoxShadow
-	TextShadow               []css.TextShadow
-	Transitions              []css.Transition
-	Transform                []css.TransformFunc
-	Filter                   []css.FilterFunc
-	BackdropFilter           []css.FilterFunc
-	Quotes                   []string
-	Visibility               string
-	ColorScheme              string
-	ContentVisibility        string
-	Contain                  string
-	AnchorName               string
-	PositionAnchor           string
-	PositionArea             string
-	TopAnchor                string
-	RightAnchor              string
-	BottomAnchor             string
-	LeftAnchor               string
-	WidthAnchor              string
-	HeightAnchor             string
-	TextWrap                 string
-	ViewTransitionName       string
-	ScrollTimelineName       string
-	ScrollTimelineAxis       string
-	ViewTimelineName         string
-	ViewTimelineAxis         string
-	ViewTimelineInset        string
-	AnimationTimeline        string
-	FontPalette              string
-	FontPaletteUsed          string
-	OffsetPath               string
-	OffsetRotate             string
-	ShapeOutside             string
-	WidthCalc                DeferredLength
-	HeightCalc               DeferredLength
-	MinWidthCalc             DeferredLength
-	MinHeightCalc            DeferredLength
-	MaxWidthCalc             DeferredLength
-	MaxHeightCalc            DeferredLength
-	BorderTopStyle           string
-	BorderRightStyle         string
-	BorderBottomStyle        string
-	BorderLeftStyle          string
-	OutlineStyle             string
-	ColorRaw                 string
-	BackgroundColorRaw       string
-	BackgroundImage          string
-	MaskImage                string
-	MaskRepeat               string
-	MaskSize                 string
-	MaskPosition             string
-	WillChange               string
-	FontFamilyRaw            string
-	fontFallbacks            string
-	fontFallbacksReady       bool
-	Lang                     string
-	CustomFamily             string
-	FontStyleRaw             string
-	Direction                string
-	UnicodeBidi              string
-	TextTransform            string
-	VerticalAlign            string
-	ListStyleTypeRaw         string
-	ListStyleImage           string
-	BackgroundAttachment     string
-	BackgroundBlendModes     []string
-	BackgroundImageRaw       string
-	JustifyContent           string
-	JustifySelf              string
-	AlignItems               string
-	AlignSelf                string
-	ObjectFit                string
-	ImageRendering           string
-	GridTemplateColumns      string
-	GridTemplateRows         string
-	GridTemplateAreas        string
-	GridAutoFlow             string
-	GridAutoColumns          string
-	GridAutoRows             string
-	GridArea                 string
-	GridColumn               string
-	GridRow                  string
-	JustifyItems             string
-	AlignContent             string
-	TableLayout              string
-	CaptionSide              string
-	EmptyCells               string
-	Overlay                  string
-	Content                  string
-	ContentRaw               string
-	AnimationName            string
-	AnimationPlayState       string
-	ContainerType            string
-	ContainerName            string
-	ScrollSnapType           string
-	ScrollSnapStrictness     string
-	ScrollSnapAlign          string
-	ScrollSnapStop           string
-	PointerEvents            string
-	UserSelect               string
-	OverscrollBehaviorX      string
-	OverscrollBehaviorY      string
-	WordBreak                string
-	OverflowWrap             string
-	Hyphens                  string
-	WritingMode              string
-	TextOrientation          string
-	FontVariantNumeric       string
-	Custom                   map[string]string
-	Starting                 *StartingStyle
-	LineClamp                int
-	ColumnCount              int
-	ColumnSpanAll            bool
-	Order                    int
-	GridColumnSpan           int
-	GridRowSpan              int
-	CounterReset             map[string]int
-	CounterSet               map[string]int
-	CounterIncrement         map[string]int
-	AnimationDuration        time.Duration
-	AnimationDelay           time.Duration
-	AnimationIterCount       int
-	AnimationDirection       css.AnimationDirection
-	AnimationFillMode        css.AnimationFillMode
-	BorderRadius             [4][2]float32
-	inheritedMargin          marginGroup
-	inheritedInset           insetGroup
-	inheritedPadding         paddingGroup
-	TransformOrigin          css.TransformOrigin
-	ContainIntrinsicWidth    float32
-	ContainIntrinsicHeight   float32
-	PositionAnchorNodeID     dom.NodeID
-	OffsetDistance           float32
-	ShapeMargin              float32
-	ClipTop                  float32
-	ClipRight                float32
-	ClipBottom               float32
-	ClipLeft                 float32
-	Opacity                  float32
-	ZIndex                   int32
-	Width                    float32
-	Height                   float32
-	MinWidth                 float32
-	MinHeight                float32
-	MaxWidth                 float32
-	MaxHeight                float32
-	WidthIntrinsic           IntrinsicSize
-	MinWidthIntrinsic        IntrinsicSize
-	MaxWidthIntrinsic        IntrinsicSize
-	MarginTop                float32
-	MarginRight              float32
-	MarginBottom             float32
-	MarginLeft               float32
-	PaddingTop               float32
-	PaddingRight             float32
-	PaddingBottom            float32
-	PaddingLeft              float32
-	BorderTopWidth           float32
-	BorderRightWidth         float32
-	BorderBottomWidth        float32
-	BorderLeftWidth          float32
-	OutlineWidth             float32
-	OutlineOffset            float32
-	Top                      float32
-	Right                    float32
-	Bottom                   float32
-	Left                     float32
-	BgSizeW                  float32
-	BgSizeH                  float32
-	BackgroundPosX           float32
-	BackgroundPosY           float32
-	FontSize                 float32
-	MathFontSize             bool
-	rootFontSize             float32
-	fontSizeScale            float32
-	fontSizeScaleSet         bool
-	fontSizeScaleDescriptor  bool
-	FontWeight               FontWeight
-	LineHeight               float32
-	LineHeightRatio          float32
-	LineHeightEm             float32
-	TextIndent               float32
-	WordSpacing              float32
-	LetterSpacing            float32
-	FlexGrow                 float32
-	FlexShrink               float32
-	FlexBasis                float32
-	FlexBasisIntrinsic       IntrinsicSize
-	FlexLineCount            int
-	RowGap                   float32
-	ColumnGap                float32
-	BorderSpacingH           float32
-	BorderSpacingV           float32
-	AspectRatio              float32
-	ScrollPaddingTop         float32
-	ScrollPaddingRight       float32
-	ScrollPaddingBottom      float32
-	ScrollPaddingLeft        float32
-	ScrollMarginTop          float32
-	ScrollMarginRight        float32
-	ScrollMarginBottom       float32
-	ScrollMarginLeft         float32
-	TextUnderlineOffset      float32
-	TextDecorationThickness  float32
-	TabSize                  float32
-	CustomFontIdx            uint16
-	BorderRadiusPct          [4][2]bool
-	BorderTopColor           css.Color
-	BorderRightColor         css.Color
-	BorderBottomColor        css.Color
-	BorderLeftColor          css.Color
-	OutlineColor             css.Color
-	Color                    css.Color
-	BackgroundColor          css.Color
-	AccentColor              css.Color
-	TextDecorationColor      css.Color
-	CaretColor               css.Color
-	ColumnRuleColor          css.Color
-	FillColor                css.Color
-	StrokeColor              css.Color
-	Display                  Display
-	FlowRoot                 bool
-	Position                 Position
-	Float                    Float
-	Clear                    Clear
-	Overflow                 Overflow
-	OverflowX                Overflow
-	OverflowY                Overflow
-	BoxSizing                BoxSizing
-	isDark                   bool
-	HasClip                  bool
-	HasZIndex                bool
-	HeightContentSized       bool
-	WidthStretch             bool
-	HeightStretch            bool
-	MinWidthAuto             bool
-	MinHeightAuto            bool
-	MarginTopAuto            bool
-	MarginRightAuto          bool
-	MarginBottomAuto         bool
-	MarginLeftAuto           bool
-	TopPct                   bool
-	RightPct                 bool
-	BottomPct                bool
-	LeftPct                  bool
-	HasTop                   bool
-	HasRight                 bool
-	HasBottom                bool
-	HasLeft                  bool
-	BackgroundRepeat         BgRepeat
-	BackgroundRepeatY        BgRepeat
-	BackgroundSize           BgSize
-	BackgroundOrigin         BgBox
-	BackgroundClip           BgBox
-	BgSizeWPct               bool
-	BgSizeHPct               bool
-	BackgroundPosXMode       BgPosMode
-	BackgroundPosYMode       BgPosMode
-	BgPosXPct                bool
-	BgPosYPct                bool
-	FontFamily               frame.FontFamily
-	FontStyle                FontStyle
-	firstLineSpecified       uint8
-	TextAlign                TextAlign
-	TextDecoration           TextDecoration
-	TextDecorationStyle      TextDecorationStyle
-	WhiteSpace               WhiteSpace
-	ListStyleType            ListStyleType
-	FontStretchSpecified     bool
-	FlexDirection            FlexDirection
-	FlexWrap                 FlexWrap
-	ColumnGapNormal          bool
-	BreakInsideAvoid         bool
-	BorderCollapse           bool
-	ContentIsString          bool
+	Rare                    *RareStyle
+	rareShared              bool
+	FlexBasisRaw            string
+	inheritedFont           fontGroup
+	ContentParts            []ContentPart
+	BoxShadow               []css.BoxShadow
+	TextShadow              []css.TextShadow
+	Transitions             []css.Transition
+	Transform               []css.TransformFunc
+	Filter                  []css.FilterFunc
+	BackdropFilter          []css.FilterFunc
+	Quotes                  []string
+	Visibility              string
+	ColorScheme             string
+	ContentVisibility       string
+	Contain                 string
+	TextWrap                string
+	ViewTimelineAxis        string
+	ViewTimelineInset       string
+	AnimationTimeline       string
+	FontPalette             string
+	FontPaletteUsed         string
+	OffsetPath              string
+	OffsetRotate            string
+	ShapeOutside            string
+	WidthCalc               DeferredLength
+	HeightCalc              DeferredLength
+	MinWidthCalc            DeferredLength
+	MinHeightCalc           DeferredLength
+	MaxWidthCalc            DeferredLength
+	MaxHeightCalc           DeferredLength
+	BorderTopStyle          string
+	BorderRightStyle        string
+	BorderBottomStyle       string
+	BorderLeftStyle         string
+	OutlineStyle            string
+	ColorRaw                string
+	BackgroundColorRaw      string
+	BackgroundImage         string
+	MaskImage               string
+	MaskRepeat              string
+	MaskSize                string
+	MaskPosition            string
+	WillChange              string
+	FontFamilyRaw           string
+	fontFallbacks           string
+	fontFallbacksReady      bool
+	Lang                    string
+	CustomFamily            string
+	FontStyleRaw            string
+	Direction               string
+	UnicodeBidi             string
+	TextTransform           string
+	VerticalAlign           string
+	ListStyleTypeRaw        string
+	ListStyleImage          string
+	BackgroundAttachment    string
+	BackgroundBlendModes    []string
+	BackgroundImageRaw      string
+	JustifyContent          string
+	JustifySelf             string
+	AlignItems              string
+	AlignSelf               string
+	ObjectFit               string
+	ImageRendering          string
+	GridTemplateColumns     string
+	GridTemplateRows        string
+	GridTemplateAreas       string
+	GridAutoFlow            string
+	GridAutoColumns         string
+	GridAutoRows            string
+	GridArea                string
+	GridColumn              string
+	GridRow                 string
+	JustifyItems            string
+	AlignContent            string
+	TableLayout             string
+	CaptionSide             string
+	EmptyCells              string
+	Overlay                 string
+	Content                 string
+	ContentRaw              string
+	AnimationName           string
+	AnimationPlayState      string
+	ContainerType           string
+	ContainerName           string
+	ScrollSnapType          string
+	ScrollSnapStrictness    string
+	ScrollSnapAlign         string
+	ScrollSnapStop          string
+	PointerEvents           string
+	UserSelect              string
+	OverscrollBehaviorX     string
+	OverscrollBehaviorY     string
+	WordBreak               string
+	OverflowWrap            string
+	Hyphens                 string
+	WritingMode             string
+	TextOrientation         string
+	FontVariantNumeric      string
+	Custom                  map[string]string
+	Starting                *StartingStyle
+	LineClamp               int
+	ColumnCount             int
+	ColumnSpanAll           bool
+	Order                   int
+	GridColumnSpan          int
+	GridRowSpan             int
+	CounterReset            map[string]int
+	CounterSet              map[string]int
+	CounterIncrement        map[string]int
+	AnimationDuration       time.Duration
+	AnimationDelay          time.Duration
+	AnimationIterCount      int
+	AnimationDirection      css.AnimationDirection
+	AnimationFillMode       css.AnimationFillMode
+	BorderRadius            [4][2]float32
+	inheritedMargin         marginGroup
+	inheritedInset          insetGroup
+	inheritedPadding        paddingGroup
+	TransformOrigin         css.TransformOrigin
+	ContainIntrinsicWidth   float32
+	ContainIntrinsicHeight  float32
+	PositionAnchorNodeID    dom.NodeID
+	OffsetDistance          float32
+	ShapeMargin             float32
+	ClipTop                 float32
+	ClipRight               float32
+	ClipBottom              float32
+	ClipLeft                float32
+	Opacity                 float32
+	ZIndex                  int32
+	Width                   float32
+	Height                  float32
+	MinWidth                float32
+	MinHeight               float32
+	MaxWidth                float32
+	MaxHeight               float32
+	WidthIntrinsic          IntrinsicSize
+	MinWidthIntrinsic       IntrinsicSize
+	MaxWidthIntrinsic       IntrinsicSize
+	MarginTop               float32
+	MarginRight             float32
+	MarginBottom            float32
+	MarginLeft              float32
+	PaddingTop              float32
+	PaddingRight            float32
+	PaddingBottom           float32
+	PaddingLeft             float32
+	BorderTopWidth          float32
+	BorderRightWidth        float32
+	BorderBottomWidth       float32
+	BorderLeftWidth         float32
+	OutlineWidth            float32
+	OutlineOffset           float32
+	Top                     float32
+	Right                   float32
+	Bottom                  float32
+	Left                    float32
+	BgSizeW                 float32
+	BgSizeH                 float32
+	BackgroundPosX          float32
+	BackgroundPosY          float32
+	FontSize                float32
+	MathFontSize            bool
+	rootFontSize            float32
+	fontSizeScale           float32
+	fontSizeScaleSet        bool
+	fontSizeScaleDescriptor bool
+	FontWeight              FontWeight
+	LineHeight              float32
+	LineHeightRatio         float32
+	LineHeightEm            float32
+	TextIndent              float32
+	WordSpacing             float32
+	LetterSpacing           float32
+	FlexGrow                float32
+	FlexShrink              float32
+	FlexBasis               float32
+	FlexBasisIntrinsic      IntrinsicSize
+	FlexLineCount           int
+	RowGap                  float32
+	ColumnGap               float32
+	BorderSpacingH          float32
+	BorderSpacingV          float32
+	AspectRatio             float32
+	ScrollPaddingTop        float32
+	ScrollPaddingRight      float32
+	ScrollPaddingBottom     float32
+	ScrollPaddingLeft       float32
+	ScrollMarginTop         float32
+	ScrollMarginRight       float32
+	ScrollMarginBottom      float32
+	ScrollMarginLeft        float32
+	TextUnderlineOffset     float32
+	TextDecorationThickness float32
+	TabSize                 float32
+	CustomFontIdx           uint16
+	BorderRadiusPct         [4][2]bool
+	BorderTopColor          css.Color
+	BorderRightColor        css.Color
+	BorderBottomColor       css.Color
+	BorderLeftColor         css.Color
+	OutlineColor            css.Color
+	Color                   css.Color
+	BackgroundColor         css.Color
+	AccentColor             css.Color
+	TextDecorationColor     css.Color
+	CaretColor              css.Color
+	ColumnRuleColor         css.Color
+	FillColor               css.Color
+	StrokeColor             css.Color
+	Display                 Display
+	FlowRoot                bool
+	Position                Position
+	Float                   Float
+	Clear                   Clear
+	Overflow                Overflow
+	OverflowX               Overflow
+	OverflowY               Overflow
+	BoxSizing               BoxSizing
+	isDark                  bool
+	HasClip                 bool
+	HasZIndex               bool
+	HeightContentSized      bool
+	WidthStretch            bool
+	HeightStretch           bool
+	MinWidthAuto            bool
+	MinHeightAuto           bool
+	MarginTopAuto           bool
+	MarginRightAuto         bool
+	MarginBottomAuto        bool
+	MarginLeftAuto          bool
+	TopPct                  bool
+	RightPct                bool
+	BottomPct               bool
+	LeftPct                 bool
+	HasTop                  bool
+	HasRight                bool
+	HasBottom               bool
+	HasLeft                 bool
+	BackgroundRepeat        BgRepeat
+	BackgroundRepeatY       BgRepeat
+	BackgroundSize          BgSize
+	BackgroundOrigin        BgBox
+	BackgroundClip          BgBox
+	BgSizeWPct              bool
+	BgSizeHPct              bool
+	BackgroundPosXMode      BgPosMode
+	BackgroundPosYMode      BgPosMode
+	BgPosXPct               bool
+	BgPosYPct               bool
+	FontFamily              frame.FontFamily
+	FontStyle               FontStyle
+	firstLineSpecified      uint8
+	TextAlign               TextAlign
+	TextDecoration          TextDecoration
+	TextDecorationStyle     TextDecorationStyle
+	WhiteSpace              WhiteSpace
+	ListStyleType           ListStyleType
+	FontStretchSpecified    bool
+	FlexDirection           FlexDirection
+	FlexWrap                FlexWrap
+	ColumnGapNormal         bool
+	BreakInsideAvoid        bool
+	BorderCollapse          bool
+	ContentIsString         bool
 }
 
 func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
@@ -673,6 +678,9 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 		*s = DefaultStyle()
 	} else {
 		*s = *parent
+		if s.Rare != nil {
+			s.cloneRare()
+		}
 	}
 	s.Display = DisplayBlock
 	s.Position = PositionStatic
@@ -691,21 +699,19 @@ func InitAnonymousBlockStyle(s *ComputedStyle, parent *ComputedStyle) {
 	s.OutlineColor = css.Color{}
 	s.BackgroundColor = css.Color{}
 	s.BackgroundImage = ""
-	s.BackgroundGradient = Gradient{}
-	s.BackgroundRadialGradient = RadialGradient{}
+	s.ClearBgGradients()
 	s.BoxShadow = nil
 	s.BorderRadius = [4][2]float32{}
 	s.BorderRadiusPct = [4][2]bool{}
 	s.MaskImage = ""
 	if s.Rare != nil {
-		s.cloneRare()
 		s.Rare.MaskGradient = Gradient{}
 		s.Rare.MaskRadialGradient = RadialGradient{}
 	}
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
-	s.BorderImage = css.BorderImage{}
+	s.ClearBorderImage()
 	resetAnonymousItemStyle(s)
 }
 
@@ -722,13 +728,19 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 	if len(s.Transform) > 0 || len(s.Filter) > 0 || len(s.BackdropFilter) > 0 {
 		return true
 	}
+	if r := s.Rare; r != nil {
+		if (r.Perspective != "" && r.Perspective != "none") || (r.Scale != "" && r.Scale != "none") || (r.Rotate != "" && r.Rotate != "none") {
+			return true
+		}
+	}
 	if strings.Contains(s.Contain, "paint") || strings.Contains(s.Contain, "layout") ||
 		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
 		return true
 	}
 	willChange := s.WillChange
 	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
-		strings.Contains(willChange, "perspective")
+		strings.Contains(willChange, "perspective") || strings.Contains(willChange, "translate") ||
+		strings.Contains(willChange, "scale") || strings.Contains(willChange, "rotate")
 }
 
 func resetAnonymousItemStyle(s *ComputedStyle) {
@@ -776,10 +788,9 @@ func AnonymousTableStyle(parent *ComputedStyle, d Display) *ComputedStyle {
 	s.MaskRepeat = ""
 	s.MaskSize = ""
 	s.MaskPosition = ""
-	s.BackgroundGradient = Gradient{}
-	s.BackgroundRadialGradient = RadialGradient{}
+	s.ClearBgGradients()
 	s.BoxShadow = nil
-	s.BorderImage = css.BorderImage{}
+	s.ClearBorderImage()
 	resetAnonymousItemStyle(&s)
 	return &s
 }
@@ -837,10 +848,6 @@ func defaultStyleInit() ComputedStyle {
 		ContainIntrinsicHeight: -1,
 		TextWrap:               "wrap",
 		LineClamp:              0,
-		ViewTransitionName:     "none",
-		ScrollTimelineName:     "none",
-		ScrollTimelineAxis:     "block",
-		ViewTimelineName:       "none",
 		ViewTimelineAxis:       "block",
 		ViewTimelineInset:      "auto",
 		AnimationTimeline:      "auto",
@@ -875,18 +882,6 @@ func defaultStyleInit() ComputedStyle {
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
 	}
-}
-
-func (cs *ComputedStyle) syncAnimationScalars() {
-	a := cs.Animations.At(0)
-	cs.AnimationName = a.Name
-	cs.AnimationDuration = a.Duration
-	cs.AnimationTiming = a.Timing
-	cs.AnimationDelay = a.Delay
-	cs.AnimationIterCount = a.IterCount
-	cs.AnimationDirection = a.Direction
-	cs.AnimationFillMode = a.FillMode
-	cs.AnimationPlayState = a.PlayState
 }
 
 func (s *ComputedStyle) UsedBorderWidths() [4]float32 {
@@ -3856,10 +3851,15 @@ func isSizeProperty(prop string) bool {
 }
 
 func resetSizeSlots(cs *ComputedStyle) {
-	cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, IntrinsicSizeNone, ""
+	cs.Width, cs.WidthCalc, cs.WidthIntrinsic = -1, DeferredLength{}, IntrinsicSizeNone
 	cs.WidthStretch = false
-	cs.Height, cs.HeightCalc, cs.HeightAnchor = -1, DeferredLength{}, ""
+	cs.Height, cs.HeightCalc = -1, DeferredLength{}
 	cs.HeightStretch = false
+	if cs.Rare != nil {
+		r := cs.ensureRare()
+		r.WidthAnchor = ""
+		r.HeightAnchor = ""
+	}
 	cs.MinWidth, cs.MinWidthCalc, cs.MinWidthAuto = 0, DeferredLength{}, true
 	cs.MinHeight, cs.MinHeightCalc, cs.MinHeightAuto = 0, DeferredLength{}, true
 	cs.MaxWidth, cs.MaxWidthCalc = -1, DeferredLength{}
@@ -3895,29 +3895,38 @@ func preResolveWritingMode(cs, parent *ComputedStyle, winner string, vars *varEx
 
 func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 	if kw := parseIntrinsicSizeKeyword(value); kw != IntrinsicSizeNone {
-		cs.Width, cs.WidthCalc, cs.WidthIntrinsic, cs.WidthAnchor = -1, DeferredLength{}, kw, ""
+		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = -1, DeferredLength{}, kw
+		if cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = ""
+		}
 		cs.WidthStretch = false
 		return
 	}
 	cs.WidthIntrinsic = IntrinsicSizeNone
 	cs.WidthStretch = false
 	if isAnchorSizeFunc(value) {
-		cs.WidthAnchor = extractAnchorArgs(value)
+		cs.ensureRare().WidthAnchor = extractAnchorArgs(value)
 		cs.WidthCalc = DeferredLength{}
 		cs.Width = -1
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.WidthCalc, cs.Width = d, -1
-		cs.WidthAnchor = ""
+		if cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = ""
+		}
 	} else {
 		cs.WidthCalc = DeferredLength{}
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "stretch", "fill-available", "-webkit-fill-available", "-moz-available":
 			cs.Width = -1
 			cs.WidthStretch = true
-			cs.WidthAnchor = ""
+			if cs.Rare != nil {
+				cs.ensureRare().WidthAnchor = ""
+			}
 		default:
 			cs.Width = resolveLengthEm(parsed, -1, cs.FontSize, cs.rootFontSize)
-			cs.WidthAnchor = ""
+			if cs.Rare != nil {
+				cs.ensureRare().WidthAnchor = ""
+			}
 		}
 	}
 }
@@ -3925,7 +3934,7 @@ func applyWidthSize(cs *ComputedStyle, value string, parsed css.Value) {
 func applyHeightSize(cs *ComputedStyle, value string, parsed css.Value) {
 	cs.HeightContentSized = false
 	if isAnchorSizeFunc(value) {
-		cs.HeightAnchor = extractAnchorArgs(value)
+		cs.ensureRare().HeightAnchor = extractAnchorArgs(value)
 	} else if d, ok := deferPercentFunc(parsed, cs.FontSize, cs.rootFontSize); ok {
 		cs.HeightCalc, cs.Height = d, -1
 	} else {
@@ -4044,23 +4053,44 @@ func copySizeProperty(cs, src *ComputedStyle, prop string) {
 		}
 		return
 	}
+	var srcAnchor string
 	if destHeight {
 		if srcHeight {
 			cs.Height, cs.HeightCalc = src.Height, src.HeightCalc
-			cs.HeightAnchor = src.HeightAnchor
+			if src.Rare != nil {
+				srcAnchor = src.Rare.HeightAnchor
+			}
+			if srcAnchor != "" || cs.Rare != nil {
+				cs.ensureRare().HeightAnchor = srcAnchor
+			}
 			cs.HeightStretch = src.HeightStretch
 		} else {
 			cs.Height, cs.HeightCalc = src.Width, src.WidthCalc
-			cs.HeightAnchor = src.WidthAnchor
+			if src.Rare != nil {
+				srcAnchor = src.Rare.WidthAnchor
+			}
+			if srcAnchor != "" || cs.Rare != nil {
+				cs.ensureRare().HeightAnchor = srcAnchor
+			}
 			cs.HeightStretch = src.WidthStretch
 		}
 	} else if srcHeight {
 		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Height, src.HeightCalc, IntrinsicSizeNone
-		cs.WidthAnchor = src.HeightAnchor
+		if src.Rare != nil {
+			srcAnchor = src.Rare.HeightAnchor
+		}
+		if srcAnchor != "" || cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = srcAnchor
+		}
 		cs.WidthStretch = src.HeightStretch
 	} else {
 		cs.Width, cs.WidthCalc, cs.WidthIntrinsic = src.Width, src.WidthCalc, src.WidthIntrinsic
-		cs.WidthAnchor = src.WidthAnchor
+		if src.Rare != nil {
+			srcAnchor = src.Rare.WidthAnchor
+		}
+		if srcAnchor != "" || cs.Rare != nil {
+			cs.ensureRare().WidthAnchor = srcAnchor
+		}
 		cs.WidthStretch = src.WidthStretch
 	}
 }
@@ -4462,7 +4492,20 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if p.Data == "table" {
 				tableNode = p
-				addLen("padding", p.GetAttribute("cellpadding"))
+				if p.HasAttribute("cellpadding") {
+					raw := strings.TrimLeft(p.GetAttribute("cellpadding"), " \t\n\r\f")
+					if raw != "" {
+						i := 0
+						for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+							i++
+						}
+						v := "0px"
+						if i > 0 {
+							v = raw[:i] + "px"
+						}
+						out = append(out, css.Declaration{Property: "padding", Value: v, Parsed: css.ParseValue(v)})
+					}
+				}
 				break
 			}
 		}
@@ -5152,59 +5195,6 @@ func resolveComputedCalcTokens(value string, fontSize float32, asLength bool) st
 	}
 	return strings.Join(tokens, " ")
 }
-func mergeBorderImage(dst *css.BorderImage, src css.BorderImage) {
-	if src.HasSlice {
-		dst.Slice, dst.SlicePct, dst.HasSlice, dst.Fill = src.Slice, src.SlicePct, src.HasSlice, src.Fill
-	}
-	if src.HasWidth {
-		dst.Width, dst.WidthU, dst.WidthPct, dst.HasWidth = src.Width, src.WidthU, src.WidthPct, src.HasWidth
-	}
-	if src.HasOutset {
-		dst.Outset, dst.OutsetN, dst.HasOutset = src.Outset, src.OutsetN, src.HasOutset
-	}
-	if src.HasRepeat {
-		dst.RepeatX, dst.RepeatY, dst.HasRepeat = src.RepeatX, src.RepeatY, src.HasRepeat
-	}
-}
-
-func applyBorderImageShorthand(cs *ComputedStyle, value string) {
-	source, slice, width, outset, repeat, ok := css.ParseBorderImageShorthand(value)
-	if !ok {
-		return
-	}
-	var bi css.BorderImage
-	bi.Source = css.ParseBorderImageSource(source)
-	bi.SourceRaw = strings.TrimSpace(source)
-	if slice != "" {
-		s, ok := css.ParseBorderImageSlice(slice)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, s)
-	}
-	if width != "" {
-		w, ok := css.ParseBorderImageWidth(width)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, w)
-	}
-	if outset != "" {
-		o, ok := css.ParseBorderImageOutset(outset)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, o)
-	}
-	if repeat != "" {
-		r, ok := css.ParseBorderImageRepeat(repeat)
-		if !ok {
-			return
-		}
-		mergeBorderImage(&bi, r)
-	}
-	cs.BorderImage = bi
-}
 
 func acceptedFirstLineFontSize(v css.Value) bool {
 	switch v.Type {
@@ -5414,11 +5404,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			}
 		}
 	case "anchor-name":
-		cs.AnchorName = strings.TrimSpace(value)
+		cs.ensureRare().AnchorName = strings.TrimSpace(value)
 	case "position-anchor":
-		cs.PositionAnchor = strings.TrimSpace(value)
+		cs.ensureRare().PositionAnchor = strings.TrimSpace(value)
 	case "position-area":
-		cs.PositionArea = strings.ToLower(strings.TrimSpace(value))
+		cs.ensureRare().PositionArea = strings.ToLower(strings.TrimSpace(value))
 	case "text-wrap", "text-wrap-mode", "text-wrap-style":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "wrap" || val == "nowrap" || val == "balance" || val == "pretty" {
@@ -5434,29 +5424,29 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "view-transition-name":
 		val := strings.TrimSpace(value)
 		if strings.EqualFold(val, "none") {
-			cs.ViewTransitionName = "none"
+			cs.ensureRare().ViewTransitionName = "none"
 		} else {
-			cs.ViewTransitionName = val
+			cs.ensureRare().ViewTransitionName = val
 		}
 	case "scroll-timeline-name":
-		cs.ScrollTimelineName = strings.TrimSpace(value)
+		cs.ensureRare().ScrollTimelineName = strings.TrimSpace(value)
 	case "scroll-timeline-axis":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "block" || val == "inline" || val == "x" || val == "y" {
-			cs.ScrollTimelineAxis = val
+			cs.ensureRare().ScrollTimelineAxis = val
 		}
 	case "scroll-timeline":
 		fields := strings.Fields(strings.TrimSpace(value))
 		for _, f := range fields {
 			lower := strings.ToLower(f)
 			if lower == "block" || lower == "inline" || lower == "x" || lower == "y" {
-				cs.ScrollTimelineAxis = lower
+				cs.ensureRare().ScrollTimelineAxis = lower
 			} else {
-				cs.ScrollTimelineName = f
+				cs.ensureRare().ScrollTimelineName = f
 			}
 		}
 	case "view-timeline-name":
-		cs.ViewTimelineName = strings.TrimSpace(value)
+		cs.ensureRare().ViewTimelineName = strings.TrimSpace(value)
 	case "view-timeline-axis":
 		val := strings.ToLower(strings.TrimSpace(value))
 		if val == "block" || val == "inline" || val == "x" || val == "y" {
@@ -5471,7 +5461,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			if lower == "block" || lower == "inline" || lower == "x" || lower == "y" {
 				cs.ViewTimelineAxis = lower
 			} else {
-				cs.ViewTimelineName = f
+				cs.ensureRare().ViewTimelineName = f
 			}
 		}
 	case "animation-timeline":
@@ -6051,39 +6041,11 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		} else {
 			parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
 		}
-	case "border-image-source":
-		cs.BorderImage.Source = css.ParseBorderImageSource(value)
-		cs.BorderImage.SourceRaw = strings.TrimSpace(value)
-	case "border-image-slice":
-		if bi, ok := css.ParseBorderImageSlice(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.SliceComputed = resolveComputedCalcTokens(value, cs.FontSize, false)
-		}
-	case "border-image-width":
-		if bi, ok := css.ParseBorderImageWidth(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.WidthComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
-		}
-	case "border-image-outset":
-		if bi, ok := css.ParseBorderImageOutset(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-		if strings.Contains(value, "calc(") {
-			cs.BorderImage.OutsetComputed = resolveComputedCalcTokens(value, cs.FontSize, true)
-		}
-	case "border-image-repeat":
-		if bi, ok := css.ParseBorderImageRepeat(value); ok {
-			mergeBorderImage(&cs.BorderImage, bi)
-		}
-	case "border-image":
-		applyBorderImageShorthand(cs, value)
+	case "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat", "border-image":
+		cs.applyBorderImageDeclaration(prop, value)
 	case "top":
 		if isAnchorFunc(value) {
-			cs.TopAnchor = extractAnchorArgs(value)
+			cs.ensureRare().TopAnchor = extractAnchorArgs(value)
 			cs.HasTop = true
 		} else {
 			cs.Top = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6099,7 +6061,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "right":
 		if isAnchorFunc(value) {
-			cs.RightAnchor = extractAnchorArgs(value)
+			cs.ensureRare().RightAnchor = extractAnchorArgs(value)
 			cs.HasRight = true
 		} else {
 			cs.Right = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6115,7 +6077,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "bottom":
 		if isAnchorFunc(value) {
-			cs.BottomAnchor = extractAnchorArgs(value)
+			cs.ensureRare().BottomAnchor = extractAnchorArgs(value)
 			cs.HasBottom = true
 		} else {
 			cs.Bottom = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6131,7 +6093,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 	case "left":
 		if isAnchorFunc(value) {
-			cs.LeftAnchor = extractAnchorArgs(value)
+			cs.ensureRare().LeftAnchor = extractAnchorArgs(value)
 			cs.HasLeft = true
 		} else {
 			cs.Left = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
@@ -6380,7 +6342,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.BgSizeWPct = false
 		cs.BgSizeHPct = false
 		cs.BackgroundColorRaw = ""
-		cs.BackgroundColor, cs.BackgroundGradient, cs.BackgroundRadialGradient = parseBackgroundWithScheme(value, cs.scheme())
+		var bgGrad Gradient
+		var bgRadial RadialGradient
+		cs.BackgroundColor, bgGrad, bgRadial = parseBackgroundWithScheme(value, cs.scheme())
+		cs.SetBgGradients(bgGrad, bgRadial)
 		if target := extractBackgroundURL(value); target != "" {
 			cs.BackgroundImage = target
 			cs.BackgroundImageRaw = "url(\"" + target + "\")"
@@ -6390,8 +6355,7 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		}
 		parseBackgroundShorthandExtras(cs, value)
 	case "background-image":
-		cs.BackgroundGradient = parseGradient(value)
-		cs.BackgroundRadialGradient = parseRadialGradient(value)
+		cs.SetBgGradients(parseGradient(value), parseRadialGradient(value))
 		cs.BackgroundImage = extractBackgroundURL(value)
 		cs.BackgroundImageRaw = strings.TrimSpace(value)
 	case "mask-image", "-webkit-mask-image":
@@ -6438,7 +6402,9 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 			cs.BackgroundBlendModes = modes
 		}
 	case "will-change":
-		cs.WillChange = strings.TrimSpace(value)
+		if isValidWillChange(value) {
+			cs.WillChange = strings.TrimSpace(strings.ToLower(value))
+		}
 	case "background-size":
 		parseBackgroundSize(cs, value)
 		cs.ensureRare().BackgroundSizeRaw = strings.TrimSpace(value)
@@ -7056,36 +7022,41 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 		cs.Transform = css.ParseTransform(value)
 	case "transform-origin":
 		cs.TransformOrigin = css.ParseTransformOrigin(value)
+	case "backface-visibility":
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "visible", "hidden":
+			cs.ensureRare().BackfaceVisibility = strings.ToLower(strings.TrimSpace(value))
+		}
+	case "transform-style":
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "flat", "preserve-3d":
+			cs.ensureRare().TransformStyle = strings.ToLower(strings.TrimSpace(value))
+		}
+	case "perspective":
+		v := strings.TrimSpace(value)
+		lower := strings.ToLower(v)
+		if lower == "none" {
+			cs.ensureRare().Perspective = "none"
+		} else if lower == "0" {
+			cs.ensureRare().Perspective = "0px"
+		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
+			cs.ensureRare().Perspective = v
+		}
+	case "scale":
+		if canonical, ok := css.ParseScaleProperty(value); ok {
+			cs.ensureRare().Scale = canonical
+		}
+	case "rotate":
+		if _, computed, ok := css.ParseRotateProperty(value); ok {
+			cs.ensureRare().Rotate = computed
+		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
 
-	case "animation":
-		cs.Animations = css.ParseAnimationShorthandList(value)
-		cs.syncAnimationScalars()
-	case "animation-name":
-		cs.Animations.Names = css.ParseAnimationNameList(value)
-		cs.syncAnimationScalars()
-	case "animation-duration":
-		cs.Animations.Durations = css.ParseAnimationDurationList(value)
-		cs.syncAnimationScalars()
-	case "animation-timing-function":
-		cs.Animations.Timings = css.ParseAnimationTimingList(value)
-		cs.syncAnimationScalars()
-	case "animation-delay":
-		cs.Animations.Delays = css.ParseAnimationDelayList(value)
-		cs.syncAnimationScalars()
-	case "animation-iteration-count":
-		cs.Animations.IterCounts = css.ParseAnimationIterationList(value)
-		cs.syncAnimationScalars()
-	case "animation-direction":
-		cs.Animations.Directions = css.ParseAnimationDirectionList(value)
-		cs.syncAnimationScalars()
-	case "animation-fill-mode":
-		cs.Animations.FillModes = css.ParseAnimationFillModeList(value)
-		cs.syncAnimationScalars()
-	case "animation-play-state":
-		cs.Animations.PlayStates = css.ParseAnimationPlayStateList(value)
-		cs.syncAnimationScalars()
+	case "animation", "animation-name", "animation-duration", "animation-timing-function",
+		"animation-delay", "animation-iteration-count", "animation-direction",
+		"animation-fill-mode", "animation-play-state":
+		cs.applyAnimationProperty(prop, value)
 	case "backdrop-filter", "-webkit-backdrop-filter":
 		cs.BackdropFilter = css.ParseFilter(value)
 	case "quotes":
@@ -7570,9 +7541,9 @@ func parseDisplay(v string) (Display, bool) {
 		return DisplayInline, true
 	case "inline-block":
 		return DisplayInlineBlock, true
-	case "flex":
+	case "flex", "-webkit-flex":
 		return DisplayFlex, true
-	case "inline-flex":
+	case "inline-flex", "-webkit-inline-flex":
 		return DisplayInlineFlex, true
 	case "grid":
 		return DisplayGrid, true
@@ -8903,7 +8874,7 @@ func parseBackgroundColorWithScheme(v, scheme string) css.Color {
 		}
 		s = strings.TrimSpace(s[end:])
 	}
-	for _, tok := range strings.Fields(s) {
+	for _, tok := range splitOutsideParens(s) {
 		if c, ok := css.ParseColorWithScheme(tok, scheme); ok {
 			return c
 		}
@@ -8912,6 +8883,9 @@ func parseBackgroundColorWithScheme(v, scheme string) css.Color {
 }
 
 func extractBackgroundURL(v string) string {
+	if target := extractImageSetURL(v); target != "" {
+		return target
+	}
 	t, ok := css.ScanURL(v)
 	if !ok {
 		return ""
@@ -8921,6 +8895,88 @@ func extractBackgroundURL(v string) string {
 		return ""
 	}
 	return target
+}
+
+func extractImageSetURL(v string) string {
+	lower := strings.ToLower(v)
+	start := -1
+	for _, fn := range []string{"-webkit-image-set(", "image-set("} {
+		if idx := strings.Index(lower, fn); idx >= 0 {
+			start = idx + len(fn)
+			break
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	depth := 1
+	end := start
+	for end < len(v) && depth > 0 {
+		switch v[end] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		end++
+	}
+	if depth != 0 || end <= start {
+		return ""
+	}
+	body := v[start : end-1]
+	for _, cand := range splitTopLevelCommaCSS(body) {
+		cand = strings.TrimSpace(cand)
+		if cand == "" {
+			continue
+		}
+		if t, ok := css.ScanURL(cand); ok {
+			if target := css.URLPayload(t); target != "" && target != "none" {
+				return target
+			}
+		}
+		if len(cand) >= 2 && (cand[0] == '"' || cand[0] == '\'') {
+			q := cand[0]
+			if closeIdx := strings.IndexByte(cand[1:], q); closeIdx >= 0 {
+				if target := strings.TrimSpace(cand[1 : 1+closeIdx]); target != "" && target != "none" {
+					return target
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func splitTopLevelCommaCSS(s string) []string {
+	var parts []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || s[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
 }
 
 func parseBackgroundRepeat(v string) (BgRepeat, BgRepeat) {
@@ -10596,39 +10652,16 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	switch prop {
 	case "display":
 		cs.Display, cs.FlowRoot = src.Display, src.FlowRoot
-	case "animation":
-		cs.Animations = src.Animations
-		cs.syncAnimationScalars()
 	case "transition":
 		if len(src.Transitions) > 0 {
 			cs.Transitions = append([]css.Transition(nil), src.Transitions...)
 		} else {
 			cs.Transitions = nil
 		}
-	case "animation-name":
-		cs.Animations.Names = src.Animations.Names
-		cs.syncAnimationScalars()
-	case "animation-duration":
-		cs.Animations.Durations = src.Animations.Durations
-		cs.syncAnimationScalars()
-	case "animation-timing-function":
-		cs.Animations.Timings = src.Animations.Timings
-		cs.syncAnimationScalars()
-	case "animation-delay":
-		cs.Animations.Delays = src.Animations.Delays
-		cs.syncAnimationScalars()
-	case "animation-iteration-count":
-		cs.Animations.IterCounts = src.Animations.IterCounts
-		cs.syncAnimationScalars()
-	case "animation-direction":
-		cs.Animations.Directions = src.Animations.Directions
-		cs.syncAnimationScalars()
-	case "animation-fill-mode":
-		cs.Animations.FillModes = src.Animations.FillModes
-		cs.syncAnimationScalars()
-	case "animation-play-state":
-		cs.Animations.PlayStates = src.Animations.PlayStates
-		cs.syncAnimationScalars()
+	case "animation", "animation-name", "animation-duration", "animation-timing-function",
+		"animation-delay", "animation-iteration-count", "animation-direction",
+		"animation-fill-mode", "animation-play-state":
+		cs.copyAnimationProperty(src, prop)
 	case "color":
 		cs.Color = src.Color
 		cs.ColorRaw = src.ColorRaw
@@ -10685,8 +10718,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.BackgroundColor = src.BackgroundColor
 		cs.BackgroundColorRaw = src.BackgroundColorRaw
 		if prop == "background" {
-			cs.BackgroundGradient = src.BackgroundGradient
-			cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+			cs.SetBgGradients(src.BgGradient(), src.BgRadialGradient())
 			cs.BackgroundImage = src.BackgroundImage
 			cs.BackgroundImageRaw = src.BackgroundImageRaw
 			cs.BackgroundRepeat = src.BackgroundRepeat
@@ -10710,16 +10742,17 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 			}
 			cs.BackgroundOrigin = src.BackgroundOrigin
 			cs.BackgroundClip = src.BackgroundClip
+			cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
+			cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
 			cs.BackgroundPosX, cs.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
 			cs.BgPosXPct, cs.BgPosYPct = src.BgPosXPct, src.BgPosYPct
 			cs.BackgroundPosXMode, cs.BackgroundPosYMode = src.BackgroundPosXMode, src.BackgroundPosYMode
-			cs.BgSizeW, cs.BgSizeH = src.BgSizeW, src.BgSizeH
-			cs.BgSizeWPct, cs.BgSizeHPct = src.BgSizeWPct, src.BgSizeHPct
 			if src.Rare != nil {
-				cs.ensureRare().BackgroundPositionXRaw = src.Rare.BackgroundPositionXRaw
-				cs.ensureRare().BackgroundPositionYRaw = src.Rare.BackgroundPositionYRaw
-				cs.ensureRare().BackgroundOriginRaw = src.Rare.BackgroundOriginRaw
-				cs.ensureRare().BackgroundClipRaw = src.Rare.BackgroundClipRaw
+				r := cs.ensureRare()
+				r.BackgroundPositionXRaw = src.Rare.BackgroundPositionXRaw
+				r.BackgroundPositionYRaw = src.Rare.BackgroundPositionYRaw
+				r.BackgroundOriginRaw = src.Rare.BackgroundOriginRaw
+				r.BackgroundClipRaw = src.Rare.BackgroundClipRaw
 			} else if cs.Rare != nil {
 				cs.Rare.BackgroundPositionXRaw = ""
 				cs.Rare.BackgroundPositionYRaw = ""
@@ -10728,8 +10761,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 			}
 		}
 	case "background-image":
-		cs.BackgroundGradient = src.BackgroundGradient
-		cs.BackgroundRadialGradient = src.BackgroundRadialGradient
+		cs.SetBgGradients(src.BgGradient(), src.BgRadialGradient())
 		cs.BackgroundImage = src.BackgroundImage
 		cs.BackgroundImageRaw = src.BackgroundImageRaw
 	case "background-repeat":
@@ -10962,7 +10994,7 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		cs.StrokeColor = src.StrokeColor
 	case "border-image", "border-image-source", "border-image-slice", "border-image-width",
 		"border-image-outset", "border-image-repeat":
-		cs.BorderImage = src.BorderImage
+		cs.SetBorderImage(src.BorderImageValue())
 	case "border-collapse":
 		cs.BorderCollapse = src.BorderCollapse
 	case "border-spacing":
@@ -11191,4 +11223,38 @@ func resolveBorderSpacingLength(token string, fontSize float32) float32 {
 		return 0
 	}
 	return v
+}
+
+func isValidWillChange(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return false
+	}
+	if s == "auto" {
+		return true
+	}
+	for _, part := range strings.Split(s, ",") {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			return false
+		}
+		switch tok {
+		case "will-change", "none", "all", "auto", "default", "initial", "inherit", "unset", "revert", "revert-layer":
+			return false
+		}
+		if tok == "scroll-position" || tok == "contents" {
+			continue
+		}
+		for i := 0; i < len(tok); i++ {
+			c := tok[i]
+			if i == 0 && c >= '0' && c <= '9' {
+				return false
+			}
+			isIdent := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+			if !isIdent {
+				return false
+			}
+		}
+	}
+	return true
 }

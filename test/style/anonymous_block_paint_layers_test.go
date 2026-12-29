@@ -84,14 +84,14 @@ func TestAnonymousBlockStyleCarriesNoElementDecoration(t *testing.T) {
 			name: "border-image",
 			css:  `div{border-style:solid;border-width:5px;border-image-source:url(/b.svg);border-image-slice:10;border-image-width:5px}`,
 			declared: func(t *testing.T, el *style.ComputedStyle) {
-				if el.BorderImage.Source != "/b.svg" {
-					t.Fatalf("element border-image source = %q, want /b.svg", el.BorderImage.Source)
+				if el.BorderImageValue().Source != "/b.svg" {
+					t.Fatalf("element border-image source = %q, want /b.svg", el.BorderImageValue().Source)
 				}
 			},
 			cleared: func(t *testing.T, anon *style.ComputedStyle) {
-				if anon.BorderImage != (css.BorderImage{}) {
+				if anon.BorderImageValue() != (css.BorderImage{}) {
 					t.Errorf("anonymous block BorderImage = %+v, want zero: the copy has no border widths left to slice an image into, and Chromium's 7920 px border-image effect is identical with and without anonymous boxes",
-						anon.BorderImage)
+						anon.BorderImageValue())
 				}
 			},
 		},
@@ -100,16 +100,16 @@ func TestAnonymousBlockStyleCarriesNoElementDecoration(t *testing.T) {
 			css: `div{box-shadow:0 0 10px 6px rgba(200,0,0,0.5);border-radius:8px;` +
 				`mask-image:url(/m.svg);border-style:solid;border-width:5px;border-image-source:url(/b.svg);border-image-slice:10}`,
 			declared: func(t *testing.T, el *style.ComputedStyle) {
-				if len(el.BoxShadow) == 0 || el.BorderRadius[0][0] == 0 || el.MaskImage == "" || el.BorderImage.Source == "" {
+				if len(el.BoxShadow) == 0 || el.BorderRadius[0][0] == 0 || el.MaskImage == "" || el.BorderImageValue().Source == "" {
 					t.Fatalf("element does not carry the combined declaration: shadow=%d radius=%v mask=%q border-image=%q",
-						len(el.BoxShadow), el.BorderRadius, el.MaskImage, el.BorderImage.Source)
+						len(el.BoxShadow), el.BorderRadius, el.MaskImage, el.BorderImageValue().Source)
 				}
 			},
 			cleared: func(t *testing.T, anon *style.ComputedStyle) {
 				if len(anon.BoxShadow) != 0 || anon.BorderRadius != ([4][2]float32{}) ||
-					anon.MaskImage != "" || anon.BorderImage != (css.BorderImage{}) {
+					anon.MaskImage != "" || anon.BorderImageValue() != (css.BorderImage{}) {
 					t.Errorf("combined case leaked into the anonymous copy: shadow=%d radius=%v mask=%q border-image=%q",
-						len(anon.BoxShadow), anon.BorderRadius, anon.MaskImage, anon.BorderImage.Source)
+						len(anon.BoxShadow), anon.BorderRadius, anon.MaskImage, anon.BorderImageValue().Source)
 				}
 			},
 		},
@@ -156,9 +156,9 @@ func TestAnonymousBlockAndTableStyleCollapseShadowsAlike(t *testing.T) {
 		`mask-image:url(/m.svg);mask-repeat:no-repeat;mask-size:50% 50%;mask-position:center;`+
 		`border-style:solid;border-width:5px;border-image-source:url(/b.svg);border-image-slice:10}`)
 	parent := abStyle(t, doc, styles)
-	if len(parent.BoxShadow) == 0 || parent.BorderRadius[0][0] == 0 || parent.MaskImage == "" || parent.BorderImage.Source == "" {
+	if len(parent.BoxShadow) == 0 || parent.BorderRadius[0][0] == 0 || parent.MaskImage == "" || parent.BorderImageValue().Source == "" {
 		t.Fatalf("declaration did not reach the element: shadow=%d radius=%v mask=%q border-image=%q",
-			len(parent.BoxShadow), parent.BorderRadius, parent.MaskImage, parent.BorderImage.Source)
+			len(parent.BoxShadow), parent.BorderRadius, parent.MaskImage, parent.BorderImageValue().Source)
 	}
 	block := style.AnonymousBlockStyle(parent)
 	row := style.AnonymousTableStyle(parent, style.DisplayTableRow)
@@ -167,9 +167,9 @@ func TestAnonymousBlockAndTableStyleCollapseShadowsAlike(t *testing.T) {
 		block.BorderRadius != row.BorderRadius ||
 		block.MaskImage != row.MaskImage || block.MaskRepeat != row.MaskRepeat ||
 		block.MaskSize != row.MaskSize || block.MaskPosition != row.MaskPosition ||
-		block.BorderImage != row.BorderImage {
+		block.BorderImageValue() != row.BorderImageValue() {
 		t.Errorf("anonymous builders disagree on the copied decoration: block shadow=%d radius=%v mask={%q %q %q %q} border-image=%q, table shadow=%d radius=%v mask={%q %q %q %q} border-image=%q",
-			len(block.BoxShadow), block.BorderRadius, block.MaskImage, block.MaskRepeat, block.MaskSize, block.MaskPosition, block.BorderImage.Source,
-			len(row.BoxShadow), row.BorderRadius, row.MaskImage, row.MaskRepeat, row.MaskSize, row.MaskPosition, row.BorderImage.Source)
+			len(block.BoxShadow), block.BorderRadius, block.MaskImage, block.MaskRepeat, block.MaskSize, block.MaskPosition, block.BorderImageValue().Source,
+			len(row.BoxShadow), row.BorderRadius, row.MaskImage, row.MaskRepeat, row.MaskSize, row.MaskPosition, row.BorderImageValue().Source)
 	}
 }

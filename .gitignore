@@ -68,3 +68,5 @@ node_modules/
 .plugins/
 # WPT runner output when a relative --output path is used
 /test/wpt/artifacts/
+
+.blink-runs/

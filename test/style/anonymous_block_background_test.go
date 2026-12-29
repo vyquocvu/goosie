@@ -79,13 +79,13 @@ func TestAnonymousBlockStyleCarriesNoBackgroundLayers(t *testing.T) {
 				t.Errorf("element BackgroundColor.A = %d, present=%v, want present=%v",
 					parent.BackgroundColor.A, got, tc.wantColor)
 			}
-			if got := !parent.BackgroundGradient.Empty(); got != tc.wantLinear {
+			if got := !parent.BgGradient().Empty(); got != tc.wantLinear {
 				t.Errorf("element linear gradient stops=%d, present=%v, want present=%v",
-					len(parent.BackgroundGradient.Stops), got, tc.wantLinear)
+					len(parent.BgGradient().Stops), got, tc.wantLinear)
 			}
-			if got := !parent.BackgroundRadialGradient.Empty(); got != tc.wantRadial {
+			if got := !parent.BgRadialGradient().Empty(); got != tc.wantRadial {
 				t.Errorf("element radial gradient stops=%d, present=%v, want present=%v",
-					len(parent.BackgroundRadialGradient.Stops), got, tc.wantRadial)
+					len(parent.BgRadialGradient().Stops), got, tc.wantRadial)
 			}
 			if got := parent.BackgroundImage != ""; got != tc.wantImageURL {
 				t.Errorf("element BackgroundImage=%q, present=%v, want present=%v",
@@ -102,13 +102,13 @@ func TestAnonymousBlockStyleCarriesNoBackgroundLayers(t *testing.T) {
 				t.Errorf("anonymous block BackgroundImage = %q, want %q: the element already owns that layer",
 					anon.BackgroundImage, "")
 			}
-			if !anon.BackgroundGradient.Empty() {
+			if !anon.BgGradient().Empty() {
 				t.Errorf("anonymous block linear gradient carries %d stops %v, want none: a copied ramp composites over the element's own, which measured 9693 px of the twice-composited (213,63,63) where Chromium has 0",
-					len(anon.BackgroundGradient.Stops), anon.BackgroundGradient.Stops)
+					len(anon.BgGradient().Stops), anon.BgGradient().Stops)
 			}
-			if !anon.BackgroundRadialGradient.Empty() {
+			if !anon.BgRadialGradient().Empty() {
 				t.Errorf("anonymous block radial gradient carries %d stops %v, want none: same double composite as the linear layer",
-					len(anon.BackgroundRadialGradient.Stops), anon.BackgroundRadialGradient.Stops)
+					len(anon.BgRadialGradient().Stops), anon.BgRadialGradient().Stops)
 			}
 
 			if anon.Display != style.DisplayBlock {
@@ -131,14 +131,14 @@ func TestAnonymousBlockAndTableStyleCollapseBackgroundsAlike(t *testing.T) {
 
 	if block.BackgroundColor.A != row.BackgroundColor.A ||
 		block.BackgroundImage != row.BackgroundImage ||
-		block.BackgroundGradient.Empty() != row.BackgroundGradient.Empty() ||
-		block.BackgroundRadialGradient.Empty() != row.BackgroundRadialGradient.Empty() {
+		block.BgGradient().Empty() != row.BgGradient().Empty() ||
+		block.BgRadialGradient().Empty() != row.BgRadialGradient().Empty() {
 		t.Errorf("anonymous builders disagree on backgrounds: block colour.A=%d image=%q linear=%d stops radial=%d stops, table colour.A=%d image=%q linear=%d stops radial=%d stops",
-			block.BackgroundColor.A, block.BackgroundImage, len(block.BackgroundGradient.Stops), len(block.BackgroundRadialGradient.Stops),
-			row.BackgroundColor.A, row.BackgroundImage, len(row.BackgroundGradient.Stops), len(row.BackgroundRadialGradient.Stops))
+			block.BackgroundColor.A, block.BackgroundImage, len(block.BgGradient().Stops), len(block.BgRadialGradient().Stops),
+			row.BackgroundColor.A, row.BackgroundImage, len(row.BgGradient().Stops), len(row.BgRadialGradient().Stops))
 	}
-	if parent.BackgroundColor.A == 0 || parent.BackgroundGradient.Empty() {
+	if parent.BackgroundColor.A == 0 || parent.BgGradient().Empty() {
 		t.Errorf("the declaring element lost its own background (colour.A=%d, linear stops=%d): only the anonymous copy may be collapsed",
-			parent.BackgroundColor.A, len(parent.BackgroundGradient.Stops))
+			parent.BackgroundColor.A, len(parent.BgGradient().Stops))
 	}
 }
