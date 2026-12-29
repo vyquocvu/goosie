@@ -117,7 +117,7 @@ func layoutRefsOf(s *style.ComputedStyle) layoutStyleRefs {
 		CounterSet:       s.CounterSet,
 		CounterIncrement: s.CounterIncrement,
 		Quotes:           s.Quotes,
-		Animations:       s.Animations,
+		Animations:       s.AnimationList(),
 		WidthCalc:        s.WidthCalc,
 		HeightCalc:       s.HeightCalc,
 		MinWidthCalc:     s.MinWidthCalc,

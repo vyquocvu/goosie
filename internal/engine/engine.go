@@ -4615,8 +4615,9 @@ func (s *Session) startAnimations() {
 	}
 	hasAnimations := false
 	for _, cs := range s.Styles {
-		for i := 0; i < cs.Animations.Count(); i++ {
-			name := cs.Animations.At(i).Name
+		al := cs.AnimationList()
+		for i := 0; i < al.Count(); i++ {
+			name := al.At(i).Name
 			if name == "" || strings.EqualFold(name, "none") {
 				continue
 			}
@@ -4637,8 +4638,9 @@ func (s *Session) startAnimations() {
 	}
 	now := time.Now()
 	for id, cs := range s.Styles {
-		for i := 0; i < cs.Animations.Count(); i++ {
-			a := cs.Animations.At(i)
+		al := cs.AnimationList()
+		for i := 0; i < al.Count(); i++ {
+			a := al.At(i)
 			if a.Name == "" || strings.EqualFold(a.Name, "none") {
 				continue
 			}

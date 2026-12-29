@@ -342,6 +342,8 @@ type RareStyle struct {
 	BorderImage              css.BorderImage
 	BackgroundRadialGradient RadialGradient
 	BackgroundGradient       Gradient
+	Animations               css.AnimationList
+	AnimationTiming          css.TimingFunc
 	inheritedOnly            bool
 }
 
@@ -405,8 +407,6 @@ type ComputedStyle struct {
 	Rare                    *RareStyle
 	rareShared              bool
 	FlexBasisRaw            string
-	Animations              css.AnimationList
-	AnimationTiming         css.TimingFunc
 	inheritedFont           fontGroup
 	ContentParts            []ContentPart
 	BoxShadow               []css.BoxShadow
@@ -882,18 +882,6 @@ func defaultStyleInit() ComputedStyle {
 		TextOrientation:        "mixed",
 		FontVariantNumeric:     "normal",
 	}
-}
-
-func (cs *ComputedStyle) syncAnimationScalars() {
-	a := cs.Animations.At(0)
-	cs.AnimationName = a.Name
-	cs.AnimationDuration = a.Duration
-	cs.AnimationTiming = a.Timing
-	cs.AnimationDelay = a.Delay
-	cs.AnimationIterCount = a.IterCount
-	cs.AnimationDirection = a.Direction
-	cs.AnimationFillMode = a.FillMode
-	cs.AnimationPlayState = a.PlayState
 }
 
 func (s *ComputedStyle) UsedBorderWidths() [4]float32 {
@@ -7064,33 +7052,10 @@ func applyPropertySpecified(cs *ComputedStyle, prop, value string, parsed css.Va
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
 
-	case "animation":
-		cs.Animations = css.ParseAnimationShorthandList(value)
-		cs.syncAnimationScalars()
-	case "animation-name":
-		cs.Animations.Names = css.ParseAnimationNameList(value)
-		cs.syncAnimationScalars()
-	case "animation-duration":
-		cs.Animations.Durations = css.ParseAnimationDurationList(value)
-		cs.syncAnimationScalars()
-	case "animation-timing-function":
-		cs.Animations.Timings = css.ParseAnimationTimingList(value)
-		cs.syncAnimationScalars()
-	case "animation-delay":
-		cs.Animations.Delays = css.ParseAnimationDelayList(value)
-		cs.syncAnimationScalars()
-	case "animation-iteration-count":
-		cs.Animations.IterCounts = css.ParseAnimationIterationList(value)
-		cs.syncAnimationScalars()
-	case "animation-direction":
-		cs.Animations.Directions = css.ParseAnimationDirectionList(value)
-		cs.syncAnimationScalars()
-	case "animation-fill-mode":
-		cs.Animations.FillModes = css.ParseAnimationFillModeList(value)
-		cs.syncAnimationScalars()
-	case "animation-play-state":
-		cs.Animations.PlayStates = css.ParseAnimationPlayStateList(value)
-		cs.syncAnimationScalars()
+	case "animation", "animation-name", "animation-duration", "animation-timing-function",
+		"animation-delay", "animation-iteration-count", "animation-direction",
+		"animation-fill-mode", "animation-play-state":
+		cs.applyAnimationProperty(prop, value)
 	case "backdrop-filter", "-webkit-backdrop-filter":
 		cs.BackdropFilter = css.ParseFilter(value)
 	case "quotes":
@@ -10642,39 +10607,16 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	switch prop {
 	case "display":
 		cs.Display, cs.FlowRoot = src.Display, src.FlowRoot
-	case "animation":
-		cs.Animations = src.Animations
-		cs.syncAnimationScalars()
 	case "transition":
 		if len(src.Transitions) > 0 {
 			cs.Transitions = append([]css.Transition(nil), src.Transitions...)
 		} else {
 			cs.Transitions = nil
 		}
-	case "animation-name":
-		cs.Animations.Names = src.Animations.Names
-		cs.syncAnimationScalars()
-	case "animation-duration":
-		cs.Animations.Durations = src.Animations.Durations
-		cs.syncAnimationScalars()
-	case "animation-timing-function":
-		cs.Animations.Timings = src.Animations.Timings
-		cs.syncAnimationScalars()
-	case "animation-delay":
-		cs.Animations.Delays = src.Animations.Delays
-		cs.syncAnimationScalars()
-	case "animation-iteration-count":
-		cs.Animations.IterCounts = src.Animations.IterCounts
-		cs.syncAnimationScalars()
-	case "animation-direction":
-		cs.Animations.Directions = src.Animations.Directions
-		cs.syncAnimationScalars()
-	case "animation-fill-mode":
-		cs.Animations.FillModes = src.Animations.FillModes
-		cs.syncAnimationScalars()
-	case "animation-play-state":
-		cs.Animations.PlayStates = src.Animations.PlayStates
-		cs.syncAnimationScalars()
+	case "animation", "animation-name", "animation-duration", "animation-timing-function",
+		"animation-delay", "animation-iteration-count", "animation-direction",
+		"animation-fill-mode", "animation-play-state":
+		cs.copyAnimationProperty(src, prop)
 	case "color":
 		cs.Color = src.Color
 		cs.ColorRaw = src.ColorRaw

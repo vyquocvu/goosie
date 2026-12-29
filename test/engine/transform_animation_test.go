@@ -128,8 +128,8 @@ div { animation: fade 1s ease }
 	if st.AnimationDuration != time.Second {
 		t.Errorf("AnimationDuration = %v, want %v", st.AnimationDuration, time.Second)
 	}
-	if st.AnimationTiming != css.TimingEase {
-		t.Errorf("AnimationTiming = %v, want TimingEase", st.AnimationTiming)
+	if st.AnimationTimingFunc() != css.TimingEase {
+		t.Errorf("AnimationTiming = %v, want TimingEase", st.AnimationTimingFunc())
 	}
 }
 
@@ -169,8 +169,8 @@ div {
 	if st.AnimationDuration != 500*time.Millisecond {
 		t.Errorf("AnimationDuration = %v, want %v", st.AnimationDuration, 500*time.Millisecond)
 	}
-	if st.AnimationTiming != css.TimingLinear {
-		t.Errorf("AnimationTiming = %v, want TimingLinear", st.AnimationTiming)
+	if st.AnimationTimingFunc() != css.TimingLinear {
+		t.Errorf("AnimationTiming = %v, want TimingLinear", st.AnimationTimingFunc())
 	}
 	if st.AnimationDelay != 200*time.Millisecond {
 		t.Errorf("AnimationDelay = %v, want %v", st.AnimationDelay, 200*time.Millisecond)
