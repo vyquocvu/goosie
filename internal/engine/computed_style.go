@@ -6172,6 +6172,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 			return strings.TrimSpace(value), true
 		}
 	case "flex-basis":
+		if strings.TrimSpace(value) == "0" {
+			return "0px", true
+		}
 		if strings.Contains(strings.ToLower(value), "calc(") {
 			return canonicalFlexCalc(value, false), true
 		}
