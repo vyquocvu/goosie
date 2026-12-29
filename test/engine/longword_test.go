@@ -26,7 +26,7 @@ func TestUnbreakableWordIsSoftWrapped(t *testing.T) {
 			continue
 		}
 		fragments++
-		total += len([]rune(o.Node.DataContent))
+		total += len([]rune(o.TextContent()))
 		if o.W > engine.MaxGeometry {
 			t.Errorf("fragment %d is %g CSS pixels wide, past the %d-pixel geometry guard: a word this wide is what used to refuse the document", i, o.W, engine.MaxGeometry)
 		}

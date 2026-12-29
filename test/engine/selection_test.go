@@ -18,7 +18,7 @@ func selWord(t *testing.T, s *engine.Session, text string) (x0, y0, x1, y1 float
 	found := false
 	for i := range s.Arena.Objects {
 		obj := &s.Arena.Objects[i]
-		if obj.Node != nil && obj.Node.Type == 2 && obj.Node.DataContent == text {
+		if obj.Node != nil && obj.Node.Type == 2 && obj.TextContent() == text {
 			x0, y0, x1, y1 = obj.BorderRect()
 			found = true
 		}

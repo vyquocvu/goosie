@@ -22,7 +22,7 @@ func balanceWordGroups(t *testing.T, style, text string) [][]balanceWord {
 		if obj.Node == nil || !obj.Node.Text() {
 			continue
 		}
-		word := strings.TrimSpace(obj.Node.DataContent)
+		word := strings.TrimSpace(obj.TextContent())
 		if word == "" {
 			continue
 		}

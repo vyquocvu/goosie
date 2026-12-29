@@ -12,7 +12,7 @@ import (
 )
 
 func (b *Builder) paintText(obj *layout.Object, rect frame.Rect, opacity float32, clip *frame.Rect) {
-	text := obj.Node.DataContent
+	text := obj.TextContent()
 	order := obj.GlyphOrder
 	levels := obj.BidiLevels
 	if b.composingTextareaText(obj) {

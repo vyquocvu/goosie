@@ -241,7 +241,7 @@ func (b *axBuilder) visit(id layout.ObjectID) (*ax.Node, axBubble) {
 		return &ax.Node{Role: ax.RoleGroup, X0: x0, Y0: y0, X1: x1, Y1: y1, Children: kids}, axBubble{}
 	}
 	if obj.Node.Type == dom.NodeText {
-		t := strings.TrimSpace(obj.Node.DataContent)
+		t := strings.TrimSpace(obj.TextContent())
 		x0, y0, x1, y1 := obj.BorderRect()
 		if t == "" || !(x0 < x1 && y0 < y1) {
 			return nil, axBubble{}
@@ -1674,7 +1674,7 @@ func (b *axBuilder) collect(obj *layout.Object) ([]ax.Node, string) {
 	for k := obj.FirstKid; k != 0 && int(k) < len(b.objs); k = b.objs[k].NextSibling {
 		ck := &b.objs[k]
 		if ck.Node != nil && ck.Node.Type == dom.NodeText {
-			if t := strings.TrimSpace(ck.Node.DataContent); t != "" {
+			if t := strings.TrimSpace(ck.TextContent()); t != "" {
 				if rx0, ry0, rx1, ry1 := ck.BorderRect(); rx0 < rx1 && ry0 < ry1 {
 					words = append(words, t)
 					appendText(t, rx0, ry0, rx1, ry1)

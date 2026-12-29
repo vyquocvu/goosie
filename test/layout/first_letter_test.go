@@ -60,8 +60,8 @@ p::first-letter { font-size: 48px; }
 	for kid := pObj.FirstKid; kid != 0; kid = arena.Get(kid).NextSibling {
 		k := arena.Get(kid)
 		if k.Node != nil && k.Node.Text() {
-			textContents = append(textContents, k.Node.DataContent)
-			if k.Node.DataContent == "H" {
+			textContents = append(textContents, k.TextContent())
+			if k.TextContent() == "H" {
 				firstLetterObj = k
 			} else {
 				remainderObj = k
@@ -72,7 +72,7 @@ p::first-letter { font-size: 48px; }
 	if firstLetterObj == nil {
 		t.Fatalf("first-letter box containing 'H' not found; children texts: %v", textContents)
 	}
-	if remainderObj == nil || remainderObj.Node.DataContent != "ello" {
+	if remainderObj == nil || remainderObj.TextContent() != "ello" {
 		t.Fatalf("remainder box containing 'ello' not found; children texts: %v", textContents)
 	}
 
@@ -112,7 +112,7 @@ p::first-letter { font-size: 48px; }
 	for kid := pObj.FirstKid; kid != 0; kid = arena.Get(kid).NextSibling {
 		k := arena.Get(kid)
 		if k.Node != nil && k.Node.Text() {
-			if strings.TrimSpace(k.Node.DataContent) != "" {
+			if strings.TrimSpace(k.TextContent()) != "" {
 				firstLetterObj = k
 				break
 			}
@@ -122,8 +122,8 @@ p::first-letter { font-size: 48px; }
 	if firstLetterObj == nil {
 		t.Fatal("first-letter box not found")
 	}
-	if firstLetterObj.Node.DataContent != "H" {
-		t.Fatalf("first-letter extracted %q, want 'H' (leading whitespace must be skipped)", firstLetterObj.Node.DataContent)
+	if firstLetterObj.TextContent() != "H" {
+		t.Fatalf("first-letter extracted %q, want 'H' (leading whitespace must be skipped)", firstLetterObj.TextContent())
 	}
 }
 
@@ -203,8 +203,8 @@ p::first-letter { content: ""; font-size: 48px; }
 		k := arena.Get(kid)
 		if k.Node != nil && k.Node.Text() {
 			count++
-			if k.Node.DataContent != "Hello" {
-				t.Fatalf("unexpected text %q, want 'Hello'", k.Node.DataContent)
+			if k.TextContent() != "Hello" {
+				t.Fatalf("unexpected text %q, want 'Hello'", k.TextContent())
 			}
 		}
 	}
@@ -290,7 +290,7 @@ func TestFirstLetterIncremental(t *testing.T) {
 			if k.Node == nil || !k.Node.Text() {
 				continue
 			}
-			switch k.Node.DataContent {
+			switch k.TextContent() {
 			case "H":
 				letterObj = k
 			case "ello":

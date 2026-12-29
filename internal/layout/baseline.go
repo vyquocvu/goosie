@@ -97,7 +97,7 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 			if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
 				continue
 			}
-			if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.Node.DataContent) == "" {
+			if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.TextContent()) == "" {
 				continue
 			}
 			if !isBlock(c) || c.flags&flagAnonymous != 0 || atomicInlineLevel(c.Style) {
@@ -129,7 +129,7 @@ func objectBaseline(a *Arena, id ObjectID, last bool) (float32, bool) {
 		}
 	}
 	if k.Node != nil && k.Node.Text() {
-		if strings.TrimSpace(k.Node.DataContent) == "" {
+		if strings.TrimSpace(k.TextContent()) == "" {
 			return 0, false
 		}
 		asc, _, _ := fontHeights(a.Metrics, k.Style.FontSize, k.Style.FontSlot(), k.Style.LineHeight)
@@ -507,7 +507,7 @@ func tableCellEmpty(a *Arena, id ObjectID) bool {
 		if c.Style == nil || c.Style.Display == style.DisplayNone || isOutOfFlow(c.Style) {
 			continue
 		}
-		if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.Node.DataContent) == "" {
+		if c.Node != nil && c.Node.Text() && strings.TrimSpace(c.TextContent()) == "" {
 			continue
 		}
 		return false
@@ -1142,7 +1142,7 @@ func blockBaselineOffset(a *Arena, id ObjectID, last bool) (float32, bool) {
 		}
 	}
 	if k.Node != nil && k.Node.Text() {
-		if strings.TrimSpace(k.Node.DataContent) == "" || side == 0 {
+		if strings.TrimSpace(k.TextContent()) == "" || side == 0 {
 			return 0, false
 		}
 		return dominantBlockBaseline(a, k, last), true

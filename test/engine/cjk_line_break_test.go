@@ -52,7 +52,7 @@ func cjkLines(t *testing.T, sess *engine.Session) [][]string {
 		if _, seen := byY[y]; !seen {
 			ys = append(ys, y)
 		}
-		byY[y] = append(byY[y], frag{x: int32(o.X * 64), text: o.Node.DataContent})
+		byY[y] = append(byY[y], frag{x: int32(o.X * 64), text: o.TextContent()})
 	}
 	sort.Slice(ys, func(i, j int) bool { return ys[i] < ys[j] })
 	out := make([][]string, 0, len(ys))
@@ -208,7 +208,7 @@ func TestKanaAndHangulBreakBetweenRunes(t *testing.T) {
 			if o.Node == nil || o.Node.Type != dom.NodeText {
 				continue
 			}
-			for _, r := range o.Node.DataContent {
+			for _, r := range o.TextContent() {
 				if r >= 0xAC00 && r <= 0xD7AF {
 					got++
 				}

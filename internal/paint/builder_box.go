@@ -469,7 +469,7 @@ func (b *Builder) paintOwnBackground(obj *layout.Object, paint boxPaintContext, 
 }
 
 func (b *Builder) paintBoxContents(obj *layout.Object, box boxPaintContext, clip *frame.Rect) {
-	if obj.Node != nil && obj.Node.Text() && (obj.Node.DataContent != "" || b.composingTextareaText(obj)) {
+	if obj.Node != nil && obj.Node.Text() && (obj.TextContent() != "" || b.composingTextareaText(obj)) {
 		b.paintText(obj, box.rect, box.opacity, clip)
 	}
 	b.paintInput(obj, box, clip)

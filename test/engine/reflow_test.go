@@ -60,7 +60,7 @@ func TestReflowRetainsDocumentStylesAndMetrics(t *testing.T) {
 		}
 		found := false
 		for _, o := range s.Arena.Objects {
-			if o.Node != nil && o.Node.DataContent == "WWWW" {
+			if o.Node != nil && o.TextContent() == "WWWW" {
 				found = true
 				if o.W != 28 || o.Style.FontSize != 23 {
 					t.Fatalf("lost metrics/embedded style: %+v", o)

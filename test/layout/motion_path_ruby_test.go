@@ -60,11 +60,11 @@ func TestRubyAnnotationLayout(t *testing.T) {
 	for i := range arena.Objects {
 		o := &arena.Objects[i]
 		if o.Node != nil && o.Node.Text() {
-			if o.Node.DataContent == "漢" {
+			if o.TextContent() == "漢" {
 				baseText = o
-			} else if o.Node.DataContent == "かん" {
+			} else if o.TextContent() == "かん" {
 				rtText = o
-			} else if o.Node.DataContent == "(" || o.Node.DataContent == ")" {
+			} else if o.TextContent() == "(" || o.TextContent() == ")" {
 				rpText = o
 			}
 		}

@@ -101,7 +101,7 @@ func (s *Session) selWords() []*layout.Object {
 			return
 		}
 		obj := &objs[id]
-		if obj.Node != nil && obj.Node.Type == dom.NodeText && strings.TrimSpace(obj.Node.DataContent) != "" {
+		if obj.Node != nil && obj.Node.Type == dom.NodeText && strings.TrimSpace(obj.TextContent()) != "" {
 			if obj.Style == nil || obj.Style.UserSelect != "none" {
 				if x0, y0, x1, y1 := obj.BorderRect(); x0 < x1 && y0 < y1 {
 					words = append(words, obj)
@@ -243,7 +243,7 @@ func lineWordAtX(words []*layout.Object, start, end int, x float32) int {
 }
 
 func (s *Session) runeX(w *layout.Object, idx int) float32 {
-	runes := []rune(w.Node.DataContent)
+	runes := []rune(w.TextContent())
 	x0, _, _, _ := w.BorderRect()
 	if idx <= 0 {
 		return x0
@@ -326,11 +326,11 @@ func runeLen(w *layout.Object) int {
 	if w.Node == nil {
 		return 0
 	}
-	return len([]rune(w.Node.DataContent))
+	return len([]rune(w.TextContent()))
 }
 
 func (s *Session) runeOffset(w *layout.Object, x float32) int {
-	runes := []rune(w.Node.DataContent)
+	runes := []rune(w.TextContent())
 	x0, _, _, _ := w.BorderRect()
 	if x <= x0 {
 		return 0
@@ -449,7 +449,7 @@ func (s *Session) SelectionText() string {
 	prev := -1
 	for i := from.word; i <= to.word; i++ {
 		w := words[i]
-		runes := []rune(w.Node.DataContent)
+		runes := []rune(w.TextContent())
 		start, end := 0, len(runes)
 		if i == from.word {
 			start = from.rune

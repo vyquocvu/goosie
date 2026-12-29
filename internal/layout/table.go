@@ -160,7 +160,7 @@ func captionVerticalMinInlineH(a *Arena, id ObjectID) float32 {
 				continue
 			}
 			if k.Node != nil && k.Node.Text() {
-				text := k.Node.DataContent
+				text := k.TextContent()
 				if shouldCollapseWhitespace(k) {
 					text = collapseWhitespace(text)
 				}
@@ -4106,7 +4106,7 @@ func measureInlineContentQuirk(a *Arena, id ObjectID, noWrapImgs bool) (minW, ma
 			continue
 		}
 		if k.Node != nil && k.Node.Type == dom.NodeText {
-			text := k.Node.DataContent
+			text := k.TextContent()
 			if k.Style.WhiteSpace == style.WhiteSpacePreline {
 				text = collapseWhitespacePreserveNewlines(text)
 			} else if shouldCollapseWhitespace(k) {

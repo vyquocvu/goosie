@@ -263,7 +263,7 @@ func collectArenaTexts(a *layout.Arena, id layout.ObjectID, out *[]string) {
 	for kid := id; kid != 0; kid = a.Get(kid).NextSibling {
 		obj := a.Get(kid)
 		if obj.Node != nil && obj.Node.Type == dom.NodeText {
-			*out = append(*out, obj.Node.DataContent)
+			*out = append(*out, obj.TextContent())
 		}
 		if obj.FirstKid != 0 {
 			collectArenaTexts(a, obj.FirstKid, out)
@@ -349,7 +349,7 @@ func TestFlexRowItemWithBlockChild(t *testing.T) {
 func findWordObject(a *layout.Arena, word string) *layout.Object {
 	for i := range a.Objects {
 		obj := &a.Objects[i]
-		if obj.Node != nil && obj.Node.Type == dom.NodeText && obj.Node.DataContent == word {
+		if obj.Node != nil && obj.Node.Type == dom.NodeText && obj.TextContent() == word {
 			return obj
 		}
 	}
@@ -587,7 +587,7 @@ func TestPseudoElementLayout(t *testing.T) {
 	t.Logf("arena has %d objects", len(arena.Objects))
 	for i, obj := range arena.Objects {
 		if obj.Node != nil {
-			t.Logf("  obj[%d]: node=%v type=%d data=%q content=%q", i, obj.Node.ID, obj.Node.Type, obj.Node.Data, obj.Node.DataContent)
+			t.Logf("  obj[%d]: node=%v type=%d data=%q content=%q", i, obj.Node.ID, obj.Node.Type, obj.Node.Data, obj.TextContent())
 		} else {
 			t.Logf("  obj[%d]: no node", i)
 		}
@@ -602,7 +602,7 @@ func TestPseudoElementLayout(t *testing.T) {
 
 	for kid := div.FirstKid; kid != 0; kid = arena.Get(kid).NextSibling {
 		k := arena.Get(kid)
-		t.Logf("  child obj[%d]: node=%v type=%d content=%q X=%v Y=%v W=%v H=%v", kid, k.Node.ID, k.Node.Type, k.Node.DataContent, k.X, k.Y, k.W, k.H)
+		t.Logf("  child obj[%d]: node=%v type=%d content=%q X=%v Y=%v W=%v H=%v", kid, k.Node.ID, k.Node.Type, k.TextContent(), k.X, k.Y, k.W, k.H)
 	}
 
 	if div.FirstKid == 0 {
@@ -613,8 +613,8 @@ func TestPseudoElementLayout(t *testing.T) {
 	if firstKid.Node == nil || firstKid.Node.Type != 2 {
 		t.Fatalf("first child is not a text node: type=%d", firstKid.Node.Type)
 	}
-	if firstKid.Node.DataContent != "△" {
-		t.Errorf("pseudo-element content = %q, want △", firstKid.Node.DataContent)
+	if firstKid.TextContent() != "△" {
+		t.Errorf("pseudo-element content = %q, want △", firstKid.TextContent())
 	}
 
 	t.Logf("pseudo-element obj: X=%v Y=%v W=%v H=%v", firstKid.X, firstKid.Y, firstKid.W, firstKid.H)

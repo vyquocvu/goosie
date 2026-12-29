@@ -80,7 +80,7 @@ h3 { margin: 0; font-size: 24px; }
 	text := (*layout.Object)(nil)
 	for i := range arena.Objects {
 		o := &arena.Objects[i]
-		if o.Node != nil && o.Node.Text() && o.Node.DataContent == "Function" {
+		if o.Node != nil && o.Node.Text() && o.TextContent() == "Function" {
 			text = o
 			break
 		}

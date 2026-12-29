@@ -1121,7 +1121,7 @@ func firstTextObject(a *layout.Arena, obj *layout.Object) *layout.Object {
 		if k.Style != nil && k.Style.Display == style.DisplayNone {
 			continue
 		}
-		if k.Node != nil && k.Node.Text() && k.Node.DataContent != "" {
+		if k.Node != nil && k.Node.Text() && k.TextContent() != "" {
 			return k
 		}
 		if d := firstTextObject(a, k); d != nil {

@@ -493,7 +493,7 @@ func collectGridItems(a *Arena, id ObjectID, contentX, contentY float32, contain
 		}
 		if k.Node != nil && !k.Node.Element() {
 			if k.Node.Text() {
-				k.Node.DataContent = ""
+				k.SetTextContent("")
 			}
 			continue
 		}

@@ -80,11 +80,12 @@ type Object struct {
 	LastBaseline float32
 	inlineLines  int
 	rowLines     int
-	flags        uint8
+	flags        uint16
+	WordText     string
 }
 
 const (
-	flagInlineLaidOut uint8 = 1 << iota
+	flagInlineLaidOut uint16 = 1 << iota
 	flagOutOfFlow
 	flagRowPlaced
 	flagAnonymous
@@ -92,7 +93,42 @@ const (
 	flagFlexSized
 	flagHasBaseline
 	flagHasLastBaseline
+	flagWordText
 )
+
+func (o *Object) TextContent() string {
+	if o == nil {
+		return ""
+	}
+	if o.flags&flagWordText != 0 {
+		return o.WordText
+	}
+	if o.Node == nil {
+		return ""
+	}
+	return o.Node.DataContent
+}
+
+func (o *Object) SetWordText(s string) {
+	if o == nil {
+		return
+	}
+	o.WordText = s
+	o.flags |= flagWordText
+}
+
+func (o *Object) SetTextContent(s string) {
+	if o == nil {
+		return
+	}
+	if o.flags&flagWordText != 0 {
+		o.WordText = s
+		return
+	}
+	if o.Node != nil {
+		o.Node.DataContent = s
+	}
+}
 
 func (o *Object) IsImageInput() bool {
 	return o != nil && dom.IsImageInput(o.Node)
@@ -228,11 +264,6 @@ type Arena struct {
 	nodeObjFirst    map[dom.NodeID]ObjectID
 	nodeObjExtra    map[dom.NodeID][]ObjectID
 
-	wordNodeSlabs   [][]dom.Node
-	wordNodeSlabIdx int
-	wordNodeCur     []dom.Node
-	wordNodeIdx     int
-
 	anonStyleSlabs   [][]style.ComputedStyle
 	anonStyleSlabIdx int
 	anonStyleSlab    []style.ComputedStyle
@@ -356,18 +387,6 @@ func (a *Arena) ResetForRebuild(objCap, nodeCap int) {
 	clear(a.nodeObjFirst)
 	clear(a.nodeObjExtra)
 
-	// Clear only the used portions of slabs so old DOM/style pointers are released.
-	for i := 0; i < a.wordNodeSlabIdx && i < len(a.wordNodeSlabs); i++ {
-		if i == a.wordNodeSlabIdx-1 && a.wordNodeIdx < len(a.wordNodeSlabs[i]) {
-			clear(a.wordNodeSlabs[i][:a.wordNodeIdx])
-		} else {
-			clear(a.wordNodeSlabs[i])
-		}
-	}
-	a.wordNodeSlabIdx = 0
-	a.wordNodeCur = nil
-	a.wordNodeIdx = 0
-
 	for i := 0; i < a.anonStyleSlabIdx && i < len(a.anonStyleSlabs); i++ {
 		if i == a.anonStyleSlabIdx-1 && a.anonStyleIdx < len(a.anonStyleSlabs[i]) {
 			clear(a.anonStyleSlabs[i][:a.anonStyleIdx])
@@ -378,35 +397,6 @@ func (a *Arena) ResetForRebuild(objCap, nodeCap int) {
 	a.anonStyleSlabIdx = 0
 	a.anonStyleSlab = nil
 	a.anonStyleIdx = 0
-}
-
-func (a *Arena) allocWordNode(src *dom.Node, word string) *dom.Node {
-	if a.wordNodeIdx >= len(a.wordNodeCur) {
-		if a.wordNodeSlabIdx < len(a.wordNodeSlabs) {
-			slab := a.wordNodeSlabs[a.wordNodeSlabIdx]
-			a.wordNodeSlabIdx++
-			a.wordNodeCur = slab
-			a.wordNodeIdx = 0
-		} else {
-			slabSize := 256
-			if len(a.wordNodeSlabs) >= 2 {
-				slabSize = 1024
-			}
-			slab := make([]dom.Node, slabSize)
-			a.wordNodeSlabs = append(a.wordNodeSlabs, slab)
-			a.wordNodeSlabIdx = len(a.wordNodeSlabs)
-			a.wordNodeCur = slab
-			a.wordNodeIdx = 0
-		}
-	}
-	dst := &a.wordNodeCur[a.wordNodeIdx]
-	a.wordNodeIdx++
-	dst.ID = src.ID
-	dst.Type = src.Type
-	dst.DataContent = word
-	dst.Parent = src.Parent
-	dst.Doc = src.Doc
-	return dst
 }
 
 func (a *Arena) Get(id ObjectID) *Object {

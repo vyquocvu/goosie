@@ -28,7 +28,7 @@ func findWordBoxes(sess *engine.Session) []findBox {
 		o := &objs[id]
 		if o.Node != nil && o.Node.Type == dom.NodeText {
 			if x0, y0, x1, y1 := o.BorderRect(); x0 < x1 && y0 < y1 {
-				out = append(out, findBox{text: o.Node.DataContent, x0: x0, y0: y0, x1: x1, y1: y1})
+				out = append(out, findBox{text: o.TextContent(), x0: x0, y0: y0, x1: x1, y1: y1})
 			}
 		}
 		for k := o.FirstKid; k != 0; k = objs[k].NextSibling {
