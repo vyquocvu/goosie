@@ -205,14 +205,6 @@ func firstLetterExcludedProperty(prop string) bool {
 	return strings.HasPrefix(prop, "grid-")
 }
 
-func entryValues(entries []cascadeEntry) []string {
-	values := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		values = append(values, entry.decl.Value)
-	}
-	return values
-}
-
 func computePseudoStyle(n *dom.Node, pseudo string, bit uint8, candidates []*indexedSelector, parent *ComputedStyle, fonts *CustomFonts, six *css.SiblingIndex) *ComputedStyle {
 	return computePseudoStyleInternal(n, pseudo, bit, candidates, parent, fonts, six, ^uint64(0), false)
 }
