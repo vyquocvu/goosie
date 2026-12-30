@@ -227,6 +227,13 @@ func (l *List) Build(version uint64) *LayerDL {
 				}
 			}
 			dl.fixedIdx = fixedIdx
+			dl.fixedMark = make([]bool, len(dl.cmds))
+			for _, idx := range fixedIdx {
+				if idx >= 0 && int(idx) < len(dl.cmds) {
+					dl.fixedMark[idx] = true
+				}
+			}
+			dl.fixedOverlay = dl.fixedEligible()
 		}
 	}
 	dl.buildRowIndex()
@@ -297,6 +304,9 @@ type LayerDL struct {
 	groups         []Group
 	firstGroupAt   []int32
 	fixedIdx       []int32
+	fixedMark      []bool
+	fixedOverlay   bool
+	fixedMoved     bool
 	fixedOverrides map[int32]DisplayCmd
 	fixedBounds    map[int32]cmdBounds
 	hasFixedBG     bool
@@ -308,6 +318,63 @@ type LayerDL struct {
 	rowMin         int32
 	rowBuckets     [][]int32
 	fixedTop       []int32
+}
+
+func (d *LayerDL) fixedEligible() bool {
+	if len(d.fixedIdx) == 0 || d.hasFixedBG || d.fixedScale <= 0 {
+		return false
+	}
+	for _, g := range d.groups {
+		for _, idx := range d.fixedIdx {
+			if int(idx) >= g.Start && int(idx) < g.End {
+				return false
+			}
+		}
+	}
+	for _, idx := range d.fixedIdx {
+		i := int(idx)
+		if i < 0 || i >= len(d.cmds) {
+			return false
+		}
+		c := d.cmds[i]
+		if c.Blend != "" && c.Blend != "normal" {
+			return false
+		}
+		if c.Filter != "" && c.Filter != "none" {
+			return false
+		}
+		if c.Ring != nil || c.Mask != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *LayerDL) FixedOverlayEligible() bool {
+	return d != nil && d.fixedOverlay
+}
+
+func (d *LayerDL) OnlyFixedMoved() bool {
+	return d != nil && d.fixedMoved
+}
+
+func (d *LayerDL) IsFixedIndex(i int) bool {
+	return d != nil && i >= 0 && i < len(d.fixedMark) && d.fixedMark[i]
+}
+
+func (d *LayerDL) FixedScrollDev() (int32, int32) {
+	if d == nil {
+		return 0, 0
+	}
+	return int32(math.Round(float64(d.fixedScrollX) * float64(d.fixedScale))),
+		int32(math.Round(float64(d.fixedScrollY) * float64(d.fixedScale)))
+}
+
+func (d *LayerDL) FixedIndices() []int32 {
+	if !d.FixedOverlayEligible() {
+		return nil
+	}
+	return d.fixedIdx
 }
 
 func (d *LayerDL) TranslateFixed(newScrollX, newScrollY float64) (*LayerDL, frame.Rect, bool) {
@@ -398,6 +465,9 @@ func (d *LayerDL) TranslateFixed(newScrollX, newScrollY float64) (*LayerDL, fram
 		groups:         d.groups,
 		firstGroupAt:   d.firstGroupAt,
 		fixedIdx:       d.fixedIdx,
+		fixedMark:      d.fixedMark,
+		fixedOverlay:   d.fixedOverlay,
+		fixedMoved:     true,
 		fixedOverrides: overrides,
 		fixedBounds:    fbounds,
 		hasFixedBG:     d.hasFixedBG,
@@ -604,15 +674,6 @@ func (d *LayerDL) buildRowIndex() {
 	if numRows <= 1 || numRows > 65536 {
 		return
 	}
-	var fixedMark []bool
-	if len(d.fixedIdx) > 0 {
-		fixedMark = make([]bool, n)
-		for _, idx := range d.fixedIdx {
-			if int(idx) >= 0 && int(idx) < n {
-				fixedMark[idx] = true
-			}
-		}
-	}
 	buckets := make([][]int32, numRows)
 	var fixedTop []int32
 	for i := 0; i < n; {
@@ -628,9 +689,9 @@ func (d *LayerDL) buildRowIndex() {
 			r, ok = d.cmds[i].Bounds()
 		}
 		isFixed := false
-		if fixedMark != nil {
+		if d.fixedMark != nil {
 			for k := i; k < next; k++ {
-				if fixedMark[k] {
+				if d.fixedMark[k] {
 					isFixed = true
 					break
 				}

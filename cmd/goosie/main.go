@@ -169,7 +169,9 @@ func buildWindow(c config, p *profile) (*framePath, error) {
 		_, layer = blankLayer(dev)
 	}
 
-	wp := raster.New(raster.DefaultWorkers(), rasterQueue, raster.DefaultRaster(p.fonts, raster.NewGlyphAtlas(glyphAtlasBudget, p.fonts)))
+	atlas := raster.NewGlyphAtlas(glyphAtlasBudget, p.fonts)
+	wp := raster.New(raster.DefaultWorkers(), rasterQueue, raster.DefaultRaster(p.fonts, atlas))
+	wp.SetTextAssets(p.fonts, atlas)
 	wp.Start(context.Background())
 
 	capacity := ringFrames

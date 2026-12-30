@@ -139,8 +139,10 @@ func newScrollHarnessFromSession(tb testing.TB, sess *engine.Session, fonts *ras
 	lyr := frame.NewLayer(1, extent, budgetBytes, tilePool)
 	lyr.SetContent(dl)
 
-	fn := raster.DefaultRaster(fonts, raster.NewGlyphAtlas(4<<20, fonts))
+	atlas := raster.NewGlyphAtlas(4<<20, fonts)
+	fn := raster.DefaultRaster(fonts, atlas)
 	wp := raster.New(raster.DefaultWorkers(), 256, fn)
+	wp.SetTextAssets(fonts, atlas)
 	wp.Start(context.Background())
 
 	comp := surface.NewComposer(devSize, frame.NewBitmapPool(devSize, 2))
@@ -359,6 +361,44 @@ func TestPerf_ScrollStickyPositionAccuracy(t *testing.T) {
 	if restoredTop < initialTop-1 || restoredTop > initialTop+1 {
 		t.Fatalf("after scrolling back to top, sticky-nav top = %.1f (want %.1f)", restoredTop, initialTop)
 	}
+}
+
+func TestPerf_FixedHeaderOverlayStaysPinnedWithoutGhost(t *testing.T) {
+	html := `<!DOCTYPE html><html><head><style>body{margin:0}` +
+		`#hdr{position:fixed;top:0;left:0;width:1440px;height:50px;background:#c80000}` +
+		`#tall{height:8000px;background:#0040c8}</style></head><body>` +
+		`<div id="hdr"></div><div id="tall"></div></body></html>`
+	h := newScrollHarnessFromHTML(t, html)
+
+	header := frame.RGB(200, 0, 0)
+	content := frame.RGB(0, 64, 200)
+	check := func(stage string) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if h.comp.Backing.At(100, 50) == header && h.comp.Backing.At(100, 150) == content {
+				return
+			}
+			h.step(0)
+			h.drain(20 * time.Millisecond)
+		}
+		if got := h.comp.Backing.At(100, 50); got != header {
+			t.Errorf("%s: pixel inside fixed header = %v, want %v", stage, got, header)
+		}
+		if got := h.comp.Backing.At(100, 150); got != content {
+			t.Errorf("%s: pixel below fixed header = %v, want %v", stage, got, content)
+		}
+	}
+	check("initial")
+	for i := 0; i < 5; i++ {
+		h.step(360)
+		h.drain(50 * time.Millisecond)
+	}
+	check("scrolled down")
+	for i := 0; i < 5; i++ {
+		h.step(-360)
+		h.drain(50 * time.Millisecond)
+	}
+	check("scrolled back")
 }
 
 func BenchmarkScrollRealDoc_FixedStickyObserver(b *testing.B) {

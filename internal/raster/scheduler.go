@@ -162,7 +162,10 @@ func (s *Scheduler) applyPendingUpdate() {
 		return
 	}
 	dirty := u.dirty
-	if u.autoDamage {
+	if dl, ok := u.content.(*paint.LayerDL); ok && dl.OnlyFixedMoved() && s.FixedOverlayActive(dl) {
+		dirty = frame.Rect{}
+		u.autoDamage = false
+	} else if u.autoDamage {
 		dirty = dirty.Union(paint.ContentDamage(s.layer.ContentSnapshot(), u.content))
 	}
 	if s.grid.InFlightIn(dirty) != 0 {
@@ -349,7 +352,7 @@ func (s *Scheduler) Submit(needed []frame.TileCoord) surface.FrameWork {
 		painting += tileBytes
 		w.Submitted++
 		s.submitted++
-		if err := s.pool.Submit(Job{Layer: s.layer, Coord: c, DL: dl, Bounds: c.Rect(ts), Out: out, Background: s.cur.Background, BackgroundVersion: s.backgroundVersion, Scratch: s.groupScratch}); err != nil {
+		if err := s.pool.Submit(Job{Layer: s.layer, Coord: c, DL: dl, Bounds: c.Rect(ts), Out: out, Background: s.cur.Background, BackgroundVersion: s.backgroundVersion, Scratch: s.groupScratch, SkipFixed: s.FixedOverlayActive(dl)}); err != nil {
 			s.grid.Release(c, out)
 			painting -= tileBytes
 			w.Refused++
@@ -423,7 +426,31 @@ func (s *Scheduler) ComposeInto(backing *frame.Bitmap, c *surface.Composer, plan
 			Dst:    cv.Rect(ts).Translate(-off.X, -off.Y),
 		})
 	}
-	return s.finish(backing, c, plan, off, presentFull)
+	out := s.finish(backing, c, plan, off, presentFull)
+	if dl, ok := s.layer.ContentSnapshot().(*paint.LayerDL); ok && s.FixedOverlayActive(dl) {
+		if r := s.drawFixedOverlay(backing, dl); !r.Empty() && !presentFull {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Scheduler) FixedOverlayActive(dl *paint.LayerDL) bool {
+	return dl != nil && s.pool != nil && s.pool.fonts != nil && dl.FixedOverlayEligible()
+}
+
+func (s *Scheduler) drawFixedOverlay(backing *frame.Bitmap, dl *paint.LayerDL) frame.Rect {
+	var union frame.Rect
+	clip := backing.Bounds()
+	sdx, sdy := dl.FixedScrollDev()
+	for _, idx := range dl.FixedIndices() {
+		i := int(idx)
+		if r, ok := dl.At(i).Bounds(); ok {
+			union = union.Union(r.Translate(-sdx, -sdy))
+		}
+		_ = drawCommand(backing, dl, i, -sdx, -sdy, clip, s.pool.fonts, s.pool.atlas, nil)
+	}
+	return union.Intersection(clip)
 }
 
 func (s *Scheduler) damageTiles(off frame.Point, ts int32) []frame.Rect {

@@ -17,10 +17,10 @@ import (
 var ErrNilDestination = errors.New("raster: nil tile destination")
 
 func RasterizeTile(dl *paint.LayerDL, bounds frame.Rect, out *frame.Bitmap, f *Fonts, g *GlyphAtlas, bg frame.Color) error {
-	return rasterizeTile(dl, bounds, out, f, g, bg, nil)
+	return rasterizeTile(dl, bounds, out, f, g, bg, nil, false)
 }
 
-func rasterizeTile(dl *paint.LayerDL, bounds frame.Rect, out *frame.Bitmap, f *Fonts, g *GlyphAtlas, bg frame.Color, scratch *frame.BitmapPool) error {
+func rasterizeTile(dl *paint.LayerDL, bounds frame.Rect, out *frame.Bitmap, f *Fonts, g *GlyphAtlas, bg frame.Color, scratch *frame.BitmapPool, skipFixed bool) error {
 	if out == nil {
 		return ErrNilDestination
 	}
@@ -39,6 +39,9 @@ func rasterizeTile(dl *paint.LayerDL, bounds frame.Rect, out *frame.Bitmap, f *F
 	dx, dy := -b.X0, -b.Y0
 	clip := out.Bounds()
 	return dl.ForEachTopLevelInRect(b, func(i int) error {
+		if skipFixed && dl.IsFixedIndex(i) {
+			return nil
+		}
 		if grp, ok := dl.GroupAt(i); ok {
 			return compositeGroup(dl, grp, b, out, dx, dy, clip, f, g, scratch, nil)
 		}

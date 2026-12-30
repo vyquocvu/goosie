@@ -360,7 +360,9 @@ func (f *framePath) scrollFixedTab(tab *tabs.Tab) bool {
 		})
 	} else {
 		lyr.SetContent(nextDL)
-		lyr.InvalidateRect(dirty)
+		if !f.sched.FixedOverlayActive(nextDL) {
+			lyr.InvalidateRect(dirty)
+		}
 	}
 	return true
 }

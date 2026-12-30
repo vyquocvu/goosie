@@ -29,6 +29,7 @@ type Job struct {
 	Background        frame.Color
 	BackgroundVersion uint64
 	Scratch           *frame.BitmapPool
+	SkipFixed         bool
 }
 
 type Done struct {
@@ -45,7 +46,7 @@ type RasterFunc func(j Job) error
 
 func DefaultRaster(f *Fonts, g *GlyphAtlas) RasterFunc {
 	return func(j Job) error {
-		return rasterizeTile(j.DL, j.Bounds, j.Out, f, g, j.Background, j.Scratch)
+		return rasterizeTile(j.DL, j.Bounds, j.Out, f, g, j.Background, j.Scratch, j.SkipFixed)
 	}
 }
 
@@ -62,6 +63,8 @@ type PoolStats struct {
 
 type Pool struct {
 	raster  RasterFunc
+	fonts   *Fonts
+	atlas   *GlyphAtlas
 	workers int
 
 	jobs chan Job
@@ -83,6 +86,11 @@ type Pool struct {
 	panics     atomic.Int64
 	refused    atomic.Int64
 	dropped    atomic.Int64
+}
+
+func (p *Pool) SetTextAssets(f *Fonts, g *GlyphAtlas) {
+	p.fonts = f
+	p.atlas = g
 }
 
 func DefaultWorkers() int {

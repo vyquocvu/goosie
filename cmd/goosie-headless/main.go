@@ -175,7 +175,9 @@ func run(args []string) error {
 	layer := frame.NewLayer(1, extent, budgetBytes, bitmapPool)
 	layer.SetContent(dl)
 
-	wp := raster.New(raster.DefaultWorkers(), rasterQueue, raster.DefaultRaster(fonts, raster.NewGlyphAtlas(glyphAtlasBudget, fonts)))
+	atlas := raster.NewGlyphAtlas(glyphAtlasBudget, fonts)
+	wp := raster.New(raster.DefaultWorkers(), rasterQueue, raster.DefaultRaster(fonts, atlas))
+	wp.SetTextAssets(fonts, atlas)
 	wp.Start(context.Background())
 	defer wp.Close()
 
