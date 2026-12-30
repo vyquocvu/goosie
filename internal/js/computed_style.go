@@ -14,6 +14,8 @@ type ComputedStyleFunc func(node *dom.Node) map[string]string
 
 type ScrollSnapTypeFunc func(node *dom.Node) (string, bool)
 
+type ScrollContainerFunc func(node *dom.Node) (bool, bool)
+
 type ComputedStyleAuthoritativeFunc func(node *dom.Node) bool
 
 type PseudoStyleFunc func(node *dom.Node, pseudo string) map[string]string
@@ -92,6 +94,37 @@ func (r *Runtime) snapTypeForNode(node *dom.Node) string {
 		}
 	}
 	return r.snapComputedValues(node)["scroll-snap-type"]
+}
+
+func (r *Runtime) SetScrollContainerProvider(fn ScrollContainerFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.scrollContainer = fn
+}
+
+func (r *Runtime) scrollContainerProvider() ScrollContainerFunc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.scrollContainer
+}
+
+func (r *Runtime) isScrollContainerNode(node *dom.Node) bool {
+	if fn := r.scrollContainerProvider(); fn != nil {
+		if got, ok := fn(node); ok {
+			return got
+		}
+	}
+	styleFn := r.computedStyleProvider()
+	if styleFn == nil {
+		return false
+	}
+	style := styleFn(node)
+	if style == nil {
+		return false
+	}
+	return style["overflow"] == "scroll" || style["overflow"] == "auto" || style["overflow"] == "hidden" ||
+		style["overflow-x"] == "scroll" || style["overflow-x"] == "auto" || style["overflow-x"] == "hidden" ||
+		style["overflow-y"] == "scroll" || style["overflow-y"] == "auto" || style["overflow-y"] == "hidden"
 }
 
 func (r *Runtime) snapComputedValues(node *dom.Node) map[string]string {

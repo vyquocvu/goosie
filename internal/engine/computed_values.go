@@ -21,6 +21,20 @@ func (s *Session) staticScrollSnapType(n *dom.Node) (string, bool) {
 	return scrollSnapTypeValue(cs), true
 }
 
+func (s *Session) staticScrollContainer(n *dom.Node) (bool, bool) {
+	if s == nil || n == nil || n.Doc != s.Doc {
+		return false, false
+	}
+	s.refreshStylesForCSSOMRead()
+	s.opMu.Lock()
+	cs := s.Styles[n.ID]
+	s.opMu.Unlock()
+	if cs == nil {
+		return false, false
+	}
+	return cs.ScrollContainer(), true
+}
+
 func (s *Session) staticComputedStyleValues(n *dom.Node) map[string]string {
 	if s == nil || n == nil || n.Doc != s.Doc {
 		return nil

@@ -442,6 +442,7 @@ type computedStyleState struct {
 	staticComputedStyle        ComputedStyleFunc
 	computedStyleOnly          ComputedStyleFunc
 	scrollSnapType             ScrollSnapTypeFunc
+	scrollContainer            ScrollContainerFunc
 	baseURLCache               *url.URL
 	baseURLCacheDoc            *dom.Document
 	baseURLCacheKey            string

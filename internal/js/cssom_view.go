@@ -190,9 +190,8 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		return 0, 0
 	}
 	var dx, dy float64
-	styleFn := r.computedStyleProvider()
 	for parent := node.Parent; parent != nil; parent = parent.Parent {
-		if !parent.Element() || styleFn == nil {
+		if !parent.Element() {
 			continue
 		}
 		sx := r.ElementScrollOffset(parent, "scrollLeft")
@@ -200,14 +199,7 @@ func (r *Runtime) ancestorScrollOffset(node *dom.Node) (float64, float64) {
 		if sx == 0 && sy == 0 {
 			continue
 		}
-		style := styleFn(parent)
-		if style == nil {
-			continue
-		}
-		isScrollContainer := style["overflow"] == "scroll" || style["overflow"] == "auto" || style["overflow"] == "hidden" ||
-			style["overflow-x"] == "scroll" || style["overflow-x"] == "auto" || style["overflow-x"] == "hidden" ||
-			style["overflow-y"] == "scroll" || style["overflow-y"] == "auto" || style["overflow-y"] == "hidden"
-		if !isScrollContainer {
+		if !r.isScrollContainerNode(parent) {
 			continue
 		}
 		dx += sx
