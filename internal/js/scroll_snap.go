@@ -241,14 +241,23 @@ func (r *Runtime) FlushScrollEvents() {
 	r.advanceScrollAnimations()
 	r.clampElementScrollOffsets()
 	r.scrollMu.Lock()
+	if len(r.scrollQueue) == 0 && len(r.scrollTurnOrder) == 0 {
+		r.scrollMu.Unlock()
+		return
+	}
 	due := r.scrollQueue
 	r.scrollQueue = nil
-	r.scrollQueued = make(map[*dom.Node]bool)
-	if r.scrollTurns == nil {
+	if len(r.scrollQueued) > 0 {
+		clear(r.scrollQueued)
+	}
+	if r.scrollTurns == nil && len(due) > 0 {
 		r.scrollTurns = make(map[*dom.Node]*scrollTurn)
 	}
 	r.scrollMu.Unlock()
-	activeNow := make(map[*dom.Node]bool)
+	var activeNow map[*dom.Node]bool
+	if len(due) > 0 {
+		activeNow = make(map[*dom.Node]bool, len(due))
+	}
 	for _, node := range due {
 		if node == nil {
 			continue

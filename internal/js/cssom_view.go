@@ -714,7 +714,11 @@ func (r *Runtime) clampElementScrollOffsets() {
 		return
 	}
 	r.scrollMu.Lock()
-	nodes := make(map[*dom.Node]bool)
+	if len(r.scrollPositions) == 0 {
+		r.scrollMu.Unlock()
+		return
+	}
+	nodes := make(map[*dom.Node]bool, len(r.scrollPositions))
 	for key := range r.scrollPositions {
 		nodes[key.node] = true
 	}

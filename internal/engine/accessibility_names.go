@@ -69,16 +69,21 @@ func axWalkTree(n *dom.Node, visit func(*dom.Node) bool) bool {
 	return true
 }
 
-func (b *axBuilder) elementByIDInTree(n *dom.Node, id string) *dom.Node {
-	if b == nil || b.session == nil || b.session.Doc == nil || id == "" {
-		return nil
+func (b *axBuilder) ensureIDIndex(scope *dom.ShadowRoot) map[string]*dom.Node {
+	if b.idIndex == nil {
+		b.idIndex = make(map[*dom.ShadowRoot]map[string]*dom.Node)
 	}
-	scope := axShadowRootFor(n)
-	var found *dom.Node
+	if idx, ok := b.idIndex[scope]; ok {
+		return idx
+	}
+	idx := make(map[string]*dom.Node)
 	visit := func(candidate *dom.Node) bool {
-		if candidate.Element() && candidate.GetAttribute("id") == id && axShadowRootFor(candidate) == scope {
-			found = candidate
-			return false
+		if candidate.Element() && axShadowRootFor(candidate) == scope {
+			if id := candidate.GetAttribute("id"); id != "" {
+				if _, exists := idx[id]; !exists {
+					idx[id] = candidate
+				}
+			}
 		}
 		return true
 	}
@@ -87,7 +92,16 @@ func (b *axBuilder) elementByIDInTree(n *dom.Node, id string) *dom.Node {
 	} else {
 		axWalkTree(&b.session.Doc.Node, visit)
 	}
-	return found
+	b.idIndex[scope] = idx
+	return idx
+}
+
+func (b *axBuilder) elementByIDInTree(n *dom.Node, id string) *dom.Node {
+	if b == nil || b.session == nil || b.session.Doc == nil || id == "" {
+		return nil
+	}
+	scope := axShadowRootFor(n)
+	return b.ensureIDIndex(scope)[id]
 }
 
 func (b *axBuilder) ariaName(n *dom.Node, visited map[*dom.Node]bool) (string, bool) {
@@ -408,38 +422,66 @@ func (b *axBuilder) tableName(n *dom.Node) string {
 	return axNameText(n.GetAttribute("summary"))
 }
 
+func (b *axBuilder) ensureLabelIndex(scope *dom.ShadowRoot) map[string][]*dom.Node {
+	if b.labelsByFor == nil {
+		b.labelsByFor = make(map[*dom.ShadowRoot]map[string][]*dom.Node)
+	}
+	if idx, ok := b.labelsByFor[scope]; ok {
+		return idx
+	}
+	idx := make(map[string][]*dom.Node)
+	visit := func(candidate *dom.Node) bool {
+		if candidate.DataAtom == dom.AtomLabel && axShadowRootFor(candidate) == scope {
+			if target := candidate.GetAttribute("for"); target != "" {
+				idx[target] = append(idx[target], candidate)
+			}
+		}
+		return true
+	}
+	if scope != nil {
+		axWalkSiblings(scope.FirstChild, visit)
+	} else {
+		axWalkTree(&b.session.Doc.Node, visit)
+	}
+	b.labelsByFor[scope] = idx
+	return idx
+}
+
 func (b *axBuilder) associatedLabel(n *dom.Node) string {
 	if n == nil || b == nil || b.session == nil || b.session.Doc == nil {
 		return ""
 	}
 	id := n.GetAttribute("id")
 	scope := axShadowRootFor(n)
-	var parts []string
-	visited := make(map[*dom.Node]bool)
-	consider := func(candidate *dom.Node) bool {
-		if candidate.DataAtom != dom.AtomLabel || axShadowRootFor(candidate) != scope {
-			return true
+	var matches []*dom.Node
+	for parent := n.Parent; parent != nil; parent = parent.Parent {
+		if parent.DataAtom == dom.AtomLabel && axShadowRootFor(parent) == scope {
+			matches = append(matches, parent)
 		}
-		associated := id != "" && candidate.GetAttribute("for") == id
-		if !associated {
-			for parent := n.Parent; parent != nil; parent = parent.Parent {
-				if parent == candidate {
-					associated = true
+	}
+	if id != "" {
+		for _, candidate := range b.ensureLabelIndex(scope)[id] {
+			dup := false
+			for _, m := range matches {
+				if m == candidate {
+					dup = true
 					break
 				}
 			}
-		}
-		if associated {
-			if name := b.contentName(candidate, visited, n); name != "" {
-				parts = append(parts, name)
+			if !dup {
+				matches = append(matches, candidate)
 			}
 		}
-		return true
 	}
-	if scope != nil {
-		axWalkSiblings(scope.FirstChild, consider)
-	} else {
-		axWalkTree(&b.session.Doc.Node, consider)
+	if len(matches) == 0 {
+		return ""
+	}
+	var parts []string
+	visited := make(map[*dom.Node]bool)
+	for _, candidate := range matches {
+		if name := b.contentName(candidate, visited, n); name != "" {
+			parts = append(parts, name)
+		}
 	}
 	return strings.Join(parts, " ")
 }

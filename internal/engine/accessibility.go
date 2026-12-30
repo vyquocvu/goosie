@@ -9,10 +9,12 @@ import (
 )
 
 type axBuilder struct {
-	session  *Session
-	objs     []layout.Object
-	focused  *dom.Node
-	nameBusy map[*dom.Node]bool
+	session     *Session
+	objs        []layout.Object
+	focused     *dom.Node
+	nameBusy    map[*dom.Node]bool
+	idIndex     map[*dom.ShadowRoot]map[string]*dom.Node
+	labelsByFor map[*dom.ShadowRoot]map[string][]*dom.Node
 }
 
 type axBubble struct {

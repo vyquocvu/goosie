@@ -82,6 +82,8 @@ type Session struct {
 
 	userScripts []*userscript.Script
 
+	axCache axTreeCache
+
 	sessionLockState
 }
 

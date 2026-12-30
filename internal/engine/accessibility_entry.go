@@ -3,11 +3,29 @@ package engine
 import (
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/vyquocvu/goosie/internal/ax"
 	"github.com/vyquocvu/goosie/internal/dom"
+	"github.com/vyquocvu/goosie/internal/layout"
 	"github.com/vyquocvu/goosie/internal/style"
 )
+
+type axTreeCache struct {
+	nodes             []ax.Node
+	valid             bool
+	arena             *layout.Arena
+	treeSeq           uint64
+	styleDOMSeq       uint64
+	styleResolves     uint64
+	layoutBuilds      uint64
+	displayListBuilds uint64
+	focus             *dom.Node
+	caret             int
+	marked            string
+	valAnchor         *dom.Node
+	valMsg            string
+}
 
 func (s *Session) AccessibilityTree() []ax.Node {
 	s.opMu.Lock()
@@ -18,6 +36,29 @@ func (s *Session) AccessibilityTree() []ax.Node {
 func (s *Session) accessibilityTreeLocked() []ax.Node {
 	if s.Arena == nil || len(s.Arena.Objects) < 2 {
 		return nil
+	}
+	var treeSeq uint64
+	if s.Doc != nil {
+		treeSeq = s.Doc.TreeSeq()
+	}
+	styleDOMSeq := atomic.LoadUint64(&s.styleDOMSeq)
+	styleResolves := s.workCounts.styleResolves.Load()
+	layoutBuilds := s.workCounts.layoutBuilds.Load()
+	displayListBuilds := s.workCounts.displayListBuilds.Load()
+	c := &s.axCache
+	if c.valid &&
+		c.arena == s.Arena &&
+		c.treeSeq == treeSeq &&
+		c.styleDOMSeq == styleDOMSeq &&
+		c.styleResolves == styleResolves &&
+		c.layoutBuilds == layoutBuilds &&
+		c.displayListBuilds == displayListBuilds &&
+		c.focus == s.focus &&
+		c.caret == s.caret &&
+		c.marked == s.marked &&
+		c.valAnchor == s.validationAnchor &&
+		c.valMsg == s.validationMessage {
+		return c.nodes
 	}
 	b := &axBuilder{session: s, objs: s.Arena.Objects, focused: s.focus}
 	root, bubble := b.visit(1)
@@ -40,7 +81,23 @@ func (s *Session) accessibilityTreeLocked() []ax.Node {
 	}
 	s.appendAccessibilityNodesWithoutLayout(&doc)
 	s.appendValidationBubbleAX(&doc)
-	return []ax.Node{doc}
+	nodes := []ax.Node{doc}
+	*c = axTreeCache{
+		nodes:             nodes,
+		valid:             true,
+		arena:             s.Arena,
+		treeSeq:           treeSeq,
+		styleDOMSeq:       styleDOMSeq,
+		styleResolves:     styleResolves,
+		layoutBuilds:      layoutBuilds,
+		displayListBuilds: displayListBuilds,
+		focus:             s.focus,
+		caret:             s.caret,
+		marked:            s.marked,
+		valAnchor:         s.validationAnchor,
+		valMsg:            s.validationMessage,
+	}
+	return nodes
 }
 
 func (s *Session) appendValidationBubbleAX(doc *ax.Node) {
@@ -63,6 +120,7 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 	if s == nil || root == nil || s.Doc == nil || s.jsRT == nil {
 		return
 	}
+	byDOMID := make(map[uint64]*ax.Node)
 	known := make(map[uint64]bool)
 	var index func([]ax.Node)
 	index = func(nodes []ax.Node) {
@@ -70,11 +128,15 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 			node := &nodes[i]
 			if node.DOMNodeID != 0 {
 				known[node.DOMNodeID] = true
+				if _, exists := byDOMID[node.DOMNodeID]; !exists {
+					byDOMID[node.DOMNodeID] = node
+				}
 			}
 			index(node.Children)
 		}
 	}
-	index([]ax.Node{*root})
+	byDOMID[root.DOMNodeID] = root
+	index(root.Children)
 	order := make(map[dom.NodeID]int)
 	ordinal := 0
 	var walk func(*dom.Node)
@@ -95,6 +157,11 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 	}
 	walk(&s.Doc.Node)
 
+	type pendingAX struct {
+		parentDOMID uint64
+		item        ax.Node
+	}
+	var pending []pendingAX
 	walk = func(node *dom.Node) {
 		if node == nil {
 			return
@@ -130,14 +197,14 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 					case ax.RoleTreeItem:
 						item.Level = treeItemLevel(node)
 					}
-					parentAX := root
+					var parentDOMID uint64
 					for parent := node.Parent; parent != nil; parent = parent.Parent {
-						if found := findAccessibilityNode(root, uint64(parent.ID)); found != nil {
-							parentAX = found
+						if known[uint64(parent.ID)] {
+							parentDOMID = uint64(parent.ID)
 							break
 						}
 					}
-					parentAX.Children = append(parentAX.Children, item)
+					pending = append(pending, pendingAX{parentDOMID: parentDOMID, item: item})
 					known[uint64(node.ID)] = true
 				}
 			}
@@ -152,6 +219,31 @@ func (s *Session) appendAccessibilityNodesWithoutLayout(root *ax.Node) {
 		}
 	}
 	walk(&s.Doc.Node)
+	for _, p := range pending {
+		parentAX := root
+		if p.parentDOMID != 0 {
+			if found := byDOMID[p.parentDOMID]; found != nil {
+				parentAX = found
+			} else if found := findAccessibilityNode(root, p.parentDOMID); found != nil {
+				parentAX = found
+			}
+		}
+		oldCap := cap(parentAX.Children)
+		parentAX.Children = append(parentAX.Children, p.item)
+		if cap(parentAX.Children) != oldCap {
+			for i := range parentAX.Children {
+				child := &parentAX.Children[i]
+				if child.DOMNodeID != 0 {
+					byDOMID[child.DOMNodeID] = child
+				}
+			}
+		} else {
+			child := &parentAX.Children[len(parentAX.Children)-1]
+			if child.DOMNodeID != 0 {
+				byDOMID[child.DOMNodeID] = child
+			}
+		}
+	}
 	var sortChildren func([]ax.Node)
 	sortChildren = func(nodes []ax.Node) {
 		sort.SliceStable(nodes, func(i, j int) bool {
