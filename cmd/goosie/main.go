@@ -68,6 +68,7 @@ type framePath struct {
 	sizeMu                sync.RWMutex
 	toolbar               *toolbar.State
 	tabMgr                *tabs.TabManager
+	axShifter             browser.AXShifter
 	client                net.HTTP
 	privateClient         net.HTTP
 	fonts                 *raster.Fonts

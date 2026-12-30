@@ -483,9 +483,14 @@ func (f *framePath) publishAccessibility() {
 }
 
 func (f *framePath) publishAccessibilityAt(aw surface.AccessibilityWindow, sess *engine.Session, offset frame.Point) {
+	aw.SetAccessibility(f.shiftedAX(sess, offset))
+}
+
+func (f *framePath) shiftedAX(sess *engine.Session, offset frame.Point) []ax.Node {
 	effectiveDPR := f.effectiveScale()
-	aw.SetAccessibility(shiftAx(sess.AccessibilityTree(),
-		float32(offset.X)/effectiveDPR, float32(offset.Y)/effectiveDPR))
+	nodes := sess.AccessibilityTree()
+	return f.axShifter.Shift(nodes, sess.AccessibilityGeneration(),
+		float32(offset.X)/effectiveDPR, float32(offset.Y)/effectiveDPR)
 }
 
 func (f *framePath) scheduleInspectRepaint(tab *tabs.Tab) {
@@ -514,10 +519,6 @@ func (f *framePath) drainInspectRepaints() {
 	}, func(tab *tabs.Tab) {
 		f.repaintTab(tab, frame.Rect{})
 	})
-}
-
-func shiftAx(nodes []ax.Node, dx, dy float32) []ax.Node {
-	return browser.ShiftAXTree(nodes, dx, dy)
 }
 
 func (f *framePath) docPoint(contentX, contentY int32) (float32, float32) {

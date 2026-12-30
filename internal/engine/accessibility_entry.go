@@ -33,6 +33,12 @@ func (s *Session) AccessibilityTree() []ax.Node {
 	return s.accessibilityTreeLocked()
 }
 
+func (s *Session) AccessibilityGeneration() uint64 {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.axGen
+}
+
 func (s *Session) accessibilityTreeLocked() []ax.Node {
 	if s.Arena == nil || len(s.Arena.Objects) < 2 {
 		return nil
@@ -82,6 +88,7 @@ func (s *Session) accessibilityTreeLocked() []ax.Node {
 	s.appendAccessibilityNodesWithoutLayout(&doc)
 	s.appendValidationBubbleAX(&doc)
 	nodes := []ax.Node{doc}
+	s.axGen++
 	*c = axTreeCache{
 		nodes:             nodes,
 		valid:             true,

@@ -93,6 +93,7 @@ type scrollHarness struct {
 
 	fixedTranslates int
 	fullRepaints    int
+	axShifter       browser.AXShifter
 }
 
 func newScrollHarnessFromHTML(tb testing.TB, html string) *scrollHarness {
@@ -223,7 +224,7 @@ func (h *scrollHarness) step(deltaY int32) {
 	_ = h.win.Present(h.comp.Backing, dmg)
 
 	vp := h.sched.Viewport()
-	_ = browser.ShiftAXTree(h.sess.AccessibilityTree(), float32(vp.Offset.X)/h.scale, float32(vp.Offset.Y)/h.scale)
+	_ = h.axShifter.Shift(h.sess.AccessibilityTree(), h.sess.AccessibilityGeneration(), float32(vp.Offset.X)/h.scale, float32(vp.Offset.Y)/h.scale)
 	h.sess.SyncViewportScroll(float64(vp.Offset.X)/float64(h.scale), float64(vp.Offset.Y)/float64(h.scale))
 
 	if h.sess.HasViewportDependentPositioning() {
