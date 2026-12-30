@@ -145,7 +145,7 @@ func TestContextMenuRendering(t *testing.T) {
 
 	buf := frame.NewBitmap(400, 400)
 	cm.Show(50, 50, 400, 400, items, 1)
-	cm.Draw(buf, fonts, 1)
+	cm.Draw(buf, menuTextDrawer{fonts}, 1)
 
 	px := buf.At(55, 55)
 	if px.A() != 255 {

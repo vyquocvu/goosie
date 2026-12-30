@@ -1,8 +1,6 @@
 package main
 
 import (
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -177,17 +175,7 @@ func (cw *chromeWindow) openMainMenu() {
 	sc := cw.sc()
 	w := cw.toolbar.BoundsWidth() / sc
 	r := toolbar.ButtonRect(toolbar.ButtonMenu, w)
-	items := []ContextMenuItem{
-		{Label: "New Window", Action: "new_window"},
-		{Label: "Bookmarks", Action: "bookmarks"},
-		{Label: "History", Action: "history"},
-		{Label: "Downloads", Action: "downloads"},
-		{Label: "Settings", Action: "settings"},
-		{Separator: true},
-		{Label: "Back", Action: "back"},
-		{Label: "Forward", Action: "forward"},
-		{Label: "Reload", Action: "reload"},
-	}
+	items := browser.MainMenuItems()
 	x := r.X0 * sc
 	y := (int32(tabs.TabBarHeight) + r.Y1) * sc
 	maxW, maxH := cw.windowExtent()
@@ -218,121 +206,65 @@ func (cw *chromeWindow) SetAccessibility(nodes []ax.Node) {
 }
 
 func (cw *chromeWindow) accessibilityChrome() []ax.Node {
-	if cw.fullscreen || cw.isStandalone() || cw.toolbar == nil || cw.tabMgr == nil {
-		return nil
-	}
-	width := cw.toolbar.BoundsWidth() / cw.sc()
-	if width <= 0 {
-		return nil
-	}
-	var roots []ax.Node
-	tabList := cw.tabMgr.Tabs()
-	count := int32(len(tabList))
-	scroll := cw.tabMgr.TabScroll()
-	visibleRight := width
-	if tabs.ChevronsShown(count, width) {
-		visibleRight -= tabs.ChevronReserve
-	}
-	clip := func(r frame.Rect, right int32) (frame.Rect, bool) {
-		if r.X0 < 0 {
-			r.X0 = 0
-		}
-		if r.X1 > right {
-			r.X1 = right
-		}
-		return r, r.X0 < r.X1 && r.Y0 < r.Y1
-	}
-	toNode := func(role ax.Role, id, label, value string, r frame.Rect) ax.Node {
-		return ax.Node{Role: role, ID: id, Label: label, Value: value,
-			X0: float32(r.X0), Y0: float32(r.Y0), X1: float32(r.X1), Y1: float32(r.Y1)}
-	}
-	activeID := uint64(0)
-	if active := cw.tabMgr.Active(); active != nil {
-		activeID = active.ID()
-	}
-	tabNodes := make([]ax.Node, 0, len(tabList)+3)
-	for i, tab := range tabList {
-		r, ok := clip(tabs.TabRect(i, scroll, count, width), visibleRight)
-		if !ok {
-			continue
-		}
-		label := tab.Title()
-		if label == "" || label == "New Tab" {
-			label = tab.URL()
-		}
-		if label == "" {
-			label = "New Tab"
-		}
-		id := strconv.FormatUint(tab.ID(), 10)
-		node := toNode(ax.RoleTab, "goosie.tab."+id, label, "", r)
-		node.Selected = tab.ID() == activeID
-		if !tab.Pinned() {
-			closeRect, shown := clip(tabs.CloseButtonRect(tabs.TabRect(i, scroll, count, width)), visibleRight)
-			if shown {
-				close := toNode(ax.RoleButton, "goosie.tab."+id+".close", "Close tab "+label, "", closeRect)
-				node.Children = append(node.Children, close)
+	var width, count, scroll int32
+	return browser.ExecuteBuildChromeAX(browser.ChromeAXExecDeps{
+		Fullscreen:     cw.fullscreen,
+		IsStandalone:   cw.isStandalone,
+		HasToolbar:     cw.toolbar != nil,
+		HasTabMgr:      cw.tabMgr != nil,
+		TabBarHeight:   int32(tabs.TabBarHeight),
+		ToolbarHeight:  int32(toolbar.ToolbarHeight),
+		ChevronReserve: tabs.ChevronReserve,
+		Width: func() int32 {
+			width = cw.toolbar.BoundsWidth() / cw.sc()
+			return width
+		},
+		Tabs: func() []browser.AXTabSnapshot {
+			tabList := cw.tabMgr.Tabs()
+			count = int32(len(tabList))
+			scroll = cw.tabMgr.TabScroll()
+			snapTabs := make([]browser.AXTabSnapshot, len(tabList))
+			for i, tab := range tabList {
+				snapTabs[i] = browser.AXTabSnapshot{
+					ID:        tab.ID(),
+					Title:     tab.Title(),
+					URL:       tab.URL(),
+					Pinned:    tab.Pinned(),
+					Rect:      tabs.TabRect(i, scroll, count, width),
+					CloseRect: tabs.CloseButtonRect(tabs.TabRect(i, scroll, count, width)),
+				}
 			}
-		}
-		tabNodes = append(tabNodes, node)
-	}
-	newTabRect, shown := clip(tabs.NewTabButtonRect(count, scroll, width), visibleRight)
-	if shown {
-		tabNodes = append(tabNodes, toNode(ax.RoleButton, "goosie.new-tab", "New tab", "", newTabRect))
-	}
-	if left, right, ok := tabs.ChevronRects(count, width); ok {
-		if r, visible := clip(left, width); visible {
-			tabNodes = append(tabNodes, toNode(ax.RoleButton, "goosie.tabs.scroll-left", "Scroll tabs left", "", r))
-		}
-		if r, visible := clip(right, width); visible {
-			tabNodes = append(tabNodes, toNode(ax.RoleButton, "goosie.tabs.scroll-right", "Scroll tabs right", "", r))
-		}
-	}
-	tabGroup := ax.Node{Role: ax.RoleTabGroup, ID: "goosie.tabs", Label: "Tabs",
-		X0: 0, Y0: 0, X1: float32(width), Y1: tabs.TabBarHeight, Children: tabNodes}
-	roots = append(roots, tabGroup)
-
-	value, addressFocused, findActive, loading, canBack, canForward, activeDownloads := cw.toolbar.AccessibilitySnapshot()
-	toolY := int32(tabs.TabBarHeight)
-	toolChildren := make([]ax.Node, 0, 6)
-	appendTool := func(role ax.Role, id, label, value string, r frame.Rect, disabled, addressBar bool) {
-		r, visible := clip(browser.TranslateAxRect(r, toolY), width)
-		if !visible {
-			return
-		}
-		node := toNode(role, id, label, value, r)
-		node.Disabled = disabled
-		node.AddressBar = addressBar
-		toolChildren = append(toolChildren, node)
-	}
-	appendTool(ax.RoleButton, "goosie.back", "Back", "", toolbar.ButtonRect(toolbar.ButtonBack, width), !canBack, false)
-	appendTool(ax.RoleButton, "goosie.forward", "Forward", "", toolbar.ButtonRect(toolbar.ButtonForward, width), !canForward, false)
-	reloadLabel := "Reload"
-	if loading {
-		reloadLabel = "Stop loading"
-	}
-	appendTool(ax.RoleButton, "goosie.reload", reloadLabel, "", toolbar.ButtonRect(toolbar.ButtonReload, width), false, false)
-	if addressRect, visible := clip(browser.TranslateAxRect(toolbar.AddressBarRect(width), toolY), width); visible {
-		label := "Address and search"
-		if findActive {
-			label = "Find in page"
-		}
-		address := toNode(ax.RoleTextField, "goosie.address", label, value, addressRect)
-		address.AddressBar = true
-		address.Focused = addressFocused
-		toolChildren = append(toolChildren, address)
-	}
-	if zoomValue, badgeRect, shown := cw.toolbar.ZoomBadge(width); shown {
-		appendTool(ax.RoleMeter, "goosie.zoom", "Zoom level", zoomValue, badgeRect, false, false)
-	}
-	downloadValue := ""
-	if activeDownloads > 0 {
-		downloadValue = strconv.Itoa(activeDownloads) + " active"
-	}
-	appendTool(ax.RoleButton, "goosie.downloads", "Downloads", downloadValue, toolbar.ButtonRect(toolbar.ButtonDownloads, width), false, false)
-	appendTool(ax.RoleButton, "goosie.menu", "Menu", "", toolbar.ButtonRect(toolbar.ButtonMenu, width), false, false)
-	roots = append(roots, ax.Node{Role: ax.RoleGroup, ID: "goosie.toolbar", Label: "Browser toolbar",
-		X0: 0, Y0: float32(toolY), X1: float32(width), Y1: float32(toolY + toolbar.ToolbarHeight), Children: toolChildren})
-	return roots
+			return snapTabs
+		},
+		ActiveTabID: func() (uint64, bool) {
+			if active := cw.tabMgr.Active(); active != nil {
+				return active.ID(), true
+			}
+			return 0, false
+		},
+		Toolbar: func() browser.AXToolbarSnapshot {
+			value, addressFocused, findActive, loading, canBack, canForward, activeDownloads := cw.toolbar.AccessibilitySnapshot()
+			zoomValue, zoomRect, zoomShown := cw.toolbar.ZoomBadge(width)
+			return browser.AXToolbarSnapshot{
+				Value: value, AddressFocused: addressFocused, FindActive: findActive,
+				Loading: loading, CanBack: canBack, CanForward: canForward, ActiveDownloads: activeDownloads,
+				BackRect: toolbar.ButtonRect(toolbar.ButtonBack, width), ForwardRect: toolbar.ButtonRect(toolbar.ButtonForward, width),
+				ReloadRect: toolbar.ButtonRect(toolbar.ButtonReload, width), AddressRect: toolbar.AddressBarRect(width),
+				DownloadsRect: toolbar.ButtonRect(toolbar.ButtonDownloads, width), MenuRect: toolbar.ButtonRect(toolbar.ButtonMenu, width),
+				ZoomValue: zoomValue, ZoomRect: zoomRect, ZoomShown: zoomShown,
+			}
+		},
+		Tail: func() browser.ChromeAXTail {
+			leftChevron, rightChevron, hasChevrons := tabs.ChevronRects(count, width)
+			return browser.ChromeAXTail{
+				LeftChevron:   leftChevron,
+				RightChevron:  rightChevron,
+				HasChevrons:   hasChevrons,
+				ChevronsShown: tabs.ChevronsShown(count, width),
+				NewTabRect:    tabs.NewTabButtonRect(count, scroll, width),
+			}
+		},
+	})
 }
 
 func (cw *chromeWindow) isStandalone() bool {
@@ -346,133 +278,122 @@ func (cw *chromeWindow) isStandalone() bool {
 }
 
 func (cw *chromeWindow) chromeHeight() int32 {
-	if cw.fullscreen || cw.isStandalone() {
-		return 0
-	}
-	h := int32(totalChromeHeight)
-	if cw.showBookmarksBar {
-		h += bookmarksBarHeight
-	}
-	return h * cw.sc()
+	return browser.ChromeHeight(cw.fullscreen, cw.isStandalone(), cw.showBookmarksBar, cw.sc(), int32(totalChromeHeight), bookmarksBarHeight)
 }
 
 func (cw *chromeWindow) Present(buf *frame.Bitmap, damage []frame.Rect) error {
 	chromeH := cw.chromeHeight()
 	contentFull := browser.DamageCovers(buf.Bounds(), damage)
 	if cw.fullscreen || cw.isStandalone() {
-		if cw.outBitmap == nil || cw.outBitmap.W != buf.W || cw.outBitmap.H != buf.H {
-			nb := frame.NewBitmap(buf.W, buf.H)
-			cw.extentMu.Lock()
-			cw.outBitmap = nb
-			cw.extentMu.Unlock()
-		}
-		cw.setPresentedSize(int32(buf.W), int32(buf.H))
-		copy(cw.outBitmap.RGBA, buf.RGBA)
-		merged := append(make([]frame.Rect, 0, len(damage)+2), damage...)
-		if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
-			cw.contextMenu.Draw(cw.outBitmap, cw.fonts, cw.sc())
-			if mRect := cw.contextMenu.Rect(); !mRect.Empty() {
-				merged = append(merged, mRect)
-			}
-		}
-		if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
-			cw.mainMenu.Draw(cw.outBitmap, cw.fonts, cw.sc())
-			if mRect := cw.mainMenu.Rect(); !mRect.Empty() {
-				merged = append(merged, mRect)
-			}
-		}
-		if contentFull {
-			merged = []frame.Rect{cw.outBitmap.Bounds()}
-		}
-		return cw.Window.Present(cw.outBitmap, merged)
-	}
-
-	if cw.chromeBitmap == nil || cw.chromeBitmap.W != buf.W || int32(cw.chromeBitmap.H) != chromeH {
-		nb := frame.NewBitmap(buf.W, int(chromeH))
-		cw.extentMu.Lock()
-		cw.chromeBitmap = nb
-		cw.extentMu.Unlock()
-	}
-
-	cw.chromeBitmap.FillRect(frame.Rect4(0, 0, int32(cw.chromeBitmap.W), chromeH), frame.RGB(255, 255, 255), nil)
-	n := int32(cw.tabMgr.Count())
-	stripW := int32(cw.chromeBitmap.W) / cw.sc()
-	stripOff := cw.tabMgr.TabScroll()
-	if max := tabs.StripMaxOffset(n, stripW); stripOff > max {
-		stripOff = max
-	}
-	tabs.DrawTabBar(cw.chromeBitmap, cw.tabMgr, stripOff, cw.fonts, cw.sc())
-	cw.toolbar.Draw(cw.chromeBitmap, int32(tabs.TabBarHeight)*cw.sc())
-	if cw.showBookmarksBar && cw.bookmarks != nil {
-		cw.drawBookmarksBar(cw.chromeBitmap)
+		return browser.ExecuteFullscreenPresent(browser.FullscreenPresentDeps{
+			EnsureSize: func() {
+				cw.extentMu.Lock()
+				cw.outBitmap = browser.EnsureBitmapSize(cw.outBitmap, buf.W, buf.H)
+				cw.extentMu.Unlock()
+			},
+			SetPresentedSize: func() { cw.setPresentedSize(int32(buf.W), int32(buf.H)) },
+			CopyPixels:       func() { browser.CopyBitmapPixels(cw.outBitmap, buf) },
+			DrawContextMenu: func() frame.Rect {
+				if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
+					cw.contextMenu.Draw(cw.outBitmap, menuTextDrawer{cw.fonts}, cw.sc())
+					return cw.contextMenu.Rect()
+				}
+				return frame.Rect{}
+			},
+			DrawMainMenu: func() frame.Rect {
+				if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
+					cw.mainMenu.Draw(cw.outBitmap, menuTextDrawer{cw.fonts}, cw.sc())
+					return cw.mainMenu.Rect()
+				}
+				return frame.Rect{}
+			},
+			Bounds:      func() frame.Rect { return cw.outBitmap.Bounds() },
+			Damage:      damage,
+			ContentFull: contentFull,
+			Present:     func(merged []frame.Rect) error { return cw.Window.Present(cw.outBitmap, merged) },
+		})
 	}
 
 	outH := int32(buf.H) + chromeH
-	outResized := cw.outBitmap == nil || int32(cw.outBitmap.W) != int32(buf.W) || int32(cw.outBitmap.H) != outH
-	if outResized {
-		nb := frame.NewBitmap(buf.W, int(outH))
-		cw.extentMu.Lock()
-		cw.outBitmap = nb
-		cw.extentMu.Unlock()
-	}
-	cw.setPresentedSize(int32(buf.W), outH)
-	out := cw.outBitmap
-	chromeHeightChanged := cw.lastChromeH != chromeH
-	chromeChanged := outResized || chromeHeightChanged || !browser.BitmapRegionEqual(cw.chromeBitmap, out, chromeH)
-	fullCopy := outResized || chromeHeightChanged || contentFull
-
-	if fullCopy || chromeChanged {
-		for y := int32(0); y < chromeH; y++ {
-			copy(out.RGBA[int(y)*out.Stride:int(y)*out.Stride+out.Stride], cw.chromeBitmap.RGBA[int(y)*cw.chromeBitmap.Stride:int(y)*cw.chromeBitmap.Stride+cw.chromeBitmap.Stride])
-		}
-	}
-	if fullCopy {
-		browser.CopyBitmapRegion(out, buf, buf.Bounds(), chromeH)
-	} else {
-		for _, r := range damage {
-			browser.CopyBitmapRegion(out, buf, r, chromeH)
-		}
-	}
-
-	merged := make([]frame.Rect, 0, len(damage)+3)
-	if outResized || chromeHeightChanged || contentFull {
-		merged = append(merged, out.Bounds())
-	} else if chromeChanged {
-		if chromeH > 0 {
-			merged = append(merged, frame.Rect4(0, 0, int32(out.W), chromeH))
-		}
-	}
-	if !fullCopy {
-		for _, r := range damage {
-			if r.Empty() {
-				continue
-			}
-			merged = append(merged, frame.Rect4(r.X0, r.Y0+chromeH, r.X1, r.Y1+chromeH))
-		}
-	}
-
-	if cw.toolbar != nil && cw.toolbar.HasSuggestions() {
-		cw.toolbar.DrawSuggestions(out, chromeH)
-		sugRect := cw.toolbar.SuggestionsRect(chromeH)
-		if !sugRect.Empty() {
-			merged = append(merged, sugRect)
-		}
-	}
-	if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
-		cw.contextMenu.Draw(out, cw.fonts, cw.sc())
-		mRect := cw.contextMenu.Rect()
-		if !mRect.Empty() {
-			merged = append(merged, mRect)
-		}
-	}
-	if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
-		cw.mainMenu.Draw(out, cw.fonts, cw.sc())
-		if mRect := cw.mainMenu.Rect(); !mRect.Empty() {
-			merged = append(merged, mRect)
-		}
-	}
-	cw.lastChromeH = chromeH
-	return cw.Window.Present(out, merged)
+	outResized := !browser.BitmapSizeIs(cw.outBitmap, buf.W, int(outH))
+	return browser.ExecutePresentMainPath(browser.PresentMainPathDeps{
+		OutResized:  outResized,
+		ContentFull: contentFull,
+		SetupChrome: func() {
+			browser.ExecutePresentChromeSetup(browser.PresentChromeSetupDeps{
+				EnsureChromeBitmap: func() {
+					cw.extentMu.Lock()
+					cw.chromeBitmap = browser.EnsureBitmapSize(cw.chromeBitmap, buf.W, int(chromeH))
+					cw.extentMu.Unlock()
+				},
+				ComposeChrome: func() {
+					n := int32(cw.tabMgr.Count())
+					stripW := int32(cw.chromeBitmap.W) / cw.sc()
+					browser.ExecuteChromeComposition(browser.ChromeCompositionDeps{
+						FillWhiteBitmap: func() *frame.Bitmap { return cw.chromeBitmap },
+						ChromeH:         chromeH,
+						DrawTabBar: func(stripOff int32) {
+							tabs.DrawTabBar(cw.chromeBitmap, cw.tabMgr, stripOff, cw.fonts, cw.sc())
+						},
+						StripOff:         browser.ClampStripOffset(cw.tabMgr.TabScroll(), tabs.StripMaxOffset(n, stripW)),
+						DrawToolbar:      func() { cw.toolbar.Draw(cw.chromeBitmap, int32(tabs.TabBarHeight)*cw.sc()) },
+						ShowBookmarksBar: cw.showBookmarksBar && cw.bookmarks != nil,
+						DrawBookmarks:    func() { cw.drawBookmarksBar(cw.chromeBitmap) },
+					})
+				},
+				EnsureOutBitmap: func() {
+					if outResized {
+						cw.extentMu.Lock()
+						cw.outBitmap = browser.EnsureBitmapSize(cw.outBitmap, buf.W, int(outH))
+						cw.extentMu.Unlock()
+					}
+				},
+				SetPresentedSize: func() { cw.setPresentedSize(int32(buf.W), outH) },
+			})
+		},
+		ChromeHeightChanged: func() bool { return cw.lastChromeH != chromeH },
+		ChromeEqual: func() bool {
+			return browser.BitmapRegionEqual(cw.chromeBitmap, cw.outBitmap, chromeH)
+		},
+		CopyChromeRows: func() {
+			browser.CopyChromeRows(cw.outBitmap, cw.chromeBitmap, chromeH)
+		},
+		CopyFullContent: func() {
+			browser.CopyBitmapRegion(cw.outBitmap, buf, buf.Bounds(), chromeH)
+		},
+		CopyDamage: func() {
+			browser.CopyDamageRegions(cw.outBitmap, buf, damage, chromeH)
+		},
+		MergeAndPresent: func(chromeChanged, fullCopy bool) error {
+			out := cw.outBitmap
+			merged := browser.MergePresentDamage(out.Bounds(), damage, chromeH, outResized, cw.lastChromeH != chromeH, contentFull, chromeChanged, fullCopy)
+			return browser.ExecutePresentTail(merged, browser.PresentTailDeps{
+				DrawSuggestions: func() frame.Rect {
+					if cw.toolbar != nil && cw.toolbar.HasSuggestions() {
+						cw.toolbar.DrawSuggestions(out, chromeH)
+						return cw.toolbar.SuggestionsRect(chromeH)
+					}
+					return frame.Rect{}
+				},
+				DrawContextMenu: func() frame.Rect {
+					if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
+						cw.contextMenu.Draw(out, menuTextDrawer{cw.fonts}, cw.sc())
+						return cw.contextMenu.Rect()
+					}
+					return frame.Rect{}
+				},
+				DrawMainMenu: func() frame.Rect {
+					if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
+						cw.mainMenu.Draw(out, menuTextDrawer{cw.fonts}, cw.sc())
+						return cw.mainMenu.Rect()
+					}
+					return frame.Rect{}
+				},
+				SetLastChromeH: func() { cw.lastChromeH = chromeH },
+				Present:        func(merged []frame.Rect) error { return cw.Window.Present(out, merged) },
+			})
+		},
+	})
 }
 
 func (cw *chromeWindow) Events() <-chan surface.Event {
@@ -493,338 +414,278 @@ func (cw *chromeWindow) Run() {
 }
 
 func (cw *chromeWindow) pump() {
-	defer close(cw.events)
-	var tick <-chan time.Time
-	var tickFn func()
-	var ticker *time.Ticker
-	defer func() {
-		if ticker != nil {
-			ticker.Stop()
-		}
-	}()
-	for {
-		if tickFn == nil {
-			if interval, fn := cw.tickConfig(); fn != nil && interval > 0 {
-				ticker = time.NewTicker(interval)
-				tick, tickFn = ticker.C, fn
-			}
-		}
-		select {
-		case ev, ok := <-cw.Window.Events():
-			if !ok {
-				return
-			}
-			if cw.intercept(ev) {
-				continue
-			}
-			cw.events <- ev
-		case <-tick:
-			tickFn()
-		}
-	}
+	browser.PumpChromeEvents(cw.Window.Events(), cw.tickConfig, cw.intercept, cw.events)
 }
 
 func (cw *chromeWindow) intercept(ev surface.Event) bool {
 	switch ev.Kind {
 	case surface.EvAXSetValue:
-		if ev.AXTarget == surface.AXTargetAddressBar {
-			if !cw.fullscreen && !cw.isStandalone() && cw.toolbar != nil {
-				cw.toolbar.SetAccessibilityValue(ev.Text)
+		return browser.ExecuteAXSetValue(browser.AXSetValueDeps{
+			IsAddressTarget:   ev.AXTarget == surface.AXTargetAddressBar,
+			ChromeHidden:      cw.fullscreen || cw.isStandalone(),
+			HasToolbar:        cw.toolbar != nil,
+			Text:              ev.Text,
+			ContentY:          ev.Pos.Y - cw.chromeHeight(),
+			HasContentHandler: cw.onAccessibilitySetValue != nil,
+			SetAddress: func(text string) {
+				cw.toolbar.SetAccessibilityValue(text)
 				cw.SetIME(false)
 				if cw.onAccessibilityChanged != nil {
 					cw.onAccessibilityChanged()
 				}
-			}
-			return true
-		}
-		contentY := ev.Pos.Y - cw.chromeHeight()
-		if contentY >= 0 && cw.onAccessibilitySetValue != nil {
-			cw.onAccessibilitySetValue(ev.Pos.X, contentY, ev.Text)
-		}
-		return true
+			},
+			SetContent: func(contentY int32, text string) {
+				cw.onAccessibilitySetValue(ev.Pos.X, contentY, text)
+			},
+		})
 	case surface.EvPointer:
-		if ev.Action == surface.PointerRelease && ev.Button != surface.ButtonNone && cw.onContentActive != nil {
-			if cw.onContentActive(0, 0, false) && cw.onActiveStyle != nil {
+		browser.ExecuteReleaseActivation(ev.Action == surface.PointerRelease && ev.Button != surface.ButtonNone, func() bool {
+			return cw.onContentActive != nil && cw.onContentActive(0, 0, false)
+		}, func() {
+			if cw.onActiveStyle != nil {
 				cw.onActiveStyle()
 			}
-		}
-		if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
-			if ev.Action == surface.PointerMotion {
-				cw.contextMenu.UpdateHover(ev.Pos, cw.sc())
-				mRect := cw.contextMenu.Rect()
-				if ev.Pos.X >= mRect.X0 && ev.Pos.X < mRect.X1 && ev.Pos.Y >= mRect.Y0 && ev.Pos.Y < mRect.Y1 {
-					return true
-				}
-			}
-			if ev.Action == surface.PointerPress {
-				if it, ok := cw.contextMenu.HitItem(ev.Pos, cw.sc()); ok {
-					cw.contextMenu.Hide()
-					if strings.HasPrefix(it.Action, "tab_") {
-						if cw.onTabMenuAction != nil {
-							cw.onTabMenuAction(it.Action, it.Data)
-						}
-					} else if cw.onContextMenuAction != nil {
-						cw.onContextMenuAction(it.Action, it.Data)
+		})
+		if browser.ExecuteMenuPointer(cw.contextMenu, browser.MenuPointerDeps{
+			IsMotion: ev.Action == surface.PointerMotion, IsPress: ev.Action == surface.PointerPress, ButtonLeft: ev.Button == surface.ButtonLeft, Pos: ev.Pos, Scale: cw.sc(),
+			Choose: func(it ContextMenuItem) {
+				browser.RouteContextMenuChosen(it, func(action, data string) {
+					if cw.onTabMenuAction != nil {
+						cw.onTabMenuAction(action, data)
 					}
-					return true
-				}
-				cw.contextMenu.Hide()
-				if ev.Button == surface.ButtonLeft {
-					return true
-				}
-			}
-		}
-		if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
-			if ev.Action == surface.PointerMotion {
-				cw.mainMenu.UpdateHover(ev.Pos, cw.sc())
-				mRect := cw.mainMenu.Rect()
-				if ev.Pos.X >= mRect.X0 && ev.Pos.X < mRect.X1 && ev.Pos.Y >= mRect.Y0 && ev.Pos.Y < mRect.Y1 {
-					return true
-				}
-			}
-			if ev.Action == surface.PointerPress {
-				if it, ok := cw.mainMenu.HitItem(ev.Pos, cw.sc()); ok {
-					cw.mainMenu.Hide()
+				}, func(action, data string) {
 					if cw.onContextMenuAction != nil {
-						cw.onContextMenuAction(it.Action, it.Data)
+						cw.onContextMenuAction(action, data)
 					}
-					return true
+				})
+			},
+		}) {
+			return true
+		}
+		if browser.ExecuteMenuPointer(cw.mainMenu, browser.MenuPointerDeps{
+			IsMotion: ev.Action == surface.PointerMotion, IsPress: ev.Action == surface.PointerPress, ButtonLeft: ev.Button == surface.ButtonLeft, Pos: ev.Pos, Scale: cw.sc(),
+			Choose: func(it ContextMenuItem) {
+				if cw.onContextMenuAction != nil {
+					cw.onContextMenuAction(it.Action, it.Data)
 				}
-				cw.mainMenu.Hide()
-				if ev.Button == surface.ButtonLeft {
-					return true
-				}
-			}
+			},
+		}) {
+			return true
 		}
 
 		if ev.Pos.Y >= cw.chromeHeight() {
 			contentX := ev.Pos.X
 			contentY := ev.Pos.Y - cw.chromeHeight()
-			switch {
-			case ev.Action == surface.PointerPress && ev.Button == surface.ButtonRight:
-				activeChanged := false
-				if cw.onContentActive != nil {
-					activeChanged = cw.onContentActive(contentX, contentY, true)
-				}
-				prevented := false
-				if cw.onRightPress != nil {
-					prevented = cw.onRightPress(contentX, contentY)
-				}
-				if !prevented && cw.onContextMenu != nil {
-					cw.onContextMenu(contentX, contentY, ev.Pos.X, ev.Pos.Y)
-				}
-				if activeChanged && cw.onActiveStyle != nil {
-					cw.onActiveStyle()
-				}
-				return true
-			case ev.Action == surface.PointerRelease && ev.Button == surface.ButtonRight:
-				if cw.onRightRelease != nil {
-					cw.onRightRelease(contentX, contentY)
-				}
-				return true
-			case ev.Action == surface.PointerPress && ev.Button == surface.ButtonMiddle:
-				activeChanged := false
-				if cw.onContentActive != nil {
-					activeChanged = cw.onContentActive(contentX, contentY, true)
-				}
-				if cw.onMiddlePress != nil {
-					cw.onMiddlePress(contentX, contentY)
-				}
-				if activeChanged && cw.onActiveStyle != nil {
-					cw.onActiveStyle()
-				}
-				return true
-			case ev.Action == surface.PointerRelease && ev.Button == surface.ButtonMiddle:
-				if cw.onMiddleRelease != nil {
-					cw.onMiddleRelease(contentX, contentY)
-				}
+			kind := browser.ClassifyContentButton(ev.Action == surface.PointerPress, ev.Action == surface.PointerRelease, ev.Button == surface.ButtonRight, ev.Button == surface.ButtonMiddle)
+			if browser.ExecuteContentButton(kind, browser.ContentButtonDeps{
+				Activate: func() bool {
+					if cw.onContentActive != nil {
+						return cw.onContentActive(contentX, contentY, true)
+					}
+					return false
+				},
+				RightPress: func() bool {
+					if cw.onRightPress != nil {
+						return cw.onRightPress(contentX, contentY)
+					}
+					return false
+				},
+				MiddlePress: func() {
+					if cw.onMiddlePress != nil {
+						cw.onMiddlePress(contentX, contentY)
+					}
+				},
+				RightRelease: func() {
+					if cw.onRightRelease != nil {
+						cw.onRightRelease(contentX, contentY)
+					}
+				},
+				MiddleRelease: func() {
+					if cw.onMiddleRelease != nil {
+						cw.onMiddleRelease(contentX, contentY)
+					}
+				},
+				ShowMenu: func() {
+					if cw.onContextMenu != nil {
+						cw.onContextMenu(contentX, contentY, ev.Pos.X, ev.Pos.Y)
+					}
+				},
+				StyleIfActive: func() {
+					if cw.onActiveStyle != nil {
+						cw.onActiveStyle()
+					}
+				},
+			}) {
 				return true
 			}
 		}
 
 		tabH := int32(tabs.TabBarHeight) * cw.sc()
 		toolH := int32(toolbar.ToolbarHeight) * cw.sc()
-		if ev.Action == surface.PointerMotion && ev.Button == surface.ButtonNone {
+		browser.ExecuteHoverMotion(ev.Action == surface.PointerMotion && ev.Button == surface.ButtonNone, func() {
 			cw.updateHoverCursor(ev.Pos, cw.chromeHeight())
+		}, func() {
 			if cw.onContentHover != nil {
 				cw.onContentHover(ev.Pos.X, ev.Pos.Y-cw.chromeHeight())
 			}
-		}
+		})
 		if !cw.fullscreen && !cw.isStandalone() {
-			if ev.Action == surface.PointerRelease {
-				if _, _, dragging := cw.tabMgr.Dragging(); dragging {
-					if ev.Button == surface.ButtonRight {
-						cw.tabMgr.EndDrag()
-					} else {
-						cw.handleTabBarRelease(ev.Pos)
-					}
-					return true
-				}
+			isRelease := ev.Action == surface.PointerRelease
+			dragging := browser.ResolveTabDragging(isRelease, func() bool {
+				_, _, dragging := cw.tabMgr.Dragging()
+				return dragging
+			})
+			if browser.ExecuteTabDragRelease(isRelease, dragging, ev.Button == surface.ButtonRight, func() {
+				cw.tabMgr.EndDrag()
+			}, func() {
+				cw.handleTabBarRelease(ev.Pos)
+			}) {
+				return true
 			}
-			if ev.Pos.Y < tabH {
-				switch {
-				case ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft:
-					cw.handleTabBarPress(ev.Pos)
-					return true
-				case ev.Action == surface.PointerPress && ev.Button == surface.ButtonRight:
-					if tab := cw.tabAt(ev.Pos); tab != nil {
-						cw.showTabMenuAt(tab.ID(), ev.Pos)
-					}
-					return true
-				case ev.Action == surface.PointerMotion && ev.Button == surface.ButtonLeft:
-					cw.handleTabBarDrag(ev.Pos)
-					return true
-				default:
-					return true
+			if browser.ExecuteTabBarZone(ev.Pos.Y < tabH, ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft, ev.Action == surface.PointerPress && ev.Button == surface.ButtonRight, ev.Action == surface.PointerMotion && ev.Button == surface.ButtonLeft, func() {
+				cw.handleTabBarPress(ev.Pos)
+			}, func() {
+				if tab := cw.tabAt(ev.Pos); tab != nil {
+					cw.showTabMenuAt(tab.ID(), ev.Pos)
 				}
+			}, func() {
+				cw.handleTabBarDrag(ev.Pos)
+			}) {
+				return true
 			}
 			toolbarY := ev.Pos.Y - tabH
-			if toolbarY >= 0 && toolbarY < toolH {
+			if browser.ExecuteToolbarZone(toolbarY >= 0 && toolbarY < toolH, ev.Action == surface.PointerPress, func() {
 				adjusted := ev.Pos
 				adjusted.Y = toolbarY
 				cw.toolbar.HandlePointer(adjusted, ev.Button, ev.Action)
-				if cw.toolbar.GetFocus() == toolbar.FocusAddress {
-					cw.SetIME(false)
-				}
-				if ev.Action == surface.PointerPress {
-					cw.notifyAccessibilityChanged()
-				}
+			}, func() bool {
+				return cw.toolbar.GetFocus() == toolbar.FocusAddress
+			}, func() {
+				cw.SetIME(false)
+			}, cw.notifyAccessibilityChanged) {
 				return true
 			}
-			if cw.toolbar != nil && cw.toolbar.HasSuggestions() {
-				sugRect := cw.toolbar.SuggestionsRect(cw.chromeHeight())
-				if !sugRect.Empty() && ev.Pos.X >= sugRect.X0 && ev.Pos.X < sugRect.X1 && ev.Pos.Y >= sugRect.Y0 && ev.Pos.Y < sugRect.Y1 {
-					if ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft {
-						if sug, ok := cw.toolbar.HitSuggestion(ev.Pos, cw.chromeHeight()); ok {
-							if cw.onLinkClick != nil {
-								cw.onLinkClick(sug.URL)
-							}
-							return true
-						}
-					}
-					if ev.Action == surface.PointerMotion {
-						cw.toolbar.HoverSuggestion(ev.Pos, cw.chromeHeight())
-						return true
-					}
+			if browser.ExecuteSuggestionZone(func() bool {
+				if cw.toolbar == nil || !cw.toolbar.HasSuggestions() {
+					return false
 				}
+				sugRect := cw.toolbar.SuggestionsRect(cw.chromeHeight())
+				return !sugRect.Empty() && browser.PointInRect(sugRect, ev.Pos.X, ev.Pos.Y)
+			}, ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft, ev.Action == surface.PointerMotion, func() (string, bool) {
+				sug, ok := cw.toolbar.HitSuggestion(ev.Pos, cw.chromeHeight())
+				return sug.URL, ok
+			}, func(url string) {
+				if cw.onLinkClick != nil {
+					cw.onLinkClick(url)
+				}
+			}, func() {
+				cw.toolbar.HoverSuggestion(ev.Pos, cw.chromeHeight())
+			}) {
+				return true
 			}
-			if cw.showBookmarksBar && cw.bookmarks != nil {
+			if browser.ExecuteBookmarkZone(cw.showBookmarksBar && cw.bookmarks != nil, func() bool {
 				barY := int32(totalChromeHeight) * cw.sc()
 				barH := int32(bookmarksBarHeight) * cw.sc()
-				if ev.Pos.Y >= barY && ev.Pos.Y < barY+barH {
-					if ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft {
-						if entry, ok := cw.hitBookmark(ev.Pos); ok {
-							if cw.onLinkClick != nil {
-								cw.onLinkClick(entry.URL)
-							}
-							return true
-						}
-					}
-					if ev.Action == surface.PointerMotion {
-						cw.updateBookmarkHover(ev.Pos)
-						return true
-					}
-					return true
+				return ev.Pos.Y >= barY && ev.Pos.Y < barY+barH
+			}, ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft, ev.Action == surface.PointerMotion, func() (string, bool) {
+				entry, ok := cw.hitBookmark(ev.Pos)
+				return entry.URL, ok
+			}, func(url string) {
+				if cw.onLinkClick != nil {
+					cw.onLinkClick(url)
 				}
+			}, func() {
+				cw.updateBookmarkHover(ev.Pos)
+			}) {
+				return true
 			}
-			if cw.toolbar.GetFocus() == toolbar.FocusAddress {
-				if ev.Action == surface.PointerPress || ev.Action == surface.PointerRelease || ev.Action == surface.PointerMotion {
-					adjusted := ev.Pos
-					adjusted.Y = toolbarY
-					cw.toolbar.HandlePointer(adjusted, ev.Button, ev.Action)
-				}
-			}
+			browser.ExecuteAddressFocusForward(cw.toolbar.GetFocus() == toolbar.FocusAddress, ev.Action == surface.PointerPress || ev.Action == surface.PointerRelease || ev.Action == surface.PointerMotion, func() {
+				adjusted := ev.Pos
+				adjusted.Y = toolbarY
+				cw.toolbar.HandlePointer(adjusted, ev.Button, ev.Action)
+			})
 		}
 		contentX := ev.Pos.X
 		contentY := ev.Pos.Y - cw.chromeHeight()
-		if cw.onContentDrag != nil && ev.Button == surface.ButtonLeft &&
-			cw.onContentDrag(ev.Action, contentX, contentY) {
+		if browser.ExecuteContentDrag(cw.onContentDrag != nil, ev.Button == surface.ButtonLeft, func() bool {
+			return cw.onContentDrag(ev.Action, contentX, contentY)
+		}) {
 			return true
 		}
 		press := ev.Action == surface.PointerPress && ev.Button == surface.ButtonLeft
-		activeChanged := false
-		if cw.onContentActive != nil {
-			switch {
-			case press:
-				activeChanged = cw.onContentActive(contentX, contentY, true)
-			case ev.Action == surface.PointerMotion && ev.Button == surface.ButtonLeft:
-				activeChanged = cw.onContentActive(contentX, contentY, true)
-				if activeChanged && cw.onActiveStyle != nil {
-					cw.onActiveStyle()
-				}
-			}
-		}
-		if press {
-			if cw.onMediaControl != nil && cw.onMediaControl(contentX, contentY) {
-				if activeChanged && cw.onActiveStyle != nil {
-					cw.onActiveStyle()
-				}
-				return true
-			}
-			if cw.hitTestLinkInfo != nil && cw.onLinkClickInfo != nil {
-				if info := cw.hitTestLinkInfo(contentX, contentY); info.href != "" {
-					if activeChanged && cw.onActiveStyle != nil {
-						cw.onActiveStyle()
-					}
-					cw.onLinkClickInfo(info)
-					return true
-				}
-			} else if cw.hitTestLink != nil {
-				if href := cw.hitTestLink(contentX, contentY); href != "" {
-					if activeChanged && cw.onActiveStyle != nil {
-						cw.onActiveStyle()
-					}
-					if cw.onLinkClick != nil {
-						cw.onLinkClick(href)
-					}
-					return true
-				}
-			}
-			if cw.onFocusClick != nil && cw.onFocusClick(contentX, contentY) {
-				return true
-			}
-			if activeChanged && cw.onActiveStyle != nil {
+		activeChanged := browser.ComputeContentActive(press, ev.Action == surface.PointerMotion && ev.Button == surface.ButtonLeft, cw.onContentActive != nil, func() bool {
+			return cw.onContentActive(contentX, contentY, true)
+		}, func() {
+			if cw.onActiveStyle != nil {
 				cw.onActiveStyle()
 			}
+		})
+		if press && browser.ExecuteContentPress(browser.ContentPressDeps{
+			MediaControl: func() bool {
+				return cw.onMediaControl != nil && cw.onMediaControl(contentX, contentY)
+			},
+			StyleIfActive: func() {
+				if activeChanged && cw.onActiveStyle != nil {
+					cw.onActiveStyle()
+				}
+			},
+			LinkActivation: func() bool {
+				return browser.ExecutePressLinkActivation(browser.PressLinkActivationDeps{
+					HasInfoPath:   cw.hitTestLinkInfo != nil && cw.onLinkClickInfo != nil,
+					HasPlainPath:  cw.hitTestLink != nil,
+					ActiveChanged: activeChanged,
+					InfoHref: func() (any, string) {
+						info := cw.hitTestLinkInfo(contentX, contentY)
+						return info, info.href
+					},
+					PlainHref: func() string { return cw.hitTestLink(contentX, contentY) },
+					StyleIfActive: func() {
+						if cw.onActiveStyle != nil {
+							cw.onActiveStyle()
+						}
+					},
+					ClickInfo: func(infoAny any) { cw.onLinkClickInfo(infoAny.(linkActivation)) },
+					ClickPlain: func(href string) {
+						if cw.onLinkClick != nil {
+							cw.onLinkClick(href)
+						}
+					},
+				})
+			},
+			FocusClick: func() bool {
+				return cw.onFocusClick != nil && cw.onFocusClick(contentX, contentY)
+			},
+		}) {
+			return true
 		}
 		if cw.onDragSelect != nil && cw.onDragSelect(ev.Action, contentX, contentY) {
 			return true
 		}
 		return false
 	case surface.EvKey:
-		if ev.IMEHandled && ev.KeyAction != surface.KeyRelease {
-			return cw.onContentKey != nil && cw.onContentKey(ev)
-		}
-		if ev.KeyAction == surface.KeyRelease {
-			return cw.onContentKey != nil && cw.onContentKey(ev)
-		}
-		if ev.Key == 0x1B && cw.onCancelDrag != nil && cw.onCancelDrag() {
-			return true
-		}
-		if cw.contextMenu != nil && cw.contextMenu.IsVisible() {
-			if ev.Key == 0x1B {
-				cw.contextMenu.Hide()
-				return true
-			}
-		}
-		if cw.mainMenu != nil && cw.mainMenu.IsVisible() {
-			if ev.Key == 0x1B {
-				cw.mainMenu.Hide()
-				return true
-			}
-		}
-		if cw.fullscreen && ev.Key == 0x1B {
-			cw.toggleFullscreen()
-			return true
-		}
-		if ev.Key == 0xF70E || ev.Key == 0xFFC8 {
-			cw.toggleFullscreen()
-			return true
-		}
-		if cw.toolbar.GetFocus() == toolbar.FocusAddress && browser.AddressEditKey(ev.Key, ev.Mods&surface.ModCommand != 0, ev.Mods&surface.ModControl != 0) {
-			cw.toolbar.HandleKeyEvent(ev.Key, ev.Mods)
-			cw.notifyAccessibilityChanged()
-			return true
+		if classified, keyResult := browser.ExecuteWindowKeyIntercept(browser.WindowKeyInterceptDeps{
+			IMEHandledNonRelease: ev.IMEHandled && ev.KeyAction != surface.KeyRelease,
+			IsRelease:            ev.KeyAction == surface.KeyRelease,
+			Key:                  ev.Key,
+			CmdMod:               ev.Mods&surface.ModCommand != 0,
+			CtrlMod:              ev.Mods&surface.ModControl != 0,
+			CancelDrag: func() bool {
+				return cw.onCancelDrag != nil && cw.onCancelDrag()
+			},
+			ContextMenuVisible: func() bool { return cw.contextMenu != nil && cw.contextMenu.IsVisible() },
+			MainMenuVisible:    func() bool { return cw.mainMenu != nil && cw.mainMenu.IsVisible() },
+			Fullscreen:         cw.fullscreen,
+			FocusAddress:       func() bool { return cw.toolbar.GetFocus() == toolbar.FocusAddress },
+			ContentDirect:      func() bool { return cw.onContentKey != nil && cw.onContentKey(ev) },
+			HideContextMenu:    func() { cw.contextMenu.Hide() },
+			HideMainMenu:       func() { cw.mainMenu.Hide() },
+			ToggleFullscreen:   func() { cw.toggleFullscreen() },
+			AddressEdit: func() {
+				cw.toolbar.HandleKeyEvent(ev.Key, ev.Mods)
+				cw.notifyAccessibilityChanged()
+			},
+		}); classified {
+			return keyResult
 		}
 		if cw.handleTabShortcut(ev.Key, ev.Mods) {
 			return true
@@ -845,37 +706,39 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 		}
 		return false
 	case surface.EvScroll:
-		tabH := int32(tabs.TabBarHeight) * cw.sc()
-		if !cw.fullscreen && !cw.isStandalone() && ev.Pos.Y < tabH && cw.toolbar != nil {
-			stripW := cw.toolbar.BoundsWidth() / cw.sc()
-			n := int32(cw.tabMgr.Count())
-			if tabs.StripMaxOffset(n, stripW) > 0 {
-				d := ev.Delta.X + ev.Delta.Y
-				cw.tabMgr.SetTabScroll(cw.tabMgr.TabScroll()+d/cw.sc(), n, stripW)
-				cw.notifyAccessibilityChanged()
-				return true
-			}
-		}
-		if ev.Pos.Y >= cw.chromeHeight() && cw.onContentScroll != nil {
-			adjusted := ev
-			adjusted.Pos.Y -= cw.chromeHeight()
-			return cw.onContentScroll(adjusted)
-		}
-		return false
+		return browser.ExecuteInterceptScroll(browser.InterceptScrollDeps{
+			PosY: ev.Pos.Y, TabH: int32(tabs.TabBarHeight) * cw.sc(), ChromeH: cw.chromeHeight(),
+			ChromeHidden: cw.fullscreen || cw.isStandalone(), HasToolbar: cw.toolbar != nil, HasContentScroll: cw.onContentScroll != nil,
+			CurrentTabScroll: cw.tabMgr.TabScroll(), DeltaX: ev.Delta.X, DeltaY: ev.Delta.Y, Scale: cw.sc(),
+			StripMetrics: func() (int32, int32, bool) {
+				stripW := cw.toolbar.BoundsWidth() / cw.sc()
+				n := int32(cw.tabMgr.Count())
+				return stripW, n, tabs.StripMaxOffset(n, stripW) > 0
+			},
+			SetTabScroll:  func(target, n, stripW int32) { cw.tabMgr.SetTabScroll(target, n, stripW) },
+			NotifyChanged: cw.notifyAccessibilityChanged,
+			ContentScroll: func(adjustedY int32) bool {
+				adjusted := ev
+				adjusted.Pos.Y = adjustedY
+				return cw.onContentScroll(adjusted)
+			},
+		})
 	case surface.EvResize:
-		cw.setPresentedSize(ev.Size.W, ev.Size.H)
-		cw.toolbar.SetBounds(ev.Size.W)
-		cw.notifyAccessibilityChanged()
-		contentDevH := ev.Size.H - cw.chromeHeight()
-
-		if contentDevH < 0 {
-			contentDevH = 0
-		}
-		if cw.onResize != nil {
-			sc := int(cw.sc())
-			cw.onResize(int(ev.Size.W)/sc, int(contentDevH)/sc)
-		}
-		cw.events <- surface.Event{Kind: surface.EvResize, Size: frame.Size{W: ev.Size.W, H: contentDevH}, Scale: ev.Scale}
+		contentDevH := browser.ContentDeviceHeight(ev.Size.H, cw.chromeHeight())
+		browser.ExecuteResizeHandling(browser.ResizeHandlingDeps{
+			SetPresentedSize: func() { cw.setPresentedSize(ev.Size.W, ev.Size.H) },
+			SetToolbarBounds: func() { cw.toolbar.SetBounds(ev.Size.W) },
+			Notify:           cw.notifyAccessibilityChanged,
+			Resize: func() {
+				if cw.onResize != nil {
+					contentW, contentH := browser.ResizeContentSize(ev.Size.W, contentDevH, cw.sc())
+					cw.onResize(contentW, contentH)
+				}
+			},
+			Enqueue: func() {
+				cw.events <- surface.Event{Kind: surface.EvResize, Size: frame.Size{W: ev.Size.W, H: contentDevH}, Scale: ev.Scale}
+			},
+		})
 		return true
 	default:
 		return false
@@ -883,28 +746,27 @@ func (cw *chromeWindow) intercept(ev surface.Event) bool {
 }
 
 func (cw *chromeWindow) updateHoverCursor(pos frame.Point, chromeH int32) {
-	c := surface.CursorDefault
-	switch {
-	case pos.Y >= chromeH && cw.onHoverCursor != nil:
-		c = cw.onHoverCursor(pos.X, pos.Y-cw.chromeHeight())
-	case cw.showBookmarksBar && pos.Y >= int32(totalChromeHeight)*cw.sc() && pos.Y < chromeH:
-		if cw.hoverBookmark >= 0 {
-			c = surface.CursorPointer
-		} else {
-			c = surface.CursorDefault
-		}
-	case pos.Y >= int32(tabs.TabBarHeight)*cw.sc() && pos.Y < int32(totalChromeHeight)*cw.sc():
-		adjusted := pos
-		adjusted.Y -= int32(tabs.TabBarHeight) * cw.sc()
-		c = cw.toolbar.CursorAt(adjusted)
-	}
-	if c == cw.hover {
-		return
-	}
-	cw.hover = c
-	if cw.Window != nil {
-		cw.Window.SetCursor(c)
-	}
+	zone := browser.ClassifyHoverZone(pos.Y, chromeH, int32(tabs.TabBarHeight)*cw.sc(), int32(totalChromeHeight)*cw.sc(), cw.showBookmarksBar, cw.onHoverCursor != nil)
+	browser.ExecuteHoverCursor(zone, browser.HoverCursorDeps{
+		DefaultCursor: uint8(surface.CursorDefault),
+		PointerCursor: uint8(surface.CursorPointer),
+		ContentCursor: func() uint8 {
+			return uint8(cw.onHoverCursor(pos.X, pos.Y-cw.chromeHeight()))
+		},
+		BookmarkHoverSet: cw.hoverBookmark >= 0,
+		TabBarCursor: func() uint8 {
+			adjusted := pos
+			adjusted.Y -= int32(tabs.TabBarHeight) * cw.sc()
+			return uint8(cw.toolbar.CursorAt(adjusted))
+		},
+		CurrentHover: uint8(cw.hover),
+		SetHover:     func(c uint8) { cw.hover = surface.Cursor(c) },
+		ApplyCursor: func(c uint8) {
+			if cw.Window != nil {
+				cw.Window.SetCursor(surface.Cursor(c))
+			}
+		},
+	})
 }
 
 func (cw *chromeWindow) stripGeom() (tabList []*tabs.Tab, n, stripW, stripOff int32) {
@@ -916,10 +778,7 @@ func (cw *chromeWindow) stripGeom() (tabList []*tabs.Tab, n, stripW, stripOff in
 	}
 	tabList = cw.tabMgr.Tabs()
 	n = int32(len(tabList))
-	stripOff = cw.tabMgr.TabScroll()
-	if max := tabs.StripMaxOffset(n, stripW); stripOff > max {
-		stripOff = max
-	}
+	stripOff = browser.ClampStripOffset(cw.tabMgr.TabScroll(), tabs.StripMaxOffset(n, stripW))
 	return tabList, n, stripW, stripOff
 }
 
@@ -970,16 +829,7 @@ func (cw *chromeWindow) windowExtent() (winW, winH int32) {
 	w, h := cw.lastWinW, cw.lastWinH
 	out, chrome := cw.outBitmap, cw.chromeBitmap
 	cw.extentMu.Unlock()
-	if w > 0 && h > 0 {
-		return w, h
-	}
-	if out != nil {
-		return int32(out.W), int32(out.H)
-	}
-	if chrome != nil {
-		return int32(chrome.W), int32(chrome.W) * 3 / 4
-	}
-	return 800 * cw.sc(), 600 * cw.sc()
+	return browser.WindowExtentDecision(w, h, bitmapWidth(out), bitmapHeight(out), out != nil, bitmapWidth(chrome), chrome != nil, cw.sc())
 }
 
 func (cw *chromeWindow) handleTabBarPress(pos frame.Point) {
@@ -988,45 +838,45 @@ func (cw *chromeWindow) handleTabBarPress(pos frame.Point) {
 	if stripW <= 0 {
 		return
 	}
-	if left, right, ok := tabs.ChevronRects(n, stripW); ok {
-		if lp.X >= left.X0 && lp.X < left.X1 && lp.Y >= left.Y0 && lp.Y < left.Y1 {
-			cw.tabMgr.SetTabScroll(stripOff-tabs.TabScrollPage(n, stripW), n, stripW)
-			cw.notifyAccessibilityChanged()
-			return
-		}
-		if lp.X >= right.X0 && lp.X < right.X1 && lp.Y >= right.Y0 && lp.Y < right.Y1 {
-			cw.tabMgr.SetTabScroll(stripOff+tabs.TabScrollPage(n, stripW), n, stripW)
-			cw.notifyAccessibilityChanged()
-			return
-		}
-	}
+	leftRect, rightRect, hasChevrons := tabs.ChevronRects(n, stripW)
+	tabRects := make([]frame.Rect, len(tabList))
+	closeRects := make([]frame.Rect, len(tabList))
 	for i := range tabList {
 		r := tabs.TabRect(i, stripOff, n, stripW)
-		if lp.X >= r.X0 && lp.X < r.X1 && lp.Y >= r.Y0 && lp.Y < r.Y1 {
-			if !tabList[i].Pinned() {
-				closeR := tabs.CloseButtonRect(r)
-				if lp.X >= closeR.X0 && lp.X < closeR.X1 && lp.Y >= closeR.Y0 && lp.Y < closeR.Y1 {
-					if cw.onCloseTab != nil {
-						cw.onCloseTab(tabList[i].ID())
-					}
-					return
-				}
+		tabRects[i] = r
+		if !tabList[i].Pinned() {
+			closeRects[i] = tabs.CloseButtonRect(r)
+		}
+	}
+	action, idx := browser.ClassifyTabBarPress(lp, leftRect, rightRect, hasChevrons, tabRects, closeRects, tabs.NewTabButtonRect(n, stripOff, stripW))
+	browser.ExecuteTabBarPress(action, idx, browser.TabBarPressExecDeps{
+		ScrollLeft: func() {
+			cw.tabMgr.SetTabScroll(stripOff-tabs.TabScrollPage(n, stripW), n, stripW)
+			cw.notifyAccessibilityChanged()
+		},
+		ScrollRight: func() {
+			cw.tabMgr.SetTabScroll(stripOff+tabs.TabScrollPage(n, stripW), n, stripW)
+			cw.notifyAccessibilityChanged()
+		},
+		CloseTab: func(idx int) {
+			if cw.onCloseTab != nil {
+				cw.onCloseTab(tabList[idx].ID())
 			}
+		},
+		SwitchAndTrack: func(idx int) {
 			if cw.onSwitch != nil {
-				cw.onSwitch(tabList[i].ID())
+				cw.onSwitch(tabList[idx].ID())
 			}
 			cw.pressing = true
-			cw.pressTab = tabList[i].ID()
+			cw.pressTab = tabList[idx].ID()
 			cw.pressX = lp.X
-			return
-		}
-	}
-	btnR := tabs.NewTabButtonRect(n, stripOff, stripW)
-	if lp.X >= btnR.X0 && lp.X < btnR.X1 && lp.Y >= btnR.Y0 && lp.Y < btnR.Y1 {
-		if cw.onNewTab != nil {
-			cw.onNewTab()
-		}
-	}
+		},
+		NewTab: func() {
+			if cw.onNewTab != nil {
+				cw.onNewTab()
+			}
+		},
+	})
 }
 
 func (cw *chromeWindow) handleTabBarDrag(pos frame.Point) {
@@ -1035,239 +885,98 @@ func (cw *chromeWindow) handleTabBarDrag(pos frame.Point) {
 	}
 	lp := frame.Point{X: pos.X / cw.sc(), Y: pos.Y / cw.sc()}
 	_, n, stripW, _ := cw.stripGeom()
-	if stripW <= 0 || n <= 0 {
-		return
-	}
+	hasStrip := stripW > 0 && n > 0
 	dx := lp.X - cw.pressX
 	if dx < 0 {
 		dx = -dx
 	}
-	if _, _, dragging := cw.tabMgr.Dragging(); !dragging {
-		if dx < tabs.DragThreshold {
-			return
-		}
-		cw.tabMgr.StartDrag(cw.pressTab, lp.X)
-		return
+	dragging := false
+	if hasStrip {
+		_, _, dragging = cw.tabMgr.Dragging()
 	}
-	cw.tabMgr.MoveDrag(lp.X)
+	browser.ExecuteTabBarDrag(hasStrip, dx, tabs.DragThreshold, dragging, func() {
+		cw.tabMgr.StartDrag(cw.pressTab, lp.X)
+	}, func() {
+		cw.tabMgr.MoveDrag(lp.X)
+	})
 }
 
 func (cw *chromeWindow) handleTabBarRelease(pos frame.Point) {
 	cw.pressing = false
 	id, x, dragging := cw.tabMgr.Dragging()
-	if !dragging {
-		return
-	}
-	cw.tabMgr.EndDrag()
 	_, n, stripW, stripOff := cw.stripGeom()
-	if stripW <= 0 || n <= 0 {
-		return
-	}
-	if cw.tabMgr.MoveTab(id, int(tabs.DropIndexAt(x, n, stripW, stripOff))) {
+	browser.ExecuteTabBarRelease(dragging, stripW > 0 && n > 0, func() {
+		cw.tabMgr.EndDrag()
+	}, func() bool {
+		return cw.tabMgr.MoveTab(id, int(tabs.DropIndexAt(x, n, stripW, stripOff)))
+	}, func() {
 		cw.tabMgr.SetTabScroll(tabs.EnsureTabVisible(cw.tabMgr.ActiveIndex(), n, stripW, cw.tabMgr.TabScroll()), n, stripW)
-	}
+	})
 }
 
 func (cw *chromeWindow) handleTabShortcut(key rune, mods surface.KeyMod) bool {
-	findActive := false
-	if cw.toolbar != nil {
-		findActive, _, _ = cw.toolbar.FindCounts()
-	}
 	var tabList []*tabs.Tab
-	tabCount, activeIndex := 0, 0
-	if cw.tabMgr != nil {
+	findActive, tabCount, activeIndex := browser.TabShortcutSnapshot(cw.toolbar != nil, func() bool {
+		active, _, _ := cw.toolbar.FindCounts()
+		return active
+	}, cw.tabMgr != nil, func() (int, int) {
 		tabList = cw.tabMgr.Tabs()
-		tabCount = len(tabList)
-		activeIndex = cw.tabMgr.ActiveIndex()
-	}
+		return len(tabList), cw.tabMgr.ActiveIndex()
+	})
 	action, arg := browser.TabShortcutAction(key, mods&surface.ModCommand != 0, mods&surface.ModShift != 0, mods&surface.ModOption != 0, cw.toolbar != nil, findActive, tabCount, activeIndex)
-	switch action {
-	case browser.TabShortcutFocusAddress:
-		cw.toolbar.FocusURL()
-		cw.SetIME(false)
-		cw.notifyAccessibilityChanged()
-		return true
-	case browser.TabShortcutNewTab:
-		if cw.onNewTab != nil {
-			cw.onNewTab()
-			return true
-		}
-	case browser.TabShortcutReopenTab:
-		if cw.onReopenTab != nil {
-			cw.onReopenTab()
-			return true
-		}
-	case browser.TabShortcutNewWindow:
-		if cw.onNewWindow != nil {
-			cw.onNewWindow()
-			return true
-		}
-	case browser.TabShortcutNewIncognitoTab:
-		if cw.onNewIncognitoTab != nil {
-			cw.onNewIncognitoTab()
-			return true
-		}
-	case browser.TabShortcutPrintPDF:
-		if cw.onPrintPDF != nil {
-			cw.onPrintPDF()
-			return true
-		}
-	case browser.TabShortcutToggleBookmarksBar:
-		cw.toggleBookmarksBar()
-		return true
-	case browser.TabShortcutToggleFullscreen:
-		cw.toggleFullscreen()
-		return true
-	case browser.TabShortcutOpenFind:
-		cw.toolbar.OpenFind()
-		cw.SetIME(false)
-		cw.notifyAccessibilityChanged()
-		return true
-	case browser.TabShortcutFindStep:
-		cw.toolbar.StepFind(arg != 0)
-		return true
-	case browser.TabShortcutFindOpen:
-		cw.toolbar.OpenFind()
-		cw.SetIME(false)
-		cw.notifyAccessibilityChanged()
-		if arg != 0 {
-			cw.toolbar.StepFind(true)
-		}
-		return true
-	case browser.TabShortcutDeviceEmulation:
-		if cw.onDeviceEmulation != nil {
-			cw.onDeviceEmulation()
-			return true
-		}
-	case browser.TabShortcutDuplicateTab:
-		if cw.onDuplicateTab != nil {
-			cw.onDuplicateTab()
-			return true
-		}
-	case browser.TabShortcutBookmarkPage:
-		if cw.onBookmark != nil {
-			cw.onBookmark()
-			return true
-		}
-	case browser.TabShortcutReaderMode:
-		if cw.onReaderMode != nil {
-			cw.onReaderMode()
-			return true
-		}
-	case browser.TabShortcutReload:
-		if cw.onReload != nil {
-			cw.onReload()
-			return true
-		}
-	case browser.TabShortcutInspect:
-		if cw.onInspect != nil {
-			cw.onInspect()
-			return true
-		}
-	case browser.TabShortcutViewSource:
-		if cw.onViewSource != nil {
-			cw.onViewSource()
-			return true
-		}
-	case browser.TabShortcutOpenBookmarks:
-		if cw.onBookmarks != nil {
-			cw.onBookmarks()
-			return true
-		}
-	case browser.TabShortcutHistory:
-		if cw.onHistory != nil {
-			cw.onHistory()
-			return true
-		}
-	case browser.TabShortcutDownloads:
-		if cw.onDownloads != nil {
-			cw.onDownloads()
-			return true
-		}
-	case browser.TabShortcutSettings:
-		if cw.onSettings != nil {
-			cw.onSettings()
-			return true
-		}
-	case browser.TabShortcutCopy:
-		if cw.onCopy != nil && cw.onCopy() {
-			return true
-		}
-	case browser.TabShortcutCloseActiveTab:
-		if cw.tabMgr != nil {
-			if active := cw.tabMgr.Active(); active != nil && cw.onCloseTab != nil {
-				cw.onCloseTab(active.ID())
-				return true
-			}
-		}
-	case browser.TabShortcutSwitchTabCycle:
-		if cw.onSwitch != nil {
-			cw.onSwitch(tabList[arg].ID())
-		}
-		return true
-	case browser.TabShortcutSwitchTabNumber:
-		if cw.onSwitch != nil {
-			cw.onSwitch(tabList[arg].ID())
-			return true
-		}
-	case browser.TabShortcutConsumeNoop:
-		return true
-	case browser.TabShortcutZoomIn:
-		if cw.onZoom != nil {
-			cw.onZoom(zoomStep)
-			return true
-		}
-	case browser.TabShortcutZoomOut:
-		if cw.onZoom != nil {
-			cw.onZoom(-zoomStep)
-			return true
-		}
-	case browser.TabShortcutZoomReset:
-		if cw.onZoom != nil {
-			cw.onZoom(0)
-			return true
-		}
-	}
-	return false
+	return browser.ExecuteTabShortcut(action, arg, browser.TabShortcutExecDeps{
+		FocusURL:            func() { cw.toolbar.FocusURL() },
+		SetIMEOff:           func() { cw.SetIME(false) },
+		NotifyAccessibility: cw.notifyAccessibilityChanged,
+		OnNewTab:            cw.onNewTab,
+		OnReopenTab:         cw.onReopenTab,
+		OnNewWindow:         cw.onNewWindow,
+		OnNewIncognitoTab:   cw.onNewIncognitoTab,
+		OnPrintPDF:          cw.onPrintPDF,
+		ToggleBookmarksBar:  cw.toggleBookmarksBar,
+		ToggleFullscreen:    cw.toggleFullscreen,
+		OpenFind:            func() { cw.toolbar.OpenFind() },
+		StepFind:            func(forward bool) { cw.toolbar.StepFind(forward) },
+		OnDeviceEmulation:   cw.onDeviceEmulation,
+		OnDuplicateTab:      cw.onDuplicateTab,
+		OnBookmark:          cw.onBookmark,
+		OnReaderMode:        cw.onReaderMode,
+		OnReload:            cw.onReload,
+		OnInspect:           cw.onInspect,
+		OnViewSource:        cw.onViewSource,
+		OnBookmarks:         cw.onBookmarks,
+		OnHistory:           cw.onHistory,
+		OnDownloads:         cw.onDownloads,
+		OnSettings:          cw.onSettings,
+		OnCopy: func() bool {
+			return cw.onCopy != nil && cw.onCopy()
+		},
+		CloseActiveTab: func() bool {
+			return browser.ExecuteCloseActiveTab(cw.tabMgr != nil, func() (uint64, bool) {
+				if active := cw.tabMgr.Active(); active != nil {
+					return active.ID(), true
+				}
+				return 0, false
+			}, cw.onCloseTab != nil, cw.onCloseTab)
+		},
+		SwitchTab: func() bool {
+			return browser.ExecuteShortcutSwitchTab(cw.onSwitch != nil, func() uint64 {
+				return tabList[arg].ID()
+			}, cw.onSwitch)
+		},
+		OnZoom: cw.onZoom,
+	})
 }
-
 func (cw *chromeWindow) drawBookmarksBar(buf *frame.Bitmap) {
 	scale := cw.sc()
-	barY := int32(totalChromeHeight) * scale
-	barH := int32(bookmarksBarHeight) * scale
-	barW := int32(buf.W)
-
-	buf.FillRect(frame.Rect4(0, barY, barW, barY+barH), frame.RGB(248, 249, 250), nil)
-	buf.FillRect(frame.Rect4(0, barY+barH-scale, barW, barY+barH), frame.RGB(218, 220, 224), nil)
-
-	pills := cw.bookmarkPills()
-	fontSize := int32(11 * scale)
-	textCol := frame.RGB(60, 64, 67)
-	hoverBg := frame.RGB(232, 240, 254)
-	hoverText := frame.RGB(26, 115, 232)
-
-	for i, p := range pills {
-		col := textCol
-		if i == cw.hoverBookmark {
-			buf.FillRounded(p.rect, pillCorners(float32(4*scale)), hoverBg, nil)
-			col = hoverText
-		}
-		textX := p.rect.X0 + 6*scale
-		textY := p.rect.Y0 + (p.rect.H()-fontSize)/2 + fontSize*4/5
-		drawMenuText(buf, cw.fonts, p.label, textX, textY, fontSize, col)
-	}
+	browser.DrawBookmarksBar(buf, cw.bookmarkPills(), cw.hoverBookmark, scale, int32(totalChromeHeight)*scale, int32(bookmarksBarHeight)*scale, menuTextDrawer{cw.fonts})
 }
 
 func pillCorners(r float32) frame.Corners {
-	rad := frame.Radius{X: r, Y: r}
-	return frame.Corners{TL: rad, TR: rad, BR: rad, BL: rad}
+	return browser.PillCorners(r)
 }
 
-type bookmarkPill struct {
-	entry bookmarks.Entry
-	label string
-	rect  frame.Rect
-}
+type bookmarkPill = browser.BookmarkPill
 
 func (cw *chromeWindow) bookmarkPills() []bookmarkPill {
 	if cw.bookmarks == nil {
@@ -1277,12 +986,9 @@ func (cw *chromeWindow) bookmarkPills() []bookmarkPill {
 	barY := int32(totalChromeHeight) * scale
 	barH := int32(bookmarksBarHeight) * scale
 	pillH := int32(20) * scale
-	pillY := barY + (barH-pillH)/2
-	pillX := int32(8) * scale
 	fontSize := int32(11 * scale)
 
 	entries := cw.bookmarks.List()
-	pills := make([]bookmarkPill, 0, len(entries))
 
 	maxW := int32(1440) * scale
 	if cw.toolbar != nil && cw.toolbar.BoundsWidth() > 0 {
@@ -1295,37 +1001,13 @@ func (cw *chromeWindow) bookmarkPills() []bookmarkPill {
 		maxW = int32(chrome.W)
 	}
 
-	for _, bm := range entries {
-		label := bm.Title
-		if label == "" {
-			label = bm.URL
-		}
-		if len(label) > 20 {
-			label = label[:18] + "..."
-		}
-		label = "★ " + label
-		textW := cw.measureTextWidth(label, fontSize)
-		pillW := textW + 12*scale
-		if pillX+pillW > maxW-8*scale {
-			break
-		}
-		rect := frame.Rect4(pillX, pillY, pillX+pillW, pillY+pillH)
-		pills = append(pills, bookmarkPill{
-			entry: bm,
-			label: label,
-			rect:  rect,
-		})
-		pillX += pillW + 4*scale
-	}
-	return pills
+	return browser.LayoutBookmarkPills(entries, barY, barH, pillH, int32(8)*scale, fontSize, maxW, scale, cw.measureTextWidth)
 }
 
 func (cw *chromeWindow) hitBookmark(pos frame.Point) (bookmarks.Entry, bool) {
 	pills := cw.bookmarkPills()
-	for _, p := range pills {
-		if pos.X >= p.rect.X0 && pos.X < p.rect.X1 && pos.Y >= p.rect.Y0 && pos.Y < p.rect.Y1 {
-			return p.entry, true
-		}
+	if idx := browser.HitRectIndex(len(pills), func(i int) frame.Rect { return pills[i].Rect }, pos.X, pos.Y); idx >= 0 {
+		return pills[idx].Entry, true
 	}
 	return bookmarks.Entry{}, false
 }
@@ -1333,13 +1015,7 @@ func (cw *chromeWindow) hitBookmark(pos frame.Point) (bookmarks.Entry, bool) {
 func (cw *chromeWindow) updateBookmarkHover(pos frame.Point) bool {
 	pills := cw.bookmarkPills()
 	oldHover := cw.hoverBookmark
-	cw.hoverBookmark = -1
-	for i, p := range pills {
-		if pos.X >= p.rect.X0 && pos.X < p.rect.X1 && pos.Y >= p.rect.Y0 && pos.Y < p.rect.Y1 {
-			cw.hoverBookmark = i
-			break
-		}
-	}
+	cw.hoverBookmark = int(browser.HitRectIndex(len(pills), func(i int) frame.Rect { return pills[i].Rect }, pos.X, pos.Y))
 	return cw.hoverBookmark != oldHover
 }
 
@@ -1360,13 +1036,10 @@ func (cw *chromeWindow) notifyContentResize() {
 	}
 	winW, winH := cw.windowExtent()
 
-	contentDevH := winH - cw.chromeHeight()
-	if contentDevH < 0 {
-		contentDevH = 0
-	}
-	sc := int(cw.sc())
+	contentDevH := browser.ContentDeviceHeight(winH, cw.chromeHeight())
 	if cw.onResize != nil {
-		cw.onResize(int(winW)/sc, int(contentDevH)/sc)
+		contentW, contentH := browser.ResizeContentSize(winW, contentDevH, cw.sc())
+		cw.onResize(contentW, contentH)
 	}
 	if cw.events != nil {
 		cw.events <- surface.Event{

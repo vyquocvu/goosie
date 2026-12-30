@@ -1,8 +1,6 @@
 package main
 
 import (
-	"sync"
-
 	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/raster"
@@ -10,218 +8,23 @@ import (
 )
 
 const (
-	menuItemHeight = 26
-	menuWidth      = 180
-	menuPadding    = 4
+	menuItemHeight = browser.MenuItemHeight
+	menuWidth      = browser.MenuWidth
+	menuPadding    = browser.MenuPadding
 )
 
 type ContextMenuItem = browser.ContextMenuItem
 
-type ContextMenu struct {
-	mu      sync.Mutex
-	Visible bool
-	X, Y    int32
-	W, H    int32
-	Items   []ContextMenuItem
-	Hover   int
-}
+type ContextMenu = browser.ContextMenu
 
 func NewContextMenu() *ContextMenu {
-	return &ContextMenu{Hover: -1}
+	return browser.NewContextMenu()
 }
 
-func (cm *ContextMenu) Show(x, y, maxW, maxH int32, items []ContextMenuItem, scale int32) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if scale < 1 {
-		scale = 1
-	}
-	cm.Items = items
-	cm.Hover = -1
-	cm.W = int32(menuWidth) * scale
+type menuTextDrawer struct{ fonts *raster.Fonts }
 
-	totalH := int32(menuPadding*2) * scale
-	for _, it := range items {
-		if it.Separator {
-			totalH += 6 * scale
-		} else {
-			totalH += int32(menuItemHeight) * scale
-		}
-	}
-	cm.H = totalH
-
-	if x+cm.W > maxW {
-		x = maxW - cm.W - 4*scale
-	}
-	if y+cm.H > maxH {
-		y = maxH - cm.H - 4*scale
-	}
-	if x < 4*scale {
-		x = 4 * scale
-	}
-	if y < 4*scale {
-		y = 4 * scale
-	}
-	cm.X = x
-	cm.Y = y
-	cm.Visible = true
-}
-
-func (cm *ContextMenu) Hide() {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	cm.Visible = false
-	cm.Hover = -1
-	cm.Items = nil
-}
-
-func (cm *ContextMenu) Snapshot() *ContextMenu {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	items := append([]ContextMenuItem(nil), cm.Items...)
-	return &ContextMenu{
-		Visible: cm.Visible,
-		X:       cm.X,
-		Y:       cm.Y,
-		W:       cm.W,
-		H:       cm.H,
-		Items:   items,
-		Hover:   cm.Hover,
-	}
-}
-
-func (cm *ContextMenu) IsVisible() bool {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	return cm.Visible
-}
-
-func (cm *ContextMenu) Rect() frame.Rect {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if !cm.Visible {
-		return frame.Rect{}
-	}
-	return frame.Rect4(cm.X, cm.Y, cm.X+cm.W, cm.Y+cm.H)
-}
-
-func (cm *ContextMenu) UpdateHover(pos frame.Point, scale int32) bool {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if !cm.Visible || scale < 1 {
-		return false
-	}
-	if pos.X < cm.X || pos.X >= cm.X+cm.W || pos.Y < cm.Y || pos.Y >= cm.Y+cm.H {
-		if cm.Hover != -1 {
-			cm.Hover = -1
-			return true
-		}
-		return false
-	}
-
-	curY := cm.Y + int32(menuPadding)*scale
-	oldHover := cm.Hover
-	cm.Hover = -1
-
-	for i, it := range cm.Items {
-		var itemH int32
-		if it.Separator {
-			itemH = 6 * scale
-		} else {
-			itemH = int32(menuItemHeight) * scale
-		}
-		if pos.Y >= curY && pos.Y < curY+itemH {
-			if !it.Separator && !it.Disabled {
-				cm.Hover = i
-			}
-			break
-		}
-		curY += itemH
-	}
-	return cm.Hover != oldHover
-}
-
-func (cm *ContextMenu) HitItem(pos frame.Point, scale int32) (ContextMenuItem, bool) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if !cm.Visible || scale < 1 {
-		return ContextMenuItem{}, false
-	}
-	if pos.X < cm.X || pos.X >= cm.X+cm.W || pos.Y < cm.Y || pos.Y >= cm.Y+cm.H {
-		return ContextMenuItem{}, false
-	}
-
-	curY := cm.Y + int32(menuPadding)*scale
-	for _, it := range cm.Items {
-		var itemH int32
-		if it.Separator {
-			itemH = 6 * scale
-		} else {
-			itemH = int32(menuItemHeight) * scale
-		}
-		if pos.Y >= curY && pos.Y < curY+itemH {
-			if !it.Separator && !it.Disabled {
-				return it, true
-			}
-			return ContextMenuItem{}, false
-		}
-		curY += itemH
-	}
-	return ContextMenuItem{}, false
-}
-
-func (cm *ContextMenu) Draw(buf *frame.Bitmap, fonts *raster.Fonts, scale int32) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if !cm.Visible || scale < 1 {
-		return
-	}
-	bgRect := frame.Rect4(cm.X, cm.Y, cm.X+cm.W, cm.Y+cm.H)
-	borderColor := frame.RGB(200, 204, 210)
-	bgColor := frame.RGB(255, 255, 255)
-	textColor := frame.RGB(32, 33, 36)
-	hoverBgColor := frame.RGB(232, 240, 254)
-	hoverTextColor := frame.RGB(26, 115, 232)
-	sepColor := frame.RGB(226, 230, 235)
-	disabledTextColor := frame.RGB(160, 165, 175)
-
-	buf.FillRect(bgRect, borderColor, nil)
-	innerRect := frame.Rect4(cm.X+scale, cm.Y+scale, cm.X+cm.W-scale, cm.Y+cm.H-scale)
-	buf.FillRect(innerRect, bgColor, nil)
-
-	curY := cm.Y + int32(menuPadding)*scale
-	fontSize := float32(12 * scale)
-
-	for i, it := range cm.Items {
-		if it.Separator {
-			buf.FillRect(frame.Rect4(cm.X+int32(menuPadding)*scale, curY+2*scale, cm.X+cm.W-int32(menuPadding)*scale, curY+3*scale), sepColor, nil)
-			curY += 6 * scale
-			continue
-		}
-
-		itemH := int32(menuItemHeight) * scale
-		itemRect := frame.Rect4(cm.X+scale, curY, cm.X+cm.W-scale, curY+itemH)
-
-		tColor := textColor
-		if it.Disabled {
-			tColor = disabledTextColor
-		} else if i == cm.Hover {
-			buf.FillRect(itemRect, hoverBgColor, nil)
-			tColor = hoverTextColor
-		}
-
-		if fonts != nil && it.Label != "" {
-			textX := cm.X + 12*scale
-			textY := curY + (itemH-int32(fontSize))/2 + int32(fontSize)*4/5
-			label := it.Label
-			if len(label) > 24 {
-				label = label[:21] + "..."
-			}
-			drawMenuText(buf, fonts, label, textX, textY, int32(fontSize), tColor)
-		}
-
-		curY += itemH
-	}
+func (d menuTextDrawer) MenuText(buf *frame.Bitmap, text string, x, y int32, size int32, color frame.Color) {
+	drawMenuText(buf, d.fonts, text, x, y, size, color)
 }
 
 func drawMenuText(buf *frame.Bitmap, fonts *raster.Fonts, text string, x, y int32, size int32, color frame.Color) {

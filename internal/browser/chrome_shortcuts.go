@@ -137,6 +137,18 @@ func TabShortcutAction(key rune, command, shift, option, hasToolbar, findActive 
 	return TabShortcutNone, 0
 }
 
+func TabShortcutSnapshot(hasToolbar bool, readFindActive func() bool, hasTabMgr bool, readTabCounts func() (int, int)) (bool, int, int) {
+	findActive := false
+	if hasToolbar {
+		findActive = readFindActive()
+	}
+	tabCount, activeIndex := 0, 0
+	if hasTabMgr {
+		tabCount, activeIndex = readTabCounts()
+	}
+	return findActive, tabCount, activeIndex
+}
+
 func AddressEditKey(key rune, command, control bool) bool {
 	if !command && !control {
 		return false

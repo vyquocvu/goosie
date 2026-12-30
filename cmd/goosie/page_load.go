@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
-	"github.com/vyquocvu/goosie/internal/js"
 	"github.com/vyquocvu/goosie/internal/net"
 	"github.com/vyquocvu/goosie/internal/preferences"
 	"github.com/vyquocvu/goosie/internal/viewsource"
@@ -21,85 +18,20 @@ type appearanceMode struct {
 }
 
 func imageOption(deferred bool, base string, fetch engine.ImageFetcher) engine.Option {
-	if deferred {
+	if browser.DeferredOptionKindFor(deferred) == browser.DeferredOptionDeferred {
 		return engine.WithDeferredImages(base, fetch)
 	}
 	return engine.WithImages(base, fetch)
 }
 
 func fontOption(deferred bool, base string, fetch engine.FontFetcher, reg engine.FontRegistry) engine.Option {
-	if deferred {
+	if browser.DeferredOptionKindFor(deferred) == browser.DeferredOptionDeferred {
 		return engine.WithDeferredCustomFontLoading(base, fetch, reg)
 	}
 	return engine.WithCustomFontLoading(base, fetch, reg)
 }
 
-type jsTransportContext struct {
-	context.Context
-	values context.Context
-}
-
-func (c jsTransportContext) Value(key any) any {
-	if value := c.Context.Value(key); value != nil {
-		return value
-	}
-	return c.values.Value(key)
-}
-
-type jsTransport struct {
-	client      net.HTTP
-	ctx         context.Context
-	csp         *js.CSPPolicy
-	documentURL string
-}
-
-func (t jsTransport) Fetch(ctx context.Context, url, method string, headers map[string]string, body []byte) (*js.FetchResponse, error) {
-	if ctx == nil {
-		ctx = t.ctx
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	} else if t.ctx != nil {
-		ctx = jsTransportContext{Context: ctx, values: t.ctx}
-	}
-	resolvedURL := resolveHref(t.documentURL, url)
-	if !t.csp.AllowsConnect(resolvedURL, t.documentURL) {
-		return nil, fmt.Errorf("goosie: fetch blocked by Content-Security-Policy")
-	}
-	var resp *net.Response
-	var err error
-	switch method {
-	case "GET", "":
-		resp, err = t.client.Get(ctx, resolvedURL)
-	case "POST":
-		contentType := "text/plain;charset=UTF-8"
-		for k, v := range headers {
-			if strings.EqualFold(k, "Content-Type") {
-				contentType = v
-				break
-			}
-		}
-		resp, err = t.client.Post(ctx, resolvedURL, contentType, bytes.NewReader(body))
-	default:
-		if methodHTTP, ok := t.client.(net.MethodHTTP); ok {
-			resp, err = methodHTTP.Do(ctx, method, resolvedURL, headers, bytes.NewReader(body))
-		} else {
-			return nil, fmt.Errorf("goosie: fetch method %q is not supported", method)
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := &js.FetchResponse{
-		Status:     resp.StatusCode,
-		StatusText: http.StatusText(resp.StatusCode),
-		Headers:    resp.Headers,
-		Body:       resp.Body,
-		URL:        resp.URL,
-		OK:         resp.StatusCode >= 200 && resp.StatusCode < 300,
-	}
-	return out, nil
-}
+type jsTransport = browser.JSDocumentTransport
 
 func subresourceCtx(ctx context.Context, base string) context.Context {
 	if _, guarded := net.AddressGuardFromContext(ctx); guarded {
@@ -272,16 +204,5 @@ func isDottedHostName(host string) bool {
 }
 
 func resolveHref(base, href string) string {
-	if base == "" {
-		return href
-	}
-	b, err := url.Parse(base)
-	if err != nil {
-		return href
-	}
-	r, err := url.Parse(href)
-	if err != nil {
-		return href
-	}
-	return b.ResolveReference(r).String()
+	return browser.ResolveHref(base, href)
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/media"
@@ -15,15 +16,11 @@ import (
 
 func mediaFetcher(client net.HTTP, docURL string) engine.MediaFetcher {
 	return func(ctx context.Context, url string) (engine.MediaResponse, error) {
-		resp, err := client.Get(subresourceCtx(ctx, docURL), url)
+		data, err := browser.FetchMedia(client, docURL, subresourceCtx, ctx, url)
 		if err != nil {
 			return engine.MediaResponse{}, err
 		}
-		return engine.MediaResponse{
-			StatusCode: resp.StatusCode,
-			Body:       resp.Body,
-			URL:        resp.URL,
-		}, nil
+		return engine.MediaResponse{StatusCode: data.StatusCode, Body: data.Body, URL: data.URL}, nil
 	}
 }
 

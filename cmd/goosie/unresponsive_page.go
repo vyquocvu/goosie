@@ -5,7 +5,6 @@ import (
 	"html"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/browser"
@@ -23,22 +22,11 @@ type scriptPolicy struct {
 }
 
 func unresponsiveScriptPolicy(rawURL string) (target string, policy scriptPolicy, ok bool) {
-	u, err := url.Parse(rawURL)
-	if err != nil || !strings.EqualFold(u.Scheme, "goosie") || !strings.EqualFold(u.Host, "unresponsive") {
+	target, disabled, timeout, ok := browser.UnresponsiveScriptPolicy(rawURL, unresponsiveRetryBudget)
+	if !ok {
 		return "", scriptPolicy{}, false
 	}
-	action := u.Query().Get("action")
-	target = u.Query().Get("url")
-	if !isHTTPURL(target) {
-		return "", scriptPolicy{}, false
-	}
-	switch action {
-	case "stop":
-		return target, scriptPolicy{disabled: true}, true
-	case "wait":
-		return target, scriptPolicy{timeout: unresponsiveRetryBudget}, true
-	}
-	return "", scriptPolicy{}, false
+	return target, scriptPolicy{disabled: disabled, timeout: timeout}, true
 }
 
 func formatUnresponsivePageHTML(target string, count int) string {
@@ -88,39 +76,37 @@ func (f *framePath) buildUnresponsivePage(target string, count int) (*frame.Laye
 	if h <= 0 {
 		h = 600
 	}
-	sess, err := engine.NewSession(formatUnresponsivePageHTML(target, count), nil, float32(w),
-		engine.WithMetrics(f.fonts),
-		engine.WithViewportH(float32(h)),
-		engine.WithDarkMode(f.isDarkMode()),
-		engine.WithHighContrast(f.isHighContrast()),
-	)
-	if err != nil {
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
 	scale := float32(f.config.dpr)
 	if scale < 1 {
 		scale = 1
 	}
-	list, err := sess.PaintChecked(scale)
-	if err != nil {
-		sess.Close()
+	callbacks := htmlPaintCallbacks(scale, w, h)
+	callbacks.Bounds = func(sessAny any, painted frame.Rect) (frame.Rect, error) {
+		return sessAny.(*engine.Session).DocumentLayerBounds(painted, scale, f.documentViewport())
+	}
+	var sess *engine.Session
+	callbacks.Build = func(htmlText string, css []string, vw float32) (any, error) {
+		s, err := engine.NewSession(htmlText, css, vw,
+			engine.WithMetrics(f.fonts),
+			engine.WithViewportH(float32(h)),
+			engine.WithDarkMode(f.isDarkMode()),
+			engine.WithHighContrast(f.isHighContrast()),
+		)
+		if err == nil {
+			sess = s
+		}
+		return s, err
+	}
+	painted, paintErr := browser.PaintHTMLDocument(callbacks, browser.PaintStageNames{
+		Build: "build unresponsive session", Paint: "paint unresponsive document", Bounds: "size unresponsive document bounds", Budget: "size unresponsive tile cache",
+	}, formatUnresponsivePageHTML(target, count), nil, float32(w), "")
+	if paintErr != nil {
+		if sess != nil {
+			sess.Close()
+		}
 		return nil, nil, frame.RGB(255, 255, 255)
 	}
-	dl := list.Build(1)
-	extent, boundsErr := sess.DocumentLayerBounds(dl.Extent(), scale, f.documentViewport())
-	if boundsErr != nil {
-		sess.Close()
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
-	budgetTiles, budgetBytes, err := engine.TileCacheBudget(extent)
-	if err != nil {
-		sess.Close()
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
-	pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
-	layer := frame.NewLayer(1, extent, budgetBytes, pool)
-	layer.SetContent(dl)
-	return layer, sess, sess.BackgroundColor()
+	return painted.Layer, painted.Session.(*engine.Session), painted.Background
 }
 
 func (f *framePath) installUnresponsivePrompt(tab *tabs.Tab, target string, count int, serial uint64, replaced *engine.Session) bool {

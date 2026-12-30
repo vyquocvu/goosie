@@ -85,3 +85,8 @@ func CopyBitmapRegion(dst, src *frame.Bitmap, r frame.Rect, dy int32) {
 		copy(dst.RGBA[dstStart:dstStart+rowBytes], src.RGBA[srcStart:srcStart+rowBytes])
 	}
 }
+
+func PillCorners(r float32) frame.Corners {
+	rad := frame.Radius{X: r, Y: r}
+	return frame.Corners{TL: rad, TR: rad, BR: rad, BL: rad}
+}

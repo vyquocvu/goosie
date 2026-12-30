@@ -100,7 +100,11 @@ func (m *windowManager) startWindow(f *framePath) <-chan error {
 	wctx, wcancel := context.WithCancel(m.ctx)
 	f.runCtx, f.runCancel = context.WithCancel(context.Background())
 	if f.config.sessionActiveFile != "" {
-		go f.runSessionSnapshots(f.runCtx)
+		f.sessionSnapWG.Add(1)
+		go func() {
+			defer f.sessionSnapWG.Done()
+			f.runSessionSnapshots(f.runCtx)
+		}()
 	}
 	f.started = time.Now()
 
@@ -114,7 +118,9 @@ func (m *windowManager) startWindow(f *framePath) <-chan error {
 		<-stopped
 		wcancel()
 		f.runCancel()
+		f.sessionSnapWG.Wait()
 		f.navWg.Wait()
+		f.stopDrainGoroutines()
 		f.closeAllSessions()
 		_ = f.window.Close()
 		if f.pool != nil {

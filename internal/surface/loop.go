@@ -115,6 +115,16 @@ func (l *Loop) Run(ctx context.Context) error {
 				continue
 			}
 			if err := l.draw(mergeEvent(l.pending, ev)); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				select {
+				case _, ok := <-events:
+					if !ok {
+						return nil
+					}
+				default:
+				}
 				return err
 			}
 			l.pending = Event{}

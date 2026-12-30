@@ -5,6 +5,7 @@ import (
 	"html"
 	"strings"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 )
@@ -142,35 +143,27 @@ func (f *framePath) buildErrorPage(rawURL string, err error) (*frame.Layer, *eng
 	if h <= 0 {
 		h = 600
 	}
-	htmlStr := formatErrorPageHTML(rawURL, err)
-	sess, sessErr := engine.NewSession(htmlStr, nil, float32(w),
-		engine.WithMetrics(f.fonts),
-		engine.WithViewportH(float32(h)),
-		engine.WithDarkMode(f.isDarkMode()),
-		engine.WithHighContrast(f.isHighContrast()),
-	)
-	if sessErr != nil {
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
 	scale := float32(f.config.dpr)
 	if scale < 1 {
 		scale = 1
 	}
-	list, paintErr := sess.PaintChecked(scale)
+	callbacks := htmlPaintCallbacks(scale, w, h)
+	callbacks.Bounds = func(sessAny any, painted frame.Rect) (frame.Rect, error) {
+		return sessAny.(*engine.Session).DocumentLayerBounds(painted, scale, f.documentViewport())
+	}
+	callbacks.Build = func(htmlText string, css []string, vw float32) (any, error) {
+		return engine.NewSession(htmlText, css, vw,
+			engine.WithMetrics(f.fonts),
+			engine.WithViewportH(float32(h)),
+			engine.WithDarkMode(f.isDarkMode()),
+			engine.WithHighContrast(f.isHighContrast()),
+		)
+	}
+	painted, paintErr := browser.PaintHTMLDocument(callbacks, browser.PaintStageNames{
+		Build: "build error session", Paint: "paint error document", Bounds: "size error document bounds", Budget: "size error tile cache",
+	}, formatErrorPageHTML(rawURL, err), nil, float32(w), "")
 	if paintErr != nil {
 		return nil, nil, frame.RGB(255, 255, 255)
 	}
-	dl := list.Build(1)
-	extent, boundsErr := sess.DocumentLayerBounds(dl.Extent(), scale, f.documentViewport())
-	if boundsErr != nil {
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
-	budgetTiles, budgetBytes, budgetErr := engine.TileCacheBudget(extent)
-	if budgetErr != nil {
-		return nil, nil, frame.RGB(255, 255, 255)
-	}
-	pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
-	layer := frame.NewLayer(1, extent, budgetBytes, pool)
-	layer.SetContent(dl)
-	return layer, sess, sess.BackgroundColor()
+	return painted.Layer, painted.Session.(*engine.Session), painted.Background
 }

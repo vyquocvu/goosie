@@ -81,8 +81,8 @@ func TestBookmarksBarRenderingAndClick(t *testing.T) {
 	if len(pills) != 2 {
 		t.Fatalf("want 2 pills, got %d", len(pills))
 	}
-	if pills[0].entry.URL != "https://go.dev" {
-		t.Fatalf("pill 0 URL mismatch: %s", pills[0].entry.URL)
+	if pills[0].Entry.URL != "https://go.dev" {
+		t.Fatalf("pill 0 URL mismatch: %s", pills[0].Entry.URL)
 	}
 
 	content := frame.NewBitmap(800, 600)
@@ -90,7 +90,7 @@ func TestBookmarksBarRenderingAndClick(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	clickPos := frame.Point{X: pills[0].rect.X0 + 5, Y: pills[0].rect.Y0 + 5}
+	clickPos := frame.Point{X: pills[0].Rect.X0 + 5, Y: pills[0].Rect.Y0 + 5}
 	clickEv := surface.Event{
 		Kind:   surface.EvPointer,
 		Action: surface.PointerPress,

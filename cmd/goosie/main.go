@@ -90,6 +90,7 @@ type framePath struct {
 	crashedMu             sync.RWMutex
 	sessionDisabled       atomic.Bool
 	sessionMu             sync.Mutex
+	sessionSnapWG         sync.WaitGroup
 	resubmitMu            sync.Mutex
 	resubmits             map[uint64]*pendingResubmit
 	scriptTimeout         time.Duration
@@ -339,22 +340,12 @@ func currentWindowSessionState(f *framePath) session.State {
 		return st
 	}
 	offset := f.sched.ScrollOffset()
-	savedIndex := 0
-	for _, tab := range f.tabMgr.Tabs() {
-		if tab.Incognito() {
-			continue
-		}
-		if tab == active {
-			if savedIndex < len(st.Tabs) {
-				st.Tabs[savedIndex].ScrollX = int(offset.X)
-				st.Tabs[savedIndex].ScrollY = int(offset.Y)
-				st.Active = savedIndex
-			}
-			break
-		}
-		savedIndex++
+	tabs := f.tabMgr.Tabs()
+	snaps := make([]browser.SessionTabSnapshot, len(tabs))
+	for i, tab := range tabs {
+		snaps[i] = browser.SessionTabSnapshot{ID: tab.ID(), Incognito: tab.Incognito()}
 	}
-	return st
+	return browser.ApplyActiveScrollOverride(st, snaps, active.ID(), offset.X, offset.Y)
 }
 
 func navigateRestoredWindow(f *framePath) {
@@ -756,7 +747,11 @@ func run(args []string) (runErr error) {
 
 	f.runCtx, f.runCancel = context.WithCancel(context.Background())
 	defer f.runCancel()
-	go f.runSessionSnapshots(f.runCtx)
+	f.sessionSnapWG.Add(1)
+	go func() {
+		defer f.sessionSnapWG.Done()
+		f.runSessionSnapshots(f.runCtx)
+	}()
 
 	loopErr := make(chan error, 1)
 	stopped := make(chan struct{})
@@ -776,7 +771,9 @@ func run(args []string) (runErr error) {
 		cancel()
 		<-stopped
 		f.runCancel()
+		f.sessionSnapWG.Wait()
 		f.navWg.Wait()
+		f.stopDrainGoroutines()
 		f.closeAllSessions()
 		_ = f.window.Close()
 		if f.privateClient != nil {

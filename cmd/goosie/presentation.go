@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/ax"
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/frame"
 	"github.com/vyquocvu/goosie/internal/paint"
@@ -50,38 +51,37 @@ func (f *framePath) setContentSize(w, h int) {
 }
 
 func (f *framePath) handleResize(contentW, contentH int) {
-	f.setContentSize(contentW, contentH)
-	if f.sched != nil {
-		vp := f.sched.Viewport()
-		vp.Size = f.devSize()
-		f.sched.SetViewport(vp)
-	}
-
 	tab := f.tabMgr.Active()
-	if tab == nil || tab.Session() == nil {
-		return
-	}
-
-	reflowW := float32(contentW)
-	reflowH := float32(contentH)
-	canHover, finePointer := true, true
-	if f.emulationPreset != nil {
-		reflowW = float32(f.emulationPreset.Width)
-		reflowH = float32(f.emulationPreset.Height)
-		canHover = !f.emulationPreset.Mobile
-		finePointer = !f.emulationPreset.Mobile
-	}
-
-	tab.Session().SetViewportSize(reflowW, reflowH)
-	if err := tab.Session().Reflow(reflowW); err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
-		return
-	}
-	tab.Session().SetDevicePixelRatio(f.effectiveScale())
-	tab.Session().SetPointerCapabilities(canHover, finePointer)
-	tab.Session().FireResizeEvent()
-
-	f.repaintTab(tab, frame.Rect{})
+	browser.ExecuteHandleResize(browser.HandleResizeDeps{
+		SetContentSize: func() { f.setContentSize(contentW, contentH) },
+		HasScheduler:   f.sched != nil,
+		ResizeViewport: func() {
+			vp := f.sched.Viewport()
+			vp.Size = f.devSize()
+			f.sched.SetViewport(vp)
+		},
+		HasTabSession: func() bool { return tab != nil && tab.Session() != nil },
+		Preset:        f.emulationPreset,
+		ContentW:      contentW,
+		ContentH:      contentH,
+		SetViewportSize: func(w, h float32) {
+			tab.Session().SetViewportSize(w, h)
+		},
+		Reflow: func(w float32) error {
+			return tab.Session().Reflow(w)
+		},
+		ReportReflowError: func(err error) {
+			fmt.Fprintln(os.Stderr, "goosie: reflow:", err)
+		},
+		SetDevicePixelRatio: func() {
+			tab.Session().SetDevicePixelRatio(f.effectiveScale())
+		},
+		SetPointerCapabilities: func(canHover, finePointer bool) {
+			tab.Session().SetPointerCapabilities(canHover, finePointer)
+		},
+		FireResizeEvent: func() { tab.Session().FireResizeEvent() },
+		Repaint:         func() { f.repaintTab(tab, frame.Rect{}) },
+	})
 }
 
 func (f *framePath) syncViewportScroll(tab *tabs.Tab) bool {
@@ -123,104 +123,109 @@ func (f *framePath) syncViewportScrollLocked(tab *tabs.Tab) bool {
 	}
 	vp := f.sched.Viewport()
 	tabX, tabY := tab.ScrollX(), tab.ScrollY()
-	if tabX == vp.Offset.X && tabY == vp.Offset.Y {
-		f.lastSyncedScrollX = vp.Offset.X
-		f.lastSyncedScrollY = vp.Offset.Y
-		return false
-	}
 	raw := f.sched.ScrollOffset()
-	if raw.X == tabX && raw.Y == tabY {
-		return false
-	}
-	if vp.Offset.X == f.lastSyncedScrollX && vp.Offset.Y == f.lastSyncedScrollY {
-		vp.Offset.X = tabX
-		vp.Offset.Y = tabY
-		f.sched.SetViewport(vp)
-		f.syncSessionScroll(tab.Session(), frame.Point{X: tabX, Y: tabY})
-		f.lastSyncedScrollX = tabX
-		f.lastSyncedScrollY = tabY
-		return true
-	}
-	tab.SetScrollX(vp.Offset.X)
-	tab.SetScrollY(vp.Offset.Y)
-	f.sched.SetViewport(vp)
-	f.syncSessionScroll(tab.Session(), vp.Offset)
-	f.lastSyncedScrollX = vp.Offset.X
-	f.lastSyncedScrollY = vp.Offset.Y
-	return true
+	decision := browser.DecideSyncViewport(tabX, tabY, vp.Offset.X, vp.Offset.Y, raw.X, raw.Y, f.lastSyncedScrollX, f.lastSyncedScrollY)
+	return browser.ExecuteSyncViewportScroll(decision, vp.Offset.X, vp.Offset.Y, browser.SyncViewportDeps{
+		SetLastSynced: func(x, y int32) {
+			f.lastSyncedScrollX = x
+			f.lastSyncedScrollY = y
+		},
+		PushTabToViewport: func() {
+			vp.Offset.X = tabX
+			vp.Offset.Y = tabY
+			f.sched.SetViewport(vp)
+			f.syncSessionScroll(tab.Session(), frame.Point{X: tabX, Y: tabY})
+			f.lastSyncedScrollX = tabX
+			f.lastSyncedScrollY = tabY
+		},
+		PullViewportToTab: func() {
+			tab.SetScrollX(vp.Offset.X)
+			tab.SetScrollY(vp.Offset.Y)
+			f.sched.SetViewport(vp)
+			f.syncSessionScroll(tab.Session(), vp.Offset)
+			f.lastSyncedScrollX = vp.Offset.X
+			f.lastSyncedScrollY = vp.Offset.Y
+		},
+	})
 }
 
 func (f *framePath) pumpJS() bool {
-	if f.tabMgr == nil {
-		return f.pumpPaced()
-	}
-	f.scrollMu.Lock()
-	tab := f.tabMgr.Active()
-	var scrollSynced bool
-	if tab != nil {
-		scrollSynced = f.syncViewportScrollLocked(tab)
-	}
-	f.scrollMu.Unlock()
-	var changed bool
-	if scrollSynced && tab != nil && tab.Session() != nil && tab.Session().HasViewportDependentPositioning() {
-		changed = true
-	}
-	if tab == nil {
-		return false
-	}
-	sess := tab.Session()
-	if sess == nil {
-		return false
-	}
-	focusedBefore := sess.Focused()
-	if f.windowContexts != nil {
-		changed = f.windowContexts.flushAll() || changed
-	}
-	changed = sess.PumpJS(float32(f.contentWidth())) || changed
-	f.kickDeferredImages(tab, sess)
-	if sess.Focused() != focusedBefore {
-		f.syncContentFocus(tab)
-		changed = true
-	}
-	changed = f.serviceFilePicker(tab) || changed
-	changed = f.drainSessionNavigation(tab) || changed
-	if !changed {
-		return false
-	}
-	if sess.HasScriptTimeout() {
-		tab.Nav.Mu.Lock()
-		serial := tab.Nav.Serial
-		tab.Nav.Mu.Unlock()
-		if f.installUnresponsivePrompt(tab, tab.URL(), sess.ScriptTimeoutCount(), serial, sess) {
-			return true
+	var tab *tabs.Tab
+	var sess *engine.Session
+	sessOf := func() *engine.Session {
+		if sess == nil {
+			sess = tab.Session()
 		}
+		return sess
 	}
-	f.repaintTab(tab, frame.Rect{})
-	return true
+	return browser.ExecutePumpJS(browser.PumpJSDeps{
+		HasTabMgr: f.tabMgr != nil,
+		PumpPaced: func() bool { return f.pumpPaced() },
+		LockScrollSync: func() bool {
+			f.scrollMu.Lock()
+			defer f.scrollMu.Unlock()
+			tab = f.tabMgr.Active()
+			if tab != nil {
+				return f.syncViewportScrollLocked(tab)
+			}
+			return false
+		},
+		HasTabSession: func() bool { return tab != nil && tab.Session() != nil },
+		HasViewportDependentPositioning: func() bool {
+			return tab.Session().HasViewportDependentPositioning()
+		},
+		FocusedBefore: func() any { return sessOf().Focused() },
+		FlushWindowContexts: func() bool {
+			if f.windowContexts != nil {
+				return f.windowContexts.flushAll()
+			}
+			return false
+		},
+		PumpJS: func() bool { return sessOf().PumpJS(float32(f.contentWidth())) },
+		KickDeferredImages: func() {
+			f.kickDeferredImages(tab, sessOf())
+		},
+		FocusChanged: func(before any) bool { return sessOf().Focused() != before },
+		SyncContentFocus: func() {
+			f.syncContentFocus(tab)
+		},
+		ServiceFilePicker: func() bool { return f.serviceFilePicker(tab) },
+		DrainNavigation:   func() bool { return f.drainSessionNavigation(tab) },
+		HasScriptTimeout:  func() bool { return sessOf().HasScriptTimeout() },
+		InstallUnresponsivePrompt: func() bool {
+			tab.Nav.Mu.Lock()
+			serial := tab.Nav.Serial
+			tab.Nav.Mu.Unlock()
+			return f.installUnresponsivePrompt(tab, tab.URL(), sessOf().ScriptTimeoutCount(), serial, sessOf())
+		},
+		Repaint: func() { f.repaintTab(tab, frame.Rect{}) },
+	})
 }
 
 func (f *framePath) kickDeferredImages(tab *tabs.Tab, sess *engine.Session) {
-	if tab == nil || sess == nil || f.imgResults == nil || sess.DeferredImagesPending() == 0 {
-		return
-	}
-	if !f.deferredImgLoading.CompareAndSwap(false, true) {
-		return
-	}
-	tabID := tab.ID()
-	tab.Nav.Mu.Lock()
-	serial := tab.Nav.Serial
-	tab.Nav.Mu.Unlock()
-	f.deferredAssetWG.Add(1)
-	go func() {
-		defer f.deferredAssetWG.Done()
-		defer f.deferredImgLoading.Store(false)
-		sess.LoadDeferredImages(func(loaded int) {
-			if loaded == 0 {
-				return
-			}
+	var tabID uint64
+	var serial uint64
+	browser.ExecuteKickDeferredImages(browser.DeferredKickDeps{
+		CanKick: func() bool {
+			return tab != nil && sess != nil && f.imgResults != nil && sess.DeferredImagesPending() != 0
+		},
+		Claim: func() bool { return f.deferredImgLoading.CompareAndSwap(false, true) },
+		Snapshot: func() {
+			tabID = tab.ID()
+			tab.Nav.Mu.Lock()
+			serial = tab.Nav.Serial
+			tab.Nav.Mu.Unlock()
+		},
+		AddWG:   func() { f.deferredAssetWG.Add(1) },
+		Done:    f.deferredAssetWG.Done,
+		Release: func() { f.deferredImgLoading.Store(false) },
+		Load: func(report func(loaded int)) {
+			sess.LoadDeferredImages(report)
+		},
+		Report: func(_ int) {
 			f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
-		})
-	}()
+		},
+	})
 }
 
 func (f *framePath) pendingReveal() (time.Duration, bool) {
@@ -243,165 +248,153 @@ func (f *framePath) pendingReveal() (time.Duration, bool) {
 
 func (f *framePath) pumpPaced() bool {
 	sess := f.pacedSession
-	if sess == nil {
-		return false
-	}
-	if !sess.PumpJS(float32(f.contentWidth())) {
-		return false
-	}
-	return f.repaintPaced(sess)
+	return browser.ExecutePumpPaced(sess != nil, func() bool {
+		return sess.PumpJS(float32(f.contentWidth()))
+	}, func() bool {
+		return f.repaintPaced(sess)
+	})
 }
 
 func pacedDamage(previous frame.Content, next *paint.LayerDL, bg, pacedBG frame.Color) (frame.Rect, bool) {
 	damage := paint.ContentDamage(previous, next)
-	return damage, !damage.Empty() || bg != pacedBG
+	return damage, browser.PacedDamageChanged(damage.Empty(), bg != pacedBG)
 }
 
 func (f *framePath) repaintPaced(sess *engine.Session) bool {
 	scale := f.effectiveScale()
-	list, err := sess.PaintChecked(scale)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: paint:", err)
+	painted, ok := browser.PaintBoundBudget(browser.PaintBoundsDeps{
+		Paint: func() (any, error) { return sess.PaintChecked(scale) },
+		BuildLayer: func(listAny any) any {
+			return listAny.(*paint.List).Build(1)
+		},
+		ExtentOf: func(dlAny any) frame.Rect { return dlAny.(*paint.LayerDL).Extent() },
+		Bounds: func(paintedRect frame.Rect) (frame.Rect, error) {
+			return sess.DocumentLayerBounds(paintedRect, scale, f.documentViewport())
+		},
+		Budget:       engine.TileCacheBudget,
+		ReportPaint:  func(err error) { fmt.Fprintln(os.Stderr, "goosie: paint:", err) },
+		ReportBounds: func(err error) { fmt.Fprintln(os.Stderr, "goosie: bounds:", err) },
+		ReportBudget: func(err error) { fmt.Fprintln(os.Stderr, "goosie: budget:", err) },
+	})
+	if !ok {
 		return false
 	}
-	dl := list.Build(1)
-	extent, err := sess.DocumentLayerBounds(dl.Extent(), scale, f.documentViewport())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: bounds:", err)
-		return false
-	}
-	budgetTiles, budgetBytes, err := engine.TileCacheBudget(extent)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: budget:", err)
-		return false
-	}
+	dl := painted.LayerDL.(*paint.LayerDL)
+	extent := painted.Extent
+	budgetTiles, budgetBytes := painted.BudgetTiles, painted.BudgetBytes
 	bg := sess.BackgroundColor()
-	if lyr := f.layer; lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes {
-		damage, changed := pacedDamage(lyr.ContentSnapshot(), dl, bg, f.pacedBG)
-		if !changed {
-			return false
-		}
-		f.sched.UpdateLayer(lyr, dl, damage)
-		if bg != f.pacedBG {
-			f.pacedBG = bg
+	lyr := f.layer
+	return browser.ExecuteRepaintPacedTail(browser.RepaintPacedTailDeps{
+		CanReuse:  lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes,
+		BgChanged: bg != f.pacedBG,
+		ComputeDamage: func() (frame.Rect, bool) {
+			damage := paint.ContentDamage(lyr.ContentSnapshot(), dl)
+			return damage, browser.PacedDamageChanged(damage.Empty(), bg != f.pacedBG)
+		},
+		UpdateLayer: func(damage frame.Rect) {
+			f.sched.UpdateLayer(lyr, dl, damage)
+		},
+		SetPacedBG: func() { f.pacedBG = bg },
+		PublishPlanReuse: func() {
 			f.sched.SetPlan(frame.FramePlan{
 				Serial:     1,
 				Layers:     []*frame.Layer{lyr},
 				Background: bg,
 			})
-		}
-		return true
-	}
-	pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
-	layer := frame.NewLayer(1, extent, budgetBytes, pool)
-	layer.SetContent(dl)
-	f.layer = layer
-	f.pacedBG = bg
-	f.sched.SetPlan(frame.FramePlan{
-		Serial:     1,
-		Layers:     []*frame.Layer{layer},
-		Background: bg,
+		},
+		CreateLayer: func() *frame.Layer {
+			pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
+			layer := frame.NewLayer(1, extent, budgetBytes, pool)
+			layer.SetContent(dl)
+			return layer
+		},
+		SetLayerAndBG: func(layer *frame.Layer) {
+			f.layer = layer
+			f.pacedBG = bg
+		},
+		PublishPlanNew: func(layer *frame.Layer) {
+			f.sched.SetPlan(frame.FramePlan{
+				Serial:     1,
+				Layers:     []*frame.Layer{layer},
+				Background: bg,
+			})
+		},
 	})
-	return true
+
 }
 
 func (f *framePath) selectionDamage(tab *tabs.Tab, oldR frame.Rect, oldOK bool) frame.Rect {
 	scale := float32(f.config.dpr) * float32(f.zoom)
-	var x0, y0, x1, y1 int32
-	first := true
-	add := func(r frame.Rect) {
-		dx0 := int32(math.Floor(float64(r.X0) * float64(scale)))
-		dy0 := int32(math.Floor(float64(r.Y0) * float64(scale)))
-		dx1 := int32(math.Ceil(float64(r.X1) * float64(scale)))
-		dy1 := int32(math.Ceil(float64(r.Y1) * float64(scale)))
-		if first || dx0 < x0 {
-			x0 = dx0
-		}
-		if first || dy0 < y0 {
-			y0 = dy0
-		}
-		if first || dx1 > x1 {
-			x1 = dx1
-		}
-		if first || dy1 > y1 {
-			y1 = dy1
-		}
-		first = false
-	}
-	if oldOK {
-		add(oldR)
-	}
-	if newR, ok := tab.Session().SelectionBounds(); ok {
-		add(newR)
-	}
-	if first {
-		return frame.Rect{}
-	}
-	return frame.Rect{X0: x0, Y0: y0, X1: x1, Y1: y1}
+	newR, newOK := tab.Session().SelectionBounds()
+	return browser.SelectionDamageRect(oldR, oldOK, newR, newOK, scale)
 }
 
 func (f *framePath) repaintTab(tab *tabs.Tab, dirty frame.Rect) {
-	effectiveDPR := float32(f.config.dpr) * float32(f.zoom)
-	if f.emulationPreset != nil {
-		effectiveDPR = f.emulationPreset.DPR * float32(f.zoom)
-	}
-	list, err := tab.Session().PaintChecked(effectiveDPR)
-
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: paint:", err)
+	effectiveDPR := browser.EffectiveDPR(float32(f.config.dpr), float32(f.zoom), f.emulationPreset)
+	painted, ok := browser.PaintBoundBudget(browser.PaintBoundsDeps{
+		Paint: func() (any, error) { return tab.Session().PaintChecked(effectiveDPR) },
+		BuildLayer: func(listAny any) any {
+			return listAny.(*paint.List).Build(1)
+		},
+		ExtentOf: func(dlAny any) frame.Rect { return dlAny.(*paint.LayerDL).Extent() },
+		Bounds: func(paintedRect frame.Rect) (frame.Rect, error) {
+			return tab.Session().DocumentLayerBounds(paintedRect, effectiveDPR, f.documentViewport())
+		},
+		Budget:       engine.TileCacheBudget,
+		ReportPaint:  func(err error) { fmt.Fprintln(os.Stderr, "goosie: paint:", err) },
+		ReportBounds: func(err error) { fmt.Fprintln(os.Stderr, "goosie: bounds:", err) },
+		ReportBudget: func(err error) { fmt.Fprintln(os.Stderr, "goosie: budget:", err) },
+	})
+	if !ok {
 		return
 	}
-
-	dl := list.Build(1)
-	extent, err := tab.Session().DocumentLayerBounds(dl.Extent(), effectiveDPR, f.documentViewport())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: bounds:", err)
-		return
-	}
-	budgetTiles, budgetBytes, err := engine.TileCacheBudget(extent)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "goosie: budget:", err)
-		return
-	}
+	dl := painted.LayerDL.(*paint.LayerDL)
+	extent := painted.Extent
+	budgetTiles, budgetBytes := painted.BudgetTiles, painted.BudgetBytes
 
 	bg := tab.Session().BackgroundColor()
 	previousBG := tab.BGColor()
 	tab.SetBGColor(bg)
 
-	if lyr := tab.Layer(); lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes {
-		if f.tabMgr.Active() == tab {
+	lyr := tab.Layer()
+	browser.ExecuteRepaintTabTail(browser.RepaintTailDeps{
+		CanReuse:  lyr != nil && lyr.Bounds == extent && lyr.Grid.Budget() == budgetBytes,
+		IsActive:  f.tabMgr.Active() == tab,
+		BgChanged: bg != previousBG,
+		UpdateLayerActive: func() {
 			f.sched.UpdateLayer(lyr, dl, dirty)
-			if bg != previousBG {
-				f.sched.SetPlan(frame.FramePlan{
-					Serial:     tab.Nav.Serial,
-					Layers:     []*frame.Layer{lyr},
-					Background: bg,
-				})
-			}
-		} else {
+		},
+		RepublishPlan: func() {
+			f.sched.SetPlan(frame.FramePlan{
+				Serial:     tab.Nav.Serial,
+				Layers:     []*frame.Layer{lyr},
+				Background: bg,
+			})
+		},
+		SetContentInactive: func() {
 			if dirty.Empty() {
 				dirty = paint.ContentDamage(lyr.ContentSnapshot(), dl)
 			}
 			lyr.SetContent(dl)
 			lyr.InvalidateRect(dirty)
-		}
-		f.publishAccessibility()
-		return
-	}
+		},
+		CreateLayer: func() *frame.Layer {
+			pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
+			layer := frame.NewLayer(1, extent, budgetBytes, pool)
+			layer.SetContent(dl)
+			return layer
+		},
+		SetLayer: func(layer *frame.Layer) { tab.SetLayer(layer) },
+		PublishPlan: func(layer *frame.Layer) {
+			f.sched.SetPlan(frame.FramePlan{
+				Serial:     tab.Nav.Serial,
+				Layers:     []*frame.Layer{layer},
+				Background: bg,
+			})
+		},
+		Publish: func() { f.publishAccessibility() },
+	})
 
-	pool := frame.NewBitmapPool(frame.Size{W: frame.TileSize, H: frame.TileSize}, budgetTiles)
-	layer := frame.NewLayer(1, extent, budgetBytes, pool)
-	layer.SetContent(dl)
-
-	tab.SetLayer(layer)
-	if f.tabMgr.Active() == tab {
-		f.sched.SetPlan(frame.FramePlan{
-			Serial:     tab.Nav.Serial,
-			Layers:     []*frame.Layer{layer},
-			Background: bg,
-		})
-	}
-	f.publishAccessibility()
 }
 
 type accessibilityFrameScheduler struct {
@@ -462,11 +455,9 @@ func (f *framePath) scheduleInspectRepaint(tab *tabs.Tab) {
 		return
 	}
 	f.inspectRepaintMu.Lock()
-	for _, t := range f.inspectRepaintPending {
-		if t == tab {
-			f.inspectRepaintMu.Unlock()
-			return
-		}
+	if browser.ContainsTab(f.inspectRepaintPending, tab) {
+		f.inspectRepaintMu.Unlock()
+		return
 	}
 	f.inspectRepaintPending = append(f.inspectRepaintPending, tab)
 	f.inspectRepaintMu.Unlock()
@@ -480,41 +471,21 @@ func (f *framePath) drainInspectRepaints() {
 	if f.tabMgr == nil {
 		return
 	}
-	for _, tab := range pending {
-		if tab == nil || f.tabMgr.TabByID(tab.ID()) != tab || tab.Session() == nil {
-			continue
-		}
+	browser.DrainInspectRepaints(pending, func(tab *tabs.Tab) bool {
+		return tab != nil && f.tabMgr.TabByID(tab.ID()) == tab && tab.Session() != nil
+	}, func(tab *tabs.Tab) {
 		f.repaintTab(tab, frame.Rect{})
-	}
+	})
 }
 
 func shiftAx(nodes []ax.Node, dx, dy float32) []ax.Node {
-	out := make([]ax.Node, len(nodes))
-	for i, n := range nodes {
-		n.X0 -= dx
-		n.Y0 -= dy
-		n.X1 -= dx
-		n.Y1 -= dy
-		n.Children = shiftAx(n.Children, dx, dy)
-		out[i] = n
-	}
-	return out
+	return browser.ShiftAXTree(nodes, dx, dy)
 }
 
 func (f *framePath) docPoint(contentX, contentY int32) (float32, float32) {
-	dpr := float32(f.config.dpr)
-	if dpr <= 0 {
-		dpr = 1
-	}
-	zoom := float32(f.zoom)
-	if zoom <= 0 {
-		zoom = 1
-	}
-	effectiveDPR := dpr * zoom
 	var offset frame.Point
 	if f.sched != nil {
 		offset = f.sched.Viewport().Offset
 	}
-	return float32(contentX+offset.X) / effectiveDPR,
-		float32(contentY+offset.Y) / effectiveDPR
+	return browser.DocumentPoint(contentX, contentY, float32(f.config.dpr), float32(f.zoom), offset)
 }

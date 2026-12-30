@@ -72,3 +72,20 @@ func ClassifyLinkTarget(target string, rel string) (LinkDisposition, string) {
 	}
 	return LinkDispositionIgnore, ""
 }
+
+type FindSignature struct {
+	StyleResolves uint64
+	LayoutBuilds  uint64
+}
+
+func FindNamedTabIndex(names []string, name string) int {
+	if name == "" {
+		return -1
+	}
+	for i, n := range names {
+		if n == name {
+			return i
+		}
+	}
+	return -1
+}

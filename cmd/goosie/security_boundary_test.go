@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vyquocvu/goosie/internal/browser"
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/net"
 	"github.com/vyquocvu/goosie/internal/perms"
@@ -227,11 +228,7 @@ func TestJSTransportPreservesBaseAddressGuard(t *testing.T) {
 			return []stdnet.IP{stdnet.ParseIP("127.0.0.1")}, nil
 		},
 	}
-	transport := jsTransport{
-		client:      client,
-		ctx:         net.WithAddressGuard(context.Background(), guard),
-		documentURL: "https://document.example/page",
-	}
+	transport := browser.NewJSDocumentTransport(client, net.WithAddressGuard(context.Background(), guard), nil, "https://document.example/page")
 	if _, err := transport.Fetch(context.Background(), requestURL, "GET", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +256,7 @@ func TestJSTransportNonGetPostMethodsReachTheWire(t *testing.T) {
 	defer server.Close()
 	client := net.DefaultClient()
 	defer client.Close()
-	transport := jsTransport{client: client, ctx: context.Background(), documentURL: server.URL + "/page"}
+	transport := browser.NewJSDocumentTransport(client, context.Background(), nil, server.URL+"/page")
 	for _, method := range []string{"OPTIONS", "PUT"} {
 		resp, err := transport.Fetch(context.Background(), server.URL+"/api", method, map[string]string{"Access-Control-Request-Method": "PUT"}, nil)
 		if err != nil {
@@ -272,7 +269,7 @@ func TestJSTransportNonGetPostMethodsReachTheWire(t *testing.T) {
 			t.Fatalf("server saw %q for %s", got, method)
 		}
 	}
-	plain := jsTransport{client: &securityClient{responses: map[string]securityResponse{}}, documentURL: "https://document.example/page"}
+	plain := browser.NewJSDocumentTransport(&securityClient{responses: map[string]securityResponse{}}, nil, nil, "https://document.example/page")
 	if _, err := plain.Fetch(context.Background(), "https://document.example/api", "OPTIONS", nil, nil); err == nil {
 		t.Fatal("fetch OPTIONS through a GET/POST-only client must fail honestly")
 	}

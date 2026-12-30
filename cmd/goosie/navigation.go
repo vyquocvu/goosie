@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vyquocvu/goosie/internal/browser"
@@ -25,79 +22,51 @@ import (
 	"github.com/vyquocvu/goosie/internal/toolbar"
 )
 
-type navigationTrust uint8
+type navigationTrust = browser.NavigationTrust
 
 const (
-	trustedNavigation navigationTrust = iota
-	untrustedNavigation
+	trustedNavigation   = browser.TrustedNavigation
+	untrustedNavigation = browser.UntrustedNavigation
 )
 
-type navigationTrustContextKey struct{}
+var errInternalNavigationFromContent = browser.ErrInternalNavigationFromContent
 
-type navigationSourceContextKey struct{}
-
-type navigationTargetContextKey struct{}
-
-type scriptNavigationContextKey struct{}
-
-var errInternalNavigationFromContent = errors.New("goosie: web content cannot open internal browser pages")
-
-var errNavigationSchemeFromContent = errors.New("goosie: web content cannot navigate to this URL scheme")
+var errNavigationSchemeFromContent = browser.ErrNavigationSchemeFromContent
 
 func withNavigationTrust(ctx context.Context, trust navigationTrust) context.Context {
-	return context.WithValue(ctx, navigationTrustContextKey{}, trust)
+	return browser.WithNavigationTrust(ctx, trust)
 }
 
 func navigationTrustFromContext(ctx context.Context) navigationTrust {
-	if ctx == nil {
-		return trustedNavigation
-	}
-	if trust, ok := ctx.Value(navigationTrustContextKey{}).(navigationTrust); ok {
-		return trust
-	}
-	return trustedNavigation
+	return browser.NavigationTrustFromContext(ctx)
 }
 
 func withNavigationSource(ctx context.Context, source string) context.Context {
-	return context.WithValue(ctx, navigationSourceContextKey{}, source)
+	return browser.WithNavigationSource(ctx, source)
 }
 
 func navigationSourceFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	source, _ := ctx.Value(navigationSourceContextKey{}).(string)
-	return source
+	return browser.NavigationSourceFromContext(ctx)
 }
 
 func withNavigationTarget(ctx context.Context, target string) context.Context {
-	return context.WithValue(ctx, navigationTargetContextKey{}, target)
+	return browser.WithNavigationTarget(ctx, target)
 }
 
 func navigationTargetFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	target, _ := ctx.Value(navigationTargetContextKey{}).(string)
-	return target
+	return browser.NavigationTargetFromContext(ctx)
 }
 
 func withScriptNavigation(ctx context.Context) context.Context {
-	return context.WithValue(ctx, scriptNavigationContextKey{}, true)
+	return browser.WithScriptNavigation(ctx)
 }
 
 func scriptNavigationFromContext(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	scriptNavigation, _ := ctx.Value(scriptNavigationContextKey{}).(bool)
-	return scriptNavigation
+	return browser.ScriptNavigationFromContext(ctx)
 }
 
-const trustedNavigationPromptFlag uint64 = 1 << 63
-
 func trustedNavigationPromptKey(tabID uint64) uint64 {
-	return tabID | trustedNavigationPromptFlag
+	return browser.TrustedNavigationPromptKey(tabID)
 }
 
 func (f *framePath) markTrustedNavigationPrompt(tabID uint64) {
@@ -133,17 +102,7 @@ func (f *framePath) navigationTrustForTab(tab *tabs.Tab) navigationTrust {
 	if tab == nil {
 		return untrustedNavigation
 	}
-	u, err := url.Parse(strings.TrimSpace(tab.URL()))
-	if err != nil || !strings.EqualFold(u.Scheme, "goosie") {
-		if f.hasPendingResubmit(tab.ID()) || f.hasTrustedNavigationPrompt(tab.ID()) {
-			return trustedNavigation
-		}
-		return untrustedNavigation
-	}
-	if strings.EqualFold(u.Host, "reader") {
-		return untrustedNavigation
-	}
-	return trustedNavigation
+	return browser.TrustForTabURL(tab.URL(), f.hasPendingResubmit(tab.ID()), f.hasTrustedNavigationPrompt(tab.ID()))
 }
 
 func (f *framePath) navigationTrustForTarget(tab *tabs.Tab, rawURL string) navigationTrust {
@@ -153,15 +112,7 @@ func (f *framePath) navigationTrustForTarget(tab *tabs.Tab, rawURL string) navig
 	if tab == nil {
 		return untrustedNavigation
 	}
-	source, sourceErr := url.Parse(strings.TrimSpace(tab.URL()))
-	target, targetErr := url.Parse(strings.TrimSpace(rawURL))
-	if sourceErr != nil || targetErr != nil || !strings.EqualFold(source.Scheme, "goosie") || !strings.EqualFold(source.Host, "reader") {
-		return untrustedNavigation
-	}
-	if strings.EqualFold(target.Scheme, "goosie") && strings.EqualFold(target.Host, "reader") {
-		return trustedNavigation
-	}
-	return untrustedNavigation
+	return browser.TrustForTargetURL(f.navigationTrustForTab(tab), tab.URL(), rawURL)
 }
 
 type navResult struct {
@@ -258,39 +209,59 @@ func (f *framePath) navContext() context.Context {
 }
 
 func (f *framePath) navigateTab(rawURL string) {
-	f.navigateTabTransition(rawURL, history.TransitionTyped)
+	p := browser.TypedNavParams()
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, navRequest{}, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabTransition(rawURL string, transition history.Transition) {
-	f.navigateTabTransitionWithTrust(rawURL, transition, trustedNavigation)
+	p := browser.TransitionNavParams(transition)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, navRequest{}, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabTransitionWithTrust(rawURL string, transition history.Transition, trust navigationTrust) {
-	f.navigateTabRequestWithTrustAndHistory(rawURL, transition, navRequest{}, trust, false)
+	p := browser.TransitionTrustNavParams(transition, trust)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, navRequest{}, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabReplaceWithTrust(rawURL string, transition history.Transition, trust navigationTrust) {
-	f.navigateTabRequestWithTrustAndHistory(rawURL, transition, navRequest{}, trust, true)
+	p := browser.ReplaceTrustNavParams(transition, trust)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, navRequest{}, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabRequest(rawURL string, transition history.Transition, req navRequest) {
-	f.navigateTabRequestWithTrust(rawURL, transition, req, trustedNavigation)
+	p := browser.TransitionNavParams(transition)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, req, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabRequestWithTrust(rawURL string, transition history.Transition, req navRequest, trust navigationTrust) {
-	f.navigateTabRequestWithTrustAndHistory(rawURL, transition, req, trust, false)
+	p := browser.TransitionTrustNavParams(transition, trust)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, req, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabRequestWithTrustAndHistory(rawURL string, transition history.Transition, req navRequest, trust navigationTrust, replaceHistory bool) {
-	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, transition, req, trust, replaceHistory, false)
+	p := browser.HistoryNavParams(transition, trust, replaceHistory)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, req, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateScriptTabRequest(rawURL string, replaceHistory bool) {
-	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, history.TransitionLink, navRequest{}, untrustedNavigation, replaceHistory, true)
+	p := browser.ScriptNavParams(replaceHistory)
+	f.navigateTabRequestWithTrustAndHistoryMode(rawURL, p.Transition, navRequest{}, p.Trust, p.ReplaceHistory, p.ScriptNavigation)
 }
 
 func (f *framePath) navigateTabRequestWithTrustAndHistoryMode(rawURL string, transition history.Transition, req navRequest, trust navigationTrust, replaceHistory, scriptNavigation bool, seeds ...windowSeed) {
 	f.navigateSpecificTabRequestWithTrustAndHistoryMode(f.tabMgr.Active(), rawURL, transition, req, trust, replaceHistory, scriptNavigation, seeds...)
+}
+
+func classifyNavLoadError(err error) (string, bool, error) {
+	var dd downloadDone
+	var dp downloadPaused
+	if errors.As(err, &dd) {
+		return dd.path, false, nil
+	}
+	if errors.As(err, &dp) {
+		return "", true, nil
+	}
+	return "", false, err
 }
 
 func (f *framePath) navigateSpecificTabRequestWithTrustAndHistoryMode(tab *tabs.Tab, rawURL string, transition history.Transition, req navRequest, trust navigationTrust, replaceHistory, scriptNavigation bool, seeds ...windowSeed) {
@@ -301,87 +272,113 @@ func (f *framePath) navigateSpecificTabRequestWithTrustAndHistoryMode(tab *tabs.
 	if len(seeds) > 0 {
 		winSeed = seeds[0]
 	}
-	if f.windowContexts != nil {
-		if winSeed.Handle == "" {
-			winSeed.Handle = f.windowContexts.handleForTab(tab.ID())
-		}
-		if winSeed.Handle == "" {
-			winSeed.Handle = f.windowContexts.allocateRoot()
-		}
-		f.windowContexts.register(winSeed.Handle, tab.ID(), winSeed.Name)
-	}
-	docSeed := historySeed{Window: winSeed}
-	if action, ok := resubmitAction(rawURL); ok && trust == trustedNavigation {
-		f.resolveResubmitAction(tab, action)
-		return
-	}
-	f.clearTrustedNavigationPrompt(tab.ID())
-	tab.History().SetCurrentScroll(f.currentHistoryScroll(tab))
-	f.dropResubmit(tab.ID())
-	if f.tabMgr.Active() == tab {
-		f.closeFind()
-	}
-	if f.toolbar != nil && f.tabMgr.Active() == tab {
-		f.toolbar.CloseSuggestions()
-	}
-	u := normalizeAddress(rawURL, f.currentPreferences().SearchURLTemplate)
-	if winSeed.Blank {
-		u = strings.TrimSpace(rawURL)
-	}
-
-	tab.Nav.Mu.Lock()
-	if tab.Nav.Cancel != nil {
-		tab.Nav.Cancel()
-	}
-	ctx, cancel := context.WithCancel(f.navContext())
-	ctx = withNavigationTrust(ctx, trust)
-	ctx = withNavigationSource(ctx, tab.URL())
-	ctx = withNavigationTarget(ctx, rawURL)
-	if scriptNavigation {
-		ctx = withScriptNavigation(ctx)
-	}
-	if !tab.ShieldsEnabled() {
-		ctx = net.WithShieldsDisabled(ctx, true)
-	}
-	tab.Nav.Cancel = cancel
-
-	tab.Nav.Serial++
-	serial := tab.Nav.Serial
-	tab.Nav.Loading = true
-	tab.Nav.Mu.Unlock()
-
-	tab.SetLoading(true)
-	tab.SetError("")
-	if f.toolbar != nil && f.tabMgr.Active() == tab {
-		f.toolbar.SetLoading(true)
-		f.toolbar.SetError("")
-	}
-	f.publishAccessibility()
-
-	f.navWg.Add(1)
-	client := f.clientForTab(tab)
-	if winSeed.Blank {
-		client = blankDocumentClient{}
-	}
-	go func() {
-		defer f.navWg.Done()
-		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), docSeed, req)
-		res := navResult{tabID: tab.ID(), serial: serial, url: u, transition: transition, request: req, requestedURL: u, replaceHistory: replaceHistory}
-		if finalURL != "" {
-			res.url = finalURL
-		}
-		var dd downloadDone
-		var dp downloadPaused
-		if errors.As(err, &dd) {
-			res.downloadPath = dd.path
-		} else if errors.As(err, &dp) {
-			res.downloadPaused = true
-		} else {
-			res.err = err
-		}
-		res.layer, res.bgColor, res.session = layer, bgColor, sess
-		f.navResults <- res
-	}()
+	var navU string
+	browser.ExecuteNavigateLaunch(rawURL, string(winSeed.Handle), winSeed.Blank, browser.NavLaunchDeps{
+		HasWindowContexts: f.windowContexts != nil,
+		HandleForTab: func() string {
+			return string(f.windowContexts.handleForTab(tab.ID()))
+		},
+		AllocateRoot: func() string {
+			return string(f.windowContexts.allocateRoot())
+		},
+		Register: func(handle string) {
+			winSeed.Handle = js.WindowHandle(handle)
+			f.windowContexts.register(winSeed.Handle, tab.ID(), winSeed.Name)
+		},
+		TryResubmit: func() bool {
+			if action, ok := resubmitAction(rawURL); ok && trust == trustedNavigation {
+				f.resolveResubmitAction(tab, action)
+				return true
+			}
+			return false
+		},
+		ClearPrompt:       func() { f.clearTrustedNavigationPrompt(tab.ID()) },
+		SaveCurrentScroll: func() { tab.History().SetCurrentScroll(f.currentHistoryScroll(tab)) },
+		DropResubmit:      func() { f.dropResubmit(tab.ID()) },
+		CloseFindIfActive: func() {
+			browser.ExecuteCloseFindIfActive(f.tabMgr.Active() == tab, func() { f.closeFind() })
+		},
+		CloseSuggestions: func() {
+			browser.ExecuteCloseSuggestions(f.toolbar != nil, f.tabMgr.Active() == tab, func() { f.toolbar.CloseSuggestions() })
+		},
+		Normalize: func(raw string) string {
+			return normalizeAddress(raw, f.currentPreferences().SearchURLTemplate)
+		},
+		SetupNav: func() (context.Context, uint64) {
+			tab.Nav.Mu.Lock()
+			defer tab.Nav.Mu.Unlock()
+			return browser.ExecuteNavSetup(browser.NavSetupDeps{
+				CancelExisting: func() {
+					if tab.Nav.Cancel != nil {
+						tab.Nav.Cancel()
+					}
+				},
+				NewContext: func() (context.Context, context.CancelFunc) {
+					return context.WithCancel(f.navContext())
+				},
+				WithTrust: func(ctx context.Context) context.Context {
+					return withNavigationTrust(ctx, trust)
+				},
+				WithSource: func(ctx context.Context) context.Context {
+					return withNavigationSource(ctx, tab.URL())
+				},
+				WithTarget: func(ctx context.Context) context.Context {
+					return withNavigationTarget(ctx, rawURL)
+				},
+				ScriptNavigation:     scriptNavigation,
+				WithScriptNavigation: withScriptNavigation,
+				ShieldsDisabled:      !tab.ShieldsEnabled(),
+				WithShieldsDisabled: func(ctx context.Context) context.Context {
+					return net.WithShieldsDisabled(ctx, true)
+				},
+				Finish: func(cancel context.CancelFunc) uint64 {
+					tab.Nav.Cancel = cancel
+					tab.Nav.Serial++
+					tab.Nav.Loading = true
+					return tab.Nav.Serial
+				},
+			})
+		},
+		MarkLoading: func() {
+			browser.ExecuteNavMarkLoading(browser.NavMarkLoadingDeps{
+				HasToolbar:        f.toolbar != nil,
+				IsActive:          f.tabMgr.Active() == tab,
+				SetTabLoading:     func() { tab.SetLoading(true) },
+				ClearTabError:     func() { tab.SetError("") },
+				SetToolbarLoading: func() { f.toolbar.SetLoading(true) },
+				ClearToolbarError: func() { f.toolbar.SetError("") },
+				Publish:           func() { f.publishAccessibility() },
+			})
+		},
+		ClientForTab: func(blank bool) net.HTTP {
+			if blank {
+				return blankDocumentClient{}
+			}
+			return f.clientForTab(tab)
+		},
+		Track: func() func() {
+			f.navWg.Add(1)
+			return f.navWg.Done
+		},
+		Load: func(ctx context.Context, client net.HTTP, url string) browser.NavLoadResult {
+			navU = url
+			docSeed := historySeed{Window: winSeed}
+			layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, url, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), docSeed, req)
+			return browser.NavLoadResult{Layer: layer, BGColor: bgColor, Session: sess, FinalURL: finalURL, Err: err}
+		},
+		ClassifyError: classifyNavLoadError,
+		SendResult: func(fields browser.NavResultFields) {
+			res := navResult{tabID: tab.ID(), serial: fields.Serial, url: fields.URL, transition: transition, request: req, requestedURL: navU, replaceHistory: replaceHistory}
+			res.downloadPath = fields.DownloadPath
+			res.downloadPaused = fields.DownloadPaused
+			res.err = fields.Err
+			res.layer, res.bgColor = fields.Layer, fields.BGColor
+			if sess, ok := fields.Session.(*engine.Session); ok {
+				res.session = sess
+			}
+			f.navResults <- res
+		},
+	})
 }
 
 func (f *framePath) loadDocumentCtx(ctx context.Context, client net.HTTP, u string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, reqs ...navRequest) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
@@ -395,40 +392,34 @@ func (f *framePath) loadDocumentCtx(ctx context.Context, client net.HTTP, u stri
 }
 
 func (f *framePath) loadDocumentCtxWithHistory(ctx context.Context, client net.HTTP, u string, viewportW, viewportH int, scale float32, downloadDir string, deferImages, deferFonts bool, ownerTabID uint64, seed historySeed, reqs ...navRequest) (*frame.Layer, paint.SceneSpec, frame.Color, *engine.Session, string, error) {
-	if navigationTrustFromContext(ctx) == untrustedNavigation {
-		if browser.IsInternalNavigationURL(u) {
-			return nil, paint.SceneSpec{}, frame.Color(0), nil, "", errInternalNavigationFromContent
-		}
-		target := u
-		if scriptNavigationFromContext(ctx) {
-			target = navigationTargetFromContext(ctx)
-		}
-		blankPopup := seed.Window.Blank && browser.IsAboutBlankURL(target)
-		if !blankPopup && !navigationSchemeAllowed(navigationSourceFromContext(ctx), target) {
-			return nil, paint.SceneSpec{}, frame.Color(0), nil, "", errNavigationSchemeFromContent
-		}
+	if err := browser.GateContentNavigation(ctx, u, seed.Window.Blank); err != nil {
+		return nil, paint.SceneSpec{}, frame.Color(0), nil, "", err
 	}
 	policy := scriptPolicy{timeout: f.scriptTimeout}
-	if strings.HasPrefix(strings.ToLower(u), "goosie://") {
-		target, promptPolicy, ok := unresponsiveScriptPolicy(u)
-		if !ok {
-			return f.renderInternalPage(ctx, u, viewportW, viewportH, scale)
-		}
-		u, policy = target, promptPolicy
+	var parsedTarget string
+	var promptPolicy scriptPolicy
+	parsedOK := false
+	if browser.IsGoosieURL(u) {
+		parsedTarget, promptPolicy, parsedOK = unresponsiveScriptPolicy(u)
 	}
-	if client == nil {
-		client = f.client
+	route, routeTarget := browser.ResolveLoadRoute(u, parsedTarget, parsedOK)
+	if route == browser.LoadRenderInternal {
+		return f.renderInternalPage(ctx, u, viewportW, viewportH, scale)
 	}
-	storage := f.storage
-	if client == f.privateClient {
-		storage = f.incognitoStorage
+	if route == browser.LoadProceedInternal {
+		u, policy = routeTarget, promptPolicy
 	}
-	broadcastHub := f.broadcastHubFor(client)
-	tabID := ""
-	if ownerTabID != 0 {
-		tabID = strconv.FormatUint(ownerTabID, 10)
-	}
-	appMode := appearanceMode{dark: f.isDarkMode(), highContrast: f.isHighContrast()}
+	loadPlan := browser.AssembleLoadContextPlan(browser.LoadContextSnapshot{
+		Client: client, FallbackClient: f.client, PrivateClient: f.privateClient,
+		Storage: f.storage, IncognitoStorage: f.incognitoStorage,
+		BroadcastHub: f.broadcastHub, IncognitoBroadcastHub: f.incognitoBroadcastHub,
+		OwnerTabID: ownerTabID, DarkMode: f.isDarkMode(), HighContrast: f.isHighContrast(),
+	})
+	client = loadPlan.Client
+	storage := loadPlan.Storage
+	broadcastHub := loadPlan.BroadcastHub
+	tabID := loadPlan.SessionID
+	appMode := appearanceMode{dark: loadPlan.DarkMode, highContrast: loadPlan.HighContrast}
 	opts := loadOptions{
 		mgr:           f.downloads,
 		storageReg:    storage,
@@ -440,28 +431,34 @@ func (f *framePath) loadDocumentCtxWithHistory(ctx context.Context, client net.H
 		policy:        policy,
 		contexts:      f.windowContexts,
 	}
-	opts.setInterfaceValue(f.mediaBackend)
-	if clipboard := platform.NewClipboard(); clipboard != nil {
-		opts.setInterfaceValue(clipboard)
-	}
-	if f.currentPreferences().AskDownloadLocation {
-		opts.setInterfaceValue(f.window)
-	}
-	if len(reqs) > 0 {
-		opts.request = reqs[0]
-	}
-	if len(seed.URLs) > 0 || seed.Window.Handle != "" {
-		opts.seed = seed
-		opts.window = seed.Window
-	}
+	browser.ExecuteLoadDocumentOptions(browser.LoadDocumentOptionsDeps{
+		SetMediaBackend: func() {
+			opts.setInterfaceValue(f.mediaBackend)
+		},
+		NewClipboard: func() any {
+			return platform.NewClipboard()
+		},
+		SetClipboard: func(v any) {
+			opts.setInterfaceValue(v)
+		},
+		AskDownloadLocation: func() bool {
+			return f.currentPreferences().AskDownloadLocation
+		},
+		SetWindow: func() {
+			opts.setInterfaceValue(f.window)
+		},
+		RequestCount: len(reqs),
+		SetRequest: func() {
+			opts.request = reqs[0]
+		},
+		SeedURLCount:     len(seed.URLs),
+		SeedWindowHandle: string(seed.Window.Handle),
+		SetSeed: func() {
+			opts.seed = seed
+			opts.window = seed.Window
+		},
+	})
 	return loadDocument(ctx, client, f.fonts, u, viewportW, viewportH, scale, downloadDir, deferImages, deferFonts, opts)
-}
-
-func (f *framePath) broadcastHubFor(client net.HTTP) *js.BroadcastHub {
-	if client == f.privateClient {
-		return f.incognitoBroadcastHub
-	}
-	return f.broadcastHub
 }
 
 func (f *framePath) drainNavResults() {
@@ -470,207 +467,200 @@ func (f *framePath) drainNavResults() {
 	}
 }
 
+func (f *framePath) stopDrainGoroutines() {
+	if f.navDrainDone == nil {
+		return
+	}
+	close(f.navResults)
+	<-f.navDrainDone
+	f.deferredAssetWG.Wait()
+	close(f.imgResults)
+	f.drainWG.Wait()
+}
+
 func (f *framePath) applyNavResult(result navResult) {
 	tab := f.tabMgr.TabByID(result.tabID)
-	if tab == nil {
+	serialMismatch := false
+	if tab != nil {
+		serialMismatch = browser.ExecuteNavSerialGate(result.serial, browser.NavSerialGateDeps{
+			Lock:         func() { tab.Nav.Mu.Lock() },
+			Unlock:       func() { tab.Nav.Mu.Unlock() },
+			Serial:       func() uint64 { return tab.Nav.Serial },
+			ClearLoading: func() { tab.Nav.Loading = false },
+		})
+	}
+	if browser.ExecuteNavStaleGate(tab != nil, serialMismatch, func() {
 		if result.session != nil {
 			result.session.Close()
 		}
+	}) {
 		return
 	}
 
-	tab.Nav.Mu.Lock()
-	if tab.Nav.Serial != result.serial {
-		tab.Nav.Mu.Unlock()
-		if result.session != nil {
-			result.session.Close()
-		}
-		return
-	}
-	tab.Nav.Loading = false
-	tab.Nav.Mu.Unlock()
-
-	if result.downloadPath != "" {
-		tab.SetLoading(false)
-		if f.toolbar != nil && f.tabMgr.Active() == tab {
-			f.toolbar.SetLoading(false)
-		}
-		fmt.Fprintf(os.Stderr, "goosie: saved %s\n", result.downloadPath)
-		if f.toolbar != nil && f.downloads != nil {
-			f.toolbar.SetDownloadStats(f.downloads.ActiveCount(), f.downloads.TotalCount(), f.downloads.OverallProgress())
-		}
-		return
-	}
-	if result.downloadPaused {
-		tab.SetLoading(false)
-		if f.toolbar != nil && f.tabMgr.Active() == tab {
-			f.toolbar.SetLoading(false)
-		}
-		if f.toolbar != nil && f.downloads != nil {
-			f.toolbar.SetDownloadStats(f.downloads.ActiveCount(), f.downloads.TotalCount(), f.downloads.OverallProgress())
-		}
+	outcome := browser.NavDownloadOutcomeFor(result.downloadPath, result.downloadPaused)
+	if browser.ExecuteNavDownloadOutcome(outcome, browser.NavDownloadDeps{
+		ClearTabLoading: func() { tab.SetLoading(false) },
+		ClearToolbarLoading: func() {
+			if f.toolbar != nil && f.tabMgr.Active() == tab {
+				f.toolbar.SetLoading(false)
+			}
+		},
+		PrintSaved: func() { fmt.Fprintf(os.Stderr, "goosie: saved %s\n", result.downloadPath) },
+		UpdateDownloadStats: func() {
+			if f.toolbar != nil && f.downloads != nil {
+				f.toolbar.SetDownloadStats(f.downloads.ActiveCount(), f.downloads.TotalCount(), f.downloads.OverallProgress())
+			}
+		},
+	}) {
 		return
 	}
 	if result.err != nil {
-		tab.SetLoading(false)
-		if errors.Is(result.err, errDownloadSaveCanceled) {
-			tab.SetError("")
-			if f.toolbar != nil && f.tabMgr.Active() == tab {
-				f.toolbar.SetLoading(false)
-				f.toolbar.SetError("")
-			}
-			return
-		}
-		tab.SetError(result.err.Error())
-		if f.toolbar != nil && f.tabMgr.Active() == tab {
-			f.toolbar.SetLoading(false)
-			f.toolbar.SetError(result.err.Error())
-		}
-		fmt.Fprintln(os.Stderr, result.err)
-
-		if !errors.Is(result.err, context.Canceled) {
-			errLayer, errSess, errBG := f.buildErrorPage(result.url, result.err)
-			if errLayer != nil {
-				oldSession := tab.Session()
-				tab.SetLayer(errLayer)
-				tab.SetSession(errSess)
-				tab.SetBGColor(errBG)
-				if !errors.Is(result.err, errInternalNavigationFromContent) && !errors.Is(result.err, errNavigationSchemeFromContent) {
-					tab.SetURL(result.url)
+		browser.ExecuteNavError(result.err, browser.NavErrorDeps{
+			ClearTabLoading: func() { tab.SetLoading(false) },
+			ClearTabError:   func() { tab.SetError("") },
+			SetTabError:     func(msg string) { tab.SetError(msg) },
+			ClearToolbar: func() {
+				if f.toolbar != nil && f.tabMgr.Active() == tab {
+					f.toolbar.SetLoading(false)
+					f.toolbar.SetError("")
 				}
-				tab.SetTitle("Problem loading page")
-				if oldSession != nil && oldSession != errSess {
-					oldSession.Close()
+			},
+			SetToolbarError: func(msg string) {
+				if f.toolbar != nil && f.tabMgr.Active() == tab {
+					f.toolbar.SetLoading(false)
+					f.toolbar.SetError(msg)
 				}
-				if f.tabMgr.Active() == tab {
-					f.syncTabToToolbar()
-					f.sched.SetPlan(frame.FramePlan{
-						Serial:     result.serial,
-						Layers:     []*frame.Layer{errLayer},
-						Background: tab.BGColor(),
-					})
-					f.sched.SetViewport(frame.Viewport{
-						Offset: frame.Point{},
-						Size:   f.devSize(),
-					})
-					f.publishAccessibility()
-				}
-			}
-		}
+			},
+			PrintError: func() { fmt.Fprintln(os.Stderr, result.err) },
+			BuildErrorPage: func(suppressURLUpdate bool) {
+				errLayer, errSess, errBG := f.buildErrorPage(result.url, result.err)
+				var oldSession *engine.Session
+				browser.ExecuteErrorPageInstall(browser.ErrorPageInstallDeps{
+					HasLayer:          errLayer != nil,
+					SuppressURLUpdate: suppressURLUpdate,
+					SetLayer: func() {
+						oldSession = tab.Session()
+						tab.SetLayer(errLayer)
+					},
+					SetSession: func() { tab.SetSession(errSess) },
+					SetBGColor: func() { tab.SetBGColor(errBG) },
+					SetURL:     func() { tab.SetURL(result.url) },
+					SetTitle:   func() { tab.SetTitle("Problem loading page") },
+					CloseOldSession: func() {
+						if oldSession != nil && oldSession != errSess {
+							oldSession.Close()
+						}
+					},
+					IsActive: func() bool { return f.tabMgr.Active() == tab },
+					SyncAndPublish: func() {
+						f.syncTabToToolbar()
+						f.sched.SetPlan(frame.FramePlan{
+							Serial:     result.serial,
+							Layers:     []*frame.Layer{errLayer},
+							Background: tab.BGColor(),
+						})
+						f.sched.SetViewport(frame.Viewport{
+							Offset: frame.Point{},
+							Size:   f.devSize(),
+						})
+						f.publishAccessibility()
+					},
+				})
+			},
+		})
 		return
 	}
 
-	if result.session != nil && result.session.HasScriptTimeout() {
-		if f.installUnresponsivePrompt(tab, result.url, result.session.ScriptTimeoutCount(), result.serial, result.session) {
-			tab.SetLoading(false)
-			f.markTrustedNavigationPrompt(tab.ID())
-			return
-		}
+	if browser.ExecuteUnresponsiveGate(result.session != nil && result.session.HasScriptTimeout(), func() bool {
+		return f.installUnresponsivePrompt(tab, result.url, result.session.ScriptTimeoutCount(), result.serial, result.session)
+	}, func() { tab.SetLoading(false) }, func() { f.markTrustedNavigationPrompt(tab.ID()) }) {
+		return
 	}
 
-	manifestURL := ""
-	faviconURL := ""
 	docTitle := documentTitle(result.session)
-	if result.session != nil && result.session.Doc != nil {
-		faviconURL = faviconURLFor(&result.session.Doc.Node, result.url)
-		if f.client != nil {
-			manifestURL = findManifestLink(&result.session.Doc.Node, result.url)
-		}
-	}
+	faviconURL, manifestURL := browser.NavDocumentLinks(result.session != nil && result.session.Doc != nil, f.client != nil, func() string {
+		return faviconURLFor(&result.session.Doc.Node, result.url)
+	}, func() string {
+		return findManifestLink(&result.session.Doc.Node, result.url)
+	})
 
 	oldSession := tab.Session()
-	tab.SetLayer(result.layer)
-	if f.windowContexts != nil && result.session != nil {
-		if handle := result.session.WindowHandle(); handle != "" {
-			origin := result.session.WindowOrigin()
-			if origin == "" {
-				origin = browser.BrowsingContextOrigin(result.url)
-			}
-			f.windowContexts.bindSession(handle, result.session, origin)
-			if sess, messages := f.windowContexts.takePending(result.tabID); sess != nil {
-				for _, message := range messages {
-					sess.DeliverWindowMessage(message)
+	tabTitle := browser.TitleOrURL(docTitle, result.url)
+	browser.ExecuteNavSessionApply(browser.NavSessionApplyDeps{
+		SetLayer: func() { tab.SetLayer(result.layer) },
+		BindWindowContext: func() {
+			if f.windowContexts != nil && result.session != nil {
+				if handle := result.session.WindowHandle(); handle != "" {
+					origin := browser.WindowBindOrigin(result.session.WindowOrigin(), result.url)
+					f.windowContexts.bindSession(handle, result.session, origin)
+					if sess, messages := f.windowContexts.takePending(result.tabID); sess != nil {
+						for _, message := range messages {
+							sess.DeliverWindowMessage(message)
+						}
+					}
 				}
 			}
-		}
-	}
-	tab.SetSession(result.session)
-	tab.SetBGColor(result.bgColor)
-	tab.SetFavicon(nil)
-	tab.SetURL(result.url)
-	tabTitle := docTitle
-	if tabTitle == "" {
-		tabTitle = result.url
-	}
-	tab.SetTitle(tabTitle)
-	if oldSession != nil && oldSession != result.session {
-		oldSession.Close()
-	}
+		},
+		SetSession:   func() { tab.SetSession(result.session) },
+		SetBGColor:   func() { tab.SetBGColor(result.bgColor) },
+		ClearFavicon: func() { tab.SetFavicon(nil) },
+		SetURL:       func() { tab.SetURL(result.url) },
+		SetTitle:     func() { tab.SetTitle(tabTitle) },
+		CloseOldSession: func() {
+			if oldSession != nil && oldSession != result.session {
+				oldSession.Close()
+			}
+		},
+	})
+
 	req := toolbar.Request{}
-	if result.request.IsPost() && result.url == result.requestedURL {
+	if browser.ShouldCarryNavRequest(result.request.IsPost(), result.url == result.requestedURL) {
 		req = result.request
 	}
-	if result.replaceHistory {
-		tab.History().ReplaceCurrentState(result.url, req, nil, false)
-	} else if !result.noHistory {
-		tab.History().PushState(result.url, req, nil, 0, false)
-	}
-	traversed := false
-	if result.traverse != 0 {
-		if tab.History().Step(result.traverse, result.traverseBase) {
-			traversed = true
-			tab.History().ReplaceCurrent(result.url)
-			if result.request.IsPost() && result.url != result.requestedURL {
-				tab.History().ClearCurrentRequest()
-			}
-		}
-	}
-	if traversed && result.session != nil {
+	traversed := browser.ExecuteNavHistory(browser.NavHistoryActionFor(result.replaceHistory, result.noHistory), result.traverse, result.request.IsPost(), result.url, result.requestedURL, browser.NavHistoryDeps{
+		ReplaceState:   func() { tab.History().ReplaceCurrentState(result.url, req, nil, false) },
+		PushState:      func() { tab.History().PushState(result.url, req, nil, 0, false) },
+		StepTraverse:   func() bool { return tab.History().Step(result.traverse, result.traverseBase) },
+		ReplaceCurrent: func() { tab.History().ReplaceCurrent(result.url) },
+		ClearRequest:   func() { tab.History().ClearCurrentRequest() },
+	})
+	browser.ExecuteNavHistoryApply(traversed, result.session != nil, tab.Incognito(), f.history != nil, result.url, func() {
 		state := historyStateAt(result.historySeed, tab.History())
 		urls, _, _, index := tab.History().Snapshot()
 		result.session.ApplyHistoryEntry(result.url, state, index, len(urls), result.traverse)
-	}
-	if !tab.Incognito() && f.history != nil && !strings.HasPrefix(strings.ToLower(result.url), "goosie://") {
-		transition := result.transition
-		if transition == "" {
-			transition = history.TransitionOther
-		}
-		f.history.RecordVisit(result.url, tabTitle, transition)
-	}
+	}, func() {
+		f.history.RecordVisit(result.url, tabTitle, browser.VisitTransitionOrOther(result.transition))
+	})
 
-	if f.tabMgr.Active() == tab {
-		f.syncContentFocus(tab)
-		f.sched.SetPlan(frame.FramePlan{
-			Serial:     result.serial,
-			Layers:     []*frame.Layer{result.layer},
-			Background: tab.BGColor(),
-		})
-		if !result.noHistory {
+	browser.ExecuteNavPlacement(f.tabMgr.Active() == tab, result.noHistory, traversed, result.url, browser.NavPlacementDeps{
+		SyncFocusAndPlan: func() {
+			f.syncContentFocus(tab)
+			f.sched.SetPlan(frame.FramePlan{
+				Serial:     result.serial,
+				Layers:     []*frame.Layer{result.layer},
+				Background: tab.BGColor(),
+			})
+		},
+		ResetScroll: func() {
 			tab.SetScrollY(0)
 			f.sched.SetViewport(frame.Viewport{
 				Offset: frame.Point{},
 				Size:   f.devSize(),
 			})
 			f.restoreMarkedScroll(tab)
+		},
+		ScrollToAnchor:   func() { f.scrollToAnchor(tab, result.url) },
+		RestoreTraversal: func() { f.restoreTraversalScroll(tab, result) },
+		ClearLoading:     func() { tab.SetLoading(false) },
+		SyncToolbar:      func() { f.syncTabToToolbar() },
+		Publish:          func() { f.publishAccessibility() },
+	})
 
-			if href := result.url; strings.Contains(href, "#") {
-				f.scrollToAnchor(tab, href)
-			}
-		} else if traversed {
-			f.restoreTraversalScroll(tab, result)
-		}
-		tab.SetLoading(false)
-		f.syncTabToToolbar()
-		f.publishAccessibility()
-	} else if traversed {
-		f.restoreTraversalScroll(tab, result)
-	}
-
-	if sess := result.session; sess != nil {
-		sess.SetViewportScrollCallback(func(x, y float64) {
-			if f.tabMgr.Active() != tab || tab.Session() != sess {
-				return
-			}
+	sess := result.session
+	browser.ExecuteNavPostApply(sess != nil, func() {
+		browser.RegisterNavSessionCallbacks(sess, func() bool {
+			return f.tabMgr.Active() == tab && tab.Session() == sess
+		}, func(x, y float64) {
 			f.scrollMu.Lock()
 			defer f.scrollMu.Unlock()
 			vp := f.sched.Viewport()
@@ -681,47 +671,28 @@ func (f *framePath) applyNavResult(result navResult) {
 			tab.SetScrollY(clamped.Y)
 			f.lastSyncedScrollX = clamped.X
 			f.lastSyncedScrollY = clamped.Y
+		}, func() {
+			f.printActiveTabToPDF()
 		})
-		sess.SetPrintCallback(func() {
-			if f.tabMgr.Active() == tab && tab.Session() == sess {
-				f.printActiveTabToPDF()
-			}
-		})
+	}, func() {
 		tabID, serial := result.tabID, result.serial
-		if sess.DeferredFontsPending() > 0 {
-			f.deferredAssetWG.Add(1)
-			go func() {
-				defer f.deferredAssetWG.Done()
-				sess.LoadDeferredFonts(func(loaded int) {
-					if loaded == 0 {
-						return
-					}
-					sess.RefreshAfterFonts()
-					f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
-				})
-			}()
-		}
-		if sess.DeferredImagesPending() > 0 {
-			f.deferredAssetWG.Add(1)
-			go func() {
-				defer f.deferredAssetWG.Done()
-				sess.LoadDeferredImages(func(loaded int) {
-					if loaded == 0 {
-						return
-					}
-					f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
-				})
-			}()
-		}
-		if manifestURL != "" {
+		browser.LaunchDeferredAssets(sess, browser.DeferredAssetDeps{
+			Track: func() func() {
+				f.deferredAssetWG.Add(1)
+				return f.deferredAssetWG.Done
+			},
+			SendImageResult: func() {
+				f.imgResults <- imgResult{tabID: tabID, serial: serial, session: sess}
+			},
+		})
+	}, func() {
+		browser.LaunchNavAssets(manifestURL, faviconURL, func() {
 			go func(mURL string, t *tabs.Tab) {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				resp, err := f.client.Get(ctx, mURL)
-				if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 400 {
+				body, ok := browser.FetchManifestBody(f.client, mURL)
+				if !ok {
 					return
 				}
-				m, err := manifest.Parse(resp.Body)
+				m, err := manifest.Parse(body)
 				if err != nil || m == nil {
 					return
 				}
@@ -730,25 +701,16 @@ func (f *framePath) applyNavResult(result navResult) {
 					t.SetTitle(m.EffectiveName())
 				}
 			}(manifestURL, tab)
-		}
-		if faviconURL != "" {
+		}, func() {
 			go f.loadFavicon(tab, result.serial, faviconURL)
-		}
-	}
+		})
+	})
 	tab.SetLoading(false)
 	f.saveActiveSession()
 }
 
 func (f *framePath) restoreTraversalScroll(tab *tabs.Tab, result navResult) {
-	y := result.traverseScroll
-	if result.layer != nil {
-		if maxY := result.layer.Bounds.Y1 - f.devSize().H; y > maxY {
-			y = maxY
-		}
-	}
-	if y < 0 {
-		y = 0
-	}
+	y := browser.TraversalScrollY(result.traverseScroll, result.layer != nil, layerBottomY1(result.layer), f.devSize().H)
 	tab.SetScrollY(y)
 	if f.sched == nil || f.tabMgr.Active() != tab {
 		return
@@ -804,23 +766,26 @@ func (f *framePath) traverseTab(delta int) {
 	}
 	tab.History().SetCurrentScroll(f.currentHistoryScroll(tab))
 	url, req, scroll, state, _, base, ok := tab.History().PeekEntry(delta)
-	if !ok || url == "" {
-		return
-	}
-	if req.IsPost() && f.promptResubmit(tab, url, req, delta, base, history.TransitionOther, scroll) {
-		return
-	}
-	if tab.History().SameDocumentTraversal(delta) {
-		f.applyLocalHistoryTraversal(tab, delta, base, url, state, scroll)
-		return
-	}
-	urls, states, same, _ := tab.History().Snapshot()
-	targetIndex := base + delta
-	if targetIndex < 0 || targetIndex >= len(urls) {
-		return
-	}
-	seed := historySeed{URLs: urls, States: states, SameDocument: same, Index: targetIndex}
-	f.navigateTabNoHistoryTraverseRequestWithTrustMode(url, delta, base, history.TransitionOther, scroll, navRequest{}, trustedNavigation, false, seed)
+	planURLs, _, _, _ := tab.History().Snapshot()
+	sameDoc := tab.History().SameDocumentTraversal(delta)
+	outcome, targetIndex := browser.PlanTraverse(delta, ok, url, req.IsPost(), sameDoc, base, len(planURLs))
+	browser.ExecuteTraverseNavigation(outcome, sameDoc, browser.TraverseExecDeps{
+		PromptResubmit: func() bool {
+			return f.promptResubmit(tab, url, req, delta, base, history.TransitionOther, scroll)
+		},
+		ApplyLocal: func() {
+			f.applyLocalHistoryTraversal(tab, delta, base, url, state, scroll)
+		},
+		Navigate: func() {
+			urls, states, same, _ := tab.History().Snapshot()
+			if targetIndex < 0 || targetIndex >= len(urls) {
+				return
+			}
+			seed := historySeed{URLs: urls, States: states, SameDocument: same, Index: targetIndex}
+			f.navigateTabNoHistoryTraverseRequestWithTrustMode(url, delta, base, history.TransitionOther, scroll, navRequest{}, trustedNavigation, false, seed)
+		},
+	})
+
 }
 
 func (f *framePath) currentHistoryScroll(tab *tabs.Tab) int32 {
@@ -901,169 +866,202 @@ func (f *framePath) navigateTabNoHistoryTraverseRequestWithTrustMode(rawURL stri
 		return
 	}
 	seed := historySeed{}
-	if len(seeds) > 0 {
+	var snapshotURLs []string
+	var snapshotStates [][]byte
+	var snapshotSame []bool
+	var snapshotIndex int
+	switch browser.SelectTraverseSeedSource(len(seeds) > 0, func() int {
+		snapshotURLs, snapshotStates, snapshotSame, snapshotIndex = tab.History().Snapshot()
+		return len(snapshotURLs)
+	}) {
+	case browser.TraverseSeedFirst:
 		seed = seeds[0]
-	} else if urls, states, same, index := tab.History().Snapshot(); len(urls) > 0 {
-		seed = historySeed{URLs: urls, States: states, SameDocument: same, Index: index}
+	case browser.TraverseSeedSnapshot:
+		seed = historySeed{URLs: snapshotURLs, States: snapshotStates, SameDocument: snapshotSame, Index: snapshotIndex}
 	}
-	if f.windowContexts != nil {
-		if seed.Window.Handle == "" {
-			seed.Window.Handle = f.windowContexts.handleForTab(tab.ID())
-		}
-		if seed.Window.Handle == "" {
-			seed.Window.Handle = f.windowContexts.allocateRoot()
-		}
-		f.windowContexts.register(seed.Window.Handle, tab.ID(), seed.Window.Name)
-	}
-	f.clearTrustedNavigationPrompt(tab.ID())
-	f.dropResubmit(tab.ID())
-	f.closeFind()
-	if f.toolbar != nil {
-		f.toolbar.CloseSuggestions()
-	}
-	u := normalizeAddress(rawURL, f.currentPreferences().SearchURLTemplate)
-
-	tab.Nav.Mu.Lock()
-	if tab.Nav.Cancel != nil {
-		tab.Nav.Cancel()
-	}
-	ctx, cancel := context.WithCancel(f.navContext())
-	ctx = withNavigationTrust(ctx, trust)
-	ctx = withNavigationSource(ctx, tab.URL())
-	ctx = withNavigationTarget(ctx, rawURL)
-	if scriptNavigation {
-		ctx = withScriptNavigation(ctx)
-	}
-	tab.Nav.Cancel = cancel
-	tab.Nav.Serial++
-	serial := tab.Nav.Serial
-	tab.Nav.Loading = true
-	tab.Nav.Mu.Unlock()
-
-	tab.SetLoading(true)
-	tab.SetError("")
-	if f.toolbar != nil {
-		f.toolbar.SetLoading(true)
-	}
-	f.publishAccessibility()
-
-	f.navWg.Add(1)
-	client := f.clientForTab(tab)
-	go func() {
-		defer f.navWg.Done()
-		layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, u, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), seed, req)
-		res := navResult{tabID: tab.ID(), serial: serial, url: u, noHistory: true, traverse: delta, traverseBase: base, traverseScroll: restoreScroll, transition: transition, request: req, requestedURL: u, historySeed: seed}
-		if finalURL != "" {
-			res.url = finalURL
-		}
-		var dd downloadDone
-		var dp downloadPaused
-		if errors.As(err, &dd) {
-			res.downloadPath = dd.path
-		} else if errors.As(err, &dp) {
-			res.downloadPaused = true
-		} else {
-			res.err = err
-		}
-		res.layer, res.bgColor, res.session = layer, bgColor, sess
-		f.navResults <- res
-	}()
+	var navU string
+	browser.ExecuteTraverseLaunch(browser.TraverseLaunchDeps{
+		ResolveHandle: func() {
+			seed.Window.Handle = js.WindowHandle(browser.ResolveSeedHandle(string(seed.Window.Handle), f.windowContexts != nil, func() string {
+				return string(f.windowContexts.handleForTab(tab.ID()))
+			}, func() string {
+				return string(f.windowContexts.allocateRoot())
+			}, func(handle string) {
+				f.windowContexts.register(js.WindowHandle(handle), tab.ID(), seed.Window.Name)
+			}))
+		},
+		ClearPrompt:  func() { f.clearTrustedNavigationPrompt(tab.ID()) },
+		DropResubmit: func() { f.dropResubmit(tab.ID()) },
+		CloseFind:    f.closeFind,
+		CloseSuggestions: func() {
+			browser.ExecuteTraverseCloseSuggestions(f.toolbar != nil, func() { f.toolbar.CloseSuggestions() })
+		},
+		Normalize: func() string {
+			return normalizeAddress(rawURL, f.currentPreferences().SearchURLTemplate)
+		},
+		SetupNav: func() (context.Context, uint64) {
+			tab.Nav.Mu.Lock()
+			defer tab.Nav.Mu.Unlock()
+			return browser.ExecuteNavSetup(browser.NavSetupDeps{
+				CancelExisting: func() {
+					if tab.Nav.Cancel != nil {
+						tab.Nav.Cancel()
+					}
+				},
+				NewContext: func() (context.Context, context.CancelFunc) {
+					return context.WithCancel(f.navContext())
+				},
+				WithTrust: func(ctx context.Context) context.Context {
+					return withNavigationTrust(ctx, trust)
+				},
+				WithSource: func(ctx context.Context) context.Context {
+					return withNavigationSource(ctx, tab.URL())
+				},
+				WithTarget: func(ctx context.Context) context.Context {
+					return withNavigationTarget(ctx, rawURL)
+				},
+				ScriptNavigation:     scriptNavigation,
+				WithScriptNavigation: withScriptNavigation,
+				ShieldsDisabled:      false,
+				Finish: func(cancel context.CancelFunc) uint64 {
+					tab.Nav.Cancel = cancel
+					tab.Nav.Serial++
+					tab.Nav.Loading = true
+					return tab.Nav.Serial
+				},
+			})
+		},
+		MarkLoading: func() {
+			browser.ExecuteTraverseNavMarkLoading(browser.TraverseNavMarkLoadingDeps{
+				HasToolbar:        f.toolbar != nil,
+				SetTabLoading:     func() { tab.SetLoading(true) },
+				ClearTabError:     func() { tab.SetError("") },
+				SetToolbarLoading: func() { f.toolbar.SetLoading(true) },
+				Publish:           func() { f.publishAccessibility() },
+			})
+		},
+		ClientForTab: func() net.HTTP { return f.clientForTab(tab) },
+		Track: func() func() {
+			f.navWg.Add(1)
+			return f.navWg.Done
+		},
+		Load: func(ctx context.Context, client net.HTTP, url string) browser.NavLoadResult {
+			navU = url
+			layer, _, bgColor, sess, finalURL, err := f.loadDocumentCtxWithHistory(ctx, client, url, f.contentWidth(), f.contentHeight(), float32(f.config.dpr), f.downloadDirectory(), true, true, tab.ID(), seed, req)
+			return browser.NavLoadResult{Layer: layer, BGColor: bgColor, Session: sess, FinalURL: finalURL, Err: err}
+		},
+		ClassifyError: classifyNavLoadError,
+		SendResult: func(fields browser.NavResultFields) {
+			res := navResult{tabID: tab.ID(), serial: fields.Serial, url: fields.URL, noHistory: true, traverse: delta, traverseBase: base, traverseScroll: restoreScroll, transition: transition, request: req, requestedURL: navU, historySeed: seed}
+			res.downloadPath = fields.DownloadPath
+			res.downloadPaused = fields.DownloadPaused
+			res.err = fields.Err
+			res.layer, res.bgColor = fields.Layer, fields.BGColor
+			if sess, ok := fields.Session.(*engine.Session); ok {
+				res.session = sess
+			}
+			f.navResults <- res
+		},
+	})
 }
 
 func (f *framePath) handleScriptNavigation(tab *tabs.Tab, request js.NavigationRequest) {
 	if tab == nil {
 		return
 	}
-	switch request.Kind {
-	case js.NavigationAssign, js.NavigationReplace:
-		if request.URL == "" {
-			return
-		}
-		if sameDocumentURL(tab.URL(), request.URL) {
-			f.applySameDocumentScriptNavigation(tab, request)
-			return
-		}
-		if request.Kind == js.NavigationReplace {
-			f.navigateScriptTabRequest(request.URL, true)
-		} else {
-			f.navigateScriptTabRequest(request.URL, false)
-		}
-	case js.NavigationHistoryPush, js.NavigationHistoryReplace:
-		f.applyHistoryStateNavigation(tab, request)
-	case js.NavigationHistoryTraverse:
-		f.traverseTab(request.Delta)
-	case js.NavigationReload:
-		f.reloadTabForScript()
-	case js.NavigationOpenWindow:
-		f.openWindowForScript(tab, request)
-	case js.NavigationCloseWindow:
-		if f.windowContexts != nil {
-			f.closeTab(f.windowContexts.tabIDForHandle(request.TargetHandle))
-		}
-	case js.NavigationFocusWindow:
-		if f.windowContexts != nil {
-			if id := f.windowContexts.tabIDForHandle(request.TargetHandle); id != 0 {
-				f.switchTab(id)
+	browser.ExecuteScriptNavigation(browser.ClassifyScriptNavigation(request, tab.URL()), browser.ScriptNavigationExecDeps{
+		SameDocument:   func() { f.applySameDocumentScriptNavigation(tab, request) },
+		Assign:         func() { f.navigateScriptTabRequest(request.URL, false) },
+		Replace:        func() { f.navigateScriptTabRequest(request.URL, true) },
+		HistoryPush:    func() { f.applyHistoryStateNavigation(tab, request) },
+		HistoryReplace: func() { f.applyHistoryStateNavigation(tab, request) },
+		Traverse:       func() { f.traverseTab(request.Delta) },
+		Reload:         func() { f.reloadTabForScript() },
+		OpenWindow:     func() { f.openWindowForScript(tab, request) },
+		CloseWindow: func() {
+			if f.windowContexts != nil {
+				f.closeTab(f.windowContexts.tabIDForHandle(request.TargetHandle))
 			}
-		}
-	}
+		},
+		FocusWindow: func() {
+			if f.windowContexts != nil {
+				if id := f.windowContexts.tabIDForHandle(request.TargetHandle); id != 0 {
+					f.switchTab(id)
+				}
+			}
+		},
+	})
 }
 
 func (f *framePath) openWindowForScript(source *tabs.Tab, request js.NavigationRequest) {
-	if f.tabMgr == nil || request.URL == "" {
-		return
-	}
-	if !browser.ValidScriptPopupURL(request.URL) {
-		return
-	}
-	name := request.Target
-	if strings.EqualFold(name, "_blank") {
-		name = ""
-	}
+	name := browser.ScriptPopupName(request.Target)
 	seed := windowSeed{Handle: request.TargetHandle, Name: name}
-	if f.windowContexts != nil {
-		if seed.Handle == "" {
-			seed.Handle = f.windowContexts.allocateRoot()
-		}
-	} else if seed.Handle == "" {
-		return
-	}
-	if sess := source.Session(); sess != nil {
-		if !request.NoOpener {
-			seed.OpenerHandle = sess.WindowHandle()
-			seed.OpenerName = sess.WindowName()
-		}
-		if browser.IsAboutBlankURL(request.URL) && !request.NoOpener {
-			seed.Origin = sess.WindowOrigin()
-		}
-	}
-	if browser.IsAboutBlankURL(request.URL) && !request.NoOpener && seed.Origin == "" {
-		seed.Origin = browser.BrowsingContextOrigin(source.URL())
-	}
-	seed.Blank = browser.IsAboutBlankURL(request.URL)
 	trust := f.navigationTrustForTarget(source, request.URL)
-	if name != "" && !request.NoOpener {
-		if existing := f.findNamedTab(name); existing != nil {
-			f.switchTab(existing.ID())
-			if f.windowContexts != nil {
-				existingHandle := f.windowContexts.handleForTab(existing.ID())
-				f.windowContexts.register(seed.Handle, existing.ID(), name)
-				f.windowContexts.aliasHandle(existingHandle, seed.Handle)
+	browser.ExecuteOpenWindowForScript(browser.OpenWindowDeps{
+		NoTabMgr:          f.tabMgr == nil,
+		EmptyURL:          request.URL == "",
+		ValidPopupURL:     browser.ValidScriptPopupURL(request.URL),
+		RequestURL:        request.URL,
+		Target:            request.Target,
+		SeedHandle:        string(seed.Handle),
+		HasWindowContexts: f.windowContexts != nil,
+		AllocateRoot: func() string {
+			return string(f.windowContexts.allocateRoot())
+		},
+		SetSeedHandle: func(handle string) {
+			seed.Handle = js.WindowHandle(handle)
+		},
+		OpenerOrigin: func() string {
+			sess := source.Session()
+			apply, handle, name, origin := browser.ExecuteScriptPopupOpener(sess != nil, request.NoOpener, func() (js.WindowHandle, string, string) {
+				return sess.WindowHandle(), sess.WindowName(), sess.WindowOrigin()
+			})
+			if apply {
+				seed.OpenerHandle = handle
+				seed.OpenerName = name
 			}
+			return origin
+		},
+		SourceURL: func() string { return source.URL() },
+		ApplyOrigin: func(origin string) {
+			seed.Origin = origin
+			seed.Blank = browser.IsAboutBlankURL(request.URL)
+		},
+		FindNamed: func(n string) any {
+			if t := f.findNamedTab(n); t != nil {
+				return t
+			}
+			return nil
+		},
+		SwitchTo: func(tabAny any) { f.switchTab(tabAny.(*tabs.Tab).ID()) },
+		RegisterAlias: func(existingAny any) {
+			existing := existingAny.(*tabs.Tab)
+			browser.ExecuteRegisterAlias(func() js.WindowHandle {
+				return f.windowContexts.handleForTab(existing.ID())
+			}, func() {
+				f.windowContexts.register(seed.Handle, existing.ID(), name)
+			}, func(oldHandle js.WindowHandle) {
+				f.windowContexts.aliasHandle(oldHandle, seed.Handle)
+			})
+		},
+		Navigate: func() {
 			f.navigateTabRequestWithTrustAndHistoryMode(request.URL, history.TransitionLink, navRequest{}, trust, false, false, seed)
-			return
-		}
-	}
-	f.newTab()
-	active := f.tabMgr.Active()
-	if active == nil || active == source {
-		return
-	}
-	active.SetName(name)
-	if f.windowContexts != nil {
-		f.windowContexts.register(seed.Handle, active.ID(), name)
-	}
-	f.navigateTabRequestWithTrustAndHistoryMode(request.URL, history.TransitionLink, navRequest{}, trust, false, false, seed)
+		},
+		NewTab: func() { f.newTab() },
+		ActiveTab: func() any {
+			if active := f.tabMgr.Active(); active != nil {
+				return active
+			}
+			return nil
+		},
+		CurrentSource: func() any { return source },
+		SameTab:       func(a, b any) bool { return a == b },
+		SetName:       func(tabAny any, n string) { tabAny.(*tabs.Tab).SetName(n) },
+		RegisterNew: func(tabAny any) {
+			f.windowContexts.register(seed.Handle, tabAny.(*tabs.Tab).ID(), name)
+		},
+		NoOpener: request.NoOpener,
+	})
 }
 
 func (f *framePath) applyHistoryStateNavigation(tab *tabs.Tab, request js.NavigationRequest) {
@@ -1116,54 +1114,59 @@ func (f *framePath) reloadTabForScript() {
 
 func (f *framePath) reloadTabWithTrustMode(trust navigationTrust, scriptNavigation bool) {
 	tab := f.tabMgr.Active()
-	if tab == nil {
-		return
-	}
-	url := tab.URL()
 	var req toolbar.Request
-	if current, r, ok := tab.History().CurrentRequest(); ok {
-		if current != "" {
-			url = current
-		}
-		req = r
-	}
-	if url == "" {
-		return
-	}
-	if req.IsPost() && f.promptResubmit(tab, url, req, 0, 0, history.TransitionReload, 0) {
-		return
-	}
-	f.navigateTabNoHistoryTraverseRequestWithTrustMode(url, 0, 0, history.TransitionReload, 0, navRequest{}, trust, scriptNavigation)
+	browser.ExecuteReloadTab(browser.ReloadTabDeps{
+		HasActiveTab: func() bool { return tab != nil },
+		ActiveURL:    func() string { return tab.URL() },
+		CurrentRequest: func() (string, bool, bool) {
+			current, r, ok := tab.History().CurrentRequest()
+			if ok {
+				req = r
+			}
+			return current, r.IsPost(), ok
+		},
+		PromptResubmit: func(url string) bool {
+			return f.promptResubmit(tab, url, req, 0, 0, history.TransitionReload, 0)
+		},
+		Navigate: func(url string) {
+			f.navigateTabNoHistoryTraverseRequestWithTrustMode(url, 0, 0, history.TransitionReload, 0, navRequest{}, trust, scriptNavigation)
+		},
+	})
 }
 
 func (f *framePath) stopTab() {
-	if f.tabMgr == nil {
-		return
+	var tab *tabs.Tab
+	if f.tabMgr != nil {
+		tab = f.tabMgr.Active()
 	}
-	tab := f.tabMgr.Active()
-	if tab == nil {
-		return
-	}
-
-	tab.Nav.Mu.Lock()
-	if !tab.Nav.Loading {
-		tab.Nav.Mu.Unlock()
-		return
-	}
-	cancel := tab.Nav.Cancel
-	tab.Nav.Cancel = nil
-	tab.Nav.Serial++
-	tab.Nav.Loading = false
-	tab.Nav.Mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-	tab.SetLoading(false)
-	tab.SetError("")
-	if f.tabMgr.Active() == tab {
-		f.syncTabToToolbar()
-	}
+	browser.ExecuteStopTab(browser.StopTabDeps{
+		HasTabMgr:    f.tabMgr != nil,
+		HasActiveTab: func() bool { return tab != nil },
+		LockNav: func() func() {
+			tab.Nav.Mu.Lock()
+			return tab.Nav.Mu.Unlock
+		},
+		NavLoading: func() bool { return tab.Nav.Loading },
+		TakeCancel: func() func() {
+			cancel := tab.Nav.Cancel
+			tab.Nav.Cancel = nil
+			tab.Nav.Serial++
+			tab.Nav.Loading = false
+			return cancel
+		},
+		Cancel: func(cancel func()) {
+			if cancel != nil {
+				cancel()
+			}
+		},
+		SetLoading: func() { tab.SetLoading(false) },
+		SetError:   func(msg string) { tab.SetError(msg) },
+		SyncIfActive: func() {
+			if f.tabMgr.Active() == tab {
+				f.syncTabToToolbar()
+			}
+		},
+	})
 }
 
 func (f *framePath) scrollToAnchor(tab *tabs.Tab, href string) {
@@ -1172,11 +1175,7 @@ func (f *framePath) scrollToAnchor(tab *tabs.Tab, href string) {
 		return
 	}
 
-	u, err := url.Parse(href)
-	if err != nil {
-		return
-	}
-	fragment := u.Fragment
+	fragment := browser.AnchorFragment(href)
 	if fragment == "" {
 		return
 	}
@@ -1246,19 +1245,14 @@ func (f *framePath) restoreMarkedScroll(tab *tabs.Tab) {
 	f.restoredScrollY = 0
 }
 
-func sessionState(f *framePath) session.State {
-	var st session.State
-	activeTab := f.tabMgr.Active()
-	savedActiveIdx := 0
-	for _, tab := range f.tabMgr.Tabs() {
-		if tab.Incognito() {
-			continue
-		}
-		if tab == activeTab {
-			savedActiveIdx = len(st.Tabs)
-		}
+func snapshotSessionTabs(f *framePath) []browser.SessionTabSnapshot {
+	tabs := f.tabMgr.Tabs()
+	snaps := make([]browser.SessionTabSnapshot, 0, len(tabs))
+	for _, tab := range tabs {
 		entries, states, sameDocument, idx := tab.History().Snapshot()
-		st.Tabs = append(st.Tabs, session.TabState{
+		snaps = append(snaps, browser.SessionTabSnapshot{
+			ID:                  tab.ID(),
+			Incognito:           tab.Incognito(),
 			URL:                 tab.URL(),
 			Title:               tab.Title(),
 			History:             entries,
@@ -1269,8 +1263,16 @@ func sessionState(f *framePath) session.State {
 			ScrollY:             int(tab.ScrollY()),
 		})
 	}
-	st.Active = savedActiveIdx
-	return st
+	return snaps
+}
+
+func sessionState(f *framePath) session.State {
+	activeTab := f.tabMgr.Active()
+	var activeID uint64
+	if activeTab != nil {
+		activeID = activeTab.ID()
+	}
+	return browser.BuildSessionState(snapshotSessionTabs(f), activeID, activeTab != nil)
 }
 
 const defaultSessionSnapshotEvery = 30 * time.Second
@@ -1311,7 +1313,7 @@ func (f *framePath) runSessionSnapshots(ctx context.Context) {
 }
 
 func (f *framePath) saveActiveSession() {
-	if f == nil || f.config.private || f.config.paced() || f.config.sessionActiveFile == "" || f.sessionDisabled.Load() {
+	if f == nil || !browser.ShouldSaveActiveSession(f.config.private, f.config.paced(), f.config.sessionActiveFile != "", f.sessionDisabled.Load()) {
 		return
 	}
 	f.sessionMu.Lock()
@@ -1326,105 +1328,71 @@ func (f *framePath) saveActiveSession() {
 		return
 	}
 	st := sessionState(f)
-	if len(st.Tabs) == 0 {
-		return
+	firstURL := ""
+	if len(st.Tabs) > 0 {
+		firstURL = st.Tabs[0].URL
 	}
-	if len(st.Tabs) == 1 && strings.HasPrefix(strings.ToLower(st.Tabs[0].URL), "goosie://restore") {
+	if browser.ShouldSkipSessionSave(false, len(st.Tabs), firstURL) {
 		return
 	}
 	_ = session.Save(f.config.sessionActiveFile, st)
 }
 
 func (f *framePath) restoreCrashedSession(st session.State) {
-	if len(st.Tabs) == 0 || f.tabMgr == nil {
-		return
-	}
-	tabsList := f.tabMgr.Tabs()
-	if len(tabsList) == 1 && strings.HasPrefix(strings.ToLower(tabsList[0].URL()), "goosie://restore") {
-		f.applySessionState(st)
-	} else {
-		for _, ts := range st.Tabs {
-			t := f.tabMgr.NewTab()
-			applyTabState(t, ts)
-		}
-		if st.Active >= 0 {
+	browser.ExecuteRestoreCrashedSession(browser.RestoreCrashedSessionDeps{
+		HasSavedTabs: len(st.Tabs) != 0,
+		HasTabMgr:    f.tabMgr != nil,
+		SingleRestoreTab: func() bool {
+			tabsList := f.tabMgr.Tabs()
+			return len(tabsList) == 1 && browser.IsRestoreURL(tabsList[0].URL())
+		},
+		ApplySessionState: func() { f.applySessionState(st) },
+		RestoreTabs: func() {
+			for _, ts := range st.Tabs {
+				t := f.tabMgr.NewTab()
+				applyTabState(t, ts)
+			}
 			all := f.tabMgr.Tabs()
-			idx := len(all) - len(st.Tabs) + st.Active
-			if idx >= 0 && idx < len(all) {
+			if idx, ok := browser.RestoredActiveIndex(len(all), len(st.Tabs), st.Active); ok {
 				f.tabMgr.SwitchTo(all[idx].ID())
 			}
-		}
-	}
-	if active := f.tabMgr.Active(); active != nil && active.URL() != "" && !strings.HasPrefix(strings.ToLower(active.URL()), "goosie://restore") {
-		f.markRestoredScroll(active)
-		f.navigateTab(active.URL())
-	}
-	f.saveActiveSession()
+		},
+		ActiveURL: func() string {
+			if active := f.tabMgr.Active(); active != nil {
+				return active.URL()
+			}
+			return ""
+		},
+		MarkRestoredScroll: func() { f.markRestoredScroll(f.tabMgr.Active()) },
+		NavigateActive: func() {
+			if active := f.tabMgr.Active(); active != nil {
+				f.navigateTab(active.URL())
+			}
+		},
+		Save: func() { f.saveActiveSession() },
+	})
 }
 
 const maxTabTitleRunes = 160
 
 func documentTitle(sess *engine.Session) string {
-	if sess == nil || sess.Doc == nil {
+	if sess == nil {
 		return ""
 	}
-	for _, node := range sess.Doc.ElementsByTagName("title") {
-		title := strings.Join(strings.Fields(node.TextContent()), " ")
-		if title == "" {
-			continue
-		}
-		if r := []rune(title); len(r) > maxTabTitleRunes {
-			title = string(r[:maxTabTitleRunes-1]) + "…"
-		}
-		return title
-	}
-	return ""
+	return browser.DocumentTitle(sess.Doc)
 }
 
 func findManifestLink(root *dom.Node, baseURL string) string {
-	if root == nil {
-		return ""
+	return browser.FindManifestLink(root, baseURL)
+}
+
+func layerBottomY1(layer *frame.Layer) int32 {
+	if layer == nil {
+		return 0
 	}
-	var href string
-	var walk func(*dom.Node)
-	walk = func(n *dom.Node) {
-		if href != "" || n == nil {
-			return
-		}
-		if strings.EqualFold(n.Data, "link") {
-			isManifest := false
-			linkHref := ""
-			for _, attr := range n.Attr {
-				if strings.EqualFold(attr.Name, "rel") {
-					for _, val := range strings.Fields(attr.Value) {
-						if strings.EqualFold(val, "manifest") {
-							isManifest = true
-						}
-					}
-				} else if strings.EqualFold(attr.Name, "href") {
-					linkHref = strings.TrimSpace(attr.Value)
-				}
-			}
-			if isManifest && linkHref != "" {
-				href = linkHref
-				return
-			}
-		}
-		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
-		}
-	}
-	walk(root)
-	if href == "" {
-		return ""
-	}
-	base, err := url.Parse(baseURL)
-	if err != nil {
-		return href
-	}
-	ref, err := url.Parse(href)
-	if err != nil {
-		return href
-	}
-	return base.ResolveReference(ref).String()
+	return layer.Bounds.Y1
+}
+
+func (f *framePath) broadcastHubFor(client net.HTTP) *js.BroadcastHub {
+	return browser.BroadcastHubFor(client == f.privateClient, f.broadcastHub, f.incognitoBroadcastHub)
 }
