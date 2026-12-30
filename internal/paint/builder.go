@@ -112,6 +112,7 @@ func (b *Builder) SetRootScroll(x, y float64) {
 }
 
 func (b *Builder) Build(root layout.ObjectID) {
+	b.list.SetRootScrollMeta(b.scale, b.rootScrollX, b.rootScrollY)
 	b.canvasOwner = b.canvasBackgroundOwner()
 	b.paintBox(root, nil, 0, 1, false)
 	b.paintValidationBubble()

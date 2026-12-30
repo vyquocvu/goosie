@@ -198,7 +198,8 @@ func (f *framePath) pumpJS() bool {
 			tab.Nav.Mu.Unlock()
 			return f.installUnresponsivePrompt(tab, tab.URL(), sessOf().ScriptTimeoutCount(), serial, sessOf())
 		},
-		Repaint: func() { f.repaintTab(tab, frame.Rect{}) },
+		Repaint:       func() { f.repaintTab(tab, frame.Rect{}) },
+		RepaintScroll: func() bool { return f.scrollFixedTab(tab) },
 	})
 }
 
@@ -327,6 +328,41 @@ func (f *framePath) selectionDamage(tab *tabs.Tab, oldR frame.Rect, oldOK bool) 
 	scale := float32(f.config.dpr) * float32(f.zoom)
 	newR, newOK := tab.Session().SelectionBounds()
 	return browser.SelectionDamageRect(oldR, oldOK, newR, newOK, scale)
+}
+
+func (f *framePath) scrollFixedTab(tab *tabs.Tab) bool {
+	if tab == nil || f.sched == nil || f.tabMgr == nil {
+		return false
+	}
+	sess := tab.Session()
+	lyr := tab.Layer()
+	if sess == nil || lyr == nil {
+		return false
+	}
+	curDL, ok := lyr.ContentSnapshot().(*paint.LayerDL)
+	if !ok || curDL == nil {
+		return false
+	}
+	sx, sy := sess.ViewportScroll()
+	nextDL, dirty, translated := curDL.TranslateFixed(sx, sy)
+	if !translated {
+		return false
+	}
+	if nextDL == curDL {
+		return true
+	}
+	if f.tabMgr.Active() == tab {
+		f.sched.UpdateLayer(lyr, nextDL, dirty)
+		f.sched.SetPlan(frame.FramePlan{
+			Serial:     tab.Nav.Serial,
+			Layers:     []*frame.Layer{lyr},
+			Background: tab.BGColor(),
+		})
+	} else {
+		lyr.SetContent(nextDL)
+		lyr.InvalidateRect(dirty)
+	}
+	return true
 }
 
 func (f *framePath) repaintTab(tab *tabs.Tab, dirty frame.Rect) {

@@ -2,6 +2,7 @@ package paint
 
 import (
 	"image"
+	"math"
 	"reflect"
 	"slices"
 
@@ -9,11 +10,20 @@ import (
 )
 
 type List struct {
-	cmds    []DisplayCmd
-	bounds  frame.Rect
-	pending []pendingGroup
-	zPath   string
-	hasZ    bool
+	cmds         []DisplayCmd
+	bounds       frame.Rect
+	pending      []pendingGroup
+	fixedSeqs    []pendingFixedRange
+	hasFixedBG   bool
+	fixedScale   float32
+	fixedScrollX float32
+	fixedScrollY float32
+	zPath        string
+	hasZ         bool
+}
+
+type pendingFixedRange struct {
+	first, last int32
 }
 
 type Group struct {
@@ -42,6 +52,11 @@ func (l *List) Reset() {
 	l.cmds = l.cmds[:0]
 	l.bounds = frame.Rect{}
 	l.pending = l.pending[:0]
+	l.fixedSeqs = l.fixedSeqs[:0]
+	l.hasFixedBG = false
+	l.fixedScale = 0
+	l.fixedScrollX = 0
+	l.fixedScrollY = 0
 	l.hasZ = false
 }
 
@@ -81,6 +96,21 @@ func (l *List) AddBlendGroup(count int) {
 	}
 	last := int32(len(l.cmds))
 	l.pending = append(l.pending, pendingGroup{own: 1, first: last - int32(count), last: last})
+}
+
+func (l *List) AddFixedRange(first, last int) {
+	if last <= first {
+		return
+	}
+	l.fixedSeqs = append(l.fixedSeqs, pendingFixedRange{first: int32(first), last: int32(last)})
+}
+
+func (l *List) SetFixedBG() { l.hasFixedBG = true }
+
+func (l *List) SetRootScrollMeta(scale, scrollX, scrollY float32) {
+	l.fixedScale = scale
+	l.fixedScrollX = scrollX
+	l.fixedScrollY = scrollY
 }
 
 func (l *List) Len() int { return len(l.cmds) }
@@ -157,7 +187,15 @@ func (l *List) SortStable() {
 }
 
 func (l *List) Build(version uint64) *LayerDL {
-	dl := &LayerDL{cmds: l.cmds, version: version, bounds: l.bounds}
+	dl := &LayerDL{
+		cmds:         l.cmds,
+		version:      version,
+		bounds:       l.bounds,
+		hasFixedBG:   l.hasFixedBG,
+		fixedScale:   l.fixedScale,
+		fixedScrollX: l.fixedScrollX,
+		fixedScrollY: l.fixedScrollY,
+	}
 	var cb []cmdBounds
 	if n := len(l.cmds); n > 0 {
 		cb = make([]cmdBounds, n)
@@ -167,24 +205,54 @@ func (l *List) Build(version uint64) *LayerDL {
 		}
 		dl.cb = cb
 	}
-	if len(l.pending) > 0 {
-		dl.groups, dl.firstGroupAt = reconstructGroups(l.cmds, cb, l.pending)
+	if len(l.pending) > 0 || len(l.fixedSeqs) > 0 {
+		posOf := make([]int32, len(l.cmds))
+		for i := range l.cmds {
+			posOf[l.cmds[i].Seq] = int32(i)
+		}
+		if len(l.pending) > 0 {
+			dl.groups, dl.firstGroupAt = reconstructGroupsWithPos(l.cmds, cb, l.pending, posOf)
+		}
+		if len(l.fixedSeqs) > 0 {
+			total := 0
+			for _, r := range l.fixedSeqs {
+				if r.last > r.first {
+					total += int(r.last - r.first)
+				}
+			}
+			fixedIdx := make([]int32, 0, total)
+			for _, r := range l.fixedSeqs {
+				for seq := r.first; seq < r.last && int(seq) < len(posOf); seq++ {
+					fixedIdx = append(fixedIdx, posOf[seq])
+				}
+			}
+			dl.fixedIdx = fixedIdx
+		}
 	}
 	l.cmds = nil
 	l.bounds = frame.Rect{}
 	l.pending = l.pending[:0]
+	l.fixedSeqs = l.fixedSeqs[:0]
+	l.hasFixedBG = false
+	l.fixedScale = 0
+	l.fixedScrollX = 0
+	l.fixedScrollY = 0
 	l.hasZ = false
 	return dl
 }
 
 func reconstructGroups(cmds []DisplayCmd, cb []cmdBounds, pending []pendingGroup) ([]Group, []int32) {
-	firstGroupAt := make([]int32, len(cmds))
-	for i := range firstGroupAt {
-		firstGroupAt[i] = -1
-	}
 	posOf := make([]int32, len(cmds))
 	for i := range cmds {
 		posOf[cmds[i].Seq] = int32(i)
+	}
+	return reconstructGroupsWithPos(cmds, cb, pending, posOf)
+}
+
+func reconstructGroupsWithPos(cmds []DisplayCmd, cb []cmdBounds, pending []pendingGroup, posOf []int32) ([]Group, []int32) {
+	firstGroupAt := make([]int32, len(cmds))
+	for i := range firstGroupAt {
+		firstGroupAt[i] = -1
 	}
 	mapped := make([]Group, 0, len(pending))
 	for _, p := range pending {
@@ -220,13 +288,121 @@ func reconstructGroups(cmds []DisplayCmd, cb []cmdBounds, pending []pendingGroup
 }
 
 type LayerDL struct {
-	cmds         []DisplayCmd
-	version      uint64
-	bounds       frame.Rect
-	published    bool
-	cb           []cmdBounds
-	groups       []Group
-	firstGroupAt []int32
+	cmds           []DisplayCmd
+	version        uint64
+	bounds         frame.Rect
+	published      bool
+	cb             []cmdBounds
+	groups         []Group
+	firstGroupAt   []int32
+	fixedIdx       []int32
+	fixedOverrides map[int32]DisplayCmd
+	fixedBounds    map[int32]cmdBounds
+	hasFixedBG     bool
+	fixedScale     float32
+	fixedScrollX   float32
+	fixedScrollY   float32
+	baseScrollX    float32
+	baseScrollY    float32
+}
+
+func (d *LayerDL) TranslateFixed(newScrollX, newScrollY float64) (*LayerDL, frame.Rect, bool) {
+	if d == nil || d.hasFixedBG || d.fixedScale <= 0 {
+		return nil, frame.Rect{}, false
+	}
+	baseX, baseY := d.baseScrollX, d.baseScrollY
+	if d.fixedOverrides == nil {
+		baseX, baseY = d.fixedScrollX, d.fixedScrollY
+	}
+	oldDX := int32(math.Round(float64(d.fixedScrollX) * float64(d.fixedScale)))
+	oldDY := int32(math.Round(float64(d.fixedScrollY) * float64(d.fixedScale)))
+	newDX := int32(math.Round(newScrollX * float64(d.fixedScale)))
+	newDY := int32(math.Round(newScrollY * float64(d.fixedScale)))
+	if len(d.fixedIdx) == 0 || (newDX == oldDX && newDY == oldDY) {
+		return d, frame.Rect{}, true
+	}
+	dx := newDX - int32(math.Round(float64(baseX)*float64(d.fixedScale)))
+	dy := newDY - int32(math.Round(float64(baseY)*float64(d.fixedScale)))
+	overrides := make(map[int32]DisplayCmd, len(d.fixedIdx))
+	fbounds := make(map[int32]cmdBounds, len(d.fixedIdx))
+	var dirty frame.Rect
+	addDirty := func(r frame.Rect) {
+		if r.Empty() {
+			return
+		}
+		if dirty.Empty() {
+			dirty = r
+		} else {
+			dirty = dirty.Union(r)
+		}
+	}
+	for _, idx := range d.fixedIdx {
+		i := int(idx)
+		if i < 0 || i >= len(d.cmds) {
+			continue
+		}
+		if prev, ok := d.fixedBounds[idx]; ok {
+			if prev.ok {
+				addDirty(prev.r)
+			}
+		} else if len(d.cb) == len(d.cmds) && d.cb[i].ok {
+			addDirty(d.cb[i].r)
+		} else if oldR, ok := d.cmds[i].Bounds(); ok {
+			addDirty(oldR)
+		}
+		c := d.cmds[i]
+		c.Rect.X0 += dx
+		c.Rect.X1 += dx
+		c.Rect.Y0 += dy
+		c.Rect.Y1 += dy
+		if !c.Clip.Empty() {
+			c.Clip.X0 += dx
+			c.Clip.X1 += dx
+			c.Clip.Y0 += dy
+			c.Clip.Y1 += dy
+		}
+		if c.Kind == CmdText && len(c.Text.Glyphs) > 0 {
+			glyphs := make([]GlyphRun, len(c.Text.Glyphs))
+			copy(glyphs, c.Text.Glyphs)
+			for j := range glyphs {
+				glyphs[j].X += dx
+				glyphs[j].Y += dy
+			}
+			c.Text.Glyphs = glyphs
+		}
+		overrides[idx] = c
+		if newR, ok := c.Bounds(); ok {
+			addDirty(newR)
+			fbounds[idx] = cmdBounds{r: newR, ok: true}
+		} else {
+			fbounds[idx] = cmdBounds{}
+		}
+	}
+	bounds := d.bounds
+	if !dirty.Empty() {
+		if bounds.Empty() {
+			bounds = dirty
+		} else {
+			bounds = bounds.Union(dirty)
+		}
+	}
+	return &LayerDL{
+		cmds:           d.cmds,
+		version:        d.version,
+		bounds:         bounds,
+		cb:             d.cb,
+		groups:         d.groups,
+		firstGroupAt:   d.firstGroupAt,
+		fixedIdx:       d.fixedIdx,
+		fixedOverrides: overrides,
+		fixedBounds:    fbounds,
+		hasFixedBG:     d.hasFixedBG,
+		fixedScale:     d.fixedScale,
+		fixedScrollX:   float32(newScrollX),
+		fixedScrollY:   float32(newScrollY),
+		baseScrollX:    baseX,
+		baseScrollY:    baseY,
+	}, dirty, true
 }
 
 type cmdBounds struct {
@@ -252,7 +428,14 @@ func (d *LayerDL) Bounds() frame.Rect { return d.bounds }
 
 func (d *LayerDL) Len() int { return len(d.cmds) }
 
-func (d *LayerDL) At(i int) DisplayCmd { return d.cmds[i] }
+func (d *LayerDL) At(i int) DisplayCmd {
+	if len(d.fixedOverrides) > 0 {
+		if c, ok := d.fixedOverrides[int32(i)]; ok {
+			return c
+		}
+	}
+	return d.cmds[i]
+}
 
 func (d *LayerDL) All() []DisplayCmd { return d.cmds }
 
@@ -355,6 +538,11 @@ func sameImage(a, b image.Image) bool {
 }
 
 func (d *LayerDL) CachedIntersects(i int, r frame.Rect) bool {
+	if len(d.fixedBounds) > 0 {
+		if b, ok := d.fixedBounds[int32(i)]; ok {
+			return b.ok && b.r.Intersects(r)
+		}
+	}
 	if len(d.cb) == len(d.cmds) && i >= 0 && i < len(d.cmds) {
 		return d.cb[i].ok && d.cb[i].r.Intersects(r)
 	}

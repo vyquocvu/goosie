@@ -174,27 +174,30 @@ func (b *Builder) paintBox(id layout.ObjectID, inheritedClip *frame.Rect, ordina
 	if hasBox {
 		b.applyTransform(obj, commandStart, box.x0, box.y0, box.x1, box.y1)
 	}
-	if isViewportFixed && (b.rootScrollX != 0 || b.rootScrollY != 0) {
-		fixedDX := int32(math.Round(float64(b.rootScrollX) * float64(b.scale)))
-		fixedDY := int32(math.Round(float64(b.rootScrollY) * float64(b.scale)))
-		if fixedDX != 0 || fixedDY != 0 {
-			cmds := b.list.All()
-			for i := commandStart; i < len(cmds); i++ {
-				cmds[i].Rect.X0 += fixedDX
-				cmds[i].Rect.X1 += fixedDX
-				cmds[i].Rect.Y0 += fixedDY
-				cmds[i].Rect.Y1 += fixedDY
-				if !cmds[i].Clip.Empty() {
-					cmds[i].Clip.X0 += fixedDX
-					cmds[i].Clip.X1 += fixedDX
-					cmds[i].Clip.Y0 += fixedDY
-					cmds[i].Clip.Y1 += fixedDY
-				}
-				if cmds[i].Kind == CmdText {
-					glyphs := cmds[i].Text.Glyphs
-					for j := range glyphs {
-						glyphs[j].X += fixedDX
-						glyphs[j].Y += fixedDY
+	if isViewportFixed {
+		b.list.AddFixedRange(commandStart, b.list.Len())
+		if b.rootScrollX != 0 || b.rootScrollY != 0 {
+			fixedDX := int32(math.Round(float64(b.rootScrollX) * float64(b.scale)))
+			fixedDY := int32(math.Round(float64(b.rootScrollY) * float64(b.scale)))
+			if fixedDX != 0 || fixedDY != 0 {
+				cmds := b.list.All()
+				for i := commandStart; i < len(cmds); i++ {
+					cmds[i].Rect.X0 += fixedDX
+					cmds[i].Rect.X1 += fixedDX
+					cmds[i].Rect.Y0 += fixedDY
+					cmds[i].Rect.Y1 += fixedDY
+					if !cmds[i].Clip.Empty() {
+						cmds[i].Clip.X0 += fixedDX
+						cmds[i].Clip.X1 += fixedDX
+						cmds[i].Clip.Y0 += fixedDY
+						cmds[i].Clip.Y1 += fixedDY
+					}
+					if cmds[i].Kind == CmdText {
+						glyphs := cmds[i].Text.Glyphs
+						for j := range glyphs {
+							glyphs[j].X += fixedDX
+							glyphs[j].Y += fixedDY
+						}
 					}
 				}
 			}

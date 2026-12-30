@@ -412,6 +412,9 @@ func (b *Builder) isCanvasOwner(obj *layout.Object) bool {
 }
 
 func (b *Builder) tilesFor(s *style.ComputedStyle, obj *layout.Object, natW, natH float32, noRatio bool) []bgTile {
+	if fixedAttachment(s) {
+		b.list.SetFixedBG()
+	}
 	if b.isCanvasOwner(obj) && !fixedAttachment(s) {
 		ax0, ay0, ax1, ay1 := obj.BgAreaRect(s.BackgroundOrigin)
 		if ax1-ax0 <= 0 || ay1-ay0 <= 0 {

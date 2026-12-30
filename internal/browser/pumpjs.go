@@ -17,6 +17,7 @@ type PumpJSDeps struct {
 	HasScriptTimeout                func() bool
 	InstallUnresponsivePrompt       func() bool
 	Repaint                         func()
+	RepaintScroll                   func() bool
 }
 
 func ExecutePumpJS(deps PumpJSDeps) bool {
@@ -24,7 +25,12 @@ func ExecutePumpJS(deps PumpJSDeps) bool {
 		return deps.PumpPaced()
 	}
 	scrollSynced := deps.LockScrollSync()
-	changed := scrollSynced && deps.HasTabSession() && deps.HasViewportDependentPositioning()
+	changed := false
+	if scrollSynced && deps.HasTabSession() && deps.HasViewportDependentPositioning() {
+		if deps.RepaintScroll == nil || !deps.RepaintScroll() {
+			changed = true
+		}
+	}
 	if !deps.HasTabSession() {
 		return false
 	}

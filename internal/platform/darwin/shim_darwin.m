@@ -460,6 +460,8 @@ struct GoosieWindow {
 	// Serialize presentation and protect each slot's complete-frame version.
 	pthread_mutex_t presentMu;
 	pthread_cond_t cv;
+	GoosieAxSnapshot *axPending;
+	int axScheduled;
 	GoosieEvent queue[kGoosieEventQueue];
 	int head;
 	int count;
@@ -1094,7 +1096,7 @@ static void pushModifierKey(GoosieWindow *gw, GoosieContentView *v, int keyCode,
 	_axElements = [fresh retain];
 	[old release];
 	NSMutableDictionary *oldByIdentifier = _axElementsByIdentifier;
-	_axElementsByIdentifier = [next mutableCopy];
+	_axElementsByIdentifier = [next retain];
 	[oldByIdentifier release];
 	GoosieAxSnapshotFree(snap);
 	if (changed) {
@@ -1748,12 +1750,28 @@ void GoosieSetAccessibility(GoosieWindow *gw, const GoosieAxNode *nodes, int n) 
 	// thread like every other one here. The snapshot's ownership moves with the
 	// block: setAccessibilityTree: frees it after copying the strings into elements,
 	// and a window that quit before the block ran frees it here.
+	pthread_mutex_lock(&gw->mu);
+	GoosieAxSnapshot *stale = gw->axPending;
+	gw->axPending = snap;
+	int schedule = !gw->axScheduled;
+	if (schedule) gw->axScheduled = 1;
+	pthread_mutex_unlock(&gw->mu);
+	if (stale) GoosieAxSnapshotFree(stale);
+	if (!schedule) return;
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (gw->quit) {
-			GoosieAxSnapshotFree(snap);
-			return;
+		for (;;) {
+			pthread_mutex_lock(&gw->mu);
+			GoosieAxSnapshot *nextSnap = gw->axPending;
+			gw->axPending = NULL;
+			if (!nextSnap || gw->quit) {
+				gw->axScheduled = 0;
+				pthread_mutex_unlock(&gw->mu);
+				if (nextSnap) GoosieAxSnapshotFree(nextSnap);
+				return;
+			}
+			pthread_mutex_unlock(&gw->mu);
+			[gw->view setAccessibilityTree:nextSnap];
 		}
-		[gw->view setAccessibilityTree:snap];
 	});
 }
 
