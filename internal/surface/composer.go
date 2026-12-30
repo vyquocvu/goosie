@@ -79,7 +79,11 @@ func (c *Composer) Compose(bg frame.Color, tiles []TileBlit, damage []frame.Rect
 			if src.Empty() {
 				continue
 			}
-			c.Backing.BlitOver(t.Pixels, blit.Origin(), src, r, writes)
+			if bg.Opaque() {
+				c.Backing.BlitCopy(t.Pixels, blit.Origin(), src, r, writes)
+			} else {
+				c.Backing.BlitOver(t.Pixels, blit.Origin(), src, r, writes)
+			}
 		}
 	}
 	c.damage = out
@@ -97,6 +101,10 @@ func (c *Composer) ShiftY(dy int32, writes *int64) {
 		if writes != nil {
 			*writes += int64(h-dy) * int64(b.W)
 		}
+		if rowBytes == b.W*4 {
+			copy(b.RGBA[:int(h-dy)*rowBytes], b.RGBA[int(dy)*rowBytes:int(h)*rowBytes])
+			return
+		}
 		for y := 0; y < int(h-dy); y++ {
 			copy(b.RGBA[y*rowBytes:(y+1)*rowBytes], b.RGBA[int(dy)*rowBytes+y*rowBytes:int(dy)*rowBytes+(y+1)*rowBytes])
 		}
@@ -104,6 +112,11 @@ func (c *Composer) ShiftY(dy int32, writes *int64) {
 	}
 	if writes != nil {
 		*writes += int64(h+dy) * int64(b.W)
+	}
+	if rowBytes == b.W*4 {
+		shift := int(-dy) * rowBytes
+		copy(b.RGBA[shift:int(h)*rowBytes], b.RGBA[:int(h+dy)*rowBytes])
+		return
 	}
 	for s := int(h+dy) - 1; s >= 0; s-- {
 		d := s - int(dy)

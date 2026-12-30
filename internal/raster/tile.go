@@ -38,22 +38,15 @@ func rasterizeTile(dl *paint.LayerDL, bounds frame.Rect, out *frame.Bitmap, f *F
 	b := bounds.Canon()
 	dx, dy := -b.X0, -b.Y0
 	clip := out.Bounds()
-	for i := 0; i < dl.Len(); i++ {
+	return dl.ForEachTopLevelInRect(b, func(i int) error {
 		if grp, ok := dl.GroupAt(i); ok {
-			if err := compositeGroup(dl, grp, b, out, dx, dy, clip, f, g, scratch, nil); err != nil {
-				return err
-			}
-			i = grp.End - 1
-			continue
+			return compositeGroup(dl, grp, b, out, dx, dy, clip, f, g, scratch, nil)
 		}
 		if !dl.CachedIntersects(i, b) {
-			continue
+			return nil
 		}
-		if err := drawCommand(out, dl, i, dx, dy, clip, f, g, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+		return drawCommand(out, dl, i, dx, dy, clip, f, g, nil)
+	})
 }
 
 func compositeGroup(dl *paint.LayerDL, grp paint.Group, tile frame.Rect, dst *frame.Bitmap, dx, dy int32, clip frame.Rect, f *Fonts, g *GlyphAtlas, pool *frame.BitmapPool, ink *frame.Rect) error {

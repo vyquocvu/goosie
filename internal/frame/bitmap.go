@@ -274,6 +274,34 @@ func (b *Bitmap) FillRect(r Rect, c Color, writes *int64) {
 	}
 }
 
+func (b *Bitmap) BlitCopy(src *Bitmap, dstOrigin Point, srcRect, clip Rect, writes *int64) {
+	if src == nil || src.Empty() {
+		return
+	}
+	dr := RectAt(dstOrigin, srcRect.Size())
+	reachable := RectAt(
+		dstOrigin.Translate(-srcRect.X0, -srcRect.Y0),
+		Size{W: int32(src.W), H: int32(src.H)},
+	)
+	dr = dr.Intersection(clip).Intersection(b.Bounds()).Intersection(reachable)
+	if dr.Empty() {
+		return
+	}
+	if writes != nil {
+		*writes += int64(dr.W()) * int64(dr.H())
+	}
+	rowBytes := int(dr.W()) * 4
+	srcXBytes := (int(srcRect.X0) + (int(dr.X0) - int(dstOrigin.X))) * 4
+	dstXBytes := int(dr.X0) * 4
+	sy := int(srcRect.Y0) + (int(dr.Y0) - int(dstOrigin.Y))
+	for y := int(dr.Y0); y < int(dr.Y1); y++ {
+		dOff := y*b.Stride + dstXBytes
+		sOff := sy*src.Stride + srcXBytes
+		copy(b.RGBA[dOff:dOff+rowBytes], src.RGBA[sOff:sOff+rowBytes])
+		sy++
+	}
+}
+
 func (b *Bitmap) BlitOver(src *Bitmap, dstOrigin Point, srcRect, clip Rect, writes *int64) {
 	if src == nil || src.Empty() {
 		return

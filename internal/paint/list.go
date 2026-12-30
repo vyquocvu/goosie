@@ -229,6 +229,7 @@ func (l *List) Build(version uint64) *LayerDL {
 			dl.fixedIdx = fixedIdx
 		}
 	}
+	dl.buildRowIndex()
 	l.cmds = nil
 	l.bounds = frame.Rect{}
 	l.pending = l.pending[:0]
@@ -304,6 +305,9 @@ type LayerDL struct {
 	fixedScrollY   float32
 	baseScrollX    float32
 	baseScrollY    float32
+	rowMin         int32
+	rowBuckets     [][]int32
+	fixedTop       []int32
 }
 
 func (d *LayerDL) TranslateFixed(newScrollX, newScrollY float64) (*LayerDL, frame.Rect, bool) {
@@ -402,6 +406,9 @@ func (d *LayerDL) TranslateFixed(newScrollX, newScrollY float64) (*LayerDL, fram
 		fixedScrollY:   float32(newScrollY),
 		baseScrollX:    baseX,
 		baseScrollY:    baseY,
+		rowMin:         d.rowMin,
+		rowBuckets:     d.rowBuckets,
+		fixedTop:       d.fixedTop,
 	}, dirty, true
 }
 
@@ -576,4 +583,133 @@ func (d *LayerDL) Intersecting(r frame.Rect) []DisplayCmd {
 		return nil
 	}
 	return d.cmds[lo : hi+1 : hi+1]
+}
+
+func floorDivTile(v int32) int32 {
+	ts := int32(frame.TileSize)
+	if v >= 0 {
+		return v / ts
+	}
+	return -((-v + ts - 1) / ts)
+}
+
+func (d *LayerDL) buildRowIndex() {
+	n := len(d.cmds)
+	if n < 64 || d.bounds.Empty() {
+		return
+	}
+	minRow := floorDivTile(d.bounds.Y0)
+	maxRow := floorDivTile(d.bounds.Y1 - 1)
+	numRows := int(maxRow - minRow + 1)
+	if numRows <= 1 || numRows > 65536 {
+		return
+	}
+	var fixedMark []bool
+	if len(d.fixedIdx) > 0 {
+		fixedMark = make([]bool, n)
+		for _, idx := range d.fixedIdx {
+			if int(idx) >= 0 && int(idx) < n {
+				fixedMark[idx] = true
+			}
+		}
+	}
+	buckets := make([][]int32, numRows)
+	var fixedTop []int32
+	for i := 0; i < n; {
+		next := i + 1
+		var r frame.Rect
+		var ok bool
+		if grp, isGrp := d.GroupAt(i); isGrp {
+			r, ok = grp.Bounds, !grp.Bounds.Empty()
+			next = grp.End
+		} else if len(d.cb) == n {
+			r, ok = d.cb[i].r, d.cb[i].ok
+		} else {
+			r, ok = d.cmds[i].Bounds()
+		}
+		isFixed := false
+		if fixedMark != nil {
+			for k := i; k < next; k++ {
+				if fixedMark[k] {
+					isFixed = true
+					break
+				}
+			}
+		}
+		if isFixed || !ok {
+			fixedTop = append(fixedTop, int32(i))
+			i = next
+			continue
+		}
+		r0 := floorDivTile(r.Y0)
+		r1 := floorDivTile(r.Y1 - 1)
+		if r0 < minRow {
+			r0 = minRow
+		}
+		if r1 > maxRow {
+			r1 = maxRow
+		}
+		for row := r0; row <= r1; row++ {
+			bi := int(row - minRow)
+			buckets[bi] = append(buckets[bi], int32(i))
+		}
+		i = next
+	}
+	d.rowMin = minRow
+	d.rowBuckets = buckets
+	d.fixedTop = fixedTop
+}
+
+func (d *LayerDL) ForEachTopLevelInRect(b frame.Rect, fn func(i int) error) error {
+	if d == nil || len(d.cmds) == 0 {
+		return nil
+	}
+	if len(d.rowBuckets) > 0 && !b.Empty() {
+		r0 := floorDivTile(b.Y0)
+		r1 := floorDivTile(b.Y1 - 1)
+		if r0 == r1 {
+			var bucket []int32
+			bi := int(r0 - d.rowMin)
+			if bi >= 0 && bi < len(d.rowBuckets) {
+				bucket = d.rowBuckets[bi]
+			}
+			fixed := d.fixedTop
+			biIdx, fiIdx := 0, 0
+			for biIdx < len(bucket) && fiIdx < len(fixed) {
+				var idx int
+				if bucket[biIdx] < fixed[fiIdx] {
+					idx = int(bucket[biIdx])
+					biIdx++
+				} else {
+					idx = int(fixed[fiIdx])
+					fiIdx++
+				}
+				if err := fn(idx); err != nil {
+					return err
+				}
+			}
+			for ; biIdx < len(bucket); biIdx++ {
+				if err := fn(int(bucket[biIdx])); err != nil {
+					return err
+				}
+			}
+			for ; fiIdx < len(fixed); fiIdx++ {
+				if err := fn(int(fixed[fiIdx])); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	for i := 0; i < len(d.cmds); {
+		if err := fn(i); err != nil {
+			return err
+		}
+		if grp, ok := d.GroupAt(i); ok {
+			i = grp.End
+		} else {
+			i++
+		}
+	}
+	return nil
 }
