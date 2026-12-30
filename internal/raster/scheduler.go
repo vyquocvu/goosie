@@ -550,18 +550,48 @@ func (s *Scheduler) ring(vp frame.Viewport) int {
 	}
 	r := vp.Rect()
 	ts := s.grid.TileSize()
-	dirs := [2]frame.Point{s.dir, {X: -s.dir.X, Y: -s.dir.Y}}
+	tileBytes := s.tileBytes()
+	budgetTiles := 0
+	if tileBytes > 0 {
+		budgetTiles = int(s.grid.Stats().Budget / tileBytes)
+	}
+	// For automatic prefetch (PrefetchRows == 0), leave headroom so visible + prefetch
+	// never exceeds cache capacity and thrashes LRU. Explicit PrefetchRows > 0 is honored as-is.
+	maxPrefetch := -1
+	if s.prefs.PrefetchRows == 0 && budgetTiles > 0 {
+		headroom := maxInt(budgetTiles/8, 4)
+		maxPrefetch = budgetTiles - len(s.vis) - headroom
+		if maxPrefetch <= 0 {
+			return 0
+		}
+	}
+	trailRows := rows
+	if s.prefs.PrefetchRows == 0 && trailRows > 1 {
+		trailRows = 1
+	}
+	dirs := [2]struct {
+		d    frame.Point
+		rows int
+	}{
+		{d: s.dir, rows: rows},
+		{d: frame.Point{X: -s.dir.X, Y: -s.dir.Y}, rows: trailRows},
+	}
 	added := 0
-	for _, d := range dirs {
-		if d.X == 0 && d.Y == 0 {
+	prefTotal := 0
+	for _, entry := range dirs {
+		if (entry.d.X == 0 && entry.d.Y == 0) || entry.rows <= 0 {
 			continue
 		}
 		before := len(s.pref)
-		s.pref = s.grid.PrefetchCoords(vp, d, rows, s.pref)
+		s.pref = s.grid.PrefetchCoords(vp, entry.d, entry.rows, s.pref)
 		for _, c := range s.pref[before:] {
+			if maxPrefetch >= 0 && prefTotal >= maxPrefetch {
+				break
+			}
 			if c.Rect(ts).Intersects(r) {
 				continue
 			}
+			prefTotal++
 			if s.grid.InFlight(c) || s.grid.Failed(c) || !s.layer.Needs(c) {
 				continue
 			}
@@ -587,7 +617,12 @@ func (s *Scheduler) ringRowsFor(dir frame.Point) int {
 	if dir.Y == 0 && dir.X != 0 {
 		span = s.size.W
 	}
-	return int(span/ts) + 1
+	rows := int(span/ts) + 1
+	// Cap default prefetch depth to avoid saturating the tile cache budget.
+	if rows > 3 {
+		rows = 3
+	}
+	return rows
 }
 
 func (s *Scheduler) tileSize() int32 {

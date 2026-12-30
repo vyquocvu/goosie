@@ -75,18 +75,64 @@ func inlineContainingBlock(a *Arena, id ObjectID, obj *Object) (containingBlock,
 
 func Positioning(a *Arena, root ObjectID, viewportW, viewportH float32) {
 	icb := containingBlock{w: viewportW, h: viewportH}
-	anchors := map[string]ObjectID{}
-	anchorNodes := map[dom.NodeID]ObjectID{}
+	a.StickyObjects = a.StickyObjects[:0]
+	a.HasAnchorPos = false
+	hasAnchors := false
 	for i := range a.Objects {
-		obj := &a.Objects[i]
-		if obj.Node != nil && obj.Style != nil {
-			anchorNodes[obj.Node.ID] = ObjectID(i)
+		st := a.Objects[i].Style
+		if st == nil {
+			continue
 		}
-		if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.Rare != nil && obj.Style.Rare.AnchorName != "" {
-			anchors[obj.Style.Rare.AnchorName] = ObjectID(i)
+		if st.PositionAnchorNodeID != 0 || (st.Rare != nil && st.Rare.PositionAnchor != "" && st.Rare.PositionAnchor != "auto") {
+			a.HasAnchorPos = true
+			hasAnchors = true
+		}
+		if !hasAnchors && st.Rare != nil && st.Rare.AnchorName != "" {
+			hasAnchors = true
+		}
+	}
+	var anchors map[string]ObjectID
+	var anchorNodes map[dom.NodeID]ObjectID
+	if hasAnchors {
+		anchors = map[string]ObjectID{}
+		anchorNodes = map[dom.NodeID]ObjectID{}
+		for i := range a.Objects {
+			obj := &a.Objects[i]
+			if obj.Node != nil && obj.Style != nil {
+				anchorNodes[obj.Node.ID] = ObjectID(i)
+			}
+			if obj.Node != nil && obj.Node.Element() && obj.Style != nil && obj.Style.Rare != nil && obj.Style.Rare.AnchorName != "" {
+				anchors[obj.Style.Rare.AnchorName] = ObjectID(i)
+			}
 		}
 	}
 	positionSubtree(a, root, icb, icb, icb, anchors, anchorNodes, nil)
+}
+
+func UpdateStickyPositions(a *Arena, viewportW, viewportH float32) {
+	if a == nil || len(a.StickyObjects) == 0 {
+		return
+	}
+	icb := containingBlock{w: viewportW, h: viewportH}
+	for _, id := range a.StickyObjects {
+		obj := a.Get(id)
+		if obj == nil || obj.Style == nil || obj.Style.Display == style.DisplayNone || obj.Style.Position != style.PositionSticky {
+			continue
+		}
+		if obj.posShiftX != 0 || obj.posShiftY != 0 {
+			shiftSubtree(a, id, -obj.posShiftX, -obj.posShiftY)
+			obj = a.Get(id)
+			obj.posShiftX, obj.posShiftY = 0, 0
+		}
+		obj.StaticX, obj.StaticY = obj.X, obj.Y
+		dx, dy := stickyShift(a, id, obj, icb)
+		obj = a.Get(id)
+		if dx != 0 || dy != 0 {
+			shiftSubtree(a, id, dx, dy)
+			obj = a.Get(id)
+		}
+		obj.posShiftX, obj.posShiftY = dx, dy
+	}
 }
 
 func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, anchors map[string]ObjectID, anchorNodes map[dom.NodeID]ObjectID, parent *Object) {
@@ -139,6 +185,7 @@ func positionSubtree(a *Arena, id ObjectID, cb, icb, fixedCB containingBlock, an
 				obj.posShiftX, obj.posShiftY = 0, 0
 			}
 			a.HasViewportDependentPos = true
+			a.StickyObjects = append(a.StickyObjects, id)
 			obj.StaticX, obj.StaticY = obj.X, obj.Y
 			dx, dy := stickyShift(a, id, obj, icb)
 			obj = a.Get(id)

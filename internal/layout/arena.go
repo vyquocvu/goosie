@@ -246,6 +246,8 @@ type Arena struct {
 	RootScrollY float32
 
 	HasViewportDependentPos bool
+	HasAnchorPos            bool
+	StickyObjects           []ObjectID
 
 	MeasurePctSet bool
 	MeasurePctW   float32
@@ -376,6 +378,8 @@ func (a *Arena) ResetForRebuild(objCap, nodeCap int) {
 	a.RootScrollX = 0
 	a.RootScrollY = 0
 	a.HasViewportDependentPos = false
+	a.HasAnchorPos = false
+	a.StickyObjects = a.StickyObjects[:0]
 	a.MeasurePctSet = false
 	a.MeasurePctW = 0
 	a.MeasurePctH = 0

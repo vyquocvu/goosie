@@ -495,12 +495,23 @@ func (s *Session) refreshLayoutForCSSOMRead() {
 	scriptImgsPending := s.drainScriptImages()
 	_ = s.flushCSSOMStyles(false)
 	s.opMu.Lock()
+	scrollChanged := false
 	if s.jsRT != nil && s.Arena != nil && s.Arena.HasViewportDependentPos {
 		if float32(s.jsRT.WindowScrollX()) != s.Arena.RootScrollX || float32(s.jsRT.WindowScrollY()) != s.Arena.RootScrollY {
-			s.layoutDirty.Store(true)
+			scrollChanged = true
 		}
 	}
 	pending := scriptImgsPending || s.layoutDirty.Load() || s.styleDirty.Load() || s.focusStylePending || (s.Doc != nil && s.Doc.FullStyleDirty) || (s.Doc != nil && s.Arena != nil && s.Doc.TreeSeq() != s.arenaTreeSeq)
+	if !pending && scrollChanged {
+		s.applyScrollInfo(s.Arena)
+		if s.Arena.HasAnchorPos {
+			layout.Positioning(s.Arena, layout.ObjectID(1), s.viewportW, s.viewportH)
+		} else if len(s.Arena.StickyObjects) > 0 {
+			layout.UpdateStickyPositions(s.Arena, s.viewportW, s.viewportH)
+		}
+		s.opMu.Unlock()
+		return
+	}
 	s.opMu.Unlock()
 	if !pending {
 		return

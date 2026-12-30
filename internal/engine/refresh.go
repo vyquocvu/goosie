@@ -156,8 +156,12 @@ func (s *Session) Refresh(plan Plan, authorCSS []string, viewportW float32) bool
 		oldX, oldY := s.Arena.RootScrollX, s.Arena.RootScrollY
 		s.applyScrollInfo(s.Arena)
 		changed := s.Arena.RootScrollX != oldX || s.Arena.RootScrollY != oldY
-		if changed && arenaNeedsScrollPositioning(s.Arena) {
-			layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
+		if changed {
+			if s.Arena.HasAnchorPos {
+				layout.Positioning(s.Arena, layout.ObjectID(1), viewportW, s.viewportH)
+			} else if len(s.Arena.StickyObjects) > 0 {
+				layout.UpdateStickyPositions(s.Arena, viewportW, s.viewportH)
+			}
 		}
 		return changed
 	}
