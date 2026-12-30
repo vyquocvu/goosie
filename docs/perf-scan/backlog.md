@@ -302,3 +302,35 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Kết quả (`artifacts/perf-scan/after-perf037/`):
   - **`Trang_Chính`**: **`2.92s`** (`< 3s`!), RSS **`442 MB`** (`< 600 MB`!), **`stderr: ""`** — **đạt toàn bộ mục tiêu M0** (**-79.7% / nhanh 4.9×** so với baseline `14.41s`).
   - **`Việt_Nam` `alloc_space`**: **`5,029 MB → 4,847.25 MB`** (lần đầu xuống dưới **5 GB**, tổng giảm **-70.8% / -11.76 GB** so với `16,610 MB`); `computeStyle` giảm `957 MB → 823 MB`, live heap `inuse_space` giảm **`394 MB → 354 MB`**, RSS **`1,328 MB`**, wall **`16.00s`**, `stderr: ""`.
+
+### PERF-038 — BlitCopy cho nền opaque, ShiftY một lần copy, row-bucket cho rasterizeTile (commit `bd8c018d`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/frame/bitmap.go` (`Bitmap.BlitCopy`); `internal/surface/composer.go` (`Composer.Compose`/`ShiftY`); `internal/paint/list.go` (`LayerDL.buildRowIndex`/`ForEachTopLevelInRect`); `internal/raster/tile.go` (`rasterizeTile`).
+- Kết quả (M1 Pro, 1440×900 DPR 2): `BenchmarkM3WarmScroll` **`1.696 → 1.19 ms/op`** (0 B/op, 0 allocs/op giữ nguyên); `BenchmarkScrollRealDoc_FixedStickyObserver` **`2.454 → 1.78 ms/frame`**; `BenchmarkScrollWarmOscillation` **`3.168 → 1.79 ms/frame`**. Throttle AX 150ms đi cùng patch series bị revert vì làm stale toạ độ accessibility (`TestWheelProjectsAccessibilityByFirstScrolledFrame`).
+
+### PERF-039 — Vẽ lệnh viewport-fixed dạng compose overlay thay vì nằm trong page tile (commit `d1ddf4c2`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/paint/list.go` (`LayerDL.FixedOverlayEligible`/`IsFixedIndex`/`FixedScrollDev`/`OnlyFixedMoved`); `internal/raster/pool.go` (`Job.SkipFixed`, `Pool.SetTextAssets`); `internal/raster/scheduler.go` (`applyPendingUpdate` bỏ invalidate khi chỉ fixed di chuyển, `ComposeInto` vẽ overlay lên backing); `cmd/goosie/presentation.go` (`scrollFixedTab` nhánh tab inactive).
+- Cách sửa: tile trang không raster lệnh fixed nữa; scheduler vẽ chúng thẳng lên backing ở toạ độ viewport suy từ `fixedScroll` của DL (không phụ thuộc offset frame hiện tại — tránh lag 1 frame). Điều kiện đủ điều kiện: không nằm trong group, không blend/filter/ring/mask, không `hasFixedBG`; thiếu text assets thì về hành vi cũ.
+- Kết quả: `BenchmarkScrollWarmOscillation` **`15.4 tiles/frame, 1.16 evict/frame → 0, 0`**, **`1.79 → 1.57 ms/frame`**; `BenchmarkScrollRealDoc_FixedStickyObserver` **`16.6 → 5.6 tiles/frame`** (chỉ nội dung mới), **`1.78 → 1.70 ms/frame`**, `0 layout_builds` giữ nguyên. Test pixel regression `TestPerf_FixedHeaderOverlayStaysPinnedWithoutGhost`.
+
+### PERF-040 — Fast-path scroll-container cho `ancestorScrollOffset` (commit `efab3193`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/js/cssom_view.go` (`ancestorScrollOffset` → `isScrollContainerNode`); `internal/js/computed_style.go` (`ScrollContainerFunc`); `internal/engine/computed_values.go` (`Session.staticScrollContainer` dùng `ComputedStyle.ScrollContainer()` sau refresh).
+- Bằng chứng trước: mỗi IO entry × mỗi frame materialize full style map cho `<html>`/ancestor đã scroll chỉ để đọc `overflow`.
+- Kết quả: `BenchmarkScrollWarmOscillation` allocs **`940 → 361/op`**, B/op **`436K → 264K`**, **`1.57 → 1.44 ms/frame`**; live RealDoc allocs **`912 → 317/op`**.
+
+### PERF-041 — Tái sử dụng slab AX đã shift qua các frame cuộn (commit `9d842543`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/browser/ax_shift.go` (`AXShifter.Shift`/`shiftAXInPlace`); `internal/engine/accessibility_entry.go` (`AccessibilityGeneration`, tăng mỗi lần rebuild); `cmd/goosie/presentation.go` (`framePath.shiftedAX`).
+- Cách sửa: cache slab đã shift theo generation của cây nguồn; khi chỉ offset đổi thì cộng delta toạ độ tại chỗ, không copy lại toàn cây. Trường hợp offset 0 vẫn trả cây nguồn nguyên vẹn (force copy khi bắt đầu shift để không mutate cache của engine).
+- Kết quả: `BenchmarkScrollWarmOscillation` B/op **`264K → 92K`**; live RealDoc B/op **`445K → 265K`**; `TestWheelProjectsAccessibilityByFirstScrolledFrame` xanh.
+
+### Hoàn cảnh cuối (2026-12-31, HEAD `9d842543` + docs này, M1 Pro)
+- `BenchmarkM3WarmScroll`: **~1.19 ms/op, 0 B/op, 0 allocs/op** — đạt mục tiêu #2.
+- `BenchmarkScrollWarmOscillation`: **1.42 ms/frame, 0 tiles/frame, 0 evict/frame** — đạt mục tiêu #3.
+- `BenchmarkScrollRealDoc_FixedStickyObserver`: **1.50 ms/frame, 0 layout_builds**, style resolves 0 (test), deferred 0 (test tile-cache) — đạt mục tiêu #4.
+- `BenchmarkLiveURLScroll` (Trang Chính, 300x): **~7.0 ms/frame**, `5.0 tiles/frame`, `16 layout_builds`/300 frames, ~34k allocs/op — dưới ngưỡng 8ms ở lần chạy dài nhưng JS của trang thật vẫn mutate DOM khi cuộn (incremental layout PERF-002 còn đó) và alloc/frame còn cao; ở 120x đo được 13.8ms vì JS chưa settle.
+- Binary tươi load Trang Chính (1440×900 DPR 2, headless): **4.33s wall, 2.14s user CPU, RSS 459 MB**, PNG đầy đủ nội dung.
+- CPU cuộn tương tác thật trên macOS (#1: <40%, 0 dropped vsync) **chưa đo trực tiếp** — binary không có chế độ tự cuộn; các bench trên là proxy.
+- Hai test fail có sẵn từ trước các commit này (đã verify trên cây sạch `d1ddf4c2`): `TestTextareaLiveValuePaintsWithoutChangingDefaultText`, `TestScrollendFromIframeWindowReachesChildDocument`.
