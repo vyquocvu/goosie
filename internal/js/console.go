@@ -67,6 +67,21 @@ func (r *Runtime) newConsole() *goja.Object {
 	_ = console.Set("error", makeLogFn("error"))
 	_ = console.Set("info", makeLogFn("info"))
 	_ = console.Set("debug", makeLogFn("debug"))
+	_ = console.Set("assert", func(args ...goja.Value) {
+		if len(args) > 0 && args[0] != nil && args[0].ToBoolean() {
+			return
+		}
+		msg := "Assertion failed"
+		if len(args) > 1 {
+			parts := make([]string, len(args)-1)
+			for i, arg := range args[1:] {
+				parts[i] = formatConsoleArg(arg)
+			}
+			msg = "Assertion failed: " + strings.Join(parts, " ")
+		}
+		r.recordConsole("error", msg)
+		fmt.Fprintln(w, msg)
+	})
 	_ = console.Set("clear", func() {
 		r.ClearConsoleLogs()
 	})
