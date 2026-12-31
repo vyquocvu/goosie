@@ -376,6 +376,12 @@ func canonicalSelectorAtoms(selector string) string {
 			compoundStart = false
 			continue
 		}
+		if ch == '*' && compoundStart && i+1 < len(selector) {
+			next := selector[i+1]
+			if next == ':' || next == '.' || next == '#' || next == '[' {
+				continue
+			}
+		}
 		if ch == ' ' || ch == '>' || ch == '+' || ch == '~' || ch == '(' {
 			compoundStart = true
 		} else if ch != ')' {

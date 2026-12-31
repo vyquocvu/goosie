@@ -36,8 +36,25 @@ func (r *Runtime) installLabelInterface(proto *goja.Object) {
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
+func (r *Runtime) walkNodeTreeScope(node *dom.Node, fn func(*dom.Node) bool) {
+	if node == nil || fn == nil {
+		return
+	}
+	if sr := r.shadowRootContainingNode(node); sr != nil {
+		for child := sr.FirstChild; child != nil; child = child.NextSibling {
+			if !child.Walk(fn) {
+				return
+			}
+		}
+		return
+	}
+	if node.Doc != nil {
+		node.Doc.Node.Walk(fn)
+	}
+}
+
 func (r *Runtime) labelControl(label *dom.Node) *dom.Node {
-	if label == nil || label.Data != "label" || label.Doc == nil {
+	if label == nil || label.Data != "label" {
 		return nil
 	}
 	if id, hasFor := nullNamespaceAttribute(label, "for"); hasFor {
@@ -45,7 +62,7 @@ func (r *Runtime) labelControl(label *dom.Node) *dom.Node {
 			return nil
 		}
 		var target *dom.Node
-		label.Doc.Node.Walk(func(node *dom.Node) bool {
+		r.walkNodeTreeScope(label, func(node *dom.Node) bool {
 			if node.Element() && node.GetAttribute("id") == id {
 				target = node
 				return false

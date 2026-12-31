@@ -97,7 +97,7 @@ func (r *Runtime) installInputInterface(p *goja.Object) {
 				return nil
 			}
 			var labels []*dom.Node
-			node.Doc.Node.Walk(func(candidate *dom.Node) bool {
+			r.walkNodeTreeScope(node, func(candidate *dom.Node) bool {
 				if candidate.Data == "label" && r.labelControl(candidate) == node {
 					labels = append(labels, candidate)
 				}
@@ -460,7 +460,7 @@ func (r *Runtime) installOutputInterface(p *goja.Object) {
 				return nil
 			}
 			var labels []*dom.Node
-			node.Doc.Node.Walk(func(candidate *dom.Node) bool {
+			r.walkNodeTreeScope(node, func(candidate *dom.Node) bool {
 				if candidate.Data == "label" && r.labelControl(candidate) == node {
 					labels = append(labels, candidate)
 				}

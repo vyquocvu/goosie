@@ -425,6 +425,9 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 		}
 
 		if combinator != 0 && len(current.Conditions) > 0 {
+			if lastPseudoElement != "" {
+				ok = false
+			}
 			parts = append(parts, current)
 			current = SelectorPart{Combinator: combinator}
 			lastPseudoElement = ""
@@ -459,7 +462,7 @@ func parseSelector(s string, b *selBudget) (Selector, bool) {
 				ok = false
 			}
 		}
-		if lastPseudoElement != "" && strings.HasPrefix(lastPseudoElement, "-webkit-") && cond.Type == CondPseudoElement {
+		if lastPseudoElement != "" && (strings.HasPrefix(lastPseudoElement, "-webkit-") || lastPseudoElement == "slotted" || (b != nil && b.strict && lastPseudoElement != "part")) && cond.Type == CondPseudoElement {
 			ok = false
 		}
 		if cond.Type == CondPseudoElement {
