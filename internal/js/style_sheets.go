@@ -116,7 +116,8 @@ func (r *Runtime) setupCSSRuleProtos() {
 	r.cssRuleProto = r.vm.NewObject()
 	for name, value := range map[string]int{
 		"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
-		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
+		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+		"NAMESPACE_RULE": 10, "FONT_FEATURE_VALUES_RULE": 14,
 	} {
 		_ = r.cssRuleProto.DefineDataProperty(name, r.vm.ToValue(value), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	}
@@ -182,6 +183,8 @@ func (r *Runtime) setupCSSRuleAccessors() {
 			return r.vm.ToValue(3)
 		} else if ok && rule.FeatureValuesRule != nil {
 			return r.vm.ToValue(14)
+		} else if ok && isNamespaceCSSRule(rule) {
+			return r.vm.ToValue(10)
 		}
 		return r.vm.ToValue(1)
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -728,7 +731,8 @@ func (r *Runtime) setupCSSConstructors() {
 	if ctor := r.ifaceCtors["CSSRule"]; ctor != nil {
 		for name, value := range map[string]int{
 			"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
-			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "FONT_FEATURE_VALUES_RULE": 14,
+			"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,
+			"NAMESPACE_RULE": 10, "FONT_FEATURE_VALUES_RULE": 14,
 		} {
 			_ = ctor.DefineDataProperty(name, r.vm.ToValue(value), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}

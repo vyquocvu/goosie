@@ -824,6 +824,13 @@ func isHexDigit(c byte) bool {
 }
 
 func cssRuleStyleText(rule css.Rule) string {
+	if isNamespaceCSSRule(rule) {
+		prefix, uri := parseCSSNamespaceAtRule(rule.AtRule)
+		if prefix != "" {
+			return `@namespace ` + prefix + ` url("` + uri + `");`
+		}
+		return `@namespace url("` + uri + `");`
+	}
 	if rule.Media != nil {
 		head := "@media"
 		if rule.Media.Condition != "" {

@@ -34,6 +34,12 @@ func (r *Runtime) wrapCSSRuleAtPath(view *cachedCSSRules, path []int) *goja.Obje
 	} else if rule, ok := info.rule(); ok && rule.FeatureValues != nil || ok && rule.FeatureValuesRule != nil {
 		_ = obj.SetPrototype(r.cssFontFeatureValuesRuleProto)
 		r.installFontFeatureValueMaps(obj, rule)
+	} else if rule, ok := info.rule(); ok && isNamespaceCSSRule(rule) {
+		_ = obj.SetPrototype(r.cssRuleProto)
+		prefix, uri := parseCSSNamespaceAtRule(rule.AtRule)
+		_ = obj.Set("prefix", prefix)
+		_ = obj.Set("namespaceURI", uri)
+		_ = obj.DefineDataPropertySymbol(goja.SymToStringTag, r.vm.ToValue("CSSNamespaceRule"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	} else if rule, ok := info.rule(); ok && rule.FontPalette != nil {
 		_ = obj.SetPrototype(r.cssFontPaletteValuesRuleProto)
 	} else if rule, ok := info.rule(); ok && isFontFaceCSSRule(rule) {
@@ -198,6 +204,36 @@ func (r *Runtime) setCSSStyleRuleSelector(this goja.Value, value string) {
 	info.view.effective = text
 	info.view.parsed = cssRulesForCSSOM(text)
 	r.notifyCSSOMChange(info.view)
+}
+
+func isNamespaceCSSRule(rule css.Rule) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(rule.AtRule)), "@namespace ")
+}
+
+func parseCSSNamespaceAtRule(atRule string) (string, string) {
+	s := strings.TrimSpace(atRule)
+	if len(s) < 11 || !strings.EqualFold(s[:10], "@namespace") {
+		return "", ""
+	}
+	s = strings.TrimSpace(s[10:])
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return "", ""
+	}
+	prefix := ""
+	rawURI := fields[0]
+	if len(fields) >= 2 {
+		prefix = fields[0]
+		rawURI = strings.Join(fields[1:], " ")
+	}
+	rawURI = strings.TrimSpace(rawURI)
+	if len(rawURI) >= 5 && strings.EqualFold(rawURI[:4], "url(") && strings.HasSuffix(rawURI, ")") {
+		rawURI = strings.TrimSpace(rawURI[4 : len(rawURI)-1])
+	}
+	if len(rawURI) >= 2 && ((rawURI[0] == '"' && rawURI[len(rawURI)-1] == '"') || (rawURI[0] == '\'' && rawURI[len(rawURI)-1] == '\'')) {
+		rawURI = rawURI[1 : len(rawURI)-1]
+	}
+	return prefix, rawURI
 }
 
 func cssRuleSelectorText(rule css.Rule) string {
