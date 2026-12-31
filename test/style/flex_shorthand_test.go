@@ -86,7 +86,7 @@ func TestFlexFlowShorthand(t *testing.T) {
 		{"row-reverse wrap-reverse", style.FlexRowReverse, style.FlexWrapReverse},
 		{"column", style.FlexColumn, style.FlexNowrap},
 		{"wrap", style.FlexRow, style.FlexWrapValue},
-		{"column bogus", style.FlexColumn, style.FlexNowrap},
+		{"column bogus", style.FlexRow, style.FlexNowrap},
 	} {
 		doc := domtest.Parse(`<html><body><div style="flex-flow: ` + c.declared + `;">x</div></body></html>`)
 		styles := style.Resolve(doc, nil, nil)

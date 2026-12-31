@@ -566,7 +566,8 @@ func (r *Runtime) setupDOMException() {
 			SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14,
 			InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18,
 			NetworkError: 19, AbortError: 20, URLMismatchError: 21,
-			TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25
+			TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25,
+			QuotaExceededError: 22
 		};
 		var constants = {
 			INDEX_SIZE_ERR: 1, HIERARCHY_REQUEST_ERR: 3, WRONG_DOCUMENT_ERR: 4,

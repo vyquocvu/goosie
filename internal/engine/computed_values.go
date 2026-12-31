@@ -89,7 +89,11 @@ func (s *Session) computedStyleOnlyValues(n *dom.Node) map[string]string {
 	if display, applied := s.inFlightStyle(n.ID, cs, now); applied {
 		cs = display
 	}
-	return styleValuesFrom(cs, 0, 0, false)
+	values := styleValuesFrom(cs, 0, 0, false)
+	if values != nil {
+		values["-webkit-user-modify"] = computedUserModify(n)
+	}
+	return values
 }
 
 func (s *Session) computedStyleValues(n *dom.Node) map[string]string {

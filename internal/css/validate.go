@@ -1198,6 +1198,9 @@ func isLengthUnitName(unit string) bool {
 
 func ValidateDeclaration(prop, value string) (canonical string, handled bool, ok bool) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
+	if strings.HasPrefix(prop, "webkit-") {
+		prop = "-" + prop
+	}
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return "", true, false

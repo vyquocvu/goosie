@@ -34,7 +34,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			i, err := strconv.Atoi(call.Arguments[0].String())
+			i, err := strconv.Atoi(s.runtime.jsToString(call.Arguments[0]))
 			names := inlineStylePropertyNames(s.node)
 			if err != nil || i < 0 || i >= len(names) {
 				return s.runtime.vm.ToValue("")
@@ -46,7 +46,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			name := normalizeInlineProperty(call.Arguments[0].String())
+			name := normalizeInlineProperty(s.runtime.jsToString(call.Arguments[0]))
 			if value, ok := inlineShorthandValue(s.node, name); ok {
 				return s.runtime.vm.ToValue(value)
 			}
@@ -78,7 +78,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			return s.runtime.vm.ToValue(inlineProperty(s.node, call.Arguments[0].String()).priority)
+			return s.runtime.vm.ToValue(inlineProperty(s.node, s.runtime.jsToString(call.Arguments[0])).priority)
 		})
 	case "setProperty":
 		return s.runtime.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -87,9 +87,9 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			}
 			priority := ""
 			if len(call.Arguments) > 2 {
-				priority = call.Arguments[2].String()
+				priority = s.runtime.jsToString(call.Arguments[2])
 			}
-			s.setProperty(call.Arguments[0].String(), call.Arguments[1].String(), priority)
+			s.setProperty(s.runtime.jsToString(call.Arguments[0]), s.runtime.jsToString(call.Arguments[1]), priority)
 			return goja.Undefined()
 		})
 	case "removeProperty":
@@ -97,7 +97,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 			if len(call.Arguments) == 0 {
 				return s.runtime.vm.ToValue("")
 			}
-			name := normalizeInlineProperty(call.Arguments[0].String())
+			name := normalizeInlineProperty(s.runtime.jsToString(call.Arguments[0]))
 			previous := inlineProperty(s.node, name).value
 			s.replaceProperty(name, "", "", true)
 			return s.runtime.vm.ToValue(specifiedColorReadback(previous))
@@ -148,7 +148,7 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	if s == nil || s.runtime == nil || s.node == nil || value == nil {
 		return false
 	}
-	text := value.String()
+	text := s.runtime.jsToString(value)
 	if key == "cssText" {
 		s.runtime.setInlineStyleText(s.node, text)
 		return true
@@ -332,6 +332,22 @@ func (s *inlineStyleDeclaration) quirksLengthValue(name, value string) string {
 	if trimmed == "" || trimmed == "0" {
 		return value
 	}
+	fields := strings.Fields(trimmed)
+	if len(fields) > 1 {
+		converted := make([]string, len(fields))
+		changed := false
+		for i, field := range fields {
+			converted[i] = field
+			if _, unit, ok := cssNumberUnit(field); ok && unit == "" {
+				converted[i] = field + "px"
+				changed = true
+			}
+		}
+		if changed {
+			return strings.Join(converted, " ")
+		}
+		return value
+	}
 	if _, unit, ok := cssNumberUnit(trimmed); ok && unit == "" {
 		return trimmed + "px"
 	}
@@ -340,8 +356,8 @@ func (s *inlineStyleDeclaration) quirksLengthValue(name, value string) string {
 
 func quirksUnitlessLengthProperty(name string) bool {
 	switch name {
-	case "padding-top", "padding-right", "padding-bottom", "padding-left",
-		"margin-top", "margin-right", "margin-bottom", "margin-left",
+	case "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+		"margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
 		"width", "height", "min-width", "min-height", "max-width", "max-height",
 		"top", "right", "bottom", "left",
 		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
@@ -611,9 +627,13 @@ func normalizeInlineProperty(name string) string {
 		return alias
 	}
 	if strings.HasPrefix(lower, "webkit-") {
+		if alias, ok := webkitLegacyNameAliases[lower]; ok {
+			return alias
+		}
 		if alias, ok := webkitLegacyNameAliases["-"+lower]; ok {
 			return alias
 		}
+		return "-" + lower
 	}
 	return lower
 }
@@ -637,6 +657,11 @@ var webkitLegacyNameAliases = map[string]string{
 	"-webkit-transform":                  "transform",
 	"-webkit-transform-origin":           "transform-origin",
 	"-webkit-transform-style":            "transform-style",
+	"-webkit-border-radius":              "border-radius",
+	"-webkit-border-top-left-radius":     "border-top-left-radius",
+	"-webkit-border-top-right-radius":    "border-top-right-radius",
+	"-webkit-border-bottom-right-radius": "border-bottom-right-radius",
+	"-webkit-border-bottom-left-radius":  "border-bottom-left-radius",
 	"-webkit-animation":                  "animation",
 	"-webkit-animation-name":             "animation-name",
 	"-webkit-animation-duration":         "animation-duration",

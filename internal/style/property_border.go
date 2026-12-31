@@ -311,15 +311,15 @@ func applyMarginBorderProperty(cs *ComputedStyle, prop, value string, parsed css
 		cs.BorderLeftWidth = w
 		cs.BorderLeftStyle = s
 		cs.BorderLeftColor = c
-	case "border-radius":
+	case "border-radius", "-webkit-border-radius":
 		parseBorderRadius(cs, value)
-	case "border-top-left-radius":
+	case "border-top-left-radius", "-webkit-border-top-left-radius":
 		parseCornerRadius(cs, &cs.BorderRadius[0], &cs.BorderRadiusPct[0], value)
-	case "border-top-right-radius":
+	case "border-top-right-radius", "-webkit-border-top-right-radius":
 		parseCornerRadius(cs, &cs.BorderRadius[1], &cs.BorderRadiusPct[1], value)
-	case "border-bottom-right-radius":
+	case "border-bottom-right-radius", "-webkit-border-bottom-right-radius":
 		parseCornerRadius(cs, &cs.BorderRadius[2], &cs.BorderRadiusPct[2], value)
-	case "border-bottom-left-radius":
+	case "border-bottom-left-radius", "-webkit-border-bottom-left-radius":
 		parseCornerRadius(cs, &cs.BorderRadius[3], &cs.BorderRadiusPct[3], value)
 	case "border-start-start-radius":
 		if cs.Direction == "rtl" {
