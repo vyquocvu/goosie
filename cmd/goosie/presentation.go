@@ -343,6 +343,9 @@ func (f *framePath) scrollFixedTab(tab *tabs.Tab) bool {
 	if !ok || curDL == nil {
 		return false
 	}
+	if f.sched.FixedOverlayActive(curDL) {
+		return true
+	}
 	sx, sy := sess.ViewportScroll()
 	nextDL, dirty, translated := curDL.TranslateFixed(sx, sy)
 	if !translated {

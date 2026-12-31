@@ -229,7 +229,7 @@ func (h *scrollHarness) step(deltaY int32) {
 
 	if h.sess.HasViewportDependentPositioning() {
 		curDL, _ := h.lyr.ContentSnapshot().(*paint.LayerDL)
-		if curDL != nil {
+		if curDL != nil && !h.sched.FixedOverlayActive(curDL) {
 			sx, sy := h.sess.ViewportScroll()
 			nextDL, dirty, translated := curDL.TranslateFixed(sx, sy)
 			if translated && nextDL != curDL {
