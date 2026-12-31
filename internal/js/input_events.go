@@ -302,6 +302,7 @@ func (e *inputEventCtorEnv) setupBasicEventConstructors() {
 				_ = obj.Set("type", typ)
 				_ = obj.Set("bubbles", bubbles)
 				_ = obj.Set("cancelable", cancelable)
+				_ = obj.Set("composed", e.readBool(init, "composed"))
 				_ = obj.Set("isTrusted", false)
 				_ = obj.Set("defaultPrevented", false)
 				_ = obj.Set("target", goja.Null())
@@ -401,7 +402,6 @@ func (e *inputEventCtorEnv) setupBasicEventConstructors() {
 					_ = obj.Set("__propagationStopped", true)
 					_ = obj.Set("__immediateStopped", true)
 				})
-				_ = obj.Set("composedPath", func() goja.Value { return e.r.vm.NewArray() })
 				_ = obj.Set("__composedPath", e.r.vm.NewArray())
 				return obj
 			})).(*goja.Object)
@@ -683,6 +683,7 @@ func (e *inputEventCtorEnv) setupKeyboardEventConstructors() {
 		_ = obj.Set("type", typ)
 		_ = obj.Set("bubbles", bubbles)
 		_ = obj.Set("cancelable", cancelable)
+		_ = obj.Set("composed", e.readBool(init, "composed"))
 		_ = obj.Set("defaultPrevented", false)
 		e.setIsTrusted(obj, false)
 		_ = obj.Set("__dispatching", false)
@@ -740,7 +741,6 @@ func (e *inputEventCtorEnv) setupKeyboardEventConstructors() {
 		_ = obj.Set("preventDefault", func() { _ = obj.Set("defaultPrevented", true) })
 		_ = obj.Set("stopPropagation", func() {})
 		_ = obj.Set("stopImmediatePropagation", func() {})
-		_ = obj.Set("composedPath", func(goja.FunctionCall) goja.Value { return e.r.vm.NewArray() })
 		return obj
 	})))
 	_ = e.r.vm.Set("PointerEvent", e.r.nameConstructor("PointerEvent", e.r.vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
@@ -757,6 +757,7 @@ func (e *inputEventCtorEnv) setupKeyboardEventConstructors() {
 		_ = obj.Set("type", typ)
 		_ = obj.Set("bubbles", bubbles)
 		_ = obj.Set("cancelable", cancelable)
+		_ = obj.Set("composed", e.readBool(init, "composed"))
 		_ = obj.Set("defaultPrevented", false)
 		_ = obj.Set("isTrusted", false)
 		_ = obj.Set("__goosieEvent", true)
@@ -791,7 +792,6 @@ func (e *inputEventCtorEnv) setupKeyboardEventConstructors() {
 		})
 		_ = obj.Set("stopPropagation", func() {})
 		_ = obj.Set("stopImmediatePropagation", func() {})
-		_ = obj.Set("composedPath", func(goja.FunctionCall) goja.Value { return e.r.vm.NewArray() })
 		return obj
 	})))
 	if pointer, ok := e.r.vm.Get("PointerEvent").(*goja.Object); ok {
@@ -948,6 +948,7 @@ func (e *inputEventCtorEnv) setupRemainingEventConstructors() {
 		_ = obj.Set("type", typ)
 		_ = obj.Set("bubbles", bubbles)
 		_ = obj.Set("cancelable", cancelable)
+		_ = obj.Set("composed", e.readBool(init, "composed"))
 		_ = obj.Set("defaultPrevented", false)
 		e.setIsTrusted(obj, false)
 		_ = obj.Set("__dispatching", false)
@@ -1008,6 +1009,7 @@ func (e *inputEventCtorEnv) setupRemainingEventConstructors() {
 		_ = obj.Set("type", typ)
 		_ = obj.Set("bubbles", bubbles)
 		_ = obj.Set("cancelable", cancelable)
+		_ = obj.Set("composed", e.readBool(init, "composed"))
 		_ = obj.Set("defaultPrevented", false)
 		e.setIsTrusted(obj, false)
 		_ = obj.Set("__dispatching", false)
@@ -1291,6 +1293,16 @@ func (e *inputEventCtorEnv) setupRemainingEventConstructors() {
 	})))
 	_, _ = e.r.vm.RunString(`
 		Object.defineProperty(Event.prototype, Symbol.toStringTag, { value: "Event", configurable: true });
+		Object.defineProperty(Event.prototype, "composedPath", {
+			value: function() {
+				if (!this.__dispatching) return [];
+				const path = this.__composedPath;
+				if (!path) return [];
+				return Array.from(path);
+			},
+			writable: true,
+			configurable: true
+		});
 		for (const name of ["UIEvent", "FocusEvent", "MouseEvent", "WheelEvent", "PointerEvent", "ProgressEvent", "KeyboardEvent", "InputEvent", "ClipboardEvent", "CompositionEvent", "ErrorEvent", "SubmitEvent", "ToggleEvent", "FormDataEvent", "MessageEvent"]) {
 			Object.setPrototypeOf(globalThis[name].prototype, Event.prototype);
 			Object.defineProperty(globalThis[name].prototype, Symbol.toStringTag, { value: name, configurable: true });

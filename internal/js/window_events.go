@@ -444,17 +444,10 @@ func (r *Runtime) dispatchWithWindowStep(target *dom.Node, ev *dom.Event) bool {
 	if target == nil {
 		return true
 	}
-	path := dom.EventPath(target)
-	if !ev.Composed() {
-		if sr := r.shadowRootContainingNode(target); sr != nil {
-			for i, current := range path {
-				if current == sr.Host {
-					path = path[:i]
-					break
-				}
-			}
-		}
+	if steps, hasShadow := r.buildShadowEventPath(target, ev.Composed()); hasShadow {
+		return r.dispatchWithShadowPath(target, ev, steps)
 	}
+	path := dom.EventPath(target)
 	return r.dispatchWithEventPath(target, ev, path)
 }
 

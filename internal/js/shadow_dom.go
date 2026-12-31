@@ -592,7 +592,14 @@ func (r *Runtime) shadowRootObjectFor(sr *dom.ShadowRoot) *goja.Object {
 }
 
 func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
-	if r == nil || sr == nil || sr.Host == nil || ev == nil || !ev.Bubbles() {
+	if ev == nil || !ev.Bubbles() {
+		return
+	}
+	r.fireShadowRootEventPhase(sr, ev, false, dom.BubblingPhase)
+}
+
+func (r *Runtime) fireShadowRootEventPhase(sr *dom.ShadowRoot, ev *dom.Event, capture bool, phase dom.EventPhase) {
+	if r == nil || sr == nil || sr.Host == nil || ev == nil {
 		return
 	}
 	root := r.shadowRootObjectFor(sr)
@@ -602,9 +609,9 @@ func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 	listeners := append([]*genericEventListener(nil), r.genericEventTargets[root]...)
 	event := r.wrapEvent(ev).(*goja.Object)
 	_ = event.Set("currentTarget", root)
-	_ = event.Set("eventPhase", int(dom.BubblingPhase))
+	_ = event.Set("eventPhase", int(phase))
 	for _, listener := range listeners {
-		if listener.typ != ev.Type || !r.genericListenerPresent(root, listener) {
+		if listener.typ != ev.Type || listener.capture != capture || !r.genericListenerPresent(root, listener) {
 			continue
 		}
 		if listener.once {

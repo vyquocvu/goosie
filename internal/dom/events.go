@@ -1489,6 +1489,18 @@ func fireListenersWhile(node *Node, event *Event, capture bool, shouldContinue f
 	}
 }
 
+func FireListenersWhile(node *Node, event *Event, capture bool, shouldContinue func() bool) {
+	fireListenersWhile(node, event, capture, shouldContinue)
+}
+
+func (e *Event) SetPhase(phase EventPhase) {
+	e.phase = phase
+}
+
+func (e *Event) SetCurrentTarget(node *Node) {
+	e.currentTarget = node
+}
+
 func dispatchShouldContinue(shouldContinue func() bool) bool {
 	return shouldContinue == nil || shouldContinue()
 }
