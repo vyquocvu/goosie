@@ -233,6 +233,22 @@ func (r *Runtime) effectiveScrollBehavior(node *dom.Node, explicit string) bool 
 	}
 }
 
+func (r *Runtime) hasDispatchListeners(node *dom.Node, typ string) bool {
+	for n := node; n != nil; n = n.Parent {
+		if dom.HasEventListeners(n, typ) {
+			return true
+		}
+	}
+	r.winMu.Lock()
+	defer r.winMu.Unlock()
+	for _, l := range r.winListeners {
+		if l.typ == typ {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) FlushScrollEvents() {
 	if r == nil {
 		return
@@ -276,7 +292,9 @@ func (r *Runtime) FlushScrollEvents() {
 				r.noteSnapChanging(node, result.targets)
 			}
 		}
-		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
+		if r.hasDispatchListeners(node, "scroll") {
+			r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
+		}
 	}
 	r.scrollMu.Lock()
 	held := r.touchHolds > 0
@@ -315,13 +333,15 @@ func (r *Runtime) FlushScrollEvents() {
 		}
 		viewport := r.domDoc != nil && node == &r.domDoc.Node
 		result := r.evaluateScrollSnap(node, true)
-		if result.moved {
+		if result.moved && r.hasDispatchListeners(node, "scroll") {
 			r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scroll", viewport, false))
 		}
 		if result.ready && (result.snap || r.hasSnapState(node)) {
 			r.noteSnapChanged(node, result.targets)
 		}
-		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scrollend", viewport, false))
+		if r.hasDispatchListeners(node, "scrollend") {
+			r.dispatchWithWindowStep(node, dom.NewTrustedEvent("scrollend", viewport, false))
+		}
 	}
 	r.eachIFrameChild(func(child *Runtime) bool {
 		child.FlushScrollEvents()

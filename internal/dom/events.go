@@ -1348,6 +1348,15 @@ func RemoveEventListenerByKey(n *Node, typ string, key interface{}, capture bool
 	}
 }
 
+func HasEventListeners(n *Node, typ string) bool {
+	for _, l := range getListeners(n) {
+		if l.Type == typ && !l.removed {
+			return true
+		}
+	}
+	return false
+}
+
 func GetNodeListeners(n *Node) []*EventListener {
 	orig := getListeners(n)
 	if orig == nil {
