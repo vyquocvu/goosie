@@ -618,6 +618,33 @@ func (r *Runtime) setupDOMException() {
 		Object.defineProperty(DOMError.prototype, Symbol.toStringTag, {value: 'DOMError', configurable: true});
 		Object.defineProperty(global, 'DOMError', {value: DOMError, writable: true, configurable: true, enumerable: true});
 	})(window);`)
+	_, _ = r.vm.RunString(`
+		(function(global) {
+			var OrigError = global.Error;
+			if (!OrigError || OrigError.__goosieStackWrapped) return;
+			function GoosieError(message, options) {
+				var self;
+				if (new.target) {
+					self = Reflect.construct(OrigError, [message, options], new.target);
+				} else {
+					self = OrigError(message, options);
+				}
+				try {
+					Object.defineProperty(self, 'stack', {
+						value: String(self.name || 'Error') + ': ' + String(message === undefined ? '' : message) + '\n    at <anonymous>',
+						writable: true, configurable: true, enumerable: false
+					});
+				} catch (e) {}
+				return self;
+			}
+			GoosieError.prototype = OrigError.prototype;
+			Object.setPrototypeOf(GoosieError, OrigError);
+			Object.defineProperty(GoosieError, 'name', {value: 'Error', configurable: true});
+			Object.defineProperty(GoosieError, 'length', {value: 1, configurable: true});
+			Object.defineProperty(GoosieError, '__goosieStackWrapped', {value: true});
+			Object.defineProperty(global, 'Error', {value: GoosieError, writable: true, configurable: true, enumerable: false});
+		})(window);
+	`)
 }
 
 func (r *Runtime) setupUnsupportedAPIs() {

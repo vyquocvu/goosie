@@ -658,6 +658,9 @@ func (r *Runtime) wrapSelection(sel *jsSelection) *goja.Object {
 	_ = obj.Set("extend", func(call goja.FunctionCall) goja.Value {
 		return r.jsSelectionExtend(call, sel)
 	})
+	_ = obj.Set("modify", func(call goja.FunctionCall) goja.Value {
+		return r.jsSelectionModify(call, sel)
+	})
 	_ = obj.Set("setBaseAndExtent", func(call goja.FunctionCall) goja.Value {
 		return r.jsSelectionSetBaseAndExtent(call, sel)
 	})
