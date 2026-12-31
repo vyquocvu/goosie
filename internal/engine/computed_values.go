@@ -148,7 +148,11 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
 	if hasBox {
 		ox, oy := cs.TransformOrigin.ResolveOrigin(borderW, borderH)
-		values["transform-origin"] = px(ox) + " " + px(oy)
+		if cs.TransformOrigin.Z != 0 {
+			values["transform-origin"] = px(ox) + " " + px(oy) + " " + px(cs.TransformOrigin.Z)
+		} else {
+			values["transform-origin"] = px(ox) + " " + px(oy)
+		}
 		if cs.Rare != nil && cs.Rare.PerspectiveOrigin != nil {
 			pox, poy := cs.Rare.PerspectiveOrigin.ResolveOrigin(borderW, borderH)
 			values["perspective-origin"] = px(pox) + " " + px(poy)

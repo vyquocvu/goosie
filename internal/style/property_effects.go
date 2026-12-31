@@ -29,7 +29,9 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 	case "transform", "-webkit-transform":
 		cs.Transform = css.ParseTransform(value)
 	case "transform-origin", "-webkit-transform-origin":
-		cs.TransformOrigin = css.ParseTransformOrigin(value)
+		if _, origin, ok := css.ParseTransformOriginProperty(value); ok {
+			cs.TransformOrigin = origin
+		}
 	case "backface-visibility", "-webkit-backface-visibility":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "visible", "hidden":

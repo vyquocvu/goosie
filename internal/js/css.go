@@ -220,6 +220,13 @@ func evalSupportsProperty(prop, val string) bool {
 		}
 		_, _, ok := css.ParsePerspectiveOriginProperty(val)
 		return ok
+	case "transform-origin":
+		lower := strings.ToLower(val)
+		if lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer" {
+			return true
+		}
+		_, _, ok := css.ParseTransformOriginProperty(val)
+		return ok
 	}
 	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",

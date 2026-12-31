@@ -14,9 +14,9 @@ type TransformFunc struct {
 }
 
 type TransformOrigin struct {
-	X, Y   float32
-	XIsPct bool
-	YIsPct bool
+	X, Y, Z float32
+	XIsPct  bool
+	YIsPct  bool
 }
 
 func DefaultTransformOrigin() TransformOrigin {

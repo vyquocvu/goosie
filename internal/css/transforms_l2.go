@@ -903,3 +903,28 @@ func ParsePerspectiveOriginProperty(value string) (string, TransformOrigin, bool
 		return "", TransformOrigin{}, false
 	}
 }
+
+func ParseTransformOriginProperty(value string) (string, TransformOrigin, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" || strings.ContainsRune(v, ',') {
+		return "", TransformOrigin{}, false
+	}
+	tokens := splitTopLevelCSSValues(v)
+	switch len(tokens) {
+	case 1, 2:
+		return ParsePerspectiveOriginProperty(v)
+	case 3:
+		spec2, o, ok := ParsePerspectiveOriginProperty(tokens[0] + " " + tokens[1])
+		if !ok {
+			return "", TransformOrigin{}, false
+		}
+		z, zPct, zs, zOK := parsePosOffset(tokens[2])
+		if !zOK || zPct {
+			return "", TransformOrigin{}, false
+		}
+		o.Z = z
+		return spec2 + " " + zs, o, true
+	default:
+		return "", TransformOrigin{}, false
+	}
+}

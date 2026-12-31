@@ -247,6 +247,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	case "perspective-origin":
 		spec, _, ok := css.ParsePerspectiveOriginProperty(value)
 		return spec, ok
+	case "transform-origin":
+		spec, _, ok := css.ParseTransformOriginProperty(value)
+		return spec, ok
 	case "flex-wrap":
 		if canonical, ok := canonicalFlexWrap(value); ok {
 			return canonical, true
@@ -597,6 +600,13 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		_, _, ok := css.ParsePerspectiveOriginProperty(value)
+		return ok
+	}
+	if prop == "transform-origin" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, _, ok := css.ParseTransformOriginProperty(value)
 		return ok
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
