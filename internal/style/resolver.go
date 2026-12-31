@@ -1,6 +1,8 @@
 package style
 
 import (
+	"encoding/base64"
+	"net/url"
 	"reflect"
 	"runtime"
 	"slices"
@@ -644,11 +646,68 @@ func collectShadowStyleSheets(root *dom.Node, sheets *[]*css.Stylesheet) {
 			if strings.TrimSpace(text) != "" {
 				*sheets = append(*sheets, css.Parse(text))
 			}
+		} else if c.Element() && c.Data == "link" {
+			if text, ok := shadowLinkDataCSS(c); ok && strings.TrimSpace(text) != "" {
+				*sheets = append(*sheets, css.Parse(text))
+			}
 		}
 		if c.FirstChild != nil {
 			collectShadowStyleSheets(c.FirstChild, sheets)
 		}
 	}
+}
+
+func shadowLinkDataCSS(link *dom.Node) (string, bool) {
+	if link == nil {
+		return "", false
+	}
+	hasStylesheet := false
+	isAlternate := false
+	for _, tok := range strings.Fields(strings.ToLower(link.GetAttribute("rel"))) {
+		if tok == "stylesheet" {
+			hasStylesheet = true
+		} else if tok == "alternate" {
+			isAlternate = true
+		}
+	}
+	if !hasStylesheet || isAlternate {
+		return "", false
+	}
+	raw := strings.TrimSpace(link.GetAttribute("href"))
+	if len(raw) < 5 || !strings.EqualFold(raw[:5], "data:") {
+		return "", false
+	}
+	comma := strings.IndexByte(raw, ',')
+	if comma < 0 {
+		return "", false
+	}
+	meta := strings.ToLower(raw[5:comma])
+	payload := raw[comma+1:]
+	isBase64 := false
+	if strings.HasSuffix(meta, ";base64") {
+		isBase64 = true
+		meta = strings.TrimSuffix(meta, ";base64")
+	}
+	mime := meta
+	if semi := strings.IndexByte(mime, ';'); semi >= 0 {
+		mime = mime[:semi]
+	}
+	mime = strings.TrimSpace(mime)
+	if mime != "" && mime != "text/css" {
+		return "", false
+	}
+	if isBase64 {
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return "", false
+		}
+		return string(decoded), true
+	}
+	decoded, err := url.PathUnescape(payload)
+	if err != nil {
+		return "", false
+	}
+	return decoded, true
 }
 
 func applyHostStyles(n *dom.Node, shadowSheets []*css.Stylesheet, cs *ComputedStyle, parentFontSize float32, vp Viewport, fonts *CustomFonts, six *css.SiblingIndex) {
