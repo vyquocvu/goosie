@@ -227,6 +227,85 @@ func evalSupportsProperty(prop, val string) bool {
 		}
 		_, _, ok := css.ParseTransformOriginProperty(val)
 		return ok
+	case "src":
+		return false
+	case "content":
+		lower := strings.ToLower(val)
+		if isCSSWideKeyword(lower) {
+			return true
+		}
+		fields := strings.Fields(lower)
+		if len(fields) > 1 {
+			for _, f := range fields {
+				if f == "normal" || f == "none" {
+					return false
+				}
+			}
+		}
+		return true
+	case "font-size-adjust":
+		lower := strings.ToLower(val)
+		if lower == "none" || lower == "from-font" || isCSSWideKeyword(lower) {
+			return true
+		}
+		fields := strings.Fields(lower)
+		for _, f := range fields {
+			if p := css.ParseValue(f); p.Type == css.ValueNumber && p.Num < 0 {
+				return false
+			}
+		}
+		return true
+	case "scroll-padding", "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left":
+		lower := strings.ToLower(val)
+		if lower == "auto" || isCSSWideKeyword(lower) {
+			return true
+		}
+		fields := strings.Fields(lower)
+		if len(fields) == 0 || len(fields) > 4 {
+			return false
+		}
+		for _, f := range fields {
+			if f == "auto" {
+				continue
+			}
+			p := css.ParseValue(f)
+			if p.Type == css.ValueLength || p.Type == css.ValuePercentage {
+				if p.Num < 0 {
+					return false
+				}
+				continue
+			}
+			if p.Type == css.ValueNumber && p.Num == 0 {
+				continue
+			}
+			return false
+		}
+		return true
+	case "counter-increment", "counter-reset", "counter-set":
+		lower := strings.ToLower(val)
+		if lower == "none" || isCSSWideKeyword(lower) {
+			return true
+		}
+		if strings.ContainsAny(val, "\"'") {
+			return false
+		}
+		return true
+	case "-webkit-line-break":
+		lower := strings.ToLower(val)
+		switch lower {
+		case "auto", "loose", "normal", "strict", "after-white-space", "anywhere":
+			return true
+		}
+		return isCSSWideKeyword(lower)
+	case "transform":
+		lower := strings.ToLower(val)
+		if lower == "none" || isCSSWideKeyword(lower) {
+			return true
+		}
+		if p := css.ParseValue(val); p.Type == css.ValueNumber {
+			return false
+		}
+		return true
 	}
 	switch prop {
 	case "display", "position", "color", "background-color", "width", "height",
@@ -236,6 +315,14 @@ func evalSupportsProperty(prop, val string) bool {
 	default:
 		return true
 	}
+}
+
+func isCSSWideKeyword(lower string) bool {
+	switch lower {
+	case "initial", "inherit", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
 }
 
 func evalSupportsCondition(cond string) bool {
