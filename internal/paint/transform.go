@@ -146,8 +146,7 @@ func matrix4Scale(sx, sy, sz float32) frame.Matrix4 {
 }
 
 func matrix4RotateX(angle float32) frame.Matrix4 {
-	s := math.Sin(float64(angle))
-	c := math.Cos(float64(angle))
+	s, c := sinCos(angle)
 	m := frame.Matrix4Identity
 	m.M[5] = c
 	m.M[6] = -s
@@ -157,8 +156,7 @@ func matrix4RotateX(angle float32) frame.Matrix4 {
 }
 
 func matrix4RotateY(angle float32) frame.Matrix4 {
-	s := math.Sin(float64(angle))
-	c := math.Cos(float64(angle))
+	s, c := sinCos(angle)
 	m := frame.Matrix4Identity
 	m.M[0] = c
 	m.M[2] = s
@@ -167,9 +165,21 @@ func matrix4RotateY(angle float32) frame.Matrix4 {
 	return m
 }
 
+func snapTrig(v float64) float64 {
+	for _, exact := range []float64{-1, 0, 1} {
+		if math.Abs(v-exact) < 1e-6 {
+			return exact
+		}
+	}
+	return v
+}
+
+func sinCos(angle float32) (float64, float64) {
+	return snapTrig(math.Sin(float64(angle))), snapTrig(math.Cos(float64(angle)))
+}
+
 func matrix4RotateZ(angle float32) frame.Matrix4 {
-	s := math.Sin(float64(angle))
-	c := math.Cos(float64(angle))
+	s, c := sinCos(angle)
 	m := frame.Matrix4Identity
 	m.M[0] = c
 	m.M[1] = -s
@@ -189,8 +199,7 @@ func matrix4Rotate3D(xArg, yArg, zArg, angle float32) frame.Matrix4 {
 	x /= length
 	y /= length
 	z /= length
-	s := math.Sin(float64(angle))
-	c := math.Cos(float64(angle))
+	s, c := sinCos(angle)
 	t := 1 - c
 	m := frame.Matrix4Identity
 	m.M[0] = t*x*x + c

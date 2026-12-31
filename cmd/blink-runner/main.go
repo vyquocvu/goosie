@@ -21,6 +21,7 @@ import (
 
 	"github.com/vyquocvu/goosie/internal/engine"
 	"github.com/vyquocvu/goosie/internal/js"
+	"github.com/vyquocvu/goosie/internal/raster"
 )
 
 type testStatus string
@@ -152,6 +153,11 @@ const testharnessShimJS = `
   window.assert_approx_equals = function(actual, expected, epsilon, desc) {
     if (typeof actual !== "number" || Math.abs(actual - expected) > epsilon) {
       throw new Error((desc ? desc + ": " : "") + "expected " + expected + " +/- " + epsilon + " got " + actual);
+    }
+  };
+  window.assert_between_inclusive = function(actual, min, max, desc) {
+    if (typeof actual !== "number" || actual < min || actual > max) {
+      throw new Error((desc ? desc + ": " : "") + "expected " + min + " <= " + actual + " <= " + max);
     }
   };
   window.assert_greater_than = function(a, b, desc) {
@@ -457,7 +463,7 @@ func classifyBlinkTest(text string) (harness string, status testStatus, skipReas
 	return "js-test", "", ""
 }
 
-func runSingleTest(srv *httptest.Server, root, rel string, timeout time.Duration) (res fileResult) {
+func runSingleTest(srv *httptest.Server, root, rel string, timeout time.Duration, fonts *raster.Fonts) (res fileResult) {
 	start := time.Now()
 	parts := strings.SplitN(filepath.ToSlash(rel), "/", 2)
 	dir := parts[0]
@@ -528,6 +534,7 @@ func runSingleTest(srv *httptest.Server, root, rel string, timeout time.Duration
 	client := srv.Client()
 	sess, err := engine.NewSession(string(data), nil, 800,
 		engine.WithJS(rt),
+		engine.WithMetrics(fonts),
 		engine.WithLinkedCSS(pageURL, func(base, href string) (string, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolveRef(base, href), nil)
 			if err != nil {
@@ -559,6 +566,22 @@ func runSingleTest(srv *httptest.Server, root, rel string, timeout time.Duration
 			}
 			return io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 		}),
+		engine.WithCustomFontLoading(pageURL, func(base, src string) (engine.FontResult, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolveRef(base, src), nil)
+			if err != nil {
+				return engine.FontResult{}, err
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return engine.FontResult{}, err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return engine.FontResult{}, io.EOF
+			}
+			b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			return engine.FontResult{Data: b}, err
+		}, fonts),
 	)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -691,6 +714,7 @@ func main() {
 
 	srv := newServer(absRoot)
 	defer srv.Close()
+	fonts, _ := raster.NewFonts()
 
 	started := time.Now()
 	jobs := make(chan string, 256)
@@ -703,7 +727,7 @@ func main() {
 		go func() {
 			defer wg.Done()
 			for rel := range jobs {
-				r := runSingleTest(srv, absRoot, rel, *timeout)
+				r := runSingleTest(srv, absRoot, rel, *timeout, fonts)
 				results <- r
 				n := doneCount.Add(1)
 				if n%2000 == 0 {

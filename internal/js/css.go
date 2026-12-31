@@ -163,6 +163,12 @@ func evalSupportsProperty(prop, val string) bool {
 	if strings.HasPrefix(prop, "--") {
 		return true
 	}
+	if _, handled, ok := css.ValidateDeclaration(prop, val); handled {
+		return ok
+	}
+	if ok, handled := css.ValidatePropertyForSupports(prop, val); handled {
+		return ok
+	}
 	switch prop {
 	case "font-weight":
 		_, ok := css.FontWeightValue(val, false, false)

@@ -406,6 +406,21 @@ var supportedProperties = map[string]bool{
 	"z-index":                            true,
 	"overlay":                            true,
 	"flex-line-count":                    true,
+	"image-orientation":                  true,
+	"-webkit-perspective":                true,
+	"d":                                  true,
+	"scroll-padding-inline":              true,
+	"scroll-padding-block":               true,
+	"scroll-padding-inline-start":        true,
+	"scroll-padding-inline-end":          true,
+	"scroll-padding-block-start":         true,
+	"scroll-padding-block-end":           true,
+	"scroll-margin-inline":               true,
+	"scroll-margin-block":                true,
+	"scroll-margin-inline-start":         true,
+	"scroll-margin-inline-end":           true,
+	"scroll-margin-block-start":          true,
+	"scroll-margin-block-end":            true,
 }
 
 func SupportsProperty(name string) bool {

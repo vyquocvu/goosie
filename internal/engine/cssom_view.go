@@ -212,7 +212,13 @@ func (s *Session) transformedBorderRect(n *dom.Node, arena *layout.Arena, styles
 		mat = m.Multiply(mat)
 	}
 	r := mat.TransformRect(frame.RectF4(bx0, by0, bx1, by1))
-	return [4]float64{float64(r.X0), float64(r.Y0), float64(r.X1 - r.X0), float64(r.Y1 - r.Y0)}, true
+	snap := func(v float64) float64 {
+		if math.Abs(v) < 1e-4 {
+			return 0
+		}
+		return v
+	}
+	return [4]float64{snap(float64(r.X0)), snap(float64(r.Y0)), snap(float64(r.X1 - r.X0)), snap(float64(r.Y1 - r.Y0))}, true
 }
 
 func (s *Session) textControlScrollExtents(n *dom.Node, obj *layout.Object) (float64, float64, bool) {

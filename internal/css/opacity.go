@@ -11,10 +11,10 @@ func EvalOpacity(value string) (number float64, percent bool, ok bool) {
 		return 0, false, false
 	}
 	if strings.HasSuffix(s, "%") {
-		v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, "%")), 64)
-		return v, true, err == nil
+		v, ok := parseOpacityFloat(strings.TrimSpace(strings.TrimSuffix(s, "%")))
+		return v, true, ok
 	}
-	if v, err := strconv.ParseFloat(s, 64); err == nil {
+	if v, ok := parseOpacityFloat(s); ok {
 		return v, false, true
 	}
 	for _, name := range []string{"min", "max", "clamp"} {
@@ -116,7 +116,7 @@ func CanonicalOpacity(value string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	text := strconv.FormatFloat(float64(float32(v)), 'f', -1, 32)
+	text := CanonicalNumber(v)
 	if text == "-0" {
 		text = "0"
 	}
@@ -125,7 +125,7 @@ func CanonicalOpacity(value string) (string, bool) {
 		strings.HasPrefix(s, "max(") || strings.HasPrefix(s, "clamp(")
 	if !functional {
 		if percent {
-			return strconv.FormatFloat(float64(float32(v/100)), 'f', -1, 32), true
+			return CanonicalNumber(v / 100), true
 		}
 		return text, true
 	}
@@ -133,4 +133,15 @@ func CanonicalOpacity(value string) (string, bool) {
 		return "calc(" + text + "%)", true
 	}
 	return "calc(" + text + ")", true
+}
+
+func parseOpacityFloat(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err == nil {
+		return v, true
+	}
+	if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
+		return v, true
+	}
+	return 0, false
 }

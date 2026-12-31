@@ -57,7 +57,7 @@ func validFontDeclaration(prop, value string) (bool, bool) {
 			return true, true
 		}
 		switch normalized {
-		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "-webkit-xxx-large", "smaller", "larger", "math":
 			return true, true
 		}
 		if strings.HasSuffix(normalized, "%") || strings.HasPrefix(normalized, "-") {
@@ -196,6 +196,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	}
 	if lowerValue := strings.ToLower(value); strings.Contains(lowerValue, "var(") || strings.Contains(lowerValue, "env(") {
 		return strings.TrimSpace(value), true
+	}
+	if canonical, handled, ok := css.ValidateDeclaration(prop, value); handled {
+		return canonical, ok
 	}
 	counterProp := strings.ToLower(strings.TrimSpace(prop))
 	if counterProp == "counter-increment" || counterProp == "counter-reset" || counterProp == "counter-set" {
@@ -533,6 +536,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 	}
 	if strings.Contains(value, "var(") || strings.Contains(value, "env(") {
 		return true
+	}
+	if _, handled, ok := css.ValidateDeclaration(prop, value); handled {
+		return ok
 	}
 	if prop == "flex-wrap" {
 		if isWideKeywordValue(value) {
@@ -1036,7 +1042,7 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		}
 	case "font-size":
 		switch normalized {
-		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math":
+		case "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "-webkit-xxx-large", "smaller", "larger", "math":
 			return true
 		}
 	case "background-origin", "background-clip":

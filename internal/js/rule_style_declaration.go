@@ -106,6 +106,13 @@ func (s *ruleStyleDeclaration) mutateSet(rawName, value, priority string) {
 			value = canonical
 		}
 	}
+	if !s.isFontFaceRule() {
+		canonical, ok := s.runtime.canonicalCSSOMDeclaration(name, value)
+		if !ok {
+			return
+		}
+		value = canonical
+	}
 	decls := s.declarations()
 	out := make([]css.Declaration, 0, len(decls)+1)
 	replaced := false

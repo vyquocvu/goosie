@@ -138,7 +138,7 @@ func (s *inlineStyleDeclaration) Get(key string) goja.Value {
 	if name == "font-variation-settings" {
 		return s.runtime.vm.ToValue(s.runtime.specifiedFontVariationFor(s.node))
 	}
-	if css.SupportsProperty(name) {
+	if css.SupportsProperty(name) || isCSSDescriptorName(name) {
 		return s.runtime.vm.ToValue("")
 	}
 	return nil
@@ -163,6 +163,7 @@ func (s *inlineStyleDeclaration) Set(key string, value goja.Value) bool {
 	if name == "list-style" && text != "" && !s.runtime.acceptsCSSOMDeclaration(name, text) {
 		return true
 	}
+	text = s.quirksLengthValue(name, text)
 	if !preserveWholeShorthandValue(text) {
 		if longhands, values, ok := expandInlineShorthand(name, text); ok {
 			s.setProperty(name, "", "")
@@ -226,6 +227,7 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 		priority = "important"
 	}
 	if value != "" {
+		value = s.quirksLengthValue(name, value)
 		canonical, ok := s.runtime.canonicalCSSOMDeclaration(name, value)
 		if !ok {
 			return
@@ -319,6 +321,50 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 	s.replaceProperty(name, value, priority, value == "")
 }
 
+func (s *inlineStyleDeclaration) quirksLengthValue(name, value string) string {
+	if s == nil || s.runtime == nil || s.runtime.domDoc == nil || !s.runtime.domDoc.QuirksMode {
+		return value
+	}
+	if !quirksUnitlessLengthProperty(name) {
+		return value
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || trimmed == "0" {
+		return value
+	}
+	if _, unit, ok := cssNumberUnit(trimmed); ok && unit == "" {
+		return trimmed + "px"
+	}
+	return value
+}
+
+func quirksUnitlessLengthProperty(name string) bool {
+	switch name {
+	case "padding-top", "padding-right", "padding-bottom", "padding-left",
+		"margin-top", "margin-right", "margin-bottom", "margin-left",
+		"width", "height", "min-width", "min-height", "max-width", "max-height",
+		"top", "right", "bottom", "left",
+		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
+		return true
+	}
+	return false
+}
+
+func cssNumberUnit(value string) (float64, string, bool) {
+	n, err := strconv.ParseFloat(value, 64)
+	if err == nil {
+		return n, "", true
+	}
+	for _, unit := range []string{"px", "em", "rem", "%"} {
+		if strings.HasSuffix(strings.ToLower(value), unit) {
+			if n, err := strconv.ParseFloat(value[:len(value)-len(unit)], 64); err == nil {
+				return n, unit, true
+			}
+		}
+	}
+	return 0, "", false
+}
+
 func (s *inlineStyleDeclaration) replaceProperty(name, value, priority string, remove bool) {
 	decls := parseInlineStyle(inlineStyleAttributeValue(s.node))
 	updated := make([]inlineDeclaration, 0, len(decls)+1)
@@ -407,6 +453,9 @@ func validInlineStyleValue(name, value string) bool {
 			return true
 		}
 		_, ok := css.ParseColor(value)
+		return ok
+	}
+	if _, handled, ok := css.ValidateDeclaration(name, value); handled {
 		return ok
 	}
 	switch name {
@@ -550,6 +599,9 @@ func normalizeInlineProperty(name string) string {
 	if lower == "-webkit-filter" || lower == "webkit-filter" {
 		return "filter"
 	}
+	if lower == "-webkit-perspective" || lower == "webkit-perspective" {
+		return "-webkit-perspective"
+	}
 	for _, corner := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
 		if lower == "-webkit-border-"+corner+"-radius" {
 			return "border-" + corner + "-radius"
@@ -642,4 +694,12 @@ func cssNameFromJS(name string) string {
 		}
 	}
 	return normalizeInlineProperty(b.String())
+}
+
+func isCSSDescriptorName(name string) bool {
+	switch name {
+	case "src", "unicode-range", "font-display":
+		return true
+	}
+	return false
 }

@@ -62,6 +62,14 @@ func parseDeclarations(s string) []Declaration {
 					continue
 				}
 			}
+			if !strings.Contains(val, "var(") && !strings.Contains(val, "env(") && balancedParens(val) {
+				if canonical, handled, ok := ValidateDeclaration(prop, val); handled {
+					if !ok {
+						continue
+					}
+					val = canonical
+				}
+			}
 		}
 		decls = append(decls, Declaration{
 			Property:  prop,

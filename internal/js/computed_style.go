@@ -152,10 +152,13 @@ func (r *Runtime) canonicalCSSOMDeclaration(prop, value string) (string, bool) {
 	r.mu.Lock()
 	fn := r.cssomDeclarationValue
 	r.mu.Unlock()
-	if fn == nil {
-		return value, r.acceptsCSSOMDeclaration(prop, value)
+	if fn != nil {
+		return fn(prop, value)
 	}
-	return fn(prop, value)
+	if canonical, handled, ok := css.ValidateDeclaration(prop, value); handled {
+		return canonical, ok
+	}
+	return value, r.acceptsCSSOMDeclaration(prop, value)
 }
 
 func (r *Runtime) SetSpecifiedFontVariationProvider(fn func(node *dom.Node) string) {
@@ -185,6 +188,9 @@ func (r *Runtime) acceptsCSSOMDeclaration(prop, value string) bool {
 	fn := r.cssomDeclaration
 	r.mu.Unlock()
 	if fn == nil {
+		if _, handled, ok := css.ValidateDeclaration(prop, value); handled {
+			return ok
+		}
 		return true
 	}
 	return fn(prop, value)
@@ -391,7 +397,7 @@ func isLayoutDependentCSSProperty(name string) bool {
 		"inset", "inset-block", "inset-block-start", "inset-block-end",
 		"inset-inline", "inset-inline-start", "inset-inline-end",
 		"grid-template-columns", "grid-template-rows",
-		"transform-origin", "perspective-origin":
+		"transform", "transform-origin", "perspective-origin":
 		return true
 	}
 	return false
