@@ -394,11 +394,8 @@ func (r *Runtime) deliverIntersections() {
 		return
 	}
 	observers := append([]*IntersectionObserver(nil), is.observers...)
-	elementRects := make(map[int][4]float32, len(is.elementRects))
-	for id, rect := range is.elementRects {
-		elementRects[id] = rect
-	}
 	is.mu.Unlock()
+	elementRects := snapshotIntersectionRects(is, observers)
 	viewportRect := r.currentViewportRect()
 	provider := r.layoutGeometryProvider()
 	for _, obs := range observers {
@@ -413,6 +410,31 @@ func (r *Runtime) deliverIntersections() {
 			r.fireIntersectionCallback(obs, callback, changed, rootRect, rootOK)
 		}
 	}
+}
+
+func snapshotIntersectionRects(is *intersectionState, observers []*IntersectionObserver) map[int][4]float32 {
+	targets := make(map[int]struct{})
+	for _, obs := range observers {
+		obs.mu.Lock()
+		for _, entry := range obs.entries {
+			if entry.targetNode != nil {
+				targets[int(entry.targetNode.ID)] = struct{}{}
+			}
+		}
+		if obs.root != nil {
+			targets[int(obs.root.ID)] = struct{}{}
+		}
+		obs.mu.Unlock()
+	}
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	out := make(map[int][4]float32, len(targets))
+	for id := range targets {
+		if rect, ok := is.elementRects[id]; ok {
+			out[id] = rect
+		}
+	}
+	return out
 }
 
 func (r *Runtime) pendingIntersectionResults(obs *IntersectionObserver, viewportRect [4]float64, provider LayoutGeometryProvider, elementRects map[int][4]float32) ([]intersectionResult, [4]float64, bool) {
@@ -474,12 +496,7 @@ func (r *Runtime) pendingIntersectionResults(obs *IntersectionObserver, viewport
 func (r *Runtime) intersectionTakeRecords(obs *IntersectionObserver) goja.Value {
 	var elementRects map[int][4]float32
 	if is := intersectionOf(r); is != nil {
-		is.mu.Lock()
-		elementRects = make(map[int][4]float32, len(is.elementRects))
-		for id, rect := range is.elementRects {
-			elementRects[id] = rect
-		}
-		is.mu.Unlock()
+		elementRects = snapshotIntersectionRects(is, []*IntersectionObserver{obs})
 	}
 	changed, rootRect, rootOK := r.pendingIntersectionResults(obs, r.currentViewportRect(), r.layoutGeometryProvider(), elementRects)
 	return r.intersectionEntriesArray(changed, rootRect, rootOK)
