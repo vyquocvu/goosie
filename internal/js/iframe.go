@@ -470,6 +470,9 @@ func (r *Runtime) iframeWindow(frame *dom.Node) goja.Value {
 	}
 	_ = win.Set("location", location)
 	_ = win.Set("getComputedStyle", r.nativeNamedFunction("getComputedStyle", "getComputedStyle", 1, r.jsGetComputedStyle))
+	_ = win.Set("getSelection", r.nativeNamedFunction("getSelection", "getSelection", 0, func(goja.FunctionCall) goja.Value {
+		return r.wrapSelection(r.selectionForDocument(doc))
+	}))
 	_ = win.Set("open", func(call goja.FunctionCall) goja.Value {
 		if child := r.iframeChildRuntimes[frame]; child != nil {
 			opened := child.openWindowCall(call)
