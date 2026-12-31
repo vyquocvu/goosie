@@ -33,12 +33,12 @@ func validBorderImageShorthand(value string) bool {
 			continue
 		case "stretch", "repeat", "round", "space":
 			repeats++
-			if repeats > 2 || fillSeen || len(slices) > 0 {
+			if repeats > 2 {
 				return false
 			}
 			continue
 		case "fill":
-			if fillSeen {
+			if fillSeen || repeats > 0 {
 				return false
 			}
 			fillSeen = true

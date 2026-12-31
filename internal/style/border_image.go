@@ -51,7 +51,7 @@ func (s *ComputedStyle) applyBorderImageDeclaration(prop, value string) {
 		}
 	case "border-image-width":
 		bi := &s.ensureRare().BorderImage
-		if parsed, ok := css.ParseBorderImageWidth(value); ok {
+		if parsed, ok := css.ParseBorderImageWidthWithFont(value, s.FontSize); ok {
 			mergeBorderImage(bi, parsed)
 		}
 		if strings.Contains(value, "calc(") {
@@ -105,7 +105,7 @@ func applyBorderImageShorthand(cs *ComputedStyle, value string) {
 		mergeBorderImage(&bi, s)
 	}
 	if width != "" {
-		w, ok := css.ParseBorderImageWidth(width)
+		w, ok := css.ParseBorderImageWidthWithFont(width, cs.FontSize)
 		if !ok {
 			return
 		}

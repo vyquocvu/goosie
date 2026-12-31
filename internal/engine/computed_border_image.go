@@ -91,6 +91,22 @@ func borderImageRepeatValue(bi css.BorderImage) string {
 	return x + " " + y
 }
 
+func borderImageShorthandValue(bi css.BorderImage, color css.Color, fontSize, lineHeight float32, colorScheme string) string {
+	src := borderImageSourceValue(bi, color, fontSize, lineHeight, colorScheme)
+	if src == "" || src == "none" {
+		return "none"
+	}
+	slice := borderImageSliceValue(bi)
+	width := borderImageWidthValue(bi)
+	outset := borderImageOutsetValue(bi)
+	repeat := borderImageRepeatValue(bi)
+	out := src + " " + slice + " / " + width + " / " + outset
+	if repeat != "" {
+		out += " " + repeat
+	}
+	return out
+}
+
 func collapseFour(parts []string) string {
 	if parts[0] == parts[1] && parts[1] == parts[2] && parts[2] == parts[3] {
 		return parts[0]

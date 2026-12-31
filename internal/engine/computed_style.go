@@ -397,6 +397,7 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 	put("border-image-width", borderImageWidthValue(bi))
 	put("border-image-outset", borderImageOutsetValue(bi))
 	put("border-image-repeat", borderImageRepeatValue(bi))
+	put("border-image", borderImageShorthandValue(bi, cs.Color, cs.FontSize, cs.LineHeight, cs.UsedColorScheme()))
 	put("box-shadow", boxShadowValue(cs))
 	put("text-shadow", textShadowValue(cs.TextShadow))
 	put("table-layout", defaultKeyword(cs.TableLayout, "auto"))

@@ -118,6 +118,13 @@ func ParseBorderImageSlice(value string) (BorderImage, bool) {
 }
 
 func ParseBorderImageWidth(value string) (BorderImage, bool) {
+	return ParseBorderImageWidthWithFont(value, 16)
+}
+
+func ParseBorderImageWidthWithFont(value string, fontSize float32) (BorderImage, bool) {
+	if fontSize <= 0 {
+		fontSize = 16
+	}
 	var bi BorderImage
 	toks := strings.Fields(value)
 	if len(toks) == 0 || len(toks) > 4 {
@@ -151,7 +158,7 @@ func ParseBorderImageWidth(value string) (BorderImage, bool) {
 			if v.Num < 0 {
 				return bi, false
 			}
-			rawV = append(rawV, float32(v.Num))
+			rawV = append(rawV, v.ToLengthWithEm(fontSize))
 			rawU = append(rawU, BiWidthLength)
 			rawP = append(rawP, false)
 		case ValueNumber:
@@ -277,21 +284,24 @@ func ParseBorderImageShorthand(value string) (source, slice, width, outset, repe
 			break
 		}
 	}
+	var rest []string
 	if srcIdx < 0 {
-		return "", "", "", "", "", false
-	}
-	source = toks[srcIdx]
-	rest := append([]string{}, toks[:srcIdx]...)
-	if strings.HasPrefix(strings.ToLower(source), "url(") {
-		joined := strings.Join(toks[srcIdx:], " ")
-		t, ok := ScanURL(joined)
-		if !ok {
-			return "", "", "", "", "", false
-		}
-		source = joined[:t.End]
-		rest = append(rest, strings.Fields(joined[t.End:])...)
+		source = "none"
+		rest = append(rest, toks...)
 	} else {
-		rest = append(rest, toks[srcIdx+1:]...)
+		source = toks[srcIdx]
+		rest = append(rest, toks[:srcIdx]...)
+		if strings.HasPrefix(strings.ToLower(source), "url(") {
+			joined := strings.Join(toks[srcIdx:], " ")
+			t, ok := ScanURL(joined)
+			if !ok {
+				return "", "", "", "", "", false
+			}
+			source = joined[:t.End]
+			rest = append(rest, strings.Fields(joined[t.End:])...)
+		} else {
+			rest = append(rest, toks[srcIdx+1:]...)
+		}
 	}
 	slice = strings.Join(rest, " ")
 	if len(parts) > 1 {
