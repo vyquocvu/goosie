@@ -564,6 +564,59 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		"min-width", "min-height", "min-inline-size", "min-block-size",
 		"max-width", "max-height", "max-inline-size", "max-block-size":
 		copySizeProperty(cs, src, prop)
+	case "transform", "-webkit-transform":
+		if len(src.Transform) == 0 {
+			cs.Transform = nil
+		} else {
+			cp := make([]css.TransformFunc, len(src.Transform))
+			copy(cp, src.Transform)
+			cs.Transform = cp
+		}
+	case "transform-origin", "-webkit-transform-origin":
+		cs.TransformOrigin = src.TransformOrigin
+	case "transform-style", "-webkit-transform-style":
+		if src.Rare != nil {
+			cs.ensureRare().TransformStyle = src.Rare.TransformStyle
+		} else if cs.Rare != nil {
+			cs.Rare.TransformStyle = ""
+		}
+	case "backface-visibility", "-webkit-backface-visibility":
+		if src.Rare != nil {
+			cs.ensureRare().BackfaceVisibility = src.Rare.BackfaceVisibility
+		} else if cs.Rare != nil {
+			cs.Rare.BackfaceVisibility = ""
+		}
+	case "perspective", "-webkit-perspective":
+		if src.Rare != nil {
+			cs.ensureRare().Perspective = src.Rare.Perspective
+		} else if cs.Rare != nil {
+			cs.Rare.Perspective = ""
+		}
+	case "perspective-origin", "-webkit-perspective-origin":
+		if src.Rare != nil && src.Rare.PerspectiveOrigin != nil {
+			o := *src.Rare.PerspectiveOrigin
+			cs.ensureRare().PerspectiveOrigin = &o
+		} else if cs.Rare != nil {
+			cs.Rare.PerspectiveOrigin = nil
+		}
+	case "scale":
+		if src.Rare != nil {
+			cs.ensureRare().Scale = src.Rare.Scale
+		} else if cs.Rare != nil {
+			cs.Rare.Scale = ""
+		}
+	case "rotate":
+		if src.Rare != nil {
+			cs.ensureRare().Rotate = src.Rare.Rotate
+		} else if cs.Rare != nil {
+			cs.Rare.Rotate = ""
+		}
+	case "translate":
+		if src.Rare != nil {
+			cs.ensureRare().Translate = src.Rare.Translate
+		} else if cs.Rare != nil {
+			cs.Rare.Translate = ""
+		}
 	}
 }
 
