@@ -1726,7 +1726,33 @@ func (r *Runtime) setupDOMDocumentTail(doc *goja.Object, docNID int) {
 
 	_ = doc.DefineAccessorProperty("body", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.wrapNode(r.currentDocumentBody())
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}), r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		val := call.Argument(0)
+		if val == nil || goja.IsNull(val) || goja.IsUndefined(val) {
+			panic(r.domError("HierarchyRequestError", "The new body element is of type 'null'. It must be either a 'BODY' or 'FRAMESET' element."))
+		}
+		body := r.getNode(val)
+		if body == nil || body.Type != dom.NodeElement || body.Namespace != dom.NSHTML || (body.Data != "body" && body.Data != "frameset") {
+			panic(r.domError("HierarchyRequestError", "The new body element must be either a 'BODY' or 'FRAMESET' element."))
+		}
+		old := r.currentDocumentBody()
+		if old == body {
+			return goja.Undefined()
+		}
+		if old != nil && old.Parent != nil {
+			r.jsReplaceChild(goja.FunctionCall{This: r.wrapNode(old.Parent), Arguments: []goja.Value{val, r.wrapNode(old)}})
+		} else {
+			root := r.currentDocumentElement()
+			if root == nil {
+				panic(r.domError("HierarchyRequestError", "The document has no document element"))
+			}
+			r.jsAppendChild(goja.FunctionCall{This: r.wrapNode(root), Arguments: []goja.Value{val}})
+		}
+		if r.domDoc != nil {
+			r.domDoc.Body = body
+		}
+		return goja.Undefined()
+	}), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = doc.DefineAccessorProperty("documentElement", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
 		return r.wrapNode(r.currentDocumentElement())
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
