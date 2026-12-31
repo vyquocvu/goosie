@@ -776,7 +776,9 @@ func normalizeFontFaceRuleText(raw string) string {
 				continue
 			}
 			if inner[0] != '"' && inner[0] != '\'' {
-				inner = "\"" + inner + "\""
+				inner = "\"" + canonicalizeCSSEscapes(inner) + "\""
+			} else if len(inner) >= 2 && inner[len(inner)-1] == inner[0] {
+				inner = "\"" + canonicalizeCSSEscapes(inner[1:len(inner)-1]) + "\""
 			} else {
 				inner = canonicalizeCSSEscapes(inner)
 			}
@@ -800,13 +802,19 @@ func canonicalizeCSSEscapes(value string) string {
 			i++
 			continue
 		}
-		j := i + 1
-		for j < len(value) && isHexDigit(value[j]) {
-			j++
-		}
-		if j == i+1 {
+		r, next, ok := consumeCSSHexEscape(value, i)
+		if !ok {
 			b.WriteByte(value[i])
 			continue
+		}
+		if r > 0x7f {
+			b.WriteRune(r)
+			i = next - 1
+			continue
+		}
+		j := i + 1
+		for j < len(value) && j < i+7 && isHexDigit(value[j]) {
+			j++
 		}
 		b.WriteByte('\\')
 		b.WriteString(strings.ToLower(value[i+1 : j]))
@@ -817,6 +825,44 @@ func canonicalizeCSSEscapes(value string) string {
 		i = j - 1
 	}
 	return b.String()
+}
+
+func consumeCSSHexEscape(value string, backslash int) (rune, int, bool) {
+	if backslash >= len(value) || value[backslash] != '\\' || backslash+1 >= len(value) {
+		return 0, backslash, false
+	}
+	j := backslash + 1
+	var cp rune
+	count := 0
+	for j < len(value) && count < 6 && isHexDigit(value[j]) {
+		c := value[j]
+		var d rune
+		switch {
+		case c >= '0' && c <= '9':
+			d = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = rune(c-'A') + 10
+		}
+		cp = (cp << 4) | d
+		j++
+		count++
+	}
+	if count == 0 {
+		return 0, backslash, false
+	}
+	if j < len(value) && (value[j] == ' ' || value[j] == '\t' || value[j] == '\n' || value[j] == '\r' || value[j] == '\f') {
+		if value[j] == '\r' && j+1 < len(value) && value[j+1] == '\n' {
+			j += 2
+		} else {
+			j++
+		}
+	}
+	if cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) {
+		cp = 0xfffd
+	}
+	return cp, j, true
 }
 
 func isHexDigit(c byte) bool {

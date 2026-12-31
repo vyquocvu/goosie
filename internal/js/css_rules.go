@@ -236,10 +236,68 @@ func parseCSSNamespaceAtRule(atRule string) (string, string) {
 	return prefix, rawURI
 }
 
+func decodeSelectorHexEscapes(selector string) string {
+	if !strings.ContainsRune(selector, '\\') {
+		return selector
+	}
+	var b strings.Builder
+	b.Grow(len(selector))
+	var quote byte
+	inTypeIdent := true
+	for i := 0; i < len(selector); i++ {
+		ch := selector[i]
+		if quote != 0 {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(selector) {
+				i++
+				b.WriteByte(selector[i])
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			inTypeIdent = false
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '\\' {
+			if r, next, ok := consumeCSSHexEscape(selector, i); ok && r > 0x7f {
+				b.WriteRune(r)
+				i = next - 1
+				continue
+			}
+			b.WriteByte(ch)
+			if i+1 < len(selector) {
+				i++
+				b.WriteByte(selector[i])
+			}
+			continue
+		}
+		if ch == ' ' || ch == '>' || ch == '+' || ch == '~' || ch == ',' || ch == '(' {
+			inTypeIdent = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '.' || ch == '#' || ch == '[' || ch == ':' {
+			inTypeIdent = false
+			b.WriteByte(ch)
+			continue
+		}
+		if inTypeIdent && ch >= 'A' && ch <= 'Z' {
+			b.WriteByte(ch + ('a' - 'A'))
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
 func cssRuleSelectorText(rule css.Rule) string {
 	parts := make([]string, len(rule.SelectorStrs))
 	for i, part := range rule.SelectorStrs {
-		parts[i] = normalizeWebkitPseudoElements(canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part)))))
+		parts[i] = decodeSelectorHexEscapes(normalizeWebkitPseudoElements(canonicalizeNth(canonicalSelectorAtoms(canonicalSelectorCombinators(normalizeSelectorFunctionWhitespace(part))))))
 	}
 	return strings.Join(parts, ", ")
 }
