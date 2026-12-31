@@ -58,6 +58,10 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 		if _, computed, ok := css.ParseRotateProperty(value); ok {
 			cs.ensureRare().Rotate = computed
 		}
+	case "translate":
+		if _, computed, ok := css.ParseTranslateProperty(value); ok {
+			cs.ensureRare().Translate = computed
+		}
 	case "filter":
 		cs.Filter = css.ParseFilter(value)
 

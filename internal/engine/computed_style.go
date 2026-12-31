@@ -449,12 +449,14 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("perspective", defaultKeyword(cs.Rare.Perspective, "none"))
 		put("scale", defaultKeyword(cs.Rare.Scale, "none"))
 		put("rotate", defaultKeyword(cs.Rare.Rotate, "none"))
+		put("translate", defaultKeyword(cs.Rare.Translate, "none"))
 	} else {
 		put("backface-visibility", "visible")
 		put("transform-style", "flat")
 		put("perspective", "none")
 		put("scale", "none")
 		put("rotate", "none")
+		put("translate", "none")
 	}
 	put("counter-reset", counterRawValue(rare.CounterResetRaw, 0, cs.CounterReset))
 	put("counter-set", counterRawValue(rare.CounterSetRaw, 0, cs.CounterSet))

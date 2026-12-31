@@ -319,6 +319,7 @@ type RareStyle struct {
 	Perspective              string
 	Scale                    string
 	Rotate                   string
+	Translate                string
 	AnchorName               string
 	PositionAnchor           string
 	PositionArea             string
@@ -722,7 +723,7 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 		return true
 	}
 	if r := s.Rare; r != nil {
-		if (r.Perspective != "" && r.Perspective != "none") || (r.Scale != "" && r.Scale != "none") || (r.Rotate != "" && r.Rotate != "none") {
+		if (r.Perspective != "" && r.Perspective != "none") || (r.Scale != "" && r.Scale != "none") || (r.Rotate != "" && r.Rotate != "none") || (r.Translate != "" && r.Translate != "none") {
 			return true
 		}
 	}

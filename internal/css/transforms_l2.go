@@ -466,3 +466,300 @@ func (p *angleCalcParser) parsePrimary() (float64, bool) {
 	tok := strings.ToLower(p.src[start:p.pos])
 	return parsePlainAngle(tok)
 }
+
+type lenPctVal struct {
+	px     float64
+	pct    float64
+	num    float64
+	hasPx  bool
+	hasPct bool
+	isNum  bool
+	isCalc bool
+}
+
+func (v lenPctVal) isZero() bool {
+	if v.hasPct {
+		return math.Abs(v.pct) < 1e-9 && (!v.hasPx || math.Abs(v.px) < 1e-9)
+	}
+	return math.Abs(v.px) < 1e-9
+}
+
+func (v lenPctVal) formatBody() string {
+	switch {
+	case v.hasPct && v.hasPx:
+		if v.px < 0 {
+			return formatTransformScalar(v.pct) + "% - " + formatTransformScalar(-v.px) + "px"
+		}
+		return formatTransformScalar(v.pct) + "% + " + formatTransformScalar(v.px) + "px"
+	case v.hasPct:
+		return formatTransformScalar(v.pct) + "%"
+	default:
+		return formatTransformScalar(v.px) + "px"
+	}
+}
+
+func (v lenPctVal) formatSpecified() string {
+	body := v.formatBody()
+	if v.isCalc {
+		return "calc(" + body + ")"
+	}
+	return body
+}
+
+func (v lenPctVal) formatComputed() string {
+	if v.hasPct && v.hasPx {
+		return "calc(" + v.formatBody() + ")"
+	}
+	return v.formatBody()
+}
+
+func ParseTranslateProperty(value string) (string, string, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" || strings.ContainsRune(v, ',') {
+		return "", "", false
+	}
+	if strings.EqualFold(v, "none") {
+		return "none", "none", true
+	}
+	tokens := splitTopLevelCSSValues(v)
+	if len(tokens) < 1 || len(tokens) > 3 {
+		return "", "", false
+	}
+	vals := make([]lenPctVal, len(tokens))
+	for i, tok := range tokens {
+		val, ok := parseTranslateComponent(tok, i == 2)
+		if !ok {
+			return "", "", false
+		}
+		vals[i] = val
+	}
+	if len(vals) == 3 && !vals[2].hasPct && vals[2].isZero() && !vals[2].isCalc {
+		vals = vals[:2]
+	}
+	specParts := make([]string, len(vals))
+	compParts := make([]string, len(vals))
+	for i, val := range vals {
+		specParts[i] = val.formatSpecified()
+		compParts[i] = val.formatComputed()
+	}
+	return strings.Join(specParts, " "), strings.Join(compParts, " "), true
+}
+
+func parseTranslateComponent(tok string, forbidPct bool) (lenPctVal, bool) {
+	tok = strings.TrimSpace(tok)
+	lower := strings.ToLower(tok)
+	if strings.HasPrefix(lower, "calc(") && strings.HasSuffix(tok, ")") {
+		p := lenPctCalcParser{src: tok[5 : len(tok)-1]}
+		v, ok := p.parseAddSub()
+		p.skipWS()
+		if !ok || p.pos != len(p.src) || v.isNum {
+			return lenPctVal{}, false
+		}
+		if forbidPct && v.hasPct {
+			return lenPctVal{}, false
+		}
+		if math.IsNaN(v.px) || math.IsInf(v.px, 0) || math.IsNaN(v.pct) || math.IsInf(v.pct, 0) {
+			return lenPctVal{}, false
+		}
+		v.isCalc = true
+		return v, true
+	}
+	v, ok := parsePlainLenPct(lower)
+	if !ok || v.isNum {
+		if ok && v.isNum && v.num == 0 {
+			return lenPctVal{px: 0, hasPx: true}, true
+		}
+		return lenPctVal{}, false
+	}
+	if forbidPct && v.hasPct {
+		return lenPctVal{}, false
+	}
+	return v, true
+}
+
+func parsePlainLenPct(tok string) (lenPctVal, bool) {
+	if tok == "" {
+		return lenPctVal{}, false
+	}
+	if strings.HasSuffix(tok, "%") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-1], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{pct: n, hasPct: true}, true
+	}
+	if strings.HasSuffix(tok, "px") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n, hasPx: true}, true
+	}
+	if strings.HasSuffix(tok, "pt") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n * 96.0 / 72.0, hasPx: true}, true
+	}
+	if strings.HasSuffix(tok, "pc") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n * 16.0, hasPx: true}, true
+	}
+	if strings.HasSuffix(tok, "in") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n * 96.0, hasPx: true}, true
+	}
+	if strings.HasSuffix(tok, "cm") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n * 96.0 / 2.54, hasPx: true}, true
+	}
+	if strings.HasSuffix(tok, "mm") {
+		n, err := strconv.ParseFloat(tok[:len(tok)-2], 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return lenPctVal{}, false
+		}
+		return lenPctVal{px: n * 96.0 / 25.4, hasPx: true}, true
+	}
+	n, err := strconv.ParseFloat(tok, 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		return lenPctVal{}, false
+	}
+	return lenPctVal{num: n, isNum: true}, true
+}
+
+type lenPctCalcParser struct {
+	src string
+	pos int
+}
+
+func (p *lenPctCalcParser) skipWS() {
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+			p.pos++
+			continue
+		}
+		break
+	}
+}
+
+func (p *lenPctCalcParser) parseAddSub() (lenPctVal, bool) {
+	left, ok := p.parseMulDiv()
+	if !ok {
+		return lenPctVal{}, false
+	}
+	for {
+		p.skipWS()
+		if p.pos >= len(p.src) {
+			return left, true
+		}
+		op := p.src[p.pos]
+		if op != '+' && op != '-' {
+			return left, true
+		}
+		if p.pos == 0 || (p.src[p.pos-1] != ' ' && p.src[p.pos-1] != '\t') || p.pos+1 >= len(p.src) || (p.src[p.pos+1] != ' ' && p.src[p.pos+1] != '\t') {
+			return left, true
+		}
+		p.pos++
+		right, ok := p.parseMulDiv()
+		if !ok || left.isNum != right.isNum {
+			return lenPctVal{}, false
+		}
+		if left.isNum {
+			if op == '+' {
+				left.num += right.num
+			} else {
+				left.num -= right.num
+			}
+			continue
+		}
+		if op == '+' {
+			left.px += right.px
+			left.pct += right.pct
+		} else {
+			left.px -= right.px
+			left.pct -= right.pct
+		}
+		left.hasPx = left.hasPx || right.hasPx
+		left.hasPct = left.hasPct || right.hasPct
+	}
+}
+
+func (p *lenPctCalcParser) parseMulDiv() (lenPctVal, bool) {
+	left, ok := p.parsePrimary()
+	if !ok {
+		return lenPctVal{}, false
+	}
+	for {
+		p.skipWS()
+		if p.pos >= len(p.src) {
+			return left, true
+		}
+		op := p.src[p.pos]
+		if op != '*' && op != '/' {
+			return left, true
+		}
+		p.pos++
+		right, ok := p.parsePrimary()
+		if !ok {
+			return lenPctVal{}, false
+		}
+		if op == '*' {
+			if left.isNum && right.isNum {
+				left.num *= right.num
+			} else if right.isNum {
+				left.px *= right.num
+				left.pct *= right.num
+			} else if left.isNum {
+				scale := left.num
+				left = right
+				left.px *= scale
+				left.pct *= scale
+			} else {
+				return lenPctVal{}, false
+			}
+		} else {
+			if !right.isNum || right.num == 0 {
+				return lenPctVal{}, false
+			}
+			if left.isNum {
+				left.num /= right.num
+			} else {
+				left.px /= right.num
+				left.pct /= right.num
+			}
+		}
+	}
+}
+
+func (p *lenPctCalcParser) parsePrimary() (lenPctVal, bool) {
+	p.skipWS()
+	if p.pos >= len(p.src) {
+		return lenPctVal{}, false
+	}
+	if p.src[p.pos] == '(' {
+		p.pos++
+		v, ok := p.parseAddSub()
+		p.skipWS()
+		if !ok || p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return lenPctVal{}, false
+		}
+		p.pos++
+		return v, true
+	}
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] != ' ' && p.src[p.pos] != '\t' && p.src[p.pos] != ')' && p.src[p.pos] != '*' && p.src[p.pos] != '/' {
+		p.pos++
+	}
+	return parsePlainLenPct(strings.ToLower(p.src[start:p.pos]))
+}

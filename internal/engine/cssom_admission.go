@@ -241,6 +241,9 @@ func (s *Session) cssomDeclarationValue(prop, value string) (string, bool) {
 	case "rotate":
 		spec, _, ok := css.ParseRotateProperty(value)
 		return spec, ok
+	case "translate":
+		spec, _, ok := css.ParseTranslateProperty(value)
+		return spec, ok
 	case "flex-wrap":
 		if canonical, ok := canonicalFlexWrap(value); ok {
 			return canonical, true
@@ -577,6 +580,13 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			return true
 		}
 		_, _, ok := css.ParseRotateProperty(value)
+		return ok
+	}
+	if prop == "translate" {
+		if isWideKeywordValue(value) {
+			return true
+		}
+		_, _, ok := css.ParseTranslateProperty(value)
 		return ok
 	}
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))

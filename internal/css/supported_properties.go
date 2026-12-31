@@ -359,6 +359,7 @@ var supportedProperties = map[string]bool{
 	"transform":                          true,
 	"transform-origin":                   true,
 	"transform-style":                    true,
+	"translate":                          true,
 	"transition":                         true,
 	"transition-behavior":                true,
 	"transition-delay":                   true,
