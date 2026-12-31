@@ -50,6 +50,11 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
 			cs.ensureRare().Perspective = v
 		}
+	case "perspective-origin":
+		if _, origin, ok := css.ParsePerspectiveOriginProperty(value); ok {
+			o := origin
+			cs.ensureRare().PerspectiveOrigin = &o
+		}
 	case "scale":
 		if canonical, ok := css.ParseScaleProperty(value); ok {
 			cs.ensureRare().Scale = canonical

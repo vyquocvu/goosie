@@ -63,7 +63,8 @@
 | 25 | P1.3 | `f65539a` | Support `perspective` property and containing block | `transforms`: **2→3 PASS**, 15→14 FAIL, 92→111/561 (19.79%) | `perspective-parsing.html` **PASS (18/18)**; `containing-block.html` 6→7/14 |
 | 26 | P1.3 | `adb6a9e` | Support `scale` property (`internal/css/transforms_l2.go`) and containing block | `transforms`: **3→4 PASS**, 14→13 FAIL, 111→145/561 (25.85%) | `scale-parsing.html` **PASS (33/33)**; `containing-block.html` 7→8/14 |
 | 27 | P1.3 | `51ac6d3` | Support `rotate` property (`ParseRotateProperty`) and containing block | `transforms`: **4→5 PASS**, 13→12 FAIL, 145→189/561 (33.69%) | `rotate-parsing.html` **PASS (43/43)**; `containing-block.html` 8→9/14; `archtest`, `css`, `dom`, `style`, `js`, `test/engine` PASS |
-| 28 | P1.3 | pending | Support `translate` property (`ParseTranslateProperty`) and containing block | `transforms`: **5→6 PASS**, 12→11 FAIL, 189→219/561 (39.04%) | `translate-parsing.html` **PASS (29/29)**; `containing-block.html` 9→10/14 |
+| 28 | P1.3 | `9b2f849` | Support `translate` property (`ParseTranslateProperty`) and containing block | `transforms`: **5→6 PASS**, 12→11 FAIL, 189→219/561 (39.04%) | `translate-parsing.html` **PASS (29/29)**; `containing-block.html` 9→10/14 |
+| 29 | P1.3 | pending | Support `perspective-origin` + `-webkit-*` transform/perspective aliases + ensure layout for computed style read | `transforms`: **6→8 PASS**, 11→9 FAIL, 219→307/561 (54.72%) | `perspective-origin-parsing.html` **PASS (66/66)**; `webkit-perspective-origin-csstext.html` **PASS (1/1)** |
 
 ## Next Clusters (by ROI)
 

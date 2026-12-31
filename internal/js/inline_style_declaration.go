@@ -554,22 +554,33 @@ func normalizeInlineProperty(name string) string {
 	if alias, ok := webkitLegacyNameAliases[lower]; ok {
 		return alias
 	}
+	if strings.HasPrefix(lower, "webkit-") {
+		if alias, ok := webkitLegacyNameAliases["-"+lower]; ok {
+			return alias
+		}
+	}
 	return lower
 }
 
 var webkitLegacyNameAliases = map[string]string{
-	"-webkit-align-content":   "align-content",
-	"-webkit-align-items":     "align-items",
-	"-webkit-align-self":      "align-self",
-	"-webkit-flex":            "flex",
-	"-webkit-flex-basis":      "flex-basis",
-	"-webkit-flex-direction":  "flex-direction",
-	"-webkit-flex-flow":       "flex-flow",
-	"-webkit-flex-grow":       "flex-grow",
-	"-webkit-flex-shrink":     "flex-shrink",
-	"-webkit-flex-wrap":       "flex-wrap",
-	"-webkit-justify-content": "justify-content",
-	"-webkit-order":           "order",
+	"-webkit-align-content":       "align-content",
+	"-webkit-align-items":         "align-items",
+	"-webkit-align-self":          "align-self",
+	"-webkit-flex":                "flex",
+	"-webkit-flex-basis":          "flex-basis",
+	"-webkit-flex-direction":      "flex-direction",
+	"-webkit-flex-flow":           "flex-flow",
+	"-webkit-flex-grow":           "flex-grow",
+	"-webkit-flex-shrink":         "flex-shrink",
+	"-webkit-flex-wrap":           "flex-wrap",
+	"-webkit-justify-content":     "justify-content",
+	"-webkit-order":               "order",
+	"-webkit-backface-visibility": "backface-visibility",
+	"-webkit-perspective":         "perspective",
+	"-webkit-perspective-origin":  "perspective-origin",
+	"-webkit-transform":           "transform",
+	"-webkit-transform-origin":    "transform-origin",
+	"-webkit-transform-style":     "transform-style",
 }
 
 func sameInlineProperty(a, b string) bool {

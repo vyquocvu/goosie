@@ -102,7 +102,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	hasBox := false
 	if n.Doc == s.Doc {
 		s.opMu.Lock()
-		layoutPending := s.Arena != nil && s.layoutDirty.Load()
+		layoutPending := s.Arena == nil || s.layoutDirty.Load()
 		s.opMu.Unlock()
 		if layoutPending && n.IsConnected() {
 			s.refreshLayoutForCSSOMRead()

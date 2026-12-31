@@ -763,3 +763,143 @@ func (p *lenPctCalcParser) parsePrimary() (lenPctVal, bool) {
 	}
 	return parsePlainLenPct(strings.ToLower(p.src[start:p.pos]))
 }
+
+func parsePosOffset(tok string) (float32, bool, string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(tok))
+	if lower == "0" {
+		return 0, false, "0px", true
+	}
+	v, ok := parsePlainLenPct(lower)
+	if !ok || v.isNum {
+		return 0, false, "", false
+	}
+	if v.hasPct {
+		return float32(v.pct), true, formatTransformScalar(v.pct) + "%", true
+	}
+	return float32(v.px), false, formatTransformScalar(v.px) + "px", true
+}
+
+func parsePosSingleValue(tok string) (spec string, ox, oy float32, oxPct, oyPct, ok bool) {
+	lower := strings.ToLower(tok)
+	switch lower {
+	case "left":
+		return "left center", 0, 50, true, true, true
+	case "center":
+		return "center center", 50, 50, true, true, true
+	case "right":
+		return "right center", 100, 50, true, true, true
+	case "top":
+		return "center top", 50, 0, true, true, true
+	case "bottom":
+		return "center bottom", 50, 100, true, true, true
+	default:
+		v, isPct, s, valid := parsePosOffset(lower)
+		if !valid {
+			return "", 0, 0, false, false, false
+		}
+		return s + " center", v, 50, isPct, true, true
+	}
+}
+
+func isHorizKW(s string) bool { return s == "left" || s == "right" }
+func isVertKW(s string) bool  { return s == "top" || s == "bottom" }
+
+func ParsePerspectiveOriginProperty(value string) (string, TransformOrigin, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" || strings.ContainsRune(v, ',') {
+		return "", TransformOrigin{}, false
+	}
+	tokens := splitTopLevelCSSValues(v)
+	switch len(tokens) {
+	case 1:
+		spec, ox, oy, oxPct, oyPct, ok := parsePosSingleValue(tokens[0])
+		if !ok {
+			return "", TransformOrigin{}, false
+		}
+		return spec, TransformOrigin{X: ox, Y: oy, XIsPct: oxPct, YIsPct: oyPct}, true
+	case 2:
+		a := strings.ToLower(tokens[0])
+		b := strings.ToLower(tokens[1])
+		aIsH, aIsV, aIsC := isHorizKW(a), isVertKW(a), a == "center"
+		bIsH, bIsV, bIsC := isHorizKW(b), isVertKW(b), b == "center"
+		if (aIsH && bIsH) || (aIsV && bIsV) {
+			return "", TransformOrigin{}, false
+		}
+		if (aIsV && !bIsV) || (aIsC && bIsH) {
+			if aIsV && !bIsH && !bIsC {
+				return "", TransformOrigin{}, false
+			}
+			a, b = b, a
+			aIsH, aIsV, aIsC = isHorizKW(a), isVertKW(a), a == "center"
+			bIsH, bIsV, bIsC = isHorizKW(b), isVertKW(b), b == "center"
+		}
+		if bIsH || aIsV {
+			return "", TransformOrigin{}, false
+		}
+		var ox, oy float32
+		var oxPct, oyPct bool
+		var sa, sb string
+		switch {
+		case a == "left":
+			sa, ox, oxPct = "left", 0, true
+		case a == "center":
+			sa, ox, oxPct = "center", 50, true
+		case a == "right":
+			sa, ox, oxPct = "right", 100, true
+		default:
+			val, pct, str, ok := parsePosOffset(a)
+			if !ok {
+				return "", TransformOrigin{}, false
+			}
+			sa, ox, oxPct = str, val, pct
+		}
+		switch {
+		case b == "top":
+			sb, oy, oyPct = "top", 0, true
+		case b == "center":
+			sb, oy, oyPct = "center", 50, true
+		case b == "bottom":
+			sb, oy, oyPct = "bottom", 100, true
+		default:
+			val, pct, str, ok := parsePosOffset(b)
+			if !ok {
+				return "", TransformOrigin{}, false
+			}
+			sb, oy, oyPct = str, val, pct
+		}
+		return sa + " " + sb, TransformOrigin{X: ox, Y: oy, XIsPct: oxPct, YIsPct: oyPct}, true
+	case 4:
+		k1 := strings.ToLower(tokens[0])
+		k2 := strings.ToLower(tokens[2])
+		if isVertKW(k1) && isHorizKW(k2) {
+			tokens[0], tokens[1], tokens[2], tokens[3] = tokens[2], tokens[3], tokens[0], tokens[1]
+			k1, k2 = k2, k1
+		}
+		if !isHorizKW(k1) || !isVertKW(k2) {
+			return "", TransformOrigin{}, false
+		}
+		_, _, s1, ok1 := parsePosOffset(tokens[1])
+		_, _, s2, ok2 := parsePosOffset(tokens[3])
+		if !ok1 || !ok2 {
+			return "", TransformOrigin{}, false
+		}
+		v1, pct1, _, _ := parsePosOffset(tokens[1])
+		v2, pct2, _, _ := parsePosOffset(tokens[3])
+		o := TransformOrigin{X: v1, Y: v2, XIsPct: pct1, YIsPct: pct2}
+		if k1 == "right" {
+			o.X = 100 - v1
+			if !pct1 {
+				o.X = -v1
+			}
+		}
+		if k2 == "bottom" {
+			o.Y = 100 - v2
+			if !pct2 {
+				o.Y = -v2
+			}
+		}
+		return k1 + " " + s1 + " " + k2 + " " + s2, o, true
+	default:
+		return "", TransformOrigin{}, false
+	}
+}

@@ -317,6 +317,7 @@ type RareStyle struct {
 	BackfaceVisibility       string
 	TransformStyle           string
 	Perspective              string
+	PerspectiveOrigin        *css.TransformOrigin
 	Scale                    string
 	Rotate                   string
 	Translate                string

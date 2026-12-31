@@ -447,6 +447,14 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("backface-visibility", defaultKeyword(cs.Rare.BackfaceVisibility, "visible"))
 		put("transform-style", defaultKeyword(cs.Rare.TransformStyle, "flat"))
 		put("perspective", defaultKeyword(cs.Rare.Perspective, "none"))
+		if cs.Rare.PerspectiveOrigin != nil && hasBox {
+			ox, oy := cs.Rare.PerspectiveOrigin.ResolveOrigin(boxW, boxH)
+			put("perspective-origin", px(ox)+" "+px(oy))
+		} else if hasBox {
+			put("perspective-origin", px(boxW*0.5)+" "+px(boxH*0.5))
+		} else {
+			put("perspective-origin", "50% 50%")
+		}
 		put("scale", defaultKeyword(cs.Rare.Scale, "none"))
 		put("rotate", defaultKeyword(cs.Rare.Rotate, "none"))
 		put("translate", defaultKeyword(cs.Rare.Translate, "none"))
@@ -454,6 +462,11 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put("backface-visibility", "visible")
 		put("transform-style", "flat")
 		put("perspective", "none")
+		if hasBox {
+			put("perspective-origin", px(boxW*0.5)+" "+px(boxH*0.5))
+		} else {
+			put("perspective-origin", "50% 50%")
+		}
 		put("scale", "none")
 		put("rotate", "none")
 		put("translate", "none")

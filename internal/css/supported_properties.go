@@ -303,6 +303,7 @@ var supportedProperties = map[string]bool{
 	"plaintext":                          true,
 	"pointer-events":                     true,
 	"perspective":                        true,
+	"perspective-origin":                 true,
 	"position":                           true,
 	"position-anchor":                    true,
 	"position-area":                      true,
