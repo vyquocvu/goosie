@@ -99,6 +99,9 @@ func (r *Runtime) buildSelStream(root *dom.Node) *selStream {
 			switch strings.ToLower(n.Data) {
 			case "script", "style", "title", "template", "noscript":
 				return
+			case "select":
+				st.segs = append(st.segs, selSeg{node: n, isBR: true, block: selBlockAncestor(n), root: selEditingRoot(n)})
+				return
 			case "br":
 				st.segs = append(st.segs, selSeg{node: n, isBR: true, block: selBlockAncestor(n), root: selEditingRoot(n)})
 				return
@@ -218,10 +221,13 @@ func (s *selStream) flatToBoundary(pos int) (rangeBoundary, bool) {
 		}
 	}
 	for i := len(s.segs) - 1; i >= 0; i-- {
-		if s.segs[i].isBR {
+		seg := s.segs[i]
+		if seg.isBR {
+			if pos > s.segFlatStart[i] {
+				return rangeBoundary{container: seg.node.Parent, offset: childIndex(seg.node.Parent, seg.node) + 1}, true
+			}
 			continue
 		}
-		seg := s.segs[i]
 		return rangeBoundary{container: seg.node, offset: seg.utf16[len(seg.runes)]}, true
 	}
 	return rangeBoundary{}, false
