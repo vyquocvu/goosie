@@ -159,6 +159,19 @@ const (
 	AnimAlternateReverse
 )
 
+func (d AnimationDirection) String() string {
+	switch d {
+	case AnimReverse:
+		return "reverse"
+	case AnimAlternate:
+		return "alternate"
+	case AnimAlternateReverse:
+		return "alternate-reverse"
+	default:
+		return "normal"
+	}
+}
+
 func ParseAnimationDirection(s string) AnimationDirection {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "reverse":
@@ -179,6 +192,19 @@ const (
 	FillBackwards
 	FillBoth
 )
+
+func (m AnimationFillMode) String() string {
+	switch m {
+	case FillForwards:
+		return "forwards"
+	case FillBackwards:
+		return "backwards"
+	case FillBoth:
+		return "both"
+	default:
+		return "none"
+	}
+}
 
 func ParseAnimationFillMode(s string) AnimationFillMode {
 	switch strings.ToLower(strings.TrimSpace(s)) {

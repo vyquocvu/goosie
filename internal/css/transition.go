@@ -41,6 +41,41 @@ var (
 	TimingEaseInOut = TimingFunc{kind: timingEaseInOut}
 )
 
+func (t TimingFunc) String() string {
+	switch t.kind {
+	case timingLinear:
+		return "linear"
+	case timingEaseIn:
+		return "ease-in"
+	case timingEaseOut:
+		return "ease-out"
+	case timingEaseInOut:
+		return "ease-in-out"
+	case timingCubic:
+		return "cubic-bezier(" + strconv.FormatFloat(t.x1, 'g', -1, 64) + ", " +
+			strconv.FormatFloat(t.y1, 'g', -1, 64) + ", " +
+			strconv.FormatFloat(t.x2, 'g', -1, 64) + ", " +
+			strconv.FormatFloat(t.y2, 'g', -1, 64) + ")"
+	case timingSteps:
+		n := t.n
+		if n <= 0 {
+			n = 1
+		}
+		switch t.jump {
+		case stepsStart:
+			return "steps(" + strconv.Itoa(n) + ", start)"
+		case stepsJumpNone:
+			return "steps(" + strconv.Itoa(n) + ", jump-none)"
+		case stepsJumpBoth:
+			return "steps(" + strconv.Itoa(n) + ", jump-both)"
+		default:
+			return "steps(" + strconv.Itoa(n) + ")"
+		}
+	default:
+		return "ease"
+	}
+}
+
 func ParseTimingFunc(s string) TimingFunc {
 	lower := strings.ToLower(strings.TrimSpace(s))
 	switch lower {
