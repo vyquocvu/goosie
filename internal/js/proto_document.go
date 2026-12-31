@@ -22,13 +22,16 @@ func (r *Runtime) setupDocumentProto() {
 		r.resolvePromise(p, goja.Undefined())
 		return p.obj
 	})
-	_ = r.documentProto.DefineAccessorProperty("fullscreenElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+	fullscreenGetter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		node := r.getNode(call.This)
 		if node == nil || node.Doc == nil || node.Doc.FullscreenElement == nil {
 			return goja.Null()
 		}
 		return r.wrapNode(node.Doc.FullscreenElement)
-	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	})
+	_ = r.documentProto.DefineAccessorProperty("fullscreenElement", fullscreenGetter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.documentProto.DefineAccessorProperty("webkitFullscreenElement", fullscreenGetter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = r.documentProto.DefineAccessorProperty("webkitCurrentFullScreenElement", fullscreenGetter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	_ = r.documentProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			panic(r.vm.NewTypeError("Failed to execute 'createEvent': 1 argument required"))

@@ -83,6 +83,13 @@ func (r *Runtime) setupShadowDOM() {
 		}
 		return r.wrapNode(retargetShadowActiveElement(active, host, root))
 	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
+	_ = r.shadowRootProto.DefineAccessorProperty("fullscreenElement", r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		host, root := r.shadowRootFromValue(call.This)
+		if host == nil || root == nil || r.domDoc == nil || r.domDoc.FullscreenElement == nil {
+			return goja.Null()
+		}
+		return r.wrapNode(retargetShadowActiveElement(r.domDoc.FullscreenElement, host, root))
+	}), goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_FALSE)
 	_ = r.shadowRootProto.Set("getRootNode", func(call goja.FunctionCall) goja.Value {
 		host, sr := r.shadowRootFromValue(call.This)
 		if host == nil || sr == nil {

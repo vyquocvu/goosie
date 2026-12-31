@@ -68,7 +68,8 @@
 | 30 | P1.3 | `ab55e2f` | Expose `webkitLegacyNameAliases` on `computedStyleObject`, accept `-webkit-*` transform/perspective in style cascade, use border-box for `transform-origin`/`perspective-origin` | `transforms`: **8→9 PASS**, 9→8 FAIL, 307→364/561 (64.88%) | `2d/computed-style-origin.html` **PASS (11/11)**; `2d/transform-2d.html` 0→38/83; `webkit-perspective-parsing.html` 0→15/22 |
 | 31 | P1.3 | `8618621` | Support `transform-origin` 1/2/3-value parsing, canonical serialization, and Z offset | `transforms`: **9→10 PASS**, 8→7 FAIL, 364→391/561 (69.70%) | `transform-origin-parsing.html` **PASS (55/55)** |
 | 32 | P1.3 | `6f4b6a5` | Support `offset-position`/`offset-path` and their `will-change` entries in `EstablishesFixedContainingBlock` | `transforms`: **10→11 PASS**, 7→6 FAIL, 391→395/561 (70.41%) | `containing-block.html` **PASS (14/14)** |
-| 33 | P1.3 | pending | Add transform/perspective/individual transform cases to `copyProperty` for CSS wide keywords (`inherit`/`initial`/`unset`/`revert`) | `transforms`: **11→12 PASS**, 6→5 FAIL, 395→402/561 (71.66%) | `transform-inherit-initial-unprefixed.html` **PASS (12/12)**; target **≥12/17** reached! |
+| 33 | P1.3 | `6687731` | Add transform/perspective/individual transform cases to `copyProperty` for CSS wide keywords (`inherit`/`initial`/`unset`/`revert`) | `transforms`: **11→12 PASS**, 6→5 FAIL, 395→402/561 (71.66%) | `transform-inherit-initial-unprefixed.html` **PASS (12/12)**; target **≥12/17** reached! |
+| 34 | P1.5 | pending | UA `slot { display: contents; }`, `ShadowRoot.fullscreenElement` + `webkitFullscreenElement` aliases, `document.currentScript` shadow guard | `shadow-dom`: **16→17 PASS**, 15→14 FAIL, 60→61/106 (57.55%) | `slots.html` **PASS (1/1)**; fullscreen defaults now pass (test needs `trusted_request` Blink helper) |
 
 ## Next Clusters (by ROI)
 

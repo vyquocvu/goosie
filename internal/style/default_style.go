@@ -236,6 +236,7 @@ html { display: block; color: light-dark(#000000, #ffffff); }
 :focus-visible { outline-style: auto; }
 head { display: none; }
 style, script, title, meta, link, template, noscript { display: none; }
+slot { display: contents; }
 [hidden] { display: none; }
 body { display: block; margin: 8px; }
 div { display: block; }

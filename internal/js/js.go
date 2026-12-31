@@ -418,7 +418,7 @@ func (r *Runtime) setupDocument() {
 	_ = doc.Set("nodeType", NodeTypeDocument)
 	_ = doc.Set("nodeName", "#document")
 	_ = doc.DefineAccessorProperty("currentScript", r.vm.ToValue(func(goja.FunctionCall) goja.Value {
-		if r.scriptExecutionDepth == 0 {
+		if r.scriptExecutionDepth == 0 || r.currentScript == nil || r.shadowRootContainingNode(r.currentScript) != nil {
 			return goja.Null()
 		}
 		return r.wrapNode(r.currentScript)
