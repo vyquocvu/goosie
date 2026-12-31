@@ -405,7 +405,7 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 	_ = obj.Set("cssText", "")
 	names := make([]string, 0, len(values))
 	for name, value := range values {
-		if value != "" || name == "font" {
+		if value != "" || name == "font" || strings.HasPrefix(name, "page-break-") || strings.HasPrefix(name, "-webkit-column-break-") {
 			names = append(names, name)
 		}
 	}

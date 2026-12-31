@@ -94,6 +94,10 @@ func applyCascadeEntry(cs *ComputedStyle, parent *ComputedStyle, e cascadeEntry,
 		}
 		parsed = css.ParseValue(value)
 	}
+	if e.decl.Property == "color" && isCurrentColor(value) {
+		applyWideKeyword(cs, parent, "color", "inherit")
+		return
+	}
 	if keyword, ok := cssWideKeywordValue(parsed); ok && !specialWideHandling(e.decl.Property) {
 		applyWideKeyword(cs, parent, e.decl.Property, keyword)
 		return

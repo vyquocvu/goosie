@@ -274,6 +274,10 @@ type RareStyle struct {
 	MaskRadialGradient       RadialGradient
 	MaskGradient             Gradient
 	ClipPath                 string
+	Isolation                string
+	BreakBefore              string
+	BreakAfter               string
+	BreakInside              string
 	TopCalc                  string
 	RightCalc                string
 	BottomCalc               string
@@ -603,7 +607,9 @@ type ComputedStyle struct {
 	BorderRightColor        css.Color
 	BorderBottomColor       css.Color
 	BorderLeftColor         css.Color
+	BorderColorCurrentMask  uint8
 	OutlineColor            css.Color
+	OutlineColorCurrent     bool
 	Color                   css.Color
 	BackgroundColor         css.Color
 	AccentColor             css.Color

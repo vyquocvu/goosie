@@ -45,7 +45,9 @@ func (r *Runtime) jsElementsFromPoint(call goja.FunctionCall) goja.Value {
 				scrollX, scrollY, inScrollClip = 0, 0, true
 			}
 			viewportX, viewportY := box.X-scrollX, box.Y-scrollY
-			if ok && inScrollClip && box.Width > 0 && box.Height > 0 && x >= viewportX && y >= viewportY && x < viewportX+box.Width && y < viewportY+box.Height {
+			if ok && inScrollClip && !box.PointerEventsNone && !box.VisibilityHidden &&
+				box.Width > 0 && box.Height > 0 && x >= viewportX && y >= viewportY && x < viewportX+box.Width && y < viewportY+box.Height &&
+				(!box.HasBorderRadius || pointInRoundedRect(viewportX, viewportY, box.Width, box.Height, box.BorderRadius, x, y)) {
 				key := box.PaintOrder
 				if box.Positioned {
 					key += 1 << 20
@@ -85,4 +87,37 @@ func (r *Runtime) jsElementFromPoint(call goja.FunctionCall) goja.Value {
 		return goja.Null()
 	}
 	return array.Get("0")
+}
+
+func pointInRoundedRect(x0, y0, w, h float64, radii [4][2]float64, px, py float64) bool {
+	x1, y1 := x0+w, y0+h
+	if rx, ry := radii[0][0], radii[0][1]; rx > 0 && ry > 0 && px < x0+rx && py < y0+ry {
+		dx := (x0 + rx - px) / rx
+		dy := (y0 + ry - py) / ry
+		if dx*dx+dy*dy > 1 {
+			return false
+		}
+	}
+	if rx, ry := radii[1][0], radii[1][1]; rx > 0 && ry > 0 && px > x1-rx && py < y0+ry {
+		dx := (px - (x1 - rx)) / rx
+		dy := (y0 + ry - py) / ry
+		if dx*dx+dy*dy > 1 {
+			return false
+		}
+	}
+	if rx, ry := radii[2][0], radii[2][1]; rx > 0 && ry > 0 && px > x1-rx && py > y1-ry {
+		dx := (px - (x1 - rx)) / rx
+		dy := (py - (y1 - ry)) / ry
+		if dx*dx+dy*dy > 1 {
+			return false
+		}
+	}
+	if rx, ry := radii[3][0], radii[3][1]; rx > 0 && ry > 0 && px < x0+rx && py > y1-ry {
+		dx := (x0 + rx - px) / rx
+		dy := (py - (y1 - ry)) / ry
+		if dx*dx+dy*dy > 1 {
+			return false
+		}
+	}
+	return true
 }

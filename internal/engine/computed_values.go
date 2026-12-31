@@ -183,11 +183,41 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 		s.opMu.Unlock()
 	}
-	if hasBox && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed || captionInVerticalTable) {
+	if hasBox {
 		for i, prop := range []string{"margin-top", "margin-right", "margin-bottom", "margin-left"} {
-			if values[prop] == "auto" || (captionInVerticalTable && strings.HasSuffix(values[prop], "%")) {
+			if strings.HasSuffix(values[prop], "%") ||
+				(values[prop] == "auto" && (cs.Position == style.PositionAbsolute || cs.Position == style.PositionFixed || captionInVerticalTable)) {
 				values[prop] = px(usedMargins[i])
 			}
+		}
+	}
+	if mt, mr, mb, ml := values["margin-top"], values["margin-right"], values["margin-bottom"], values["margin-left"]; mt != "" && mr != "" && mb != "" && ml != "" {
+		values["margin"] = formatFourSideBox(mt, mr, mb, ml)
+	}
+	if pt, pr, pb, pl := values["padding-top"], values["padding-right"], values["padding-bottom"], values["padding-left"]; pt != "" && pr != "" && pb != "" && pl != "" {
+		values["padding"] = formatFourSideBox(pt, pr, pb, pl)
+	}
+	isRTL := strings.EqualFold(cs.Direction, "rtl")
+	if mt, mr, mb, ml := values["margin-top"], values["margin-right"], values["margin-bottom"], values["margin-left"]; mt != "" {
+		values["margin-block-start"] = mt
+		values["margin-block-end"] = mb
+		if isRTL {
+			values["margin-inline-start"] = mr
+			values["margin-inline-end"] = ml
+		} else {
+			values["margin-inline-start"] = ml
+			values["margin-inline-end"] = mr
+		}
+	}
+	if pt, pr, pb, pl := values["padding-top"], values["padding-right"], values["padding-bottom"], values["padding-left"]; pt != "" {
+		values["padding-block-start"] = pt
+		values["padding-block-end"] = pb
+		if isRTL {
+			values["padding-inline-start"] = pr
+			values["padding-inline-end"] = pl
+		} else {
+			values["padding-inline-start"] = pl
+			values["padding-inline-end"] = pr
 		}
 	}
 	if !hasBox && captionInVerticalTable && captionTableHeight >= 0 {
@@ -357,4 +387,17 @@ func computedUserModify(n *dom.Node) string {
 		}
 	}
 	return "read-only"
+}
+
+func formatFourSideBox(t, r, b, l string) string {
+	if t == r && r == b && b == l {
+		return t
+	}
+	if t == b && r == l {
+		return t + " " + r
+	}
+	if r == l {
+		return t + " " + r + " " + b
+	}
+	return t + " " + r + " " + b + " " + l
 }

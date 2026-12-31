@@ -312,6 +312,13 @@ func applyInsetBackgroundProperty(cs *ComputedStyle, prop, value string, parsed 
 		var bgGrad Gradient
 		var bgRadial RadialGradient
 		cs.BackgroundColor, bgGrad, bgRadial = parseBackgroundWithScheme(value, cs.scheme())
+		for _, tok := range strings.Fields(strings.ToLower(value)) {
+			if tok == "currentcolor" {
+				cs.BackgroundColorRaw = "currentcolor"
+				cs.BackgroundColor = cs.Color
+				break
+			}
+		}
 		cs.SetBgGradients(bgGrad, bgRadial)
 		if target := extractBackgroundURL(value); target != "" {
 			cs.BackgroundImage = target

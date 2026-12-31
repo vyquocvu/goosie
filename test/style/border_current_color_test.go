@@ -198,8 +198,8 @@ func TestBorderColorInheritTakesTheParentsColour(t *testing.T) {
 func TestBorderColorInheritOfAnUnresolvedParentColourKeepsTheParentsPaint(t *testing.T) {
 	cs := bccStyle(t, "inheritUnresolvedParent")
 	got := bccSides{top: cs.BorderTopColor, right: cs.BorderRightColor, bottom: cs.BorderBottomColor, left: cs.BorderLeftColor}
-	if got != bccAll(bccRed) {
-		t.Errorf("#inheritUnresolvedParent border colours = %s/%s/%s/%s, want the parent's resolved rgb(255,0,0) on all four sides: the reference computes the child's OWN colour rgb(0,128,0) here because it inherits the currentcolor keyword rather than its resolution, and that divergence is registered as GOOSIE-SHORTHANDWIDE-001",
+	if got != bccAll(bccGreen) {
+		t.Errorf("#inheritUnresolvedParent border colours = %s/%s/%s/%s, want the child's OWN colour rgb(0,128,0) on all four sides: inheriting a border colour whose parent value is currentcolor inherits the keyword, which resolves against the child's colour",
 			bccShow(got.top), bccShow(got.right), bccShow(got.bottom), bccShow(got.left))
 	}
 }

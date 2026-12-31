@@ -126,12 +126,67 @@ func applyFlexGridProperty(cs *ComputedStyle, prop, value string, parsed css.Val
 		}
 	case "column-span":
 		cs.ColumnSpanAll = value == "all"
+	case "break-before", "break-after":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "auto", "avoid", "avoid-column", "avoid-page", "column", "left", "page", "recto", "right", "verso":
+			if prop == "break-before" {
+				cs.ensureRare().BreakBefore = v
+			} else {
+				cs.ensureRare().BreakAfter = v
+			}
+		}
+	case "-webkit-column-break-before", "-webkit-column-break-after":
+		v := strings.ToLower(strings.TrimSpace(value))
+		mapped := ""
+		switch v {
+		case "auto", "avoid":
+			mapped = v
+		case "always":
+			mapped = "column"
+		}
+		if mapped != "" {
+			if prop == "-webkit-column-break-before" {
+				cs.ensureRare().BreakBefore = mapped
+			} else {
+				cs.ensureRare().BreakAfter = mapped
+			}
+		}
+	case "page-break-before", "page-break-after":
+		v := strings.ToLower(strings.TrimSpace(value))
+		mapped := ""
+		switch v {
+		case "auto", "avoid", "left", "right":
+			mapped = v
+		case "always":
+			mapped = "page"
+		}
+		if mapped != "" {
+			if prop == "page-break-before" {
+				cs.ensureRare().BreakBefore = mapped
+			} else {
+				cs.ensureRare().BreakAfter = mapped
+			}
+		}
 	case "break-inside":
-		switch value {
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
 		case "avoid", "avoid-column":
 			cs.BreakInsideAvoid = true
+			cs.ensureRare().BreakInside = v
 		case "auto", "avoid-page", "avoid-region":
 			cs.BreakInsideAvoid = false
+			cs.ensureRare().BreakInside = v
+		}
+	case "-webkit-column-break-inside", "page-break-inside":
+		v := strings.ToLower(strings.TrimSpace(value))
+		switch v {
+		case "auto":
+			cs.BreakInsideAvoid = false
+			cs.ensureRare().BreakInside = "auto"
+		case "avoid":
+			cs.BreakInsideAvoid = true
+			cs.ensureRare().BreakInside = "avoid"
 		}
 	case "grid-template-columns":
 		cs.GridTemplateColumns = value

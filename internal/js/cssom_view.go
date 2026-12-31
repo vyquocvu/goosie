@@ -25,6 +25,10 @@ type LayoutBoxInfo struct {
 	Fragments                                            [][4]float64
 	TransformedRect                                      [4]float64
 	HasTransformedRect                                   bool
+	BorderRadius                                         [4][2]float64
+	HasBorderRadius                                      bool
+	PointerEventsNone                                    bool
+	VisibilityHidden                                     bool
 }
 
 type LayoutGeometryProvider func(node *dom.Node) (info LayoutBoxInfo, ok bool)

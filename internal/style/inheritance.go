@@ -29,7 +29,8 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 	switch prop {
 	case "display":
 		cs.Display, cs.FlowRoot = src.Display, src.FlowRoot
-	case "transition":
+	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior",
+		"-webkit-transition", "-webkit-transition-property", "-webkit-transition-duration", "-webkit-transition-timing-function", "-webkit-transition-delay":
 		if len(src.Transitions) > 0 {
 			cs.Transitions = append([]css.Transition(nil), src.Transitions...)
 		} else {
@@ -37,8 +38,17 @@ func copyProperty(cs, src *ComputedStyle, prop string) {
 		}
 	case "animation", "animation-name", "animation-duration", "animation-timing-function",
 		"animation-delay", "animation-iteration-count", "animation-direction",
-		"animation-fill-mode", "animation-play-state":
-		cs.copyAnimationProperty(src, prop)
+		"animation-fill-mode", "animation-play-state",
+		"-webkit-animation", "-webkit-animation-name", "-webkit-animation-duration", "-webkit-animation-timing-function",
+		"-webkit-animation-delay", "-webkit-animation-iteration-count", "-webkit-animation-direction",
+		"-webkit-animation-fill-mode", "-webkit-animation-play-state":
+		cs.copyAnimationProperty(src, strings.TrimPrefix(prop, "-webkit-"))
+	case "isolation":
+		if src.Rare != nil {
+			cs.ensureRare().Isolation = src.Rare.Isolation
+		} else if cs.Rare != nil {
+			cs.Rare.Isolation = ""
+		}
 	case "color":
 		cs.Color = src.Color
 		cs.ColorRaw = src.ColorRaw

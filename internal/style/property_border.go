@@ -227,12 +227,26 @@ func applyMarginBorderProperty(cs *ComputedStyle, prop, value string, parsed css
 		cs.OutlineWidth = w
 		cs.OutlineStyle = s
 		cs.OutlineColor = c
+		cs.OutlineColorCurrent = false
+		for _, tok := range strings.Fields(strings.ToLower(value)) {
+			if tok == "currentcolor" {
+				cs.OutlineColor = cs.Color
+				cs.OutlineColorCurrent = true
+				break
+			}
+		}
 	case "outline-width":
 		cs.OutlineWidth = resolveLength(parsed, 0)
 	case "outline-style":
 		cs.OutlineStyle = strings.ToLower(value)
 	case "outline-color":
-		cs.OutlineColor = parseColorValueWithScheme(value, cs.scheme())
+		if isCurrentColor(value) {
+			cs.OutlineColor = cs.Color
+			cs.OutlineColorCurrent = true
+		} else {
+			cs.OutlineColor = parseColorValueWithScheme(value, cs.scheme())
+			cs.OutlineColorCurrent = false
+		}
 	case "outline-offset":
 		cs.OutlineOffset = resolveLength(parsed, 0)
 	case "border-width":

@@ -437,6 +437,19 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		}
 	}
 	put("content", content)
+	put("isolation", defaultKeyword(rare.Isolation, "auto"))
+	bb := defaultKeyword(rare.BreakBefore, "auto")
+	ba := defaultKeyword(rare.BreakAfter, "auto")
+	biVal := defaultKeyword(rare.BreakInside, "auto")
+	out["break-before"] = bb
+	out["break-after"] = ba
+	out["break-inside"] = biVal
+	out["-webkit-column-break-before"] = legacyColumnBreakValue(bb)
+	out["-webkit-column-break-after"] = legacyColumnBreakValue(ba)
+	out["-webkit-column-break-inside"] = legacyColumnBreakInsideValue(biVal)
+	out["page-break-before"] = legacyPageBreakValue(bb)
+	out["page-break-after"] = legacyPageBreakValue(ba)
+	out["page-break-inside"] = legacyPageBreakInsideValue(biVal)
 	put("will-change", defaultKeyword(cs.WillChange, "auto"))
 	put("transform", computedTransformValue(cs, boxW, boxH))
 	if hasBox {
@@ -507,4 +520,50 @@ func styleValuesFrom(cs *style.ComputedStyle, boxW, boxH float32, hasBox bool) m
 		put(name, value)
 	}
 	return out
+}
+
+func legacyColumnBreakValue(v string) string {
+	switch v {
+	case "auto":
+		return "auto"
+	case "avoid", "avoid-column":
+		return "avoid"
+	case "column":
+		return "always"
+	default:
+		return ""
+	}
+}
+
+func legacyColumnBreakInsideValue(v string) string {
+	switch v {
+	case "auto":
+		return "auto"
+	case "avoid", "avoid-column":
+		return "avoid"
+	default:
+		return ""
+	}
+}
+
+func legacyPageBreakValue(v string) string {
+	switch v {
+	case "auto", "avoid", "left", "right":
+		return v
+	case "page":
+		return "always"
+	default:
+		return ""
+	}
+}
+
+func legacyPageBreakInsideValue(v string) string {
+	switch v {
+	case "auto":
+		return "auto"
+	case "avoid", "avoid-page":
+		return "avoid"
+	default:
+		return ""
+	}
 }

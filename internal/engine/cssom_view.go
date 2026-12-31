@@ -123,6 +123,21 @@ func (s *Session) cachedLayoutBoxInfo(n *dom.Node) (js.LayoutBoxInfo, bool) {
 	}
 	info.ScrollWidth, info.ScrollHeight = scrollableOverflow(arena, obj)
 	info.ScrollContainer = computed != nil && computed.ScrollContainer()
+	if computed != nil {
+		info.PointerEventsNone = computed.PointerEvents == "none"
+		info.VisibilityHidden = computed.Visibility == "hidden" || computed.Visibility == "collapse"
+		radii := computed.UsedBorderRadius(bx1-bx0, by1-by0, 1)
+		if radii.TL.X > 0 || radii.TL.Y > 0 || radii.TR.X > 0 || radii.TR.Y > 0 || radii.BR.X > 0 || radii.BR.Y > 0 || radii.BL.X > 0 || radii.BL.Y > 0 {
+			info.HasBorderRadius = true
+			info.BorderRadius = [4][2]float64{
+				{float64(radii.TL.X), float64(radii.TL.Y)},
+				{float64(radii.TR.X), float64(radii.TR.Y)},
+				{float64(radii.BR.X), float64(radii.BR.Y)},
+				{float64(radii.BL.X), float64(radii.BL.Y)},
+			}
+		}
+	}
+
 	if width, height, ok := s.textControlScrollExtents(n, obj); ok {
 		info.ScrollWidth, info.ScrollHeight = width, height
 		info.ScrollContainer = true

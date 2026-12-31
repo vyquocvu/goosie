@@ -178,6 +178,9 @@ func resolveCurrentColor(cs *ComputedStyle, matched []*indexedSelector, inline, 
 			cs.BackgroundColor = c
 		}
 	}
+	if cs.OutlineColorCurrent {
+		cs.OutlineColor = cs.Color
+	}
 }
 
 func parseBackgroundColor(v string) css.Color {

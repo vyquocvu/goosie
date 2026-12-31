@@ -9,10 +9,12 @@ import (
 func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, important []cascadeEntry, vars *varExpander) {
 	if !borderColourDeclared(normal, important) {
 		cs.BorderTopColor, cs.BorderRightColor, cs.BorderBottomColor, cs.BorderLeftColor = cs.Color, cs.Color, cs.Color, cs.Color
+		cs.BorderColorCurrentMask = 0x0F
 		return
 	}
 	var colours [4]css.Color
 	colours[0], colours[1], colours[2], colours[3] = cs.Color, cs.Color, cs.Color, cs.Color
+	isCurrent := [4]bool{true, true, true, true}
 	var done [4]bool
 	scheme := cs.scheme()
 
@@ -44,9 +46,16 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 					}
 					done[s] = true
 					if kw == "inherit" {
-						colours[s] = borderColourInherited(cs, parent, s)
+						if parent == nil || (parent.BorderColorCurrentMask&(1<<uint(s))) != 0 {
+							colours[s] = cs.Color
+							isCurrent[s] = true
+						} else {
+							colours[s] = borderColourInherited(cs, parent, s)
+							isCurrent[s] = false
+						}
 					} else {
 						colours[s] = cs.Color
+						isCurrent[s] = true
 					}
 				}
 				continue
@@ -62,10 +71,20 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 				if !has {
 					c = cs.Color
 				}
+				shIsCur := !has
+				if has {
+					for _, it := range items {
+						if isCurrentColor(it) {
+							shIsCur = true
+							break
+						}
+					}
+				}
 				for _, s := range sides[:n] {
 					if !done[s] {
 						done[s] = true
 						colours[s] = c
+						isCurrent[s] = shIsCur
 					}
 				}
 				continue
@@ -74,6 +93,7 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 				continue
 			}
 			var vals [4]css.Color
+			var curVals [4]bool
 			bad := false
 			for idx, it := range items {
 				c, ok := borderColourToken(cs, scheme, it)
@@ -82,36 +102,46 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 					break
 				}
 				vals[idx] = c
+				curVals[idx] = isCurrentColor(it)
 			}
 			if bad {
 				continue
 			}
 			var out [4]css.Color
+			var outCur [4]bool
 			switch n {
 			case 1:
 				out[0] = vals[0]
+				outCur[0] = curVals[0]
 			case 2:
 				if len(items) == 1 {
 					out[0], out[1] = vals[0], vals[0]
+					outCur[0], outCur[1] = curVals[0], curVals[0]
 				} else {
 					out[0], out[1] = vals[0], vals[1]
+					outCur[0], outCur[1] = curVals[0], curVals[1]
 				}
 			default:
 				switch len(items) {
 				case 1:
 					out[0], out[1], out[2], out[3] = vals[0], vals[0], vals[0], vals[0]
+					outCur[0], outCur[1], outCur[2], outCur[3] = curVals[0], curVals[0], curVals[0], curVals[0]
 				case 2:
 					out[0], out[1], out[2], out[3] = vals[0], vals[1], vals[0], vals[1]
+					outCur[0], outCur[1], outCur[2], outCur[3] = curVals[0], curVals[1], curVals[0], curVals[1]
 				case 3:
 					out[0], out[1], out[2], out[3] = vals[0], vals[1], vals[2], vals[1]
+					outCur[0], outCur[1], outCur[2], outCur[3] = curVals[0], curVals[1], curVals[2], curVals[1]
 				default:
 					out = vals
+					outCur = curVals
 				}
 			}
 			for idx, s := range sides[:n] {
 				if !done[s] {
 					done[s] = true
 					colours[s] = out[idx]
+					isCurrent[s] = outCur[idx]
 				}
 			}
 		}
@@ -120,6 +150,13 @@ func resolveBorderColors(cs *ComputedStyle, parent *ComputedStyle, normal, impor
 	cs.BorderRightColor = colours[1]
 	cs.BorderBottomColor = colours[2]
 	cs.BorderLeftColor = colours[3]
+	var mask uint8
+	for s := 0; s < 4; s++ {
+		if isCurrent[s] {
+			mask |= 1 << uint(s)
+		}
+	}
+	cs.BorderColorCurrentMask = mask
 }
 
 func borderColourToken(cs *ComputedStyle, scheme, item string) (css.Color, bool) {
