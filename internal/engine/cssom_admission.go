@@ -905,6 +905,16 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 			}
 		}
 	}
+	if prop == "offset-path" && strings.HasPrefix(normalized, "ray(") && strings.HasSuffix(normalized, ")") {
+		inner := strings.TrimSpace(normalized[4 : len(normalized)-1])
+		fields := splitTopLevelSpaceTokens(inner)
+		if len(fields) == 0 {
+			return false
+		}
+		if p := css.ParseValue(fields[0]); p.Type == css.ValueNumber {
+			return false
+		}
+	}
 	if prop == "counter-increment" || prop == "counter-reset" || prop == "counter-set" {
 		defaultValue := "1"
 		if prop != "counter-increment" {

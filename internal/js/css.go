@@ -235,12 +235,28 @@ func evalSupportsProperty(prop, val string) bool {
 			return true
 		}
 		fields := strings.Fields(lower)
+		if len(fields) == 0 {
+			return false
+		}
 		if len(fields) > 1 {
 			for _, f := range fields {
 				if f == "normal" || f == "none" {
 					return false
 				}
 			}
+		}
+		for _, f := range fields {
+			switch f {
+			case "normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "/":
+				continue
+			}
+			if strings.HasPrefix(f, "\"") || strings.HasPrefix(f, "'") ||
+				strings.HasPrefix(f, "url(") || strings.HasPrefix(f, "attr(") ||
+				strings.HasPrefix(f, "counter(") || strings.HasPrefix(f, "counters(") ||
+				strings.HasPrefix(f, "image(") || strings.Contains(f, "gradient(") {
+				continue
+			}
+			return false
 		}
 		return true
 	case "font-size-adjust":
@@ -295,6 +311,9 @@ func evalSupportsProperty(prop, val string) bool {
 		}
 		expectIdent := true
 		for _, f := range fields {
+			if f == "+" || f == "-" {
+				return false
+			}
 			if p := css.ParseValue(f); p.Type == css.ValueNumber {
 				if expectIdent {
 					return false
