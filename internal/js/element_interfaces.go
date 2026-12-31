@@ -21,5 +21,6 @@ func (r *Runtime) setupProtoChain() {
 	r.setupDocumentProto()
 	r.setupFragmentTextProtos()
 	r.setupCommentPIProtos()
+	r.setupSVGInterfaces()
 	r.setupNodeConstructors()
 }

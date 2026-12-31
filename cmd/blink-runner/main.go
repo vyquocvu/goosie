@@ -114,6 +114,11 @@ const testharnessShimJS = `
       throw new Error((desc ? desc + ": " : "") + "expected " + fmt(expected) + " but got " + fmt(actual));
     }
   };
+  window.assert_idl_attribute = function(obj, name, desc) {
+    if (obj === null || obj === undefined || !(name in Object(obj))) {
+      throw new Error((desc ? desc + ": " : "") + "expected object to have IDL attribute " + name);
+    }
+  };
   window.assert_not_equals = function(actual, expected, desc) {
     if (sameValue(actual, expected)) {
       throw new Error((desc ? desc + ": " : "") + "expected value not equal to " + fmt(expected));

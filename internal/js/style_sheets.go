@@ -114,6 +114,9 @@ func (r *Runtime) setupCSSRuleProtos() {
 	r.cssomCollectionProto("CSSRuleList")
 	r.cssomCollectionProto("MediaList")
 	r.cssRuleProto = r.vm.NewObject()
+	if r.svgCSSRuleProto != nil {
+		_ = r.svgCSSRuleProto.SetPrototype(r.cssRuleProto)
+	}
 	for name, value := range map[string]int{
 		"STYLE_RULE": 1, "IMPORT_RULE": 3, "MEDIA_RULE": 4,
 		"FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7,

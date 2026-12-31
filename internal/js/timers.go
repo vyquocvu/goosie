@@ -137,6 +137,7 @@ func (r *Runtime) TickDeferredTimer() bool {
 }
 
 func (r *Runtime) Tick() bool {
+	r.svgStartAllTimelines()
 	r.mu.Lock()
 	closed := r.closed
 	r.mu.Unlock()

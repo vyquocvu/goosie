@@ -161,6 +161,15 @@ type nodeProtoState struct {
 	eventTargetProto                *goja.Object
 	elementProto                    *goja.Object
 	svgElementProto                 *goja.Object
+	svgTagProtos                    map[string]*goja.Object
+	svgIfaceProtos                  map[string]*goja.Object
+	svgAnimCache                    map[svgAnimCacheKey]*goja.Object
+	svgLenSources                   map[*goja.Object]svgLenSource
+	svgAngSources                   map[*goja.Object]svgAngSource
+	svgNumSources                   map[*goja.Object]svgNumSource
+	svgTransformSources             map[*goja.Object]*svgTransformState
+	svgCSSRuleProto                 *goja.Object
+	svgTimelines                    map[*dom.Node]*svgAnimTimeline
 	htmlElementProto                *goja.Object
 	unknownElementProto             *goja.Object
 	htmlCollectionProto             *goja.Object

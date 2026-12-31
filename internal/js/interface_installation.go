@@ -42,7 +42,7 @@ func (r *Runtime) protoForNodeWithoutCreationRedirect(node *dom.Node) *goja.Obje
 		interfaceDoc = node.CreationDoc
 	}
 	if node.Element() && node.Namespace == dom.NSSVG {
-		return r.svgElementProto
+		return r.svgProtoForTag(svgTagKey(node.Data))
 	}
 	if node.Element() && node.Namespace == dom.NSHTML {
 		localName := node.Data
