@@ -267,6 +267,7 @@ var supportedProperties = map[string]bool{
 	"offset":                             true,
 	"offset-distance":                    true,
 	"offset-path":                        true,
+	"offset-position":                    true,
 	"offset-rotate":                      true,
 	"opacity":                            true,
 	"order":                              true,

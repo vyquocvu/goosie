@@ -66,7 +66,8 @@
 | 28 | P1.3 | `9b2f849` | Support `translate` property (`ParseTranslateProperty`) and containing block | `transforms`: **5→6 PASS**, 12→11 FAIL, 189→219/561 (39.04%) | `translate-parsing.html` **PASS (29/29)**; `containing-block.html` 9→10/14 |
 | 29 | P1.3 | `f4f4038` | Support `perspective-origin` + `-webkit-*` transform/perspective aliases + ensure layout for computed style read | `transforms`: **6→8 PASS**, 11→9 FAIL, 219→307/561 (54.72%) | `perspective-origin-parsing.html` **PASS (66/66)**; `webkit-perspective-origin-csstext.html` **PASS (1/1)** |
 | 30 | P1.3 | `ab55e2f` | Expose `webkitLegacyNameAliases` on `computedStyleObject`, accept `-webkit-*` transform/perspective in style cascade, use border-box for `transform-origin`/`perspective-origin` | `transforms`: **8→9 PASS**, 9→8 FAIL, 307→364/561 (64.88%) | `2d/computed-style-origin.html` **PASS (11/11)**; `2d/transform-2d.html` 0→38/83; `webkit-perspective-parsing.html` 0→15/22 |
-| 31 | P1.3 | pending | Support `transform-origin` 1/2/3-value parsing, canonical serialization, and Z offset | `transforms`: **9→10 PASS**, 8→7 FAIL, 364→391/561 (69.70%) | `transform-origin-parsing.html` **PASS (55/55)** |
+| 31 | P1.3 | `8618621` | Support `transform-origin` 1/2/3-value parsing, canonical serialization, and Z offset | `transforms`: **9→10 PASS**, 8→7 FAIL, 364→391/561 (69.70%) | `transform-origin-parsing.html` **PASS (55/55)** |
+| 32 | P1.3 | pending | Support `offset-position`/`offset-path` and their `will-change` entries in `EstablishesFixedContainingBlock` | `transforms`: **10→11 PASS**, 7→6 FAIL, 391→395/561 (70.41%) | `containing-block.html` **PASS (14/14)** |
 
 ## Next Clusters (by ROI)
 

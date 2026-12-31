@@ -422,6 +422,7 @@ type ComputedStyle struct {
 	FontPalette             string
 	FontPaletteUsed         string
 	OffsetPath              string
+	OffsetPosition          string
 	OffsetRotate            string
 	ShapeOutside            string
 	WidthCalc               DeferredLength
@@ -732,10 +733,15 @@ func EstablishesFixedContainingBlock(s *ComputedStyle) bool {
 		strings.Contains(s.Contain, "strict") || strings.Contains(s.Contain, "content") {
 		return true
 	}
+	if (s.OffsetPath != "" && !strings.EqualFold(s.OffsetPath, "none")) ||
+		(s.OffsetPosition != "" && !strings.EqualFold(s.OffsetPosition, "normal") && !strings.EqualFold(s.OffsetPosition, "auto")) {
+		return true
+	}
 	willChange := s.WillChange
 	return strings.Contains(willChange, "transform") || strings.Contains(willChange, "filter") ||
 		strings.Contains(willChange, "perspective") || strings.Contains(willChange, "translate") ||
-		strings.Contains(willChange, "scale") || strings.Contains(willChange, "rotate")
+		strings.Contains(willChange, "scale") || strings.Contains(willChange, "rotate") ||
+		strings.Contains(willChange, "offset-path") || strings.Contains(willChange, "offset-position")
 }
 
 func resetAnonymousItemStyle(s *ComputedStyle) {

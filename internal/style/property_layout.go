@@ -227,6 +227,8 @@ func applyLayoutProperty(cs *ComputedStyle, prop, value string, parsed css.Value
 		cs.FontPalette = strings.TrimSpace(value)
 	case "offset-path":
 		cs.OffsetPath = strings.TrimSpace(value)
+	case "offset-position":
+		cs.OffsetPosition = strings.TrimSpace(value)
 	case "offset-distance":
 		cs.OffsetDistance = resolveLengthEm(parsed, 0, cs.FontSize, cs.rootFontSize)
 	case "offset-rotate":
