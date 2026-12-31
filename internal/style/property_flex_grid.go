@@ -24,8 +24,8 @@ func applyFlexGridProperty(cs *ComputedStyle, prop, value string, parsed css.Val
 			cs.JustifySelf = strings.ToLower(strings.TrimSpace(value))
 		}
 	case "align-items":
-		if validAlignKeyword(value) {
-			cs.AlignItems = strings.ToLower(strings.TrimSpace(value))
+		if lower := strings.ToLower(strings.TrimSpace(value)); lower != "auto" && validAlignKeyword(lower) {
+			cs.AlignItems = lower
 		}
 	case "align-self":
 		if validAlignKeyword(value) {

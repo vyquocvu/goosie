@@ -848,6 +848,9 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		_, ok := canonicalFlexFlow(value)
 		return ok
 	}
+	if prop == "align-items" && normalized == "auto" {
+		return false
+	}
 	if prop == "list-style-image" {
 		fields := splitTopLevelSpaceTokens(normalized)
 		if len(fields) != 1 {

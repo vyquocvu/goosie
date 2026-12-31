@@ -65,13 +65,21 @@ func parseFlexWrap(v string) FlexWrap {
 }
 
 func parseFlexFlow(cs *ComputedStyle, v string) {
+	parts := splitTopLevelSpace(v)
+	if len(parts) == 0 {
+		return
+	}
+	dir := FlexRow
 	wrap := -1
 	balance := false
 	dirSet := false
-	for _, part := range splitTopLevelSpace(v) {
+	for _, part := range parts {
 		switch lower := strings.ToLower(strings.TrimSpace(part)); lower {
 		case "row", "row-reverse", "column", "column-reverse":
-			cs.FlexDirection = parseFlexDirection(lower)
+			if dirSet {
+				return
+			}
+			dir = parseFlexDirection(lower)
 			dirSet = true
 		case "nowrap":
 			if wrap >= 0 || balance {
@@ -93,21 +101,24 @@ func parseFlexFlow(cs *ComputedStyle, v string) {
 				return
 			}
 			balance = true
+		default:
+			return
 		}
 	}
+	cs.FlexDirection = dir
 	if balance {
 		if wrap == int(FlexWrapReverse) {
 			cs.FlexWrap = FlexWrapReverseBalance
 		} else {
 			cs.FlexWrap = FlexWrapBalance
 		}
-		_ = dirSet
 		return
 	}
 	if wrap >= 0 {
 		cs.FlexWrap = FlexWrap(wrap)
+	} else {
+		cs.FlexWrap = FlexNowrap
 	}
-	_ = dirSet
 }
 
 func parseColorValue(v string) css.Color {
