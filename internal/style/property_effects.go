@@ -51,6 +51,8 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 			cs.ensureRare().Perspective = "0px"
 		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
 			cs.ensureRare().Perspective = v
+		} else if prop == "-webkit-perspective" && p.Type == css.ValueNumber && p.Num >= 0 {
+			cs.ensureRare().Perspective = v + "px"
 		}
 	case "perspective-origin", "-webkit-perspective-origin":
 		if _, origin, ok := css.ParsePerspectiveOriginProperty(value); ok {

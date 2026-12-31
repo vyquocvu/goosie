@@ -133,6 +133,14 @@ func derivedFlexValue(node *dom.Node, name string) (string, bool) {
 	if inlineProperty(node, name).value != "" {
 		return "", false
 	}
+	if name == "flex-flow" {
+		dir := inlineProperty(node, "flex-direction")
+		wrap := inlineProperty(node, "flex-wrap")
+		if dir.value != "" && wrap.value != "" && dir.priority == wrap.priority && !isCSSWideKeyword(dir.value) && !isCSSWideKeyword(wrap.value) {
+			return strings.TrimSpace(dir.value) + " " + strings.TrimSpace(wrap.value), true
+		}
+		return "", false
+	}
 	if name != "flex-direction" && name != "flex-wrap" {
 		return "", false
 	}

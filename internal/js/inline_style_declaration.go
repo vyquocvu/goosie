@@ -235,6 +235,10 @@ func (s *inlineStyleDeclaration) setProperty(name, value, priority string) {
 	for _, shorthand := range borderShorthandsForClear(name) {
 		s.replaceProperty(shorthand, "", "", true)
 	}
+	if name == "flex-flow" && value == "" {
+		s.replaceProperty("flex-direction", "", "", true)
+		s.replaceProperty("flex-wrap", "", "", true)
+	}
 	if name == "background-clip" {
 		if background := inlineProperty(s.node, "background").value; background != "" {
 			if merged, ok := rewriteBackgroundClip(background, value); ok {

@@ -232,6 +232,11 @@ func presentationalHints(n *dom.Node, viewportW float32) []css.Declaration {
 		case "left", "right", "center", "justify":
 			out = append(out, css.Declaration{Property: "text-align", Value: v, Parsed: css.ParseValue(v)})
 		}
+	case "marquee":
+		dir := strings.ToLower(strings.TrimSpace(n.GetAttribute("direction")))
+		if dir != "up" && dir != "down" {
+			out = append(out, css.Declaration{Property: "white-space", Value: "nowrap", Parsed: css.ParseValue("nowrap")})
+		}
 	case "table":
 		borderAttr := n.GetAttribute("border")
 		hasBorder := n.HasAttribute("border")

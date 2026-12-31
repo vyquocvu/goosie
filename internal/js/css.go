@@ -245,9 +245,20 @@ func evalSupportsProperty(prop, val string) bool {
 				}
 			}
 		}
-		for _, f := range fields {
+		slashIdx := -1
+		for i, f := range fields {
+			if f == "/" {
+				if slashIdx >= 0 || i == 0 || i == len(fields)-1 {
+					return false
+				}
+				slashIdx = i
+				continue
+			}
 			switch f {
-			case "normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "/":
+			case "normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote":
+				if slashIdx >= 0 {
+					return false
+				}
 				continue
 			}
 			if strings.HasPrefix(f, "\"") || strings.HasPrefix(f, "'") ||
@@ -271,7 +282,12 @@ func evalSupportsProperty(prop, val string) bool {
 			}
 		}
 		return true
-	case "scroll-padding", "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left":
+	case "image-orientation":
+		lower := strings.ToLower(val)
+		return lower == "none" || lower == "from-image" || isCSSWideKeyword(lower)
+	case "scroll-padding", "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+		"scroll-padding-inline", "scroll-padding-inline-start", "scroll-padding-inline-end",
+		"scroll-padding-block", "scroll-padding-block-start", "scroll-padding-block-end":
 		lower := strings.ToLower(val)
 		if lower == "auto" || isCSSWideKeyword(lower) {
 			return true
@@ -369,7 +385,15 @@ func evalSupportsProperty(prop, val string) bool {
 		if lower == "none" || isCSSWideKeyword(lower) {
 			return true
 		}
+		for _, f := range strings.Fields(lower) {
+			if f == "none" {
+				return false
+			}
+		}
 		if p := css.ParseValue(val); p.Type == css.ValueNumber {
+			return false
+		}
+		if !strings.Contains(lower, "(") {
 			return false
 		}
 		return true

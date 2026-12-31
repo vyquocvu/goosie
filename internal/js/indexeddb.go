@@ -250,7 +250,8 @@ func (r *Runtime) toIndexedDBKey(value goja.Value, depth int) (indexedDBKey, boo
 	case int64:
 		return indexedDBKey{kind: idbNumber, number: float64(exported)}, true
 	case float64:
-		if math.IsNaN(exported) || math.IsInf(exported, 0) {
+		// Per W3C IndexedDB 3.0, NaN is invalid but -Infinity and +Infinity are valid number keys.
+		if math.IsNaN(exported) {
 			return indexedDBKey{}, false
 		}
 		return indexedDBKey{kind: idbNumber, number: exported}, true

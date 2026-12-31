@@ -25,7 +25,7 @@ var fontSystemKeywords = map[string]bool{
 
 var fontSizeKeywords = map[string]bool{
 	"xx-small": true, "x-small": true, "small": true, "medium": true,
-	"large": true, "x-large": true, "xx-large": true, "xxx-large": true,
+	"large": true, "x-large": true, "xx-large": true, "xxx-large": true, "-webkit-xxx-large": true,
 	"larger": true, "smaller": true,
 }
 

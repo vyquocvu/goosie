@@ -365,7 +365,7 @@ var htmlTagInterfaces = map[string]string{
 	"h1": "HTMLHeadingElement", "h2": "HTMLHeadingElement", "h3": "HTMLHeadingElement", "h4": "HTMLHeadingElement", "h5": "HTMLHeadingElement", "h6": "HTMLHeadingElement",
 	"iframe": "HTMLIFrameElement", "img": "HTMLImageElement", "input": "HTMLInputElement", "ins": "HTMLModElement",
 	"label": "HTMLLabelElement", "legend": "HTMLLegendElement", "li": "HTMLLIElement", "link": "HTMLLinkElement", "fieldset": "HTMLFieldSetElement",
-	"map": "HTMLMapElement", "menu": "HTMLMenuElement", "meta": "HTMLMetaElement", "meter": "HTMLMeterElement", "ol": "HTMLOListElement", "optgroup": "HTMLOptGroupElement", "option": "HTMLOptionElement",
+	"map": "HTMLMapElement", "marquee": "HTMLMarqueeElement", "menu": "HTMLMenuElement", "meta": "HTMLMetaElement", "meter": "HTMLMeterElement", "ol": "HTMLOListElement", "optgroup": "HTMLOptGroupElement", "option": "HTMLOptionElement",
 	"object": "HTMLObjectElement", "output": "HTMLOutputElement", "p": "HTMLParagraphElement", "picture": "HTMLPictureElement", "pre": "HTMLPreElement", "script": "HTMLScriptElement",
 	"param": "HTMLParamElement", "progress": "HTMLProgressElement", "q": "HTMLQuoteElement", "blockquote": "HTMLQuoteElement",
 	"select": "HTMLSelectElement", "source": "HTMLSourceElement", "span": "HTMLSpanElement", "style": "HTMLStyleElement", "template": "HTMLTemplateElement", "time": "HTMLTimeElement",

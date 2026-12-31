@@ -751,7 +751,7 @@ func (r *Runtime) fireXHR(x *xhrObject, typ string, loaded, total int64) {
 
 func (r *Runtime) xhrAddListener(x *xhrObject, call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 2 {
-		return goja.Undefined()
+		panic(r.vm.NewTypeError("Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only %d present.", len(call.Arguments)))
 	}
 	typ := call.Arguments[0].String()
 	fn := call.Arguments[1]
@@ -766,7 +766,7 @@ func (r *Runtime) xhrAddListener(x *xhrObject, call goja.FunctionCall) goja.Valu
 
 func (r *Runtime) xhrRemoveListener(x *xhrObject, call goja.FunctionCall) goja.Value {
 	if len(call.Arguments) < 2 {
-		return goja.Undefined()
+		panic(r.vm.NewTypeError("Failed to execute 'removeEventListener' on 'EventTarget': 2 arguments required, but only %d present.", len(call.Arguments)))
 	}
 	typ := call.Arguments[0].String()
 	fn := call.Arguments[1]

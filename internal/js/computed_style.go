@@ -497,6 +497,36 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 	_ = obj.Set("getPropertyPriority", func(call goja.FunctionCall) goja.Value {
 		return r.vm.ToValue("")
 	})
+	if len(names) == 0 {
+		// Per CSSOM, detached elements return an empty CSSStyleDeclaration whose
+		// known CSS property accessors yield "" rather than undefined.
+		_ = obj.Set("__goosieCSSProp", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 1 {
+				return r.vm.ToValue(false)
+			}
+			return r.vm.ToValue(idlCSSPropertyName(call.Arguments[0].String()) != "")
+		})
+		fn, err := r.vm.RunString(`(function(target){
+			var isProp = target.__goosieCSSProp;
+			delete target.__goosieCSSProp;
+			return new Proxy(target, {
+				get: function(t, p, recv) {
+					if (p in t) return Reflect.get(t, p, recv);
+					if (typeof p === 'string' && isProp(p)) return '';
+					return undefined;
+				}
+			});
+		})`)
+		if err == nil {
+			if wrap, ok := goja.AssertFunction(fn); ok {
+				if wrapped, err := wrap(goja.Undefined(), obj); err == nil {
+					if po := wrapped.ToObject(r.vm); po != nil {
+						return po
+					}
+				}
+			}
+		}
+	}
 	return obj
 }
 

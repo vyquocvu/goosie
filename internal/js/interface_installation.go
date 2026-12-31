@@ -1,6 +1,7 @@
 package js
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -320,6 +321,8 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installTableSectionInterface(p)
 	case "HTMLTableRowElement":
 		r.installTableRowInterface(p)
+	case "HTMLMarqueeElement":
+		r.installMarqueeInterface(p)
 	case "HTMLTableCellElement":
 		r.installClampedUnsignedReflection(p, "colSpan", "colspan", 1, 1, 1000)
 		r.installClampedUnsignedReflection(p, "rowSpan", "rowspan", 1, 0, 65534)
@@ -328,4 +331,102 @@ func (r *Runtime) installInterface(iface string, p *goja.Object) {
 		r.installStringReflection(p, "abbr", "abbr")
 		r.installBoolReflection(p, "noWrap", "nowrap")
 	}
+}
+
+func parseMarqueeNonNegInt(raw string) (int64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	if s[0] == '+' {
+		s = s[1:]
+	}
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(s[:end], 10, 64)
+	if err != nil || v < 0 || v > 2147483647 {
+		return 0, false
+	}
+	return v, true
+}
+
+func (r *Runtime) installMarqueeUnsignedReflection(p *goja.Object, prop, attr string, def int64) {
+	getter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(def)
+		}
+		raw, ok := node.NullAttribute(attr)
+		if !ok {
+			return r.vm.ToValue(def)
+		}
+		v, valid := parseMarqueeNonNegInt(raw)
+		if !valid {
+			return r.vm.ToValue(def)
+		}
+		return r.vm.ToValue(v)
+	})
+	setter := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		v := uint32(call.Argument(0).ToInteger())
+		if v > 2147483647 {
+			r.setReflectedAttribute(node, attr, strconv.FormatInt(def, 10), true)
+			return goja.Undefined()
+		}
+		r.setReflectedAttribute(node, attr, strconv.FormatUint(uint64(v), 10), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty(prop, getter, setter, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (r *Runtime) installMarqueeInterface(p *goja.Object) {
+	r.installStringReflection(p, "behavior", "behavior")
+	r.installStringReflection(p, "bgColor", "bgcolor")
+	r.installStringReflection(p, "direction", "direction")
+	r.installStringReflection(p, "height", "height")
+	r.installStringReflection(p, "width", "width")
+	r.installBoolReflection(p, "trueSpeed", "truespeed")
+	r.installMarqueeUnsignedReflection(p, "hspace", "hspace", 0)
+	r.installMarqueeUnsignedReflection(p, "vspace", "vspace", 0)
+	r.installMarqueeUnsignedReflection(p, "scrollAmount", "scrollamount", 6)
+	r.installMarqueeUnsignedReflection(p, "scrollDelay", "scrolldelay", 85)
+
+	loopGet := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return r.vm.ToValue(-1)
+		}
+		raw, ok := node.NullAttribute("loop")
+		if !ok {
+			return r.vm.ToValue(-1)
+		}
+		v, valid := parseMarqueeNonNegInt(raw)
+		if !valid || v == 0 {
+			return r.vm.ToValue(-1)
+		}
+		return r.vm.ToValue(v)
+	})
+	loopSet := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		node := r.getNode(call.This)
+		if node == nil {
+			return goja.Undefined()
+		}
+		v := int32(call.Argument(0).ToInteger())
+		if v == 0 || v < -1 {
+			panic(r.newDOMExceptionValue("IndexSizeError", "Failed to set the 'loop' property on 'HTMLMarqueeElement': The provided value is not positive or -1."))
+		}
+		r.setReflectedAttribute(node, "loop", strconv.FormatInt(int64(v), 10), true)
+		return goja.Undefined()
+	})
+	_ = p.DefineAccessorProperty("loop", loopGet, loopSet, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	_ = p.Set("start", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+	_ = p.Set("stop", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
 }

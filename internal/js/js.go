@@ -599,6 +599,23 @@ func (r *Runtime) setupDOMException() {
 			Object.defineProperty(DOMException.prototype, key, {value: constants[key], enumerable: true});
 		}
 		Object.defineProperty(global, 'DOMException', {value: DOMException, writable: true, configurable: true, enumerable: true});
+
+		function DOMError(name, message) {
+			if (!(this instanceof DOMError)) {
+				throw new TypeError("Failed to construct 'DOMError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			}
+			if (arguments.length < 1) {
+				throw new TypeError("Failed to construct 'DOMError': 1 argument required, but only 0 present.");
+			}
+			var errName = String(name);
+			var errMsg = message === undefined ? '' : String(message);
+			Object.defineProperties(this, {
+				name: {value: errName, writable: false, configurable: true, enumerable: true},
+				message: {value: errMsg, writable: false, configurable: true, enumerable: true}
+			});
+		}
+		Object.defineProperty(DOMError.prototype, Symbol.toStringTag, {value: 'DOMError', configurable: true});
+		Object.defineProperty(global, 'DOMError', {value: DOMError, writable: true, configurable: true, enumerable: true});
 	})(window);`)
 }
 
