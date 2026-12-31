@@ -887,7 +887,23 @@ func (s *Session) acceptsCSSOMDeclaration(prop, value string) bool {
 		return style.ValidListStyleShorthand(value)
 	}
 	if prop == "content" {
+		fields := splitTopLevelSpaceTokens(normalized)
+		if len(fields) > 1 {
+			for _, f := range fields {
+				if f == "normal" || f == "none" {
+					return false
+				}
+			}
+		}
 		return validContentValue(value)
+	}
+	if strings.HasPrefix(prop, "scroll-padding") {
+		fields := splitTopLevelSpaceTokens(normalized)
+		for _, f := range fields {
+			if p := css.ParseValue(f); (p.Type == css.ValueLength || p.Type == css.ValuePercentage) && p.Num < 0 {
+				return false
+			}
+		}
 	}
 	if prop == "counter-increment" || prop == "counter-reset" || prop == "counter-set" {
 		defaultValue := "1"

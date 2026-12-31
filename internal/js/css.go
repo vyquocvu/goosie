@@ -289,7 +289,29 @@ func evalSupportsProperty(prop, val string) bool {
 		if strings.ContainsAny(val, "\"'") {
 			return false
 		}
+		fields := strings.Fields(val)
+		if len(fields) == 0 {
+			return false
+		}
+		expectIdent := true
+		for _, f := range fields {
+			if p := css.ParseValue(f); p.Type == css.ValueNumber {
+				if expectIdent {
+					return false
+				}
+				expectIdent = true
+				continue
+			}
+			expectIdent = false
+		}
 		return true
+	case "line-break":
+		lower := strings.ToLower(val)
+		switch lower {
+		case "auto", "loose", "normal", "strict", "anywhere":
+			return true
+		}
+		return isCSSWideKeyword(lower)
 	case "-webkit-line-break":
 		lower := strings.ToLower(val)
 		switch lower {
@@ -297,6 +319,32 @@ func evalSupportsProperty(prop, val string) bool {
 			return true
 		}
 		return isCSSWideKeyword(lower)
+	case "padding-top", "padding-right", "padding-bottom", "padding-left":
+		lower := strings.ToLower(val)
+		if isCSSWideKeyword(lower) || strings.HasPrefix(lower, "calc(") {
+			return true
+		}
+		p := css.ParseValue(lower)
+		if (p.Type == css.ValueLength || p.Type == css.ValuePercentage) && p.Num >= 0 {
+			return true
+		}
+		return p.Type == css.ValueNumber && p.Num == 0
+	case "offset-path":
+		lower := strings.ToLower(val)
+		if lower == "none" || isCSSWideKeyword(lower) {
+			return true
+		}
+		if strings.HasPrefix(lower, "ray(") && strings.HasSuffix(lower, ")") {
+			inner := strings.TrimSpace(lower[4 : len(lower)-1])
+			fields := strings.Fields(inner)
+			if len(fields) == 0 {
+				return false
+			}
+			if p := css.ParseValue(fields[0]); p.Type == css.ValueNumber {
+				return false
+			}
+		}
+		return true
 	case "transform":
 		lower := strings.ToLower(val)
 		if lower == "none" || isCSSWideKeyword(lower) {
