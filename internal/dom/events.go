@@ -106,6 +106,8 @@ func (e *Event) Bubbles() bool { return e.bubbles }
 
 func (e *Event) Composed() bool { return e.composed }
 
+func (e *Event) SetComposed(composed bool) { e.composed = composed }
+
 func (e *Event) Cancelable() bool {
 	if !e.cancelable {
 		return false

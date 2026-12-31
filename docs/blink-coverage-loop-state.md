@@ -69,7 +69,8 @@
 | 31 | P1.3 | `8618621` | Support `transform-origin` 1/2/3-value parsing, canonical serialization, and Z offset | `transforms`: **9→10 PASS**, 8→7 FAIL, 364→391/561 (69.70%) | `transform-origin-parsing.html` **PASS (55/55)** |
 | 32 | P1.3 | `6f4b6a5` | Support `offset-position`/`offset-path` and their `will-change` entries in `EstablishesFixedContainingBlock` | `transforms`: **10→11 PASS**, 7→6 FAIL, 391→395/561 (70.41%) | `containing-block.html` **PASS (14/14)** |
 | 33 | P1.3 | `6687731` | Add transform/perspective/individual transform cases to `copyProperty` for CSS wide keywords (`inherit`/`initial`/`unset`/`revert`) | `transforms`: **11→12 PASS**, 6→5 FAIL, 395→402/561 (71.66%) | `transform-inherit-initial-unprefixed.html` **PASS (12/12)**; target **≥12/17** reached! |
-| 34 | P1.5 | pending | UA `slot { display: contents; }`, `ShadowRoot.fullscreenElement` + `webkitFullscreenElement` aliases, `document.currentScript` shadow guard | `shadow-dom`: **16→17 PASS**, 15→14 FAIL, 60→61/106 (57.55%) | `slots.html` **PASS (1/1)**; fullscreen defaults now pass (test needs `trusted_request` Blink helper) |
+| 34 | P1.5 | `aa711f0` | UA `slot { display: contents; }`, `ShadowRoot.fullscreenElement` + `webkitFullscreenElement` aliases, `document.currentScript` shadow guard | `shadow-dom`: **16→17 PASS**, 15→14 FAIL, 60→61/106 (57.55%) | `slots.html` **PASS (1/1)**; fullscreen defaults now pass (test needs `trusted_request` Blink helper) |
+| 35 | P1.5 | pending | Implement `Event.composed` property + propagation to `dom.Event`, truncate non-composed path at `sr.Host`, fire `ShadowRoot` bubble listener before `host` with target retargeting, include `ShadowRoot` in `composedPath()` | `shadow-dom`: 17/31 PASS, **61→72/106 (67.92%)** | `event-composed.html` 0→4/8; `event-composed-false-path.html` 2→8/14; `event-composed-path.html` 2→3/12 |
 
 ## Next Clusters (by ROI)
 

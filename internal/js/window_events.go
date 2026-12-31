@@ -444,7 +444,18 @@ func (r *Runtime) dispatchWithWindowStep(target *dom.Node, ev *dom.Event) bool {
 	if target == nil {
 		return true
 	}
-	return r.dispatchWithEventPath(target, ev, dom.EventPath(target))
+	path := dom.EventPath(target)
+	if !ev.Composed() {
+		if sr := r.shadowRootContainingNode(target); sr != nil {
+			for i, current := range path {
+				if current == sr.Host {
+					path = path[:i]
+					break
+				}
+			}
+		}
+	}
+	return r.dispatchWithEventPath(target, ev, path)
 }
 
 func (r *Runtime) dispatchWithEventPath(target *dom.Node, ev *dom.Event, path []*dom.Node) bool {
@@ -472,9 +483,22 @@ func (r *Runtime) dispatchWithEventPath(target *dom.Node, ev *dom.Event, path []
 	wrapped, _ := r.activeEventObjects[ev].(*goja.Object)
 	if wrapped != nil {
 		_ = wrapped.Set("__dispatching", true)
-		wrappedPath := make([]interface{}, 0, len(path)+1)
+		wrappedPath := make([]interface{}, 0, len(path)+2)
+		sr := r.shadowRootContainingNode(target)
+		insertedSR := false
 		for _, current := range path {
+			if sr != nil && !insertedSR && current == sr.Host {
+				if root := r.shadowRootObjectFor(sr); root != nil {
+					wrappedPath = append(wrappedPath, root)
+				}
+				insertedSR = true
+			}
 			wrappedPath = append(wrappedPath, r.wrapNode(current))
+		}
+		if sr != nil && !insertedSR {
+			if root := r.shadowRootObjectFor(sr); root != nil {
+				wrappedPath = append(wrappedPath, root)
+			}
 		}
 		if includeWindow {
 			wrappedPath = append(wrappedPath, r.vm.GlobalObject())
@@ -508,10 +532,40 @@ func (r *Runtime) dispatchWithEventPath(target *dom.Node, ev *dom.Event, path []
 		}
 		return ok
 	}
-	if shadow := r.shadowRootContainingNode(target); shadow != nil && !ev.PropagationStopped() {
-		r.fireShadowRootEvent(shadow, ev)
+	sr := r.shadowRootContainingNode(target)
+	hostIdx := -1
+	if sr != nil && ev.Composed() {
+		for i, current := range path {
+			if current == sr.Host {
+				hostIdx = i
+				break
+			}
+		}
+	}
+	if hostIdx > 0 {
+		ok := dom.DispatchEventWithPathWhile(target, ev, path[:hostIdx], func() bool { return r.isFullyActiveDocument(target.Doc) })
+		if ev.Bubbles() && !ev.PropagationStopped() {
+			r.fireShadowRootEvent(sr, ev)
+		}
+		if !ev.PropagationStopped() && r.isFullyActiveDocument(target.Doc) {
+			ev.SetTarget(sr.Host)
+			if wrapped != nil {
+				_ = wrapped.Set("target", r.wrapNode(sr.Host))
+				_ = wrapped.Set("srcElement", r.wrapNode(sr.Host))
+			}
+			outerPath := path[hostIdx:]
+			outerOK := dom.DispatchEventWithPathWhile(sr.Host, ev, outerPath, func() bool { return r.isFullyActiveDocument(sr.Host.Doc) })
+			ok = ok && outerOK
+			if includeWindow && ev.Bubbles() && !ev.PropagationStopped() {
+				r.fireWindowListeners(ev, false)
+			}
+		}
+		return ok
 	}
 	ok := dom.DispatchEventWithPathWhile(target, ev, path, func() bool { return r.isFullyActiveDocument(target.Doc) })
+	if sr != nil && ev.Bubbles() && !ev.PropagationStopped() {
+		r.fireShadowRootEvent(sr, ev)
+	}
 	if includeWindow && ev.Bubbles() && !ev.PropagationStopped() {
 		r.fireWindowListeners(ev, false)
 	}

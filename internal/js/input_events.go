@@ -76,6 +76,7 @@ func newInputEventCtorEnv(r *Runtime) *inputEventCtorEnv {
 			_ = obj.Set("type", typ)
 			_ = obj.Set("bubbles", bubbles)
 			_ = obj.Set("cancelable", cancelable)
+			_ = obj.Set("composed", e.readBool(init, "composed"))
 			e.setIsTrusted(obj, false)
 			_ = obj.Set("defaultPrevented", false)
 			_ = obj.Set("target", goja.Null())

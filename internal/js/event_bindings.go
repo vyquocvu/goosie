@@ -408,6 +408,7 @@ func (r *Runtime) jsDispatchEvent(call goja.FunctionCall) goja.Value {
 			event = dom.NewEvent(typ, bubbles, cancelable)
 		}
 	}
+	event.SetComposed(readBool("composed", false))
 	if preStopped {
 		event.StopPropagation()
 	}

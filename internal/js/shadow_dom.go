@@ -580,12 +580,22 @@ func (r *Runtime) shadowRootContainingNode(target *dom.Node) *dom.ShadowRoot {
 	return find(r.domDoc.Node.FirstChild)
 }
 
+func (r *Runtime) shadowRootObjectFor(sr *dom.ShadowRoot) *goja.Object {
+	if r == nil || sr == nil || sr.Host == nil {
+		return nil
+	}
+	nodeID, ok := r.wrapCache[sr.Host]
+	if !ok {
+		return nil
+	}
+	return r.shadowRoots[nodeID]
+}
+
 func (r *Runtime) fireShadowRootEvent(sr *dom.ShadowRoot, ev *dom.Event) {
 	if r == nil || sr == nil || sr.Host == nil || ev == nil || !ev.Bubbles() {
 		return
 	}
-	nodeID := r.wrapCache[sr.Host]
-	root := r.shadowRoots[nodeID]
+	root := r.shadowRootObjectFor(sr)
 	if root == nil {
 		return
 	}

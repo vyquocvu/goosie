@@ -121,6 +121,7 @@ func (r *Runtime) jsCreateLegacyEvent(interfaceName string) goja.Value {
 	_ = event.Set("type", "")
 	_ = event.Set("bubbles", false)
 	_ = event.Set("cancelable", false)
+	_ = event.Set("composed", false)
 	_ = event.Set("defaultPrevented", false)
 	_ = event.Set("target", goja.Null())
 	_ = event.Set("currentTarget", goja.Null())
