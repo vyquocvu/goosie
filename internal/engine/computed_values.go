@@ -98,6 +98,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 	}
 	var cs *style.ComputedStyle
 	var boxW, boxH float32
+	var borderW, borderH float32
 	var usedMargins [4]float32
 	hasBox := false
 	if n.Doc == s.Doc {
@@ -115,6 +116,8 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 			if id, ok := s.Arena.ForNode(n.ID); ok {
 				if o := s.Arena.Get(id); o != nil {
 					boxW, boxH, hasBox = o.W, o.H, true
+					bx0, by0, bx1, by1 := o.BorderRect()
+					borderW, borderH = bx1-bx0, by1-by0
 					usedMargins = [4]float32{o.MarginTop, o.MarginRight, o.MarginBottom, o.MarginLeft}
 				}
 			}
@@ -143,6 +146,16 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	if hasBox {
+		ox, oy := cs.TransformOrigin.ResolveOrigin(borderW, borderH)
+		values["transform-origin"] = px(ox) + " " + px(oy)
+		if cs.Rare != nil && cs.Rare.PerspectiveOrigin != nil {
+			pox, poy := cs.Rare.PerspectiveOrigin.ResolveOrigin(borderW, borderH)
+			values["perspective-origin"] = px(pox) + " " + px(poy)
+		} else {
+			values["perspective-origin"] = px(borderW*0.5) + " " + px(borderH*0.5)
+		}
+	}
 	if !hasBox && cs.Width <= -9000 {
 		s.opMu.Lock()
 		base := style.ContainingBlockWidth(n, s.Styles, s.styleViewport())

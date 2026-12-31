@@ -435,6 +435,28 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 			_ = obj.Set("fontStretch", fw)
 		}
 	}
+	for alias, canonical := range webkitLegacyNameAliases {
+		if _, exists := values[alias]; exists {
+			continue
+		}
+		if _, hasCanonical := values[canonical]; !hasCanonical {
+			continue
+		}
+		camel := camelCSSName(strings.TrimPrefix(alias, "-"))
+		if cache == nil {
+			val := values[canonical]
+			_ = obj.Set(alias, val)
+			if camel != "" && camel != alias {
+				_ = obj.Set(camel, val)
+			}
+			continue
+		}
+		getter := r.liveComputedProperty(cache, canonical)
+		_ = obj.DefineAccessorProperty(alias, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		if camel != "" && camel != alias {
+			_ = obj.DefineAccessorProperty(camel, getter, goja.Undefined(), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+	}
 	for i, name := range names {
 		_ = obj.Set(strconv.Itoa(i), name)
 	}
@@ -454,7 +476,7 @@ func (r *Runtime) computedStyleObject(values map[string]string, node *dom.Node) 
 		if len(call.Arguments) < 1 {
 			return r.vm.ToValue("")
 		}
-		name := cssNameFromJS(call.Arguments[0].String())
+		name := normalizeInlineProperty(cssNameFromJS(call.Arguments[0].String()))
 		current := values
 		if cache != nil {
 			current = r.cachedComputedValuesForProp(cache, name)

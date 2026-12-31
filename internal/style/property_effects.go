@@ -26,21 +26,21 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 	case "transition-behavior":
 		applyTransitionBehavior(cs, value)
 
-	case "transform":
+	case "transform", "-webkit-transform":
 		cs.Transform = css.ParseTransform(value)
-	case "transform-origin":
+	case "transform-origin", "-webkit-transform-origin":
 		cs.TransformOrigin = css.ParseTransformOrigin(value)
-	case "backface-visibility":
+	case "backface-visibility", "-webkit-backface-visibility":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "visible", "hidden":
 			cs.ensureRare().BackfaceVisibility = strings.ToLower(strings.TrimSpace(value))
 		}
-	case "transform-style":
+	case "transform-style", "-webkit-transform-style":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "flat", "preserve-3d":
 			cs.ensureRare().TransformStyle = strings.ToLower(strings.TrimSpace(value))
 		}
-	case "perspective":
+	case "perspective", "-webkit-perspective":
 		v := strings.TrimSpace(value)
 		lower := strings.ToLower(v)
 		if lower == "none" {
@@ -50,7 +50,7 @@ func applyEffectsProperty(cs *ComputedStyle, prop, value string, parsed css.Valu
 		} else if p := css.ParseValue(v); p.Type == css.ValueLength && p.Num >= 0 {
 			cs.ensureRare().Perspective = v
 		}
-	case "perspective-origin":
+	case "perspective-origin", "-webkit-perspective-origin":
 		if _, origin, ok := css.ParsePerspectiveOriginProperty(value); ok {
 			o := origin
 			cs.ensureRare().PerspectiveOrigin = &o
