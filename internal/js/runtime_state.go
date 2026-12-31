@@ -322,6 +322,9 @@ type iframeWindowState struct {
 	iframeScriptFetcher                func(base, src string) ([]byte, error)
 	dynamicScriptFetcher               func(base, src string) ([]byte, error)
 	pendingDynamicScripts              []*dom.Node
+	dynamicScriptInflight              map[*dom.Node]bool
+	dynamicScriptResults               map[*dom.Node]dynamicScriptFetch
+	dynamicScriptDone                  chan dynamicScriptFetch
 	dynamicScriptQueued                map[*dom.Node]bool
 	dynamicScriptStarted               map[*dom.Node]bool
 	dynamicScriptErrors                []string

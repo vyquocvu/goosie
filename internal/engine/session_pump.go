@@ -123,20 +123,21 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	s.jsRT.FlushIFrameLoads()
 	s.fixupDisabledFocus()
 	canvasChanged := canvasBefore != s.jsRT.CanvasVisualStamp()
+	dynPending := s.jsRT.HasPendingDynamicScripts()
 	layoutPending := s.drainScriptImages()
 	mutated := s.focusStylePending
 	if s.inv != nil {
 		mutated = mutated || !s.inv.Empty()
 		s.inv.Reset()
 	}
-	if !mutated && !layoutPending && !animChanged && !s.styleDirty.Load() && !s.layoutDirty.Load() {
+	if !mutated && !layoutPending && !animChanged && !dynPending && !s.styleDirty.Load() && !s.layoutDirty.Load() {
 		s.fixupHiddenFocus()
 		if s.jsRT.ApplyInitialScrollSnaps() {
 			return true
 		}
 		return canvasChanged
 	}
-	if animChanged && !mutated && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() {
+	if animChanged && !mutated && !layoutPending && !dynPending && !s.styleDirty.Load() && !s.layoutDirty.Load() {
 		if !s.refreshPaintOnlyAnimationStyles(now) {
 			if err := s.Reflow(viewportW); err != nil {
 				return false
@@ -161,7 +162,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 	s.restyleDeferredAt = time.Time{}
 	wasFocusPending := s.focusStylePending
 	s.focusStylePending = false
-	if !wasFocusPending && !animChanged && !layoutPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && (s.Doc == nil || !s.Doc.FullStyleDirty) && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
+	if !wasFocusPending && !animChanged && !layoutPending && !dynPending && !s.styleDirty.Load() && !s.layoutDirty.Load() && (s.Doc == nil || !s.Doc.FullStyleDirty) && s.Arena != nil && s.viewportW == viewportW && !s.hasInFlightStyles() {
 		s.fixupHiddenFocus()
 		return s.jsRT.ApplyInitialScrollSnaps() || canvasChanged
 	}
@@ -188,7 +189,7 @@ func (s *Session) PumpJS(viewportW float32) bool {
 		s.clearScriptImgsLayoutPending()
 	}
 	snapped := s.jsRT.ApplyInitialScrollSnaps()
-	return s.workCounts.styleNodeVisits.Load() != visits || s.workCounts.layoutBuilds.Load() != layouts || canvasChanged || animChanged || layoutPending || snapped
+	return s.workCounts.styleNodeVisits.Load() != visits || s.workCounts.layoutBuilds.Load() != layouts || canvasChanged || animChanged || layoutPending || snapped || dynPending
 }
 
 func (s *Session) RestyleAndReflow(viewportW float32) error {

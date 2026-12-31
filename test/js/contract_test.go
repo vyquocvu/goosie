@@ -57,7 +57,12 @@ func TestDynamicClassicScriptRunsThenFiresLoad(t *testing.T) {
 	if fetchCount != 0 {
 		t.Fatalf("dynamic fetch happened synchronously during Run (count %d)", fetchCount)
 	}
-	r.Tick()
+	for i := 0; i < 1000; i++ {
+		r.Tick()
+		if v, ok := r.Global("dynamicRan"); ok && v.Kind == js.KindBool && v.Bool {
+			break
+		}
+	}
 	for _, key := range []string{"dynamicRan", "dynamicLoaded", "dynamicConnected"} {
 		value, ok := r.Global(key)
 		if !ok || value.Kind != js.KindBool || !value.Bool {
@@ -115,8 +120,14 @@ func TestDynamicClassicScriptLimitIsBoundedPerRuntime(t *testing.T) {
 	`, "inline"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	r.Tick()
-	r.Tick()
+	for i := 0; i < 1000; i++ {
+		r.Tick()
+		load, _ := r.Evaluate("loadCount")
+		errCount, _ := r.Evaluate("errorCount")
+		if load == "1" && errCount == "1" {
+			break
+		}
+	}
 	for key, want := range map[string]string{
 		"firstScriptRan": "true", "loadCount": "1", "errorCount": "1",
 	} {

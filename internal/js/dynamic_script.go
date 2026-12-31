@@ -50,29 +50,134 @@ func (r *Runtime) SetDynamicScriptLimit(limit int) {
 	r.dynamicScriptLimit = limit
 }
 
-func (r *Runtime) tickDynamicScripts() bool {
-	if len(r.pendingDynamicScripts) == 0 {
-		return false
-	}
+type dynamicScriptFetch struct {
+	node *dom.Node
+	data []byte
+	err  error
+}
+
+func (r *Runtime) popDynamicScriptHead() *dom.Node {
 	node := r.pendingDynamicScripts[0]
 	r.pendingDynamicScripts = r.pendingDynamicScripts[1:]
 	delete(r.dynamicScriptQueued, node)
-	if node == nil || !node.IsConnected() {
-		return true
-	}
-	src := strings.TrimSpace(node.GetAttribute("src"))
-	if src == "" {
-		return true
-	}
-	if r.dynamicScriptStarted[node] {
-		return true
-	}
+	delete(r.dynamicScriptInflight, node)
+	delete(r.dynamicScriptResults, node)
+	return node
+}
+
+func (r *Runtime) markDynamicScriptStarted(node *dom.Node) {
 	if r.dynamicScriptStarted == nil {
 		r.dynamicScriptStarted = make(map[*dom.Node]bool)
 	}
 	r.dynamicScriptStarted[node] = true
+}
+
+func (r *Runtime) drainDynamicScriptFetches() {
+	if r.dynamicScriptDone == nil {
+		return
+	}
+	for {
+		select {
+		case res := <-r.dynamicScriptDone:
+			if r.dynamicScriptResults == nil {
+				r.dynamicScriptResults = make(map[*dom.Node]dynamicScriptFetch)
+			}
+			r.dynamicScriptResults[res.node] = res
+		default:
+			return
+		}
+	}
+}
+
+func (r *Runtime) startDynamicScriptFetch(node *dom.Node) {
+	if r.dynamicScriptFetcher == nil {
+		return
+	}
+	if r.dynamicScriptInflight == nil {
+		r.dynamicScriptInflight = make(map[*dom.Node]bool)
+	}
+	if r.dynamicScriptResults == nil {
+		r.dynamicScriptResults = make(map[*dom.Node]dynamicScriptFetch)
+	}
+	if r.dynamicScriptDone == nil {
+		r.dynamicScriptDone = make(chan dynamicScriptFetch, 4096)
+	}
+	if r.dynamicScriptInflight[node] {
+		return
+	}
+	if _, done := r.dynamicScriptResults[node]; done {
+		return
+	}
+	if r.dynamicScriptLimit > 0 && r.dynamicScriptCount+len(r.dynamicScriptInflight) >= r.dynamicScriptLimit {
+		return
+	}
+	src := strings.TrimSpace(node.GetAttribute("src"))
+	if src == "" {
+		return
+	}
+	base := ""
+	if u := r.documentURLForNode(node); u != nil {
+		base = u.String()
+	}
+	fetcher := r.dynamicScriptFetcher
+	done := r.dynamicScriptDone
+	r.dynamicScriptInflight[node] = true
+	go func() {
+		data, err := fetcher(base, src)
+		done <- dynamicScriptFetch{node: node, data: data, err: err}
+	}()
+}
+
+func (r *Runtime) startQueuedDynamicScriptFetches() {
+	for _, node := range r.pendingDynamicScripts {
+		if node == nil || r.dynamicScriptStarted[node] {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(node.GetAttribute("type"))) == "module" {
+			continue
+		}
+		r.startDynamicScriptFetch(node)
+	}
+}
+
+func (r *Runtime) HasPendingDynamicScripts() bool {
+	if r == nil {
+		return false
+	}
+	if len(r.pendingDynamicScripts) > 0 || len(r.dynamicScriptInflight) > 0 {
+		return true
+	}
+	pending := false
+	r.eachIFrameChild(func(child *Runtime) bool {
+		pending = child.HasPendingDynamicScripts()
+		return pending
+	})
+	return pending
+}
+
+func (r *Runtime) tickDynamicScripts() bool {
+	r.drainDynamicScriptFetches()
+	if len(r.pendingDynamicScripts) == 0 {
+		return false
+	}
+	node := r.pendingDynamicScripts[0]
+	if node == nil || !node.IsConnected() {
+		r.popDynamicScriptHead()
+		return true
+	}
+	src := strings.TrimSpace(node.GetAttribute("src"))
+	if src == "" {
+		r.popDynamicScriptHead()
+		return true
+	}
+	if r.dynamicScriptStarted[node] {
+		r.popDynamicScriptHead()
+		return true
+	}
 	typ := strings.ToLower(strings.TrimSpace(node.GetAttribute("type")))
 	if typ == "module" {
+		r.popDynamicScriptHead()
+		r.markDynamicScriptStarted(node)
 		referrer := ""
 		if u := r.documentURLForNode(node); u != nil {
 			referrer = u.String()
@@ -83,23 +188,30 @@ func (r *Runtime) tickDynamicScripts() bool {
 		return true
 	}
 	if r.dynamicScriptFetcher == nil {
+		r.popDynamicScriptHead()
+		r.markDynamicScriptStarted(node)
 		return true
 	}
 	if r.dynamicScriptLimit > 0 && r.dynamicScriptCount >= r.dynamicScriptLimit {
+		r.popDynamicScriptHead()
+		r.markDynamicScriptStarted(node)
 		r.dispatchWithWindowStep(node, dom.NewTrustedEvent("error", false, false))
 		if len(r.dynamicScriptErrors) < 64 {
 			r.dynamicScriptErrors = append(r.dynamicScriptErrors, src+": external script limit exceeded")
 		}
 		return true
 	}
-	r.dynamicScriptCount++
-	base := ""
-	if u := r.documentURLForNode(node); u != nil {
-		base = u.String()
+	res, ready := r.dynamicScriptResults[node]
+	if !ready {
+		r.startQueuedDynamicScriptFetches()
+		return false
 	}
-	data, err := r.dynamicScriptFetcher(base, src)
-	if err == nil && len(data) <= MaxScriptBytes {
-		err = r.runClassicScript(string(data), src, node)
+	r.popDynamicScriptHead()
+	r.markDynamicScriptStarted(node)
+	r.dynamicScriptCount++
+	err := res.err
+	if err == nil && len(res.data) <= MaxScriptBytes {
+		err = r.runClassicScript(string(res.data), src, node)
 	} else if err == nil {
 		err = ErrTooLarge
 	}
