@@ -334,3 +334,31 @@ Chỉ chứa finding đã `verified` (xem `flow.md`). Phase này không sửa m�
 - Binary tươi load Trang Chính (1440×900 DPR 2, headless): **4.33s wall, 2.14s user CPU, RSS 459 MB**, PNG đầy đủ nội dung.
 - CPU cuộn tương tác thật trên macOS (#1: <40%, 0 dropped vsync) **chưa đo trực tiếp** — binary không có chế độ tự cuộn; các bench trên là proxy.
 - Hai test fail có sẵn từ trước các commit này (đã verify trên cây sạch `d1ddf4c2`): `TestTextareaLiveValuePaintsWithoutChangingDefaultText`, `TestScrollendFromIframeWindowReachesChildDocument`.
+
+### PERF-042 — Snapshot rect chỉ cho target/root của observer khi deliver IO (commit `8c08380e`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/js/intersection.go` (`snapshotIntersectionRects`, dùng cả ở `deliverIntersections` và `intersectionTakeRecords`).
+- Bằng chứng trước: engine ghi rect của mọi layout object vào `elementRects` khi có IO; mỗi Tick copy toàn bộ map (~50KB/frame ở fixture 140 section) chỉ để đọc vài target.
+- Kết quả: `BenchmarkScrollWarmOscillation` B/op **`92K → 39K`**; live RealDoc **`265K → 211K`**; `BenchmarkLiveURLScroll` (300x) **`1.29MB → 1.07MB B/op`**, `7.03 → 6.86 ms/frame`.
+
+### PERF-043 — Fetch dynamic classic script ngoài luồng Tick (commit `9fc927f7`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/js/dynamic_script.go` (`tickDynamicScripts` nay chỉ chạy kết quả đã sẵn sàng, `startDynamicScriptFetch` chạy goroutine, `HasPendingDynamicScripts` kể cả iframe con); `internal/engine/session_pump.go` (`PumpJS` coi fetch đang bay là activity để settle-driver không chụp sớm); `internal/js/runtime_state.go`.
+- Cách sửa: giữ nguyên thứ tự hàng đợi, limit theo runtime và dispatch load/error tại thời điểm chạy; fetch (kể cả lỗi) về qua channel, Tick drain không chặn. Test hồi quy `TestTickDynamicScriptsDoesNotBlockOnFetch` (chặn fetch bằng channel, Tick phải trả ngay).
+- Kết quả: `BenchmarkLiveURLScroll` (300x) **`6.86 → 4.82 ms/frame` (-30%)** (trang thật lazy-load module khi cuộn; trước đây mỗi script fetch đồng bộ trên UI thread). Warm không đổi.
+
+### PERF-044 — Bỏ dispatch scroll/scrollend khi không listener + bỏ hẳn TranslateFixed khi overlay chạy (commits `ed7522f2`, `630baaca`)
+- Trạng thái/severity: **fixed (local commit)** · Important
+- Vị trí: `internal/js/scroll_snap.go` (`FlushScrollEvents` guard bằng `hasDispatchListeners`); `internal/dom/events.go` (`HasEventListeners`); `cmd/goosie/presentation.go` (`scrollFixedTab`).
+- Bằng chứng trước: mỗi frame cuộn đều tạo goja event object + wrapped propagation path dù không listener nào của loại đó tồn tại; `TranslateFixed` cấp phát 2 map + copy glyph mỗi frame rồi `UpdateLayer` bỏ qua dirty khi overlay active.
+- Kết quả: `BenchmarkScrollWarmOscillation` allocs **`361 → 80/op`**, B/op **`38K → 8.1K`**, **`1.41 → 1.29 ms/frame`**; `BenchmarkScrollRealDoc_FixedStickyObserver` allocs **`317 → 36/op`**; `BenchmarkLiveURLScroll` (300x) **`4.82 → 4.65–4.84 ms/frame`**
+  (trang thật có listener nên guard ít tác dụng hơn, vẫn dispatch đầy đủ — đã verify bởi toàn bộ test js/engine về scroll, trừ fail có sẵn ở mục Hoàn cảnh cuối).
+- Test hồi quy: `TestHasDispatchListenersSeesNodeAndWindowListeners`.
+
+### Hoàn cảnh cuối 2 (2026-12-31, HEAD `630baaca`, M1 Pro)
+- `BenchmarkM3WarmScroll`: **1.168 ms/op, 0 B/op, 0 allocs/op**.
+- `BenchmarkScrollWarmOscillation`: **1.286 ms/frame, 0 tiles/frame, 0 evict/frame, 80 allocs/op, 8.1K B/op**.
+- `BenchmarkScrollRealDoc_FixedStickyObserver`: **~1.38–1.43 ms/frame, 0 layout_builds, 36 allocs/op**.
+- `BenchmarkLiveURLScroll` (300x): **~4.8 ms/frame**, `5.0 tiles/frame`, `17 layout_builds`/300 frames, ~35k allocs/op (JS của trang thật + 17 lần full layout khi mutate — incremental layout PERF-002 vẫn là việc lớn còn lại).
+- `go vet -all ./...`, archtest, entrypoints, `-race` perf+gate, `cmd/goosie/...`, `test/js`, `internal/js|engine` đều xanh; `test/engine` còn đúng 2 fail có sẵn nêu ở Hoàn cảnh cuối.
+- CPU cuộn tương tác thật trên macOS (#1) vẫn chưa đo trực tiếp được bằng binary (không có chế độ tự cuộn); live bench 4.8ms/frame là proxy trong tiến trình headless.
