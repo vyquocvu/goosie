@@ -629,7 +629,10 @@ func documentDoctypeOf(doc *dom.Document) *dom.Node {
 }
 
 func (r *Runtime) createDocumentType(call goja.FunctionCall, doc *dom.Document) goja.Value {
-	if doc == nil || len(call.Arguments) < 1 {
+	if len(call.Arguments) < 3 {
+		panic(r.vm.NewTypeError("Failed to execute 'createDocumentType' on 'DOMImplementation': 3 arguments required"))
+	}
+	if doc == nil {
 		return goja.Null()
 	}
 	name := call.Arguments[0].String()

@@ -146,6 +146,7 @@ func (s *Session) computedStyleValues(n *dom.Node) map[string]string {
 		}
 	}
 	values := styleValuesFrom(cs, boxW, boxH, hasBox)
+	values["-webkit-user-modify"] = computedUserModify(n)
 	if hasBox {
 		ox, oy := cs.TransformOrigin.ResolveOrigin(borderW, borderH)
 		if cs.TransformOrigin.Z != 0 {
@@ -339,4 +340,21 @@ func computedRelativeCurrentColorValue(value, colorScheme string) (string, bool)
 	out := strings.ReplaceAll(lower, "sibling-index()", "1")
 	out = strings.ReplaceAll(out, "sibling-count()", "1")
 	return out, true
+}
+
+func computedUserModify(n *dom.Node) string {
+	for cur := n; cur != nil; cur = cur.Parent {
+		if !cur.Element() || !cur.HasAttribute("contenteditable") {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(cur.GetAttribute("contenteditable"))) {
+		case "", "true":
+			return "read-write"
+		case "plaintext-only":
+			return "read-write-plaintext-only"
+		case "false":
+			return "read-only"
+		}
+	}
+	return "read-only"
 }
